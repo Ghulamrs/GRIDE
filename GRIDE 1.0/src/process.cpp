@@ -139,6 +139,27 @@ std::string onPathFirst(const std::string& command) {
     return "\"" + std::string(found) + "\"" + rest;
 }
 
+// This process's environment with `added` laid over it, as CreateProcess takes one: NAME=value, a zero after
+// each and one more at the end. A name is one whatever its case, and Windows' own "=C:=..." entries are kept.
+std::string environmentWith(const std::vector<std::pair<std::string, std::string> >& added) {
+    std::string block;
+    char* own = GetEnvironmentStringsA();
+    for (const char* at = own; at && *at; at += std::strlen(at) + 1) {
+        const std::string entry(at);
+        const size_t equals = entry.find('=', 1);
+        bool replaced = false;
+        for (size_t i = 0; i < added.size() && !replaced; ++i)
+            replaced = equals != std::string::npos && equals == added[i].first.size() &&
+                       _strnicmp(entry.c_str(), added[i].first.c_str(), equals) == 0;
+        if (!replaced) block.append(entry).push_back('\0');
+    }
+    if (own) FreeEnvironmentStringsA(own);
+    for (size_t i = 0; i < added.size(); ++i)
+        block.append(added[i].first + "=" + added[i].second).push_back('\0');
+    block.push_back('\0');
+    return block;
+}
+
 }
 
 bool Process::start(const std::string& command) {
@@ -325,7 +346,8 @@ namespace {
 // only the handles named - so a pipe made on another thread for another child is not inherited
 // and cannot hold this one's output open. Suspended until it is in the job, so nothing escapes it.
 bool launchInJob(const std::string& line, HANDLE input, HANDLE output, HANDLE errors,
-                 HANDLE& child, HANDLE& job, const std::string& directory = std::string()) {
+                 HANDLE& child, HANDLE& job, const std::string& directory = std::string(),
+                 const std::string* environment = 0) {
     job = CreateJobObjectA(NULL, NULL);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
@@ -365,7 +387,8 @@ bool launchInJob(const std::string& line, HANDLE input, HANDLE output, HANDLE er
     writable.push_back('\0');
     PROCESS_INFORMATION made;
     std::memset(&made, 0, sizeof made);
-    BOOL ok = CreateProcessA(NULL, &writable[0], NULL, NULL, TRUE, flags, NULL,
+    BOOL ok = CreateProcessA(NULL, &writable[0], NULL, NULL, TRUE, flags,
+                             environment ? const_cast<char*>(environment->data()) : NULL,
                              directory.empty() ? NULL : directory.c_str(), &startup.StartupInfo, &made);
     if (listed) DeleteProcThreadAttributeList(list);
     if (!ok) {
@@ -399,7 +422,8 @@ bool inheritablePipe(HANDLE& reads, HANDLE& writes, bool childReads) {
 // and its quoted arguments, started in directory when one is named - runCaptured takes a line's "cd"
 // and "&&" apart. The input is NUL - nothing run from here may read the editor's own - and both
 // streams go to one pipe, as 2>&1 put them.
-bool Process::startCaptured(const std::string& command, const std::string& directory) {
+bool Process::startCaptured(const std::string& command, const std::string& directory,
+                            const std::vector<std::pair<std::string, std::string> >* environment) {
     if (running_) return false;
 
     SECURITY_ATTRIBUTES inherit;
@@ -413,7 +437,10 @@ bool Process::startCaptured(const std::string& command, const std::string& direc
     if (!inheritablePipe(weRead, childWrites, false)) { CloseHandle(nothing); return false; }
 
     HANDLE child = NULL, job = NULL;
-    bool ok = launchInJob(onPathFirst(command), nothing, childWrites, childWrites, child, job, directory);
+    std::string block;
+    if (environment && !environment->empty()) block = environmentWith(*environment);
+    bool ok = launchInJob(onPathFirst(command), nothing, childWrites, childWrites, child, job, directory,
+                          block.empty() ? 0 : &block);
     CloseHandle(nothing);
     CloseHandle(childWrites);
     if (!ok) { CloseHandle(weRead); return false; }
@@ -916,7 +943,8 @@ int statusOf(int raw) {
 
 }
 
-bool Process::startCaptured(const std::string& command, const std::string& directory) {
+bool Process::startCaptured(const std::string& command, const std::string& directory,
+                            const std::vector<std::pair<std::string, std::string> >* environment) {
     if (running_) return false;
 
     int nothing = open("/dev/null", O_RDONLY);
@@ -937,6 +965,9 @@ bool Process::startCaptured(const std::string& command, const std::string& direc
         dup2(fromChild[1], STDERR_FILENO);
         close(nothing); close(fromChild[0]); close(fromChild[1]);
         if (!directory.empty() && chdir(directory.c_str()) != 0) _exit(127);
+        if (environment)
+            for (size_t i = 0; i < environment->size(); ++i)
+                setenv((*environment)[i].first.c_str(), (*environment)[i].second.c_str(), 1);
         execl("/bin/sh", "sh", "-c", command.c_str(), static_cast<char*>(0));
         _exit(127);
     }

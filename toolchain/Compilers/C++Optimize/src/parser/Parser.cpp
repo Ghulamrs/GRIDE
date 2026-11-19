@@ -949,6 +949,7 @@ Parser::FunctionState Parser::captureFunctionState() const {
     s.tryChainPointerSlot = tryChainPointerSlot_;
     s.tryChainSelectorSlot = tryChainSelectorSlot_;
     s.tryChainAliveFrom = tryChainAliveFrom_;
+    s.handlerAliveFrom = handlerAliveFrom_;
     s.tryBodySegments = tryBodySegments_;
     s.tryBodySerial = tryBodySerial_;
     s.mayThrow = mayThrow_;
@@ -1024,6 +1025,7 @@ void Parser::restoreFunctionState(const FunctionState &s) {
     tryChainPointerSlot_ = s.tryChainPointerSlot;
     tryChainSelectorSlot_ = s.tryChainSelectorSlot;
     tryChainAliveFrom_ = s.tryChainAliveFrom;
+    handlerAliveFrom_ = s.handlerAliveFrom;
     tryBodySegments_ = s.tryBodySegments;
     tryBodySerial_ = s.tryBodySerial;
     mayThrow_ = s.mayThrow;
@@ -1098,6 +1100,7 @@ void Parser::clearFunctionState() {
     tryChainPointerSlot_ = 0;
     tryChainSelectorSlot_ = 0;
     tryChainAliveFrom_ = 0;
+    handlerAliveFrom_ = 0;
     tryBodySegments_.clear();
     tryBodySerial_ = -1;
     mayThrow_ = 0;

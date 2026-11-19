@@ -51,6 +51,9 @@ clang++ 22.1 `-std=c++11 -pedantic-errors` on cpp11's own headers; every valid c
 | `pos\p166` | 3 + 0 | 1.62's: a pointer handler catching a thrown nullptr, every kind of pointer thrown, classes through `...` and va_arg (Opus 5.5, 2026-11-05) |
 | `pos\p167` | 2 + 0 | 1.65's: a function declared with a default argument and defined without one, after a function that used std::string (cppparse's PathUtil.cpp, refused by 1.63 and 1.64); the examples' cpp-table in one file, whose C6000 -O2 schedule landed a load and a double's low word in one register in one cycle - run on the C6747 too, by RTS6x's `tests\c6747.ps1` (Fable 5.2, 2026-11-11) |
 | `pos\p168`, `neg\p168` | 1 + 3 | 1.67's: `const` and `volatile` after a type's name - a class, a typedef, a qualified name, a template parameter - in every place a declaration may write them (refused by 1.66 and every release before); `const` or `volatile` written twice among one declaration's specifiers, refused (Opus 5.5, 2026-11-13) |
+| `pos\p169` | 3 + 0 | 1.68's, from the suite's first whole run on the C6747: the difference of two pointers is `std::ptrdiff_t` to `decltype`, overload resolution and deduction; the `type_info` of a class that only a `throw(T...)` list names; `__STDCPP_THREADS__` defined as 1 where threads run and not where one does (Fable 5.2, 2026-11-13) |
+| `pos\p170` | 2 + 0 | 1.69's: the locals of a handler an exception leaves - in blocks three deep, in a `try` of the handler whose own handler throws or that catches nothing, in a loop - destroyed innermost first (the Itanium targets and the C6000 left some standing); a handler's by-value parameter left by the handler's end, a return, a throw and `throw;` (x86_64-windows left it standing on the last two) (Fable 5.2, 2026-11-18) |
+| `pos\p171` | 1 + 0 | RTS6x 1.6's, no change of the compiler: an `exception_ptr` keeps its exception in being past the handler and until the last pointer goes, also when that is inside a handler of it; `rethrow_exception` three times from one pointer, and two and three deep while the exception is being handled; `throw;` of an exception thrown from its pointer; pointers copied, swapped and assigned to themselves; `uncaught_exception` on the way and in the handler; the dynamic type kept; a second exception handled meanwhile. Written so that a runtime that copies the exception (Microsoft's) and one that does not (RTS6x) print the same (Fable 5.2, 2026-11-18) |
 | `pos\cls5`, `neg\cls5` | by batch | Phase 5's: classes, initialisation and statements - `b1` statement attributes, block-scope using-declarations and namespace aliases, postfix `++` on bit-fields, `[=, &b]`, braced default arguments, `: m{...}` and member initialisers for arrays and classes; `b2` using-declarations in a class, deleted destructors and virtuals, `= default` outside the class, `operator&&`/`\|\|`/`,`/`->*`; `b3` union member functions and members with special members of their own, static member arrays of classes, friend member functions of another class, loop conditions declaring an object, a braced list bound to a reference; `b4` the diagnostics: `main`, `sizeof`/`typeid`/arrays/references, `throw`/`catch` operands, overriders' exception specifications, operator and conversion declarations, default arguments, bases, `alignas`, linkage and redeclaration; `b5` access - the protected rule, destructors, `operator delete`, an elided copy - and constant expressions - overflow, shifts, constexpr references and constructors, a narrowing member initialiser; `b6` template declarations - parameter lists over redeclarations, defaults, partial specializations, names; `b7` a range-for over a member of a temporary; `b8` access to a class's typedefs and aliases; `b9` to its enumerators; `b10` functions only a friend declaration declares; `b11` literal types in constexpr signatures; `b12` a constructor against a conversion function; `b13` constant expressions over arrays, string literals, addresses and pointer members; `b14` static initializer_lists and class temporaries bound to static references; `b15` delegating constructors with a virtual base (Opus 5.5, 2026-11-02) |
 | `pos\q200` | 39 | Phase 8's Annex B: one program at each of its quantities - 256 nested blocks, statements, parentheses, declarators, conditional inclusions and includes, 1024-character identifiers, 256 parameters and arguments of a function and of a macro, a 65,536-character line and string, a 262,144-byte object, 16,384 case labels, data members and overriders, 4,096 enumerators, members, friends and access declarations, 1,024 direct bases, virtual bases, static members and template arguments, 6,144 member initialisers, 256 nested classes and scope qualifications, 1,024 nested linkage specifications, 512 recursive constexpr calls, 1,048,576 constant full-expressions, 1,024 nested instantiations, 256 handlers and 256 types in a throw list, 10 placeholders, 32 atexit and at_quick_exit functions, 65,536 external names and macros. Six that cl's own limits refuse are `own`; clang judged with its depth switches raised, and could not finish two (Fable 5.1, 2026-11-04) |
 | `library` | 1781 names | the census: one translation unit per name of the C++11 synopsis of each header cpp11 ships |
@@ -64,7 +67,15 @@ whose probe was wrong, is not in the suite at all; neither is an ill-formed prog
 for the 1,982 cases the suite held then, which 1.64 and 1.65 pass the same, with p167's two frozen at 1.65
 (2026-11-11: 1,095 of 1,095 valid programs pass at -O0 and at -O2, 889 of 889 ill-formed ones are refused)
 and p168's four at 1.67 (2026-11-13: 1,096 of 1,096 valid programs pass at -O0 and at -O2, 892 of 892
-ill-formed ones are refused, none regressed; the library census, which needs Python, was not run).
+ill-formed ones are refused, none regressed; the library census, which needs Python, was not run)
+and p169's three at 1.68 (2026-11-13: 1,099 of 1,099 and 892 of 892, none regressed)
+and p170's two at 1.69 (2026-11-18: 1,101 of 1,101 and 892 of 892, none regressed)
+and p171's one at 1.71 (2026-11-18, with RTS6x 1.6: it passes at both levels, on Microsoft's CRT and on GRIDE's
+runtime; 1,102 valid programs now, the other 1,101 not run again - the compiler is 1.71's). The whole suite at
+1.72, which changes the C6000's code alone (2026-11-18): 1,102 of 1,102 and 892 of 892, none regressed.
+And p173's one at 1.73, whose change is `<tuple>`'s alone (2026-11-19: a map keyed by a pair, indexed with an
+rvalue key, which the cppparse example at cpp's 5f463e2 does and 1.72 refused): 1,103 of 1,103 and 892 of 892,
+none regressed.
 Beside it, -O0 of the releases before (each counted on the cases the suite held then, so the columns are
 not over one set):
 
@@ -91,6 +102,42 @@ the baseline, and exit 1 on a regression. A case that times out is run again alo
 counts: a program that ends by `std::terminate` can stall in Windows Error Reporting on a busy machine.
 Once a release's gate is green, `-Freeze` (and `census.py --freeze`) writes its verdicts as the new baseline.
 Nothing goes through cmd.exe.
+
+## On the C6747
+
+    powershell -File run-conformance-c6747.ps1 [-Cpp11 <cpp11.exe>] [-Filter <regex>] [-Levels -O0,-O2] [-Out <dir>] [-Freeze]
+
+The same cases with `-arch tms6747`: each valid program is assembled by `asm6x`, linked by `lnk6x` against
+`rts6x.lib` with the flat memory map GRIDE's own builds write, and run on `sim6747`; its output is compared with
+the recorded one, line ends aside. The verdicts are kept in `baseline-c6747.tsv` and a later run exits 1 when a
+case that passed no longer does. **The expected output is Windows'**, so a verdict of `differs` is a difference to
+read, not at once a defect.
+
+Measured at cpp11 1.73 with RTS6x 1.6 (2026-11-19), the same at `-O0` and `-O2`: **1,048 of 1,103 valid programs
+pass** (1,047 of 1,102 at 1.71 and 1.72; 1,044 of 1,101 with RTS6x 1.5; 1,008 of 1,096 at 1.67, the first whole run; 996 of 1,090 at 1.62) and
+891 of 892 ill-formed ones are refused. The 55 that do not pass, and the one accepted:
+
+| | cases | what |
+|---|---|---|
+| the expectation is Windows' | 41 differ | the size of a pointer, `size_t`, `fpos_t` and the fast integer types, `%p`'s spelling, a hash of a 32-bit `size_t` and the bucket order it gives (29); Microsoft's vtordisp layout; `%a`'s digits; `numeric_limits<int>::traps`; `__STDC_HOSTED__` 0; a stack overflow Windows ends and the C6747's larger stack does not; `terminate`'s exit status; `1 << 62` as a `size_t` (2); `argc`, which is 0 on the simulator (3); `set_terminate`'s first answer, a null pointer for the default handler where Microsoft's runtime answers a function ([get.terminate]'s note allows either) |
+| a last digit | 1 differs | `acosh(2.0)` one unit in the last place from Microsoft's (l7a cmath_c99_names) |
+| documented in `docs\EXCLUSIONS.md` | 3 differ, 1 accepted | a pointer caught by reference; `bad_typeid` and a null `typeid` (2). Accepted: r1n10, `thread_local`'s address as a template argument |
+| documented in `docs\IMPLEMENTATION-DEFINED.md` | 4 differ, 3 refused | threads, which the C6747 cannot start - `std::thread`'s constructor throws (ns05, fl02, and p155's lt01 and lt02, which did not link before RTS6x 1.6); `alignas(16)` on a local, `#pragma pack(1)` and `<fenv.h>` |
+| tests of Windows itself | 3 do not link | `CreateThread` (w6\tl) |
+
+**What the runs on the C6747 found, and what became of it.** At 1.67, the first whole run: `q - p` of two pointers
+not of type `std::ptrdiff_t` (f130 ex24) and the `type_info` of a class named only in an exception specification
+not emitted (q200 b33) - mended in cpp11 1.68, set p169. A failed `dynamic_cast<T &>` did not link - RTS6x 1.3 has
+`__cxa_bad_cast`. Twenty-three functions of C90's and C99's library were missing behind eighteen programs that did
+not link - RTS6x 1.4 has them (IMPLEMENTATION-DEFINED.md names them, and the wide-character library that is
+still not there). The locals of a handler an exception leaves stood (w6 eh05, eh09; an exclusion until then) -
+mended in cpp11 1.69, set p170, whose first program then showed x86_64-windows leaving a handler's by-value
+parameter standing, mended with it. A violated `noexcept` or `throw(T...)` list never reached the program's handlers (w6 nx01, ux01-05, p160 eh02; an exclusion) - cpp11 1.71 calls `std::terminate` where its pad called `abort`, and RTS6x 1.5's unwinder takes a list with types for the barrier it is and enters `__cxa_call_unexpected` from the function's caller. `exception_ptr`, `current_exception` and
+`rethrow_exception` did not link (l7a exception_ptr_and_nesting, p155 lt01-03; an exclusion) - RTS6x 1.6 counts
+who holds an exception object and has them, set p171; two of the four pass, and the two that start a thread end
+where `std::thread`'s constructor throws.
+
+Two cases need minutes on the simulator (r125 op12 at `-O0`, p154 lr02), hence the script's long limits.
 
 The 706 cases of cpp11's own `tests\cases` are not here: the tool repository they belonged to is no longer on
 this machine.

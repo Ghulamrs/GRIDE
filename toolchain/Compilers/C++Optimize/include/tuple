@@ -49,8 +49,13 @@ public:
     template <class U, class... V>
     tuple(tuple<U, V...> &&o)
         : __cxx1_tail_t(std::move(o.__cxx1_tail())), __cxx1_head(std::forward<U>(o.__cxx1_head)) {}
-    template <class U1, class U2> tuple(const pair<U1, U2> &p) : __cxx1_tail_t(p.second), __cxx1_head(p.first) {}
-    template <class U1, class U2>
+    // [tuple.cnstr]/17-22: from a pair, for a tuple of two elements only - tuple<pair<A, B> &&> made from a pair
+    // (forward_as_tuple of a map's pair key) is the element-wise constructor's, not this one's.
+    template <class U1, class U2,
+              class = typename enable_if<sizeof...(T) == 1 && is_constructible<H, const U1 &>::value>::type>
+    tuple(const pair<U1, U2> &p) : __cxx1_tail_t(p.second), __cxx1_head(p.first) {}
+    template <class U1, class U2,
+              class = typename enable_if<sizeof...(T) == 1 && is_constructible<H, U1 &&>::value>::type>
     tuple(pair<U1, U2> &&p) : __cxx1_tail_t(std::forward<U2>(p.second)), __cxx1_head(std::forward<U1>(p.first)) {}
 
     // [tuple.cnstr]/25: the allocator-extended forms, each element made by uses-allocator construction.
@@ -76,10 +81,12 @@ public:
     tuple(allocator_arg_t t, const Alloc &a, tuple<U, V...> &&o)
         : tuple(integral_constant<int, __cxx1_ua_kind<H, Alloc, U &&>::value>(), __cxx1_from_tail(), t, a, std::move(o.__cxx1_tail()),
                 std::forward<U>(o.__cxx1_head)) {}
-    template <class Alloc, class U1, class U2>
+    template <class Alloc, class U1, class U2,
+              class = typename enable_if<sizeof...(T) == 1 && is_constructible<H, const U1 &>::value>::type>
     tuple(allocator_arg_t t, const Alloc &a, const pair<U1, U2> &p)
         : tuple(integral_constant<int, __cxx1_ua_kind<H, Alloc, const U1 &>::value>(), t, a, p.first, p.second) {}
-    template <class Alloc, class U1, class U2>
+    template <class Alloc, class U1, class U2,
+              class = typename enable_if<sizeof...(T) == 1 && is_constructible<H, U1 &&>::value>::type>
     tuple(allocator_arg_t t, const Alloc &a, pair<U1, U2> &&p)
         : tuple(integral_constant<int, __cxx1_ua_kind<H, Alloc, U1 &&>::value>(), t, a, std::forward<U1>(p.first), std::forward<U2>(p.second)) {}
 

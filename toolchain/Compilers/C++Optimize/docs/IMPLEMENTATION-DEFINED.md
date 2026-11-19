@@ -24,10 +24,20 @@ ABI it is that ABI's choice.
 
 **tms6747 is freestanding** ([compliance]/7): the headers Table 16 names are complete, `<thread>` cannot start
 a thread, and the rest of the hosted library is shipped as an extension over RTS6x's C library. That extension
-lacks what RTS6x lacks: `<cfenv>` (no floating-point environment), the C library's `llabs`, `atoll`, `strncat`,
-`wcslen`, `copysign`, `lround`, `remquo`, `lgamma`, `tmpnam`, `setvbuf` and `vsscanf`, so a program naming
-one of them does not link. `main` is entered with `argc` 0 and `argv[0]` null, as the standard allows a
-program with no environment ([basic.start.main]/2).
+lacks what RTS6x lacks, so a program naming one of these does not link: `<cfenv>`'s functions (no floating-point
+environment); the wide-character library of `<wchar.h>` and `<wctype.h>` beyond `wcslen` - the `wcs*` string
+functions, `wcsto*`, the `isw*` and `tow*` classification, the wide streams (`fgetwc`, `fwprintf`, `swprintf`
+...) and the restartable conversions (`mbrtowc`, `wcrtomb`, `mbrtoc16` ...); and `system`, there being no
+command processor. Since RTS6x 1.4 the rest of C90's and C99's library is there - `llabs`, `strncat`, `strxfrm`,
+`mbtowc`, `mbstowcs`, `wctomb`, `wcstombs`, `nexttoward`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`,
+`vscanf`, `vfscanf`, `vsscanf`, `fgetpos`, `fsetpos`, `setbuf`, `setvbuf`, `tmpnam`, `quick_exit` and
+`at_quick_exit` were added by it (found missing by the suite's run on the C6747). Of those, the multibyte
+functions are the "C" locale's, a character one byte; `setvbuf` accepts a mode and an array and changes
+nothing, RTS6x's streams writing each write to the host as it is made; `tmpnam` gives `t<three characters>.tmp`.
+`main` is entered with `argc` 0 and `argv[0]` null, as the standard allows a program with no
+environment ([basic.start.main]/2). `set_terminate` and `set_unexpected` answer a null pointer for the handler
+before the first one set, and `get_terminate` one until then - the default handler, which
+[get.terminate]'s note allows; Microsoft's runtime answers its own function there.
 
 ## Language
 
@@ -72,6 +82,22 @@ program with no environment ([basic.start.main]/2).
 - **`system_category()`** on Windows holds `GetLastError()`'s numbers, its messages from `FormatMessage`, the
   common ones mapped to `errc` conditions; elsewhere it is `errno`'s ([syserr.errcat.objects]).
 - **`high_resolution_clock`** is `steady_clock`; `system_clock`'s period is 100 ns ([time.clock]).
+- **What an access to a volatile object is** ([dcl.type.cv]/7 leaves the semantics to the implementation, within
+  [intro.execution]/8): each read and each write the abstract machine makes of a volatile lvalue is one load or one
+  store of the object's own width, in the program's order, at every level of optimisation. A volatile lvalue whose
+  value is discarded is read ([expr]/11: `v;`, `(void)v;`, the left of a comma). The value of an assignment to a
+  volatile object, or of `++v`, is the value stored: the object is not read back for it. On tms6747 a function
+  that touches a volatile object keeps its `-O` since 1.72 (it was written as at `-O0` until then); a volatile
+  local stays in memory, a loop that holds a volatile access is not software-pipelined, and the callee that
+  touches one is not inlined. `tests\volatile` holds thirty shapes whose loads and stores, counted by
+  `sim6747 --watch`, are the same at `-O0`, `-O1` and `-O2`. TI's cl6x 8.2.2 (CCS 7.4, the oracle the C6747 side
+  is measured against) agrees but where it reads C++03: it makes no read for a discarded volatile lvalue, and it
+  reads the object back for `b = ++v`.
+- **Whether an `exception_ptr` refers to a copy** ([propagation]/7 and /10 leave it unspecified): on
+  x86_64-windows `current_exception` copies the exception object, by its own type's copy constructor, as
+  Microsoft's runtime does; on tms6747 (RTS6x 1.6) nothing is copied - the pointer refers to the object the
+  throw made, `rethrow_exception` throws that object again, and it is destroyed when its handling is over and
+  the last pointer has gone, whichever is later.
 - **`thread::hardware_concurrency()`** is the processors the system reports; on tms6747 threads cannot be
   started and `std::thread`'s constructor throws `system_error` with `resource_unavailable_try_again`.
 - **The atomic types** are not lock-free: every operation takes one lock shared by the program, and

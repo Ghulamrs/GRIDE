@@ -640,6 +640,15 @@ protected:
             sheets_[i]->box->Modified = false;
             MarkTab(sheets_[i]);
         }
+
+        // The block, compile.dll, looked at once as White starts: missing or another release's, builds are White's
+        // own planner's, and the console says so before the first build does.
+        String^ blockProblem = FromUtf8(gride_block_problem());
+        if (blockProblem->Length > 0) {
+            if (console_->TextLength > 0) Say("\n");      // on a line of its own, under what the Console starts with
+            Say("[" + blockProblem + " - builds are planned by White's own planner, and there is no dry run]\n");
+            what_->Text = "compile.dll cannot be used - see the console";
+        }
     }
 
     static String^ ProductName() { return gcnew String(gride_product_name()); }
@@ -1110,6 +1119,10 @@ private:
         build->DropDownItems->Add(gcnew ToolStripSeparator());
         buildProjectItem_ = Item("Build project", Keys::F4, gcnew EventHandler(this, &MainForm::OnBuildProject));
         build->DropDownItems->Add(buildProjectItem_);
+        // A build runs only the steps that are not up to date (compile.dll plans it); this one runs them all.
+        rebuildProjectItem_ = gcnew ToolStripMenuItem("Rebuild project", nullptr,
+                                                      gcnew EventHandler(this, &MainForm::OnRebuildProject));
+        build->DropDownItems->Add(rebuildProjectItem_);
         runProjectItem_ = gcnew ToolStripMenuItem("Run project", nullptr,
                                                   gcnew EventHandler(this, &MainForm::OnRunProject));
         build->DropDownItems->Add(runProjectItem_);
@@ -1157,6 +1170,14 @@ private:
         live_->Add(stopItem_);
         // What a build made, removed, and the panes emptied - said in so many words.
         build->DropDownItems->Add("Clean", nullptr, gcnew EventHandler(this, &MainForm::OnClean));
+        build->DropDownItems->Add(gcnew ToolStripSeparator());
+        // The build as a script and nothing run: every command of a full build, "DRY RUN ONLY" at both ends.
+        dryRunItem_ = gcnew ToolStripMenuItem("Dry Run", nullptr, gcnew EventHandler(this, &MainForm::OnDryRun));
+        build->DropDownItems->Add(dryRunItem_);
+        // The log of the project's last build, every command line whole, as compile.dll keeps it.
+        buildLogItem_ = gcnew ToolStripMenuItem("Show build log", nullptr,
+                                                gcnew EventHandler(this, &MainForm::OnShowBuildLog));
+        build->DropDownItems->Add(buildLogItem_);
 
         ToolStripMenuItem^ debug = gcnew ToolStripMenuItem("&Debug");
         debugItem_ = Item("Start / continue", Keys::F8, gcnew EventHandler(this, &MainForm::OnDebug));
@@ -3706,6 +3727,9 @@ private:
     ToolStripMenuItem^ compileItem_;
     ToolStripMenuItem^ runItem_;
     ToolStripMenuItem^ buildProjectItem_;
+    ToolStripMenuItem^ rebuildProjectItem_;
+    ToolStripMenuItem^ dryRunItem_;
+    ToolStripMenuItem^ buildLogItem_;
     ToolStripMenuItem^ runProjectItem_;
     ToolStripMenuItem^ emulateItem_;
     ToolStripMenuItem^ verifyItem_;
@@ -3734,6 +3758,9 @@ private:
         compileItem_->Enabled = idle && !mode;
         runItem_->Enabled = idle && !mode;
         buildProjectItem_->Enabled = idle && mode;
+        rebuildProjectItem_->Enabled = idle && mode;
+        dryRunItem_->Enabled = idle && mode;
+        buildLogItem_->Enabled = mode;
         runProjectItem_->Enabled = idle && mode;
         bool c6747 = arch_ != nullptr && String::Equals(arch_, "tms6747", StringComparison::Ordinal);
         emulateItem_->Enabled = idle && c6747;
@@ -4502,6 +4529,7 @@ private:
         info->Back = System::Drawing::SystemColors::Window;
         info->Fore = System::Drawing::SystemColors::WindowText;
         info->Accent = System::Drawing::Color::FromArgb(214, 234, 255);
+        info->BlockExpected = gcnew String(gride_block_expected());      // the compile.dll this GRIDE.exe was built with
         GrideAbout::AboutBox::Open(this, info);
     }
 
@@ -4922,6 +4950,51 @@ private:
 
     void OnBuildProject(Object^, EventArgs^) { gride_run_next(GRIDE_RUN_PROGRAM); if (InProjectMode()) BuildProject(false); }
     void OnRunProject(Object^, EventArgs^) { gride_run_next(GRIDE_RUN_PROGRAM); if (InProjectMode()) BuildProject(true); }
+    // Every step, whatever is up to date: the next build is told so, and the telling taken back if none began.
+    void OnRebuildProject(Object^, EventArgs^) {
+        gride_run_next(GRIDE_RUN_PROGRAM);
+        if (!InProjectMode()) return;
+        gride_rebuild_next(1);
+        BuildProject(false);
+        gride_rebuild_next(0);
+    }
+
+    // "" when compile.dll plans the open project's builds for the target chosen; else why White's own planner does.
+    String^ WhyNotBlock() {
+        Utf8 arch(arch_);
+        return FromUtf8(gride_project_block_why_not(project_, arch.c()));
+    }
+
+    // **Build > Dry Run** (the design's 5.2): the project's build written into the Console as a script - "DRY RUN
+    // ONLY", every command of a full build whole, "DRY RUN ONLY - end" - and nothing run, made or written.
+    void OnDryRun(Object^, EventArgs^) {
+        if (busy_) { what_->Text = StillWorking(); return; }
+        if (!InProjectMode()) return;
+        String^ whyNot = WhyNotBlock();
+        panel_->SelectedIndex = 0;
+        if (whyNot->Length > 0) {
+            console_->Text = "Dry Run writes the build compile.dll plans, and this project's build is planned by White's own planner: " +
+                             whyNot + "\r\n";
+            what_->Text = "no dry run of this build - see the console";
+            return;
+        }
+        Utf8 arch(arch_);
+        String^ script = TakeUtf8(gride_project_dry_run(project_, arch.c(), config_));
+        console_->Clear();
+        Say(Shown(script));
+        Say("\n========== DRY RUN ONLY: nothing was built ==========\n");
+        what_->Text = "Dry run: the build's commands are in the console - nothing was built";
+    }
+
+    // **Build > Show build log**: obj\<Config>\<Target>\<project>.build.log, which compile.dll keeps of the last build.
+    void OnShowBuildLog(Object^, EventArgs^) {
+        if (!InProjectMode()) return;
+        Utf8 arch(arch_);
+        String^ file = TakeUtf8(gride_project_build_log(project_, arch.c(), config_));
+        if (String::IsNullOrEmpty(file)) { what_->Text = "no build log: this project's build is planned by White's own planner"; return; }
+        if (!System::IO::File::Exists(file)) { what_->Text = "no build log yet - build the project first (" + file + ")"; return; }
+        OpenPath(file);
+    }
 
     void BuildProject(bool andRun) {
         if (busy_) { what_->Text = StillWorking(); return; }
@@ -4968,11 +5041,18 @@ private:
         String^ program = FromUtf8(gride_project_target_program(project_));
         int howMany = gride_project_target_sources(project_);
 
+        // A build compile.dll plans prints its own log, head and all - the text Black and Grey print - so nothing
+        // is said in front of it. White's own planner, which still builds a CCS project and a few others, says
+        // why it is the one building, then its own head.
+        String^ whyNotBlock = WhyNotBlock();
         System::Text::StringBuilder^ said = gcnew System::Text::StringBuilder();
-        said->Append("$ " + String::Join(", ", compilers->ToArray()) + " " + howMany +
-                     (howMany == 1 ? " source -o " : " sources -o ") + program + "\r\n");
-        for (int i = 0; i < howMany; ++i)
-            said->Append("    " + FromUtf8(gride_project_target_source(project_, i)) + "\r\n");
+        if (whyNotBlock->Length > 0) {
+            said->Append("[planned by White's own planner: " + whyNotBlock + "]\r\n");
+            said->Append("$ " + String::Join(", ", compilers->ToArray()) + " " + howMany +
+                         (howMany == 1 ? " source -o " : " sources -o ") + program + "\r\n");
+            for (int i = 0; i < howMany; ++i)
+                said->Append("    " + FromUtf8(gride_project_target_source(project_, i)) + "\r\n");
+        }
         console_->Text = said->ToString();
         panel_->SelectedIndex = 0;
         what_->Text = "building " + System::IO::Path::GetFileName(program) + " ...";
@@ -5663,7 +5743,8 @@ private:
         if (busy_) { what_->Text = StillWorking(); return; }
         // The program stopped at a breakpoint is one Clean would remove from under the debugger.
         if (gride_debugger_running(debugger_) != 0) { what_->Text = "not cleaned - the debugger is running the program; Debug > Stop debugging first"; return; }
-        String^ removed = FromUtf8(gride_project_clean(project_));
+        Utf8 cleanArch(arch_);
+        String^ removed = FromUtf8(gride_project_clean_for(project_, cleanArch.c(), config_));
         array<String^>^ files = removed->Split(gcnew array<wchar_t>{'\n'}, StringSplitOptions::RemoveEmptyEntries);
         console_->Clear();
         debugView_->Clear();

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "process.h"
@@ -42,6 +43,11 @@ void setAskNative(AskNative ask, void* context);
 // because the vendor's tools are not on this machine, the line that says so.
 bool nativeFallbackWanted(bool ok, bool sourceFault, const std::string& arch,
                           const std::string& output, std::string& question);
+// The project's own tools in play for a target and the vendor's that would stand in, as the question names them.
+bool nativeNames(const std::string& arch, std::string& ours, std::string& theirs);
+// The question put to the front end, and its answer. Where nothing can ask - --build and --run - the answer is
+// no, and `unasked` is the line that says what would have been asked.
+bool askNativeQuestion(const std::string& question, std::string& unasked);
 
 int runCaptured(const std::string& command, std::string& output,
                 LineSink sink = 0, void* context = 0);
@@ -60,6 +66,16 @@ private:
 };
 // Whether this thread's BuildScope has been cancelled since it began.
 bool buildCancelled();
+
+// **A step of compile.dll's plan** (block.h): one program and its quoted arguments, started in `directory` with
+// `environment` added to this process's own for it, and everything it wrote kept. `epoch` is buildEpoch() as the
+// build began, on the thread that holds its BuildScope: a step run on a worker thread stops with that build, and
+// Stop kills it like any command. kStoppedStatus when stopped, -1 when the program could not be started.
+unsigned buildEpoch();
+unsigned buildJobs();      // the commands a build runs at once: settings.json's buildJobs, 0 one per processor
+int runStep(const std::string& command, const std::string& directory,
+            const std::vector<std::pair<std::string, std::string> >& environment, unsigned epoch,
+            std::string& output);
 
 Build build(const Toolchain& tool, ToolchainKind kind, const std::string& sourcePath,
             Language lang, const std::string& arch, Configuration config,

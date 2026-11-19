@@ -334,6 +334,27 @@ GRIDEBuild* gride_build_target(GRIDEProject* project, const char* cc1, const cha
                            int kind, const char* arch, int config);
 void gride_build_free(GRIDEBuild* built);
 
+/* **The block, compile.dll** (common\Common_Compilation_Design.md, step 5): it plans the build of a GRIDE project
+   for Windows and the C6747, as it does for Black and Grey; gride_build_target runs its steps and the output is
+   its log. A CCS project, another target, and a build while Tools names an assembler or a linker that is not
+   GRIDE's own are still planned here, by White's own planner.
+   gride_block_problem: why compile.dll cannot be used at all - not beside GRIDE.exe, another release's - or "".
+   gride_block_expected: the line this GRIDE.exe was built for, "compile 1.0 - plans GRIDE's build commands".
+   gride_project_block_why_not: "" when compile.dll plans this project's builds for arch, else why not.
+   gride_rebuild_next: the next gride_build_target runs every step, whatever is up to date; taken by it.
+   gride_project_dry_run: the build as a script and nothing run, "DRY RUN ONLY" at both ends; gride_free it.
+   gride_project_build_log: where the log of the project's builds is kept, "" where compile.dll does not plan
+   them; gride_free it.
+   gride_project_clean_for: Build > Clean for a configuration and target - the folders compile.dll's build writes,
+   then what gride_project_clean removes; one full path a line. */
+const char* gride_block_problem(void);
+const char* gride_block_expected(void);
+const char* gride_project_block_why_not(GRIDEProject* project, const char* arch);
+void gride_rebuild_next(int rebuild);
+char* gride_project_dry_run(GRIDEProject* project, const char* arch, int config);
+char* gride_project_build_log(GRIDEProject* project, const char* arch, int config);
+const char* gride_project_clean_for(GRIDEProject* project, const char* arch, int config);
+
 int gride_build_ok(GRIDEBuild* built);
 /* What the build made and what runs: the program, or <program>.vm for the emulated target; and
    whether it is Shalimar, which the emulator runs beside its runtime. Run it with gride_run_made_start. */

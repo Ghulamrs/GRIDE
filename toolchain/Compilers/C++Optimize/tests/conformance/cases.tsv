@@ -1987,3 +1987,10 @@ p168	p168	cv01_a_cv_qualifier_after_the_type_name	pos	output	0
 p168	p168neg	cv02_const_written_twice_after_a_class	neg	refuse		
 p168	p168neg	cv03_const_written_twice_around_int	neg	refuse		
 p168	p168neg	cv04_volatile_written_twice_after_a_typedef	neg	refuse		
+p169	p169	pd01_pointer_difference_is_ptrdiff_t	pos	output	0	
+p169	p169	th01_stdcpp_threads_says_whether_threads_run	pos	output	0	
+p169	p169	ts01_a_class_only_a_throw_list_names	pos	output	0	
+p170	p170	hl01_a_handlers_locals_when_an_exception_leaves_it	pos	output	0	
+p170	p170	hl02_a_by_value_parameter_left_four_ways	pos	output	0	
+p171	p171	ep01_an_exception_outlives_its_handler	pos	output	0	
+p173	p173	mk01_a_map_keyed_by_a_pair	pos	output	0	

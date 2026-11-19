@@ -14,9 +14,14 @@
 // The pointer-width integer an offset is computed in: `long` where it is as wide as a pointer, else
 // `long long` (x86_64-windows), so an index is scaled once at pointer width - and never wider, which on
 // the C6000's four-byte pointer would make every index 64-bit arithmetic.
+// **It is the type <cstddef> calls ptrdiff_t** ([expr.add]/6: the difference of two pointers is of that type, and
+// `decltype(q - p)` shows which): `int` where an int is as wide as a pointer (the C6000, as TI's headers have it),
+// `long` where a long is (Linux, macOS), `long long` on x86_64-windows. Until 1.68 the C6000 got `long` - as wide,
+// another type, and another letter in a mangled name than the header's own.
 const Type *Parser::ptrdiffType() {
-    const Type *l = types_.get(Kind::Long);
-    return target_.sizeOf(Kind::Long) == target_.sizeOf(Kind::Pointer) ? l : types_.get(Kind::LongLong);
+    const int pointer = target_.sizeOf(Kind::Pointer);
+    if (target_.sizeOf(Kind::Int) == pointer) return types_.get(Kind::Int);
+    return target_.sizeOf(Kind::Long) == pointer ? types_.get(Kind::Long) : types_.get(Kind::LongLong);
 }
 
 ExprPtr Parser::pointerAdd(ExprPtr p, ExprPtr n) {

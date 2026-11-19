@@ -26,6 +26,7 @@
 #endif
 
 #include "about.h"
+#include "block.h"
 #include "compile.h"
 #include "convert.h"
 #include "debugger.h"
@@ -343,6 +344,45 @@ editor::Toolchain toolFrom(GRIDEProject* project, const char* cc1, const char* c
 std::atomic<int> nextRunner{GRIDE_RUN_PROGRAM};
 // Whether the last project build made no .out on purpose, its .pro saying emulateOnly: its Run then emulates (R5).
 std::atomic<bool> builtEmulateOnly{false};
+// Whether the next gride_build_target is a Rebuild (bridge.h): taken by it and reset.
+std::atomic<bool> rebuildNext{false};
+
+// **Which builds compile.dll plans** (block.h; the design's step 5): a GRIDE project's, for Windows and the
+// C6747. Empty when it plans this one; else why the build is White's own planner's.
+std::string whyNotBlock(GRIDEProject* project, const char* arch) {
+    if (!project || !project->project.loaded()) return "no project is open";
+    if (project->project.isCcs())
+        return "a CCS project is read from its own files, which compile.dll does not plan yet";
+    const std::string target = arch ? arch : "";
+    if (target != "x86_64-windows" && !editor::isEmulated(target))
+        return "compile.dll plans builds for Windows and the C6747, not for " + target;
+    const char* old = std::getenv("GRIDE_OLD_PLANNER");
+    if (old && *old) return "GRIDE_OLD_PLANNER is set";
+    if (!editor::block::problem().empty()) return editor::block::problem();
+    // A tool named under Tools in place of the one beside GRIDE: the block reads no tool from settings.json
+    // (the design's D5), so the planner that reads it builds with it rather than the name being dropped.
+    const struct { std::string named; const char* ours; const char* what; } tools[] = {
+        {editor::settings::assembler(), "masm.exe", "assembler"},
+        {editor::settings::linker(), "link.exe", "linker"},
+        {editor::settings::tilinker(), "lnk6x.exe", "C6000 linker"},
+    };
+    for (size_t i = 0; i < sizeof tools / sizeof tools[0]; ++i) {
+        if (tools[i].named.empty()) continue;
+        const std::string ours = editor::path::besideProgram(tools[i].ours);
+        if (ours.empty() || !editor::path::same(tools[i].named, ours))
+            return std::string("the ") + tools[i].what + " named under Tools is not GRIDE's own " + tools[i].ours +
+                   " (" + tools[i].named + ")";
+    }
+    return std::string();
+}
+
+editor::block::Asked askedOf(GRIDEProject* project, const char* arch, int config) {
+    editor::block::Asked asked;
+    asked.project = project->project.file();
+    asked.config = static_cast<editor::Configuration>(config);
+    asked.arch = arch ? arch : "";
+    return asked;
+}
 
 }
 
@@ -1911,6 +1951,26 @@ GRIDEBuild* gride_build_target(GRIDEProject* project, const char* cc1, const cha
     // What the window prepared, never a second reading on this thread; prepared here only when it was not.
     if (!project->prepared && !gride_project_target_ready(project)) return 0;
     project->prepared = false;
+    const bool rebuild = rebuildNext.exchange(false);
+
+    // compile.dll's plan, run here, where it plans this build (block.h); White's own planner below otherwise.
+    if (whyNotBlock(project, arch).empty()) {
+        editor::block::Asked asked = askedOf(project, arch, config);
+        asked.rebuild = rebuild;
+        asked.emulating = nextRunner.load() == GRIDE_RUN_EMULATOR;
+        builtEmulateOnly = project->project.emulateOnly();
+
+        GRIDEBuild* out = new GRIDEBuild();
+        editor::BuildScope scope;
+        editor::Built made = editor::block::build(asked);
+        out->stopped = editor::buildCancelled();
+        out->built.ok = made.ok;
+        out->built.diag = made.diag;
+        out->built.output = made.output;
+        out->program = made.program;
+        out->shalimar = made.shalimar;
+        return out;
+    }
 
     editor::Toolchain tool = toolFrom(project, cc1, cl, shc, cxx1, arch, config, true);
 
@@ -1932,6 +1992,38 @@ GRIDEBuild* gride_build_target(GRIDEProject* project, const char* cc1, const cha
     out->program = made.program;
     out->shalimar = made.shalimar;
     return out;
+}
+
+const char* gride_block_problem(void) { return editor::block::problem().c_str(); }
+const char* gride_block_expected(void) { return editor::block::expected(); }
+
+const char* gride_project_block_why_not(GRIDEProject* project, const char* arch) {
+    scratch() = whyNotBlock(project, arch);
+    return scratch().c_str();
+}
+
+void gride_rebuild_next(int rebuild) { rebuildNext = rebuild != 0; }
+
+char* gride_project_dry_run(GRIDEProject* project, const char* arch, int config) {
+    if (!whyNotBlock(project, arch).empty()) return give(std::string());
+    return give(editor::block::dryRun(askedOf(project, arch, config)));
+}
+
+char* gride_project_build_log(GRIDEProject* project, const char* arch, int config) {
+    if (!whyNotBlock(project, arch).empty()) return give(std::string());
+    return give(editor::block::logFile(askedOf(project, arch, config)));
+}
+
+const char* gride_project_clean_for(GRIDEProject* project, const char* arch, int config) {
+    std::string said;
+    if (whyNotBlock(project, arch).empty()) {
+        std::vector<std::string> removed = editor::block::clean(askedOf(project, arch, config));
+        for (size_t i = 0; i < removed.size(); ++i) said += removed[i] + "\n";
+    }
+    // and what White's own planner left, beside the project and in the temporary directory
+    said += gride_project_clean(project);
+    scratch() = said;
+    return scratch().c_str();
 }
 
 GRIDERan* gride_run_built(const char* program) {

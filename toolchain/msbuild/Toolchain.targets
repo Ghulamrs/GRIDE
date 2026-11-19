@@ -94,26 +94,60 @@ public class RunTools : Task
     public int Jobs { get; set; }
     public bool Quiet { get; set; }
 
+    // **Threads of the task's own, not the thread pool's** (2026-11-13). Parallel.ForEach ran each compile on a pool
+    // thread that waited for its process, and the process's output was read by two more pool threads - which the
+    // pool, every thread of it waiting, handed out a few a second. So 400 files on 20 processors took little less
+    // than one after another: 90 s for rts6x in a Debug build, where its files' own time is 140 s. Here work(i)
+    // runs on `jobs` threads made for it (0: one per processor), and Exec reads a process's two streams itself.
+    static void OnThreads(int count, int jobs, Action<int> work)
+    {
+        int next = -1;
+        Exception failed = null;
+        int n = Math.Max(1, Math.Min(jobs > 0 ? jobs : Environment.ProcessorCount, count));
+        var threads = new List<System.Threading.Thread>();
+        for (int t = 0; t < n; t++)
+        {
+            var thread = new System.Threading.Thread(() =>
+            {
+                try { for (int i; (i = System.Threading.Interlocked.Increment(ref next)) < count;) work(i); }
+                catch (Exception e) { failed = e; }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+            threads.Add(thread);
+        }
+        foreach (var thread in threads) thread.Join();
+        if (failed != null) throw new Exception(failed.Message, failed);
+    }
+
+    // one program run; its output and exit code are returned, not logged, so it can run on several threads. The
+    // error stream is read on a thread of its own and the output on this one: neither pipe fills while the other
+    // is read, and nothing waits for a pool thread.
+    static int Exec(string exe, string args, out string output)
+    {
+        var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        using (var p = new Process { StartInfo = psi })
+        {
+            p.Start();
+            string errors = "";
+            var reader = new System.Threading.Thread(() => { try { errors = p.StandardError.ReadToEnd(); } catch (Exception) { } });
+            reader.IsBackground = true;
+            reader.Start();
+            string said = p.StandardOutput.ReadToEnd();
+            reader.Join();
+            p.WaitForExit();
+            output = string.Join(Environment.NewLine, (said + errors).Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
+            return p.ExitCode;
+        }
+    }
+
     public override bool Execute()
     {
         if (!File.Exists(Exe)) { Log.LogError("RunTools: no program at " + Exe); return false; }
         int count = Runs.Length;
         var codes = new int[count];
         var outputs = new string[count];
-        var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Jobs > 0 ? Jobs : Environment.ProcessorCount };
-        System.Threading.Tasks.Parallel.For(0, count, options, k =>
-        {
-            var psi = new ProcessStartInfo(Exe, Runs[k].ItemSpec) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            var lines = new List<string>(); object gate = new object();
-            using (var p = new Process { StartInfo = psi })
-            {
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (gate) lines.Add(e.Data); };
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (gate) lines.Add(e.Data); };
-                p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
-                codes[k] = p.ExitCode;
-                lock (gate) outputs[k] = string.Join(Environment.NewLine, lines);
-            }
-        });
+        OnThreads(count, Jobs, k => { codes[k] = Exec(Exe, Runs[k].ItemSpec, out outputs[k]); });
         var imp = Quiet ? MessageImportance.Low : MessageImportance.Normal;
         for (int k = 0; k < count; k++)
         {
@@ -157,17 +191,44 @@ public class Rts6xVariant : Task
     [Required] public string PrintfLibrary { get; set; }
     public int Jobs { get; set; }                         // files compiled at once: 0 one per processor ($(ToolchainJobs))
 
-    // runs one program; its output and exit code are returned, not logged, so it can run on several threads
+    // work(i) on `jobs` threads of the task's own (0: one per processor), not the thread pool's: see RunTools
+    static void OnThreads(int count, int jobs, Action<int> work)
+    {
+        int next = -1;
+        Exception failed = null;
+        int n = Math.Max(1, Math.Min(jobs > 0 ? jobs : Environment.ProcessorCount, count));
+        var threads = new List<System.Threading.Thread>();
+        for (int t = 0; t < n; t++)
+        {
+            var thread = new System.Threading.Thread(() =>
+            {
+                try { for (int i; (i = System.Threading.Interlocked.Increment(ref next)) < count;) work(i); }
+                catch (Exception e) { failed = e; }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+            threads.Add(thread);
+        }
+        foreach (var thread in threads) thread.Join();
+        if (failed != null) throw new Exception(failed.Message, failed);
+    }
+
+    // runs one program; its output and exit code are returned, not logged, so it can run on several threads. The
+    // error stream is read on a thread of its own and the output on this one: nothing waits for a pool thread.
     static int Exec(string exe, string args, out string output)
     {
         var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        var lines = new List<string>(); object gate = new object();
         using (var p = new Process { StartInfo = psi })
         {
-            p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (gate) lines.Add(e.Data); };
-            p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (gate) lines.Add(e.Data); };
-            p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
-            output = string.Join(Environment.NewLine, lines);
+            p.Start();
+            string errors = "";
+            var reader = new System.Threading.Thread(() => { try { errors = p.StandardError.ReadToEnd(); } catch (Exception) { } });
+            reader.IsBackground = true;
+            reader.Start();
+            string said = p.StandardOutput.ReadToEnd();
+            reader.Join();
+            p.WaitForExit();
+            output = string.Join(Environment.NewLine, (said + errors).Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
             return p.ExitCode;
         }
     }
@@ -187,40 +248,50 @@ public class Rts6xVariant : Task
     {
         string src = Path.Combine(SourceRoot, "src");
         string internalDir = Path.Combine(src, "internal");
-        foreach (string d in Directory.GetDirectories(src).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        string[] folders = Directory.GetDirectories(src).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+        // Every .cpp of every folder is one unit - cpp11 -S, then asm6x on what it wrote - and the units run Jobs at a
+        // time across the folders (2026-11-13): a folder at a time, with one asm6x for all of a folder's files, left
+        // most processors idle through the small folders and the assembling. asm6x on one file writes the object it
+        // writes for that file among a folder's: the 398 objects are the same bytes either way.
+        var units = new List<Tuple<string, string, string>>();     // source, its assembly, its object
+        foreach (string d in folders)
         {
-            string name = Path.GetFileName(d);
-            string obj = Path.Combine(ObjDir, name);
+            string obj = Path.Combine(ObjDir, Path.GetFileName(d));
             string asm = Path.Combine(obj, "s");
             Directory.CreateDirectory(obj);
             string[] sources = Directory.GetFiles(d, "*.cpp").OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
-            if (sources.Length > 0)
+            if (sources.Length > 0) Directory.CreateDirectory(asm);
+            foreach (string f in sources)
             {
-                Directory.CreateDirectory(asm);
-                var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
-                var warnings = new System.Collections.Concurrent.ConcurrentBag<string>();
-                System.Threading.Tasks.Parallel.ForEach(sources, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Jobs > 0 ? Jobs : Environment.ProcessorCount }, f =>
-                {
-                    string args = "-S -arch tms6747 -nologo " + Flags + " \"-I" + internalDir + "\" \"" + f + "\" -o \"" +
-                                  Path.Combine(asm, Path.GetFileNameWithoutExtension(f) + ".s") + "\"";
-                    string output;
-                    int rc = Exec(Cpp11, args, out output);
-                    if (rc != 0) failures.Add("cpp11 exited with " + rc + " (" + args + ")" + Environment.NewLine + output);
-                    else if (output.Length > 0) warnings.Add(Path.GetFileName(f) + ": " + output);
-                });
-                if (!failures.IsEmpty)
-                {
-                    foreach (string f in failures.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) Log.LogError(f);
-                    Log.LogError("rts6x: cpp11 refused something in " + d);
-                    return false;
-                }
-                // what the compiler said of a file it did compile - a warning that it left -O2 out, say - is a build warning
-                foreach (string w in warnings.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) Log.LogWarning("rts6x: " + w);
-                if (!Run(Asm6x, "\"" + Path.Combine(asm, "*.s") + "\" -o \"" + obj + "\"")) return false;
+                string stem = Path.GetFileNameWithoutExtension(f);
+                units.Add(Tuple.Create(f, Path.Combine(asm, stem + ".s"), Path.Combine(obj, stem + ".obj")));
             }
-            if (Directory.GetFiles(d, "*.s").Length > 0 &&
-                !Run(Asm6x, "\"" + Path.Combine(d, "*.s") + "\" -o \"" + obj + "\"")) return false;
         }
+        var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var warnings = new System.Collections.Concurrent.ConcurrentBag<string>();
+        OnThreads(units.Count, Jobs, k =>
+        {
+            string f = units[k].Item1, s = units[k].Item2, o = units[k].Item3, output;
+            string args = "-S -arch tms6747 -nologo " + Flags + " \"-I" + internalDir + "\" \"" + f + "\" -o \"" + s + "\"";
+            int rc = Exec(Cpp11, args, out output);
+            if (rc != 0) { failures.Add("cpp11 exited with " + rc + " (" + args + ")" + Environment.NewLine + output); return; }
+            if (output.Length > 0) warnings.Add(Path.GetFileName(f) + ": " + output);
+            string aargs = "\"" + s + "\" -o \"" + o + "\"";
+            rc = Exec(Asm6x, aargs, out output);
+            if (rc != 0) failures.Add("asm6x exited with " + rc + " (" + aargs + ")" + Environment.NewLine + output);
+        });
+        if (!failures.IsEmpty)
+        {
+            foreach (string f in failures.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) Log.LogError(f);
+            Log.LogError("rts6x: cpp11 or asm6x refused something under " + src);
+            return false;
+        }
+        // what the compiler said of a file it did compile - a warning that it left -O2 out, say - is a build warning
+        foreach (string w in warnings.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) Log.LogWarning("rts6x: " + w);
+        // the folders' own assembly files, as before
+        foreach (string d in folders)
+            if (Directory.GetFiles(d, "*.s").Length > 0 &&
+                !Run(Asm6x, "\"" + Path.Combine(d, "*.s") + "\" -o \"" + Path.Combine(ObjDir, Path.GetFileName(d)) + "\"")) return false;
         var members = new List<string>();
         foreach (string dir in new[] { src }.Concat(Directory.GetDirectories(src, "*", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.OrdinalIgnoreCase)))
         {
@@ -336,16 +407,44 @@ public class WindowsLibrary : Task
     public string Sources { get; set; }
     public int Jobs { get; set; }           // files compiled at once: 0 one per processor ($(ToolchainJobs))
 
+    // work(i) on `jobs` threads of the task's own (0: one per processor), not the thread pool's: see RunTools
+    static void OnThreads(int count, int jobs, Action<int> work)
+    {
+        int next = -1;
+        Exception failed = null;
+        int n = Math.Max(1, Math.Min(jobs > 0 ? jobs : Environment.ProcessorCount, count));
+        var threads = new List<System.Threading.Thread>();
+        for (int t = 0; t < n; t++)
+        {
+            var thread = new System.Threading.Thread(() =>
+            {
+                try { for (int i; (i = System.Threading.Interlocked.Increment(ref next)) < count;) work(i); }
+                catch (Exception e) { failed = e; }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+            threads.Add(thread);
+        }
+        foreach (var thread in threads) thread.Join();
+        if (failed != null) throw new Exception(failed.Message, failed);
+    }
+
+    // one program run, its output and exit code returned. The error stream is read on a thread of its own and the
+    // output on this one: nothing waits for a pool thread.
     static int Exec(string exe, string args, out string output)
     {
         var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        var lines = new List<string>(); object gate = new object();
         using (var p = new Process { StartInfo = psi })
         {
-            p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (gate) lines.Add(e.Data); };
-            p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (gate) lines.Add(e.Data); };
-            p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
-            output = string.Join(Environment.NewLine, lines);
+            p.Start();
+            string errors = "";
+            var reader = new System.Threading.Thread(() => { try { errors = p.StandardError.ReadToEnd(); } catch (Exception) { } });
+            reader.IsBackground = true;
+            reader.Start();
+            string said = p.StandardOutput.ReadToEnd();
+            reader.Join();
+            p.WaitForExit();
+            output = string.Join(Environment.NewLine, (said + errors).Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
             return p.ExitCode;
         }
     }
@@ -405,8 +504,9 @@ public class WindowsLibrary : Task
         string includes = string.Join(" ", Split(IncludeDirs).Select(d => "\"-I" + d.TrimEnd('\\') + "\""));
         var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
         var warnings = new System.Collections.Concurrent.ConcurrentBag<string>();
-        System.Threading.Tasks.Parallel.ForEach(units, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Jobs > 0 ? Jobs : Environment.ProcessorCount }, u =>
+        OnThreads(units.Count, Jobs, k =>
         {
+            Tuple<string, string> u = units[k];
             string src = u.Item1, obj = u.Item2, output;
             Directory.CreateDirectory(Path.GetDirectoryName(obj));
             string ext = Path.GetExtension(src).ToLowerInvariant();

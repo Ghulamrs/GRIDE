@@ -52,6 +52,7 @@ struct Node {
     int side = -1;                      // 0 A, 1 B, -1 either (a branch to a label)
     int cross = -1;                     // the cross path used, by the side that reads: 0 1X, 1 2X, -1 none
     bool mem = false, store = false;
+    bool vol = false;                   // a volatile access: kept in its order among the others (volatileAccess)
     int tpath = -1;                     // a load's or store's data path: the data register's side
     std::string memBase; long memOff = 0; int memSize = 0; bool memFrame = false;
     bool branch = false, call = false;
@@ -82,6 +83,13 @@ Line rebuilt(const std::string &mnem, const std::vector<std::string> &ops, const
 void registersIn(const std::string &op, std::vector<std::string> &out);
 bool isStore(const std::string &m);
 bool isLoad(const std::string &m);
+// **A volatile access carries a mark in its memory operand** - `LDW *A4!v, A4` - from the backend to the end of the
+// scheduling, where it is taken off (1.72). The mark is in the operand so that every rewrite that keeps the operand keeps
+// it, and a pass that looks for an operand's exact spelling does not find a marked one: it leaves the access alone.
+// What a pass may still do with a marked line is move it within its block, among instructions it does not depend on;
+// what none may do is drop it, merge it with another, or run it more or fewer times than the program does.
+extern const char *const kVolatileMark;
+bool volatileAccess(const Line &l);
 char sideOf(const std::string &r);
 int sideIndex(const std::string &r);
 std::uint64_t bitOf(const std::string &r);

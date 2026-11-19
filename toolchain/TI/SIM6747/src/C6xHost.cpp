@@ -263,8 +263,10 @@ int runMain(int argc, char **argv) {
     uint32_t countFrom = 0;
     uint32_t base = 0, entry = 0;
     uint64_t steps = ~uint64_t(0), maxCycles = ~uint64_t(0);
+    std::vector<std::string> watchNames;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
+        if (a == "--watch" && i + 1 < argc) { watchNames.push_back(argv[++i]); continue; }
         if (a == "--bin" && i + 1 < argc) { bin = true; base = uint32_t(std::strtoul(argv[++i], nullptr, 16)); }
         else if (a == "--entry" && i + 1 < argc) { haveEntry = true; entry = uint32_t(std::strtoul(argv[++i], nullptr, 16)); }
         else if (a == "--trace" && i + 1 < argc) tracePath = argv[++i];
@@ -277,7 +279,7 @@ int runMain(int argc, char **argv) {
         else if (a.compare(0, 13, "--trace-view=") == 0) landedView = a.substr(13) != "issue";
         else path = a;
     }
-    if (path.empty()) { std::fprintf(stderr, "usage: sim6747 --run FILE [--bin ADDR] [--entry ADDR] [-c] [--main-status] [--count-from ADDR] [--trace FILE] [--trace-view=issue] [--steps N] [--max-cycles N] [--debug]\n"); return 2; }
+    if (path.empty()) { std::fprintf(stderr, "usage: sim6747 --run FILE [--bin ADDR] [--entry ADDR] [-c] [--main-status] [--count-from ADDR] [--watch NAME[:BYTES]] [--trace FILE] [--trace-view=issue] [--steps N] [--max-cycles N] [--debug]\n"); return 2; }
     Image img;
     std::string why;
     if (!loadImage(path, img, why, bin, base)) { std::fprintf(stderr, "sim6747: %s\n", why.c_str()); return 1; }
@@ -292,6 +294,17 @@ int runMain(int argc, char **argv) {
     }
     Cpu6x cpu(mem);
     cpu.whereFn = whereIn;
+    // --watch NAME[:BYTES]: a symbol of the image, four bytes of it unless it says how many.
+    for (const std::string &spec : watchNames) {
+        Cpu6x::Watch w;
+        const std::size_t colon = spec.rfind(':');
+        w.name = colon == std::string::npos ? spec : spec.substr(0, colon);
+        if (colon != std::string::npos) w.size = uint32_t(std::strtoul(spec.c_str() + colon + 1, nullptr, 0));
+        std::map<std::string, uint32_t>::const_iterator s = img.symbols.find(w.name);
+        if (s == img.symbols.end() || w.size == 0) { std::fprintf(stderr, "sim6747: --watch %s: no such symbol in %s\n", spec.c_str(), path.c_str()); return 1; }
+        w.addr = s->second;
+        cpu.watches.push_back(w);
+    }
     if (!haveEntry) {
         if (!img.hasEntry) { std::fprintf(stderr, "sim6747: %s has no entry point: give one with --entry ADDR\n", path.c_str()); return 1; }
         entry = img.entry;
@@ -310,6 +323,7 @@ int runMain(int argc, char **argv) {
     bool haveMain = haveCountFrom ? true : findSymbol(img, { "main", "_main" }, mainAt);
     if (haveCountFrom) mainAt = countFrom;
     bool atMain = false;
+    cpu.watching = !haveMain;
     uint64_t mainCycle = 0, mainPackets = 0;
     // --main-status: TI's boot calls exit(1) whatever main returned, and exit's cleanup calls reuse A4 before
     // C$$EXIT; so the status is main's A4 where it returns, else exit's argument where it is entered.
@@ -320,6 +334,7 @@ int runMain(int argc, char **argv) {
     cpu.beforeIssue = [&](uint32_t pc) -> bool {
         if (haveMain && !atMain && pc == mainAt) {
             atMain = true; mainCycle = cpu.cycles(); mainPackets = cpu.packets();
+            cpu.watching = true;                         // --watch counts the program's accesses, not the start-up's zeroing and copying
         }
         if (mainStatus && !inMain && haveMainFn && pc == mainFn) { inMain = true; mainReturn = cpu.landedReg(32 + 3); }
         else if (mainStatus && inMain && !mainReturned && pc == mainReturn) {
@@ -367,6 +382,10 @@ int runMain(int argc, char **argv) {
     else if (k >= steps || cpu.cycles() >= maxCycles) { std::fprintf(stderr, "sim6747: stopped after %llu steps, %llu cycles, at 0x%08x (%s)\n",
         static_cast<unsigned long long>(k), static_cast<unsigned long long>(cpu.cycles()), cpu.pc(), img.where(cpu.pc()).c_str()); status = 71; }
     // count: from main, as cycle.CPU reads after TI's loadProgram; entry: from the entry point, the boot included
+    cpu.flushStores();
+    for (const Cpu6x::Watch &w : cpu.watches)
+        std::fprintf(stderr, "WATCH %s loads=%llu stores=%llu order=%s%s\n", w.name.c_str(), static_cast<unsigned long long>(w.loads),
+                     static_cast<unsigned long long>(w.stores), w.order.c_str(), w.listed > 64 ? " ..." : "");
     if (counts)
         std::fprintf(stderr, "CYCLES count=%llu packets=%llu entry=%llu exit=%s status=%d\n",
                      static_cast<unsigned long long>(atMain ? cpu.cycles() - mainCycle : 0),

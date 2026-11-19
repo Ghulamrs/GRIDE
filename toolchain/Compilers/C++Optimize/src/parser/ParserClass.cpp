@@ -1093,8 +1093,10 @@ std::vector<StmtPtr> Parser::wrapCleanups(
                 // **From the `try`'s entry, not this block's.**
                 Try *seg = new Try(
                     std::move(guarded),
-                    cleanupPad(handOver == tryChainLabel_ && intoTry
-                                   ? tryChainAliveFrom_ : aliveAtEntry,
+                    // what the pad destroys: everything since the `try` or the handler it hands over to was
+                    // entered - it jumps there and does not resume, so no enclosing pad runs after it
+                    cleanupPad(!intoTry ? aliveAtEntry
+                               : handOver == tryChainLabel_ ? tryChainAliveFrom_ : handlerAliveFrom_,
                                built[k].second, pointerSlot,
                                temps, pos, handOver),
                     pointerSlot, selectorSlot, std::vector<std::string>());
@@ -5270,6 +5272,10 @@ void Parser::pruneUnusedInline(Program &program) {
         if (i < nf) {
             SymbolsNamed collect(&named);
             program.functions[i].body().accept(collect);
+            // The types of its `throw(T...)` list: where the list is the unwinder's table and not a try block in
+            // the body (the C6000), the table names their type_info and the body does not - and a class the
+            // list alone names had its type_info dropped here, so the program did not link (1.68; q200 b33).
+            for (const std::string &s : program.functions[i].exceptionSpec()) named.push_back(s);
         } else {
             const Global &g = program.globals[i - nf];
             named.push_back(g.prefixWord);

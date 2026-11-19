@@ -122,6 +122,12 @@ void registersIn(const std::string &op, std::vector<std::string> &out) {
 
 bool isStore(const std::string &m) { return startsWith(m, "ST"); }
 bool isLoad(const std::string &m) { return startsWith(m, "LD"); }
+const char *const kVolatileMark = "!v";
+bool volatileAccess(const Line &l) {
+    if (!l.instr) return false;
+    for (std::size_t o = 0; o < l.ops.size(); o++) if (l.ops[o].find(kVolatileMark) != std::string::npos) return true;
+    return false;
+}
 
 // A register's file: 'A' or 'B', or 0 for anything else.
 char sideOf(const std::string &r) { return r.size() >= 2 && (r[0] == 'A' || r[0] == 'B') && std::isdigit(static_cast<unsigned char>(r[1])) ? r[0] : 0; }
@@ -963,7 +969,8 @@ void numberValues(std::vector<Line> &v) {
             if (l.ops[o].find(':') != std::string::npos) pair = true;
             if (l.ops[o][0] == '*' && (l.ops[o].find("++") != std::string::npos || l.ops[o].find("--") != std::string::npos)) incr = true;
         }
-        const bool plain = l.pred.empty() && !pair && !incr && writes.size() == 1 && !isStore(l.mnem) && l.ops.size() >= 2 &&
+        // A volatile load is a read each time it is written: never the remake of an earlier one, nor one a later one remakes.
+        const bool plain = !volatileAccess(l) && l.pred.empty() && !pair && !incr && writes.size() == 1 && !isStore(l.mnem) && l.ops.size() >= 2 &&
                            writes[0] != "A15" && writes[0] != "B15" && writes[0] != "B14" && writes[0] != "B3";
         if (plain) {
             std::string key = l.mnem;
@@ -1057,6 +1064,7 @@ void reuseEntryLoads(std::vector<Line> &v) {
         if (h >= i || h + 1 >= v.size()) continue;
         const Line &top = v[h + 1];
         if (!top.instr || !isLoad(top.mnem) || top.ops.size() != 2 || top.ops[0][0] != '*' || !top.pred.empty()) continue;
+        if (volatileAccess(top)) continue;      // read at the entry and read again at the top: two reads, both kept
         std::vector<std::string> addr;
         registersIn(top.ops[0], addr);
         if (addr.size() != 1 || top.ops[0].find('+') != std::string::npos || top.ops[0].find('-') != std::string::npos) continue;
@@ -1435,7 +1443,7 @@ void inductionPointers(std::vector<Line> &v) {
         std::set<std::size_t> gone;
         for (std::size_t b = 0; b < body.size(); b++) {
             const Line &m = v[body[b]];
-            if (!m.pred.empty() || m.ops.size() != 2 || (!isLoad(m.mnem) && !isStore(m.mnem))) continue;
+            if (!m.pred.empty() || m.ops.size() != 2 || (!isLoad(m.mnem) && !isStore(m.mnem)) || volatileAccess(m)) continue;
             const std::string &addr = isStore(m.mnem) ? m.ops[1] : m.ops[0];
             if (addr.size() < 2 || addr[0] != '*' || !sideOf(addr.substr(1))) continue;
             const std::string T = addr.substr(1);
@@ -1525,7 +1533,7 @@ void widenFills(std::vector<Line> &v) {
         for (std::size_t b = 0; b < 3; b++) {
             const Line &l = v[body[b]];
             if (l.mnem == "ADD" && l.ops.size() == 3 && ((l.ops[0] == "1" && l.ops[1] == l.ops[2]) || (l.ops[1] == "1" && l.ops[0] == l.ops[2])) && iv.empty()) { iv = l.ops[2]; stepAt = b; }
-            else if (isStore(l.mnem) && l.ops.size() == 2 && P.empty() && (l.mnem == "STB" || l.mnem == "STH" || l.mnem == "STW")) {
+            else if (isStore(l.mnem) && l.ops.size() == 2 && P.empty() && !volatileAccess(l) && (l.mnem == "STB" || l.mnem == "STH" || l.mnem == "STW")) {
                 long by = 0;
                 P = steppedRegister(l, by); V = l.ops[0]; k = accessSize(l.mnem); storeAt = b;
                 if (by != k || P.empty() || !sideOf(V)) P.clear();
@@ -2064,6 +2072,7 @@ Node makeNode(const Line &l, const std::set<std::string> &labels) {
         n.tpath = d.empty() ? 0 : sideIndex(d[0]);
         n.memSize = accessSize(l.mnem);
         n.memFrame = frameSlot(addr, n.memOff);
+        n.vol = volatileAccess(l);
         long by;
         n.stepped = bitOf(steppedRegister(l, by));
         return n;
@@ -2154,6 +2163,7 @@ std::vector<Pending> scheduleBlock(std::vector<Node> &nodes, std::ostringstream 
             if (a.reads & b.writes) d = std::max(d, std::max(a.store ? 1 : 0, a.late - b.lat + 1));
             if (a.writes & b.writes) d = std::max(d, std::max(1, a.lat - b.lat + 1 + ((a.writes & b.early) ? 1 : 0)));   // b's low word lands a cycle early
             if (a.mem && b.mem && (a.store || b.store) && mayAlias(a, b)) d = std::max(d, 1);
+            if (a.vol && b.vol) d = std::max(d, 1);     // two volatile accesses, loads too: in the program's order, a cycle apart
             if (d >= 0) b.preds.push_back(std::make_pair(static_cast<int>(j), d));
         }
     }
@@ -2417,8 +2427,49 @@ void rounds(std::vector<Line> &lines) {
     }
 }
 
-std::string c6xSchedule(const std::string &text, int level) {
-    if (level <= 0) return text;
+namespace {
+// The text as the assembler is to read it: the volatile marks off.
+std::string unmarked(std::string text) {
+    const std::string mark = kVolatileMark;
+    for (std::size_t at = text.find(mark); at != std::string::npos; at = text.find(mark, at)) text.erase(at, mark.size());
+    return text;
+}
+std::size_t volatileCount(const std::vector<Line> &v) {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < v.size(); i++) if (volatileAccess(v[i])) n++;
+    return n;
+}
+}
+
+std::string c6xMarkVolatile(const std::string &text, std::size_t from) {
+    if (from >= text.size()) return text;
+    std::string out = text.substr(0, from);
+    std::size_t at = from;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end < text.size() ? end + 1 : end;
+        const Line l = parse(line);
+        if (l.instr && (isLoad(l.mnem) || isStore(l.mnem)) && l.ops.size() == 2 && !volatileAccess(l)) {
+            const std::size_t m = isStore(l.mnem) ? 1 : 0;
+            std::vector<std::string> base;
+            if (l.ops[m][0] == '*') registersIn(l.ops[m], base);
+            if (!base.empty() && !has(base, "B15")) {
+                std::vector<std::string> ops = l.ops;
+                ops[m] += kVolatileMark;
+                line = rebuilt(l.mnem, ops, l.pred).raw;
+            }
+        }
+        out += line;
+        if (end < text.size()) out += '\n';
+    }
+    return out;
+}
+
+std::string c6xSchedule(const std::string &text, int level, bool *volatileLost) {
+    if (volatileLost) *volatileLost = false;
+    if (level <= 0) return unmarked(text);
     std::vector<Line> lines;
     std::istringstream in(text);
     std::string line;
@@ -2426,6 +2477,7 @@ std::string c6xSchedule(const std::string &text, int level) {
         Line l = parse(line);
         if (l.mnem != "NOP") lines.push_back(l);    // the -O0 padding, re-derived by the scheduler
     }
+    const std::size_t volatileIn = volatileCount(lines);
     foldCalls(lines);
     foldMvk(lines);
     computeLiveness(lines);
@@ -2453,7 +2505,10 @@ std::string c6xSchedule(const std::string &text, int level) {
     rounds(lines);
     computeLiveness(lines);
     foldAddressing(lines);
-    std::string text2 = schedule(lines);
+    // **No pass may drop a volatile access or merge two** (a loop turned round copies its test, so there may be more):
+    // fewer here than came in is a pass that did, and the function is not to be trusted to this text.
+    if (volatileCount(lines) < volatileIn || std::getenv("CPP11_C6XVOLLOSE")) { if (volatileLost) *volatileLost = volatileIn > 0; }
+    std::string text2 = unmarked(schedule(lines));
     std::size_t words = 0;
     for (std::size_t i = 0; i < text2.size(); i++) if (text2[i] == '\n') words++;
     return foldBranchNops(text2, words * 4 + 512 < 8192);

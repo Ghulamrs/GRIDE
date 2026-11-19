@@ -1,0 +1,51 @@
+#ifndef EDITOR_BLOCK_H
+#define EDITOR_BLOCK_H
+
+// block.h - White's way to the block, compile.dll (common\Common_Compilation_Design.md, step 5): the one piece of
+// code that plans a build's commands for the three outlooks. The DLL plans and never runs; this runs its steps
+// with White's own process runner, hands back the log the DLL lays out - the text Black and Grey print - and
+// leaves White's Run, Emulate, Verify and Debug what they have always been handed: the program a build made.
+//
+// block.cpp is the one file of White that includes the DLL's header. The DLL is delay-loaded, so White starts
+// without it: problem() says why it cannot be used, and nothing here touches it while it does.
+
+#include <string>
+#include <vector>
+
+#include "compile.h"
+
+namespace editor {
+namespace block {
+
+// Why compile.dll cannot be used, or empty: looked for once - beside GRIDE.exe, loaded, and asked its line.
+const std::string& problem();
+// The line this GRIDE.exe was built for: "compile 1.0 - plans GRIDE's build commands".
+const char* expected();
+
+struct Asked {
+    std::string project;        // the .pro, by its full name
+    Configuration config;
+    std::string arch;           // x86_64-windows or tms6747
+    bool rebuild;               // every step runs, whatever is up to date
+    bool emulating;             // an Emulate asked for this build: it stands on its assembly alone (R5)
+    Asked() : config(ConfigDebug), rebuild(false), emulating(false) {}
+};
+
+// The build: the plan's steps wave by wave, each asked first whether it is up to date. What comes back is what
+// White's own planner gives - the program made (for the C6747 the <name>.vm of its assembly, with <name>.out
+// beside it), the first error, and the log as its text.
+Built build(const Asked& asked, LineSink sink = 0, void* context = 0);
+
+// The build as a script, and nothing run or written: "DRY RUN ONLY", every command whole (the design's 5.2).
+std::string dryRun(const Asked& asked);
+
+// Where the log of this project's builds is kept: obj\<Config>\<Target>\<project>.build.log.
+std::string logFile(const Asked& asked);
+
+// Build > Clean: the folders a build of this configuration and target writes, removed; each by its full name.
+std::vector<std::string> clean(const Asked& asked);
+
+}
+}
+
+#endif

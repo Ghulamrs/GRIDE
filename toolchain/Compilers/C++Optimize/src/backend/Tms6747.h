@@ -178,6 +178,19 @@ private:
     void planLocals(const Function &fn);
     void planFrame();
     int placed(int key) const;
+    // **Volatile at -O1 and -O2** (1.72; until then a function that touched a volatile object was written as at -O0).
+    // The accesses an expression that touches a volatile lvalue makes are marked in the text (C6xSched.h), and the
+    // scheduler keeps each marked one where and as often as the program has it. A VolatileScope stands at the top of
+    // every expression's visitor; the outermost one whose expression touches a volatile lvalue marks what it wrote.
+    bool fnVolatile_ = false;                  // this function touches a volatile lvalue and is optimised
+    bool volatileAsO0_ = false;                // the count of marked accesses fell in the scheduler: written again as at -O0
+    int volatileDepth_ = 0;
+    struct VolatileScope {
+        Tms6747 &b;
+        long from = -1;
+        VolatileScope(Tms6747 &backend, const Node &n);
+        ~VolatileScope();
+    };
     bool plainAccess_ = false;                 // a read or write of a whole local, not an address
     int loopDepth_ = 0;                        // a use inside a loop weighs more
     bool regCandidate(const Var &v) const;     // a whole scalar local of this function, up to 8 bytes

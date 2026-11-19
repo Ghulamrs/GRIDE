@@ -252,8 +252,8 @@ finding). TI's CCS ships its formatted output as a library of its own, and a CCS
 `printf6x.members` lists the 25 members of `rts6x.lib` that make up formatted output (`host\`, `stdio\Format*`, the
 digit writers, `fprintf`, `printf`, `sprintf`, `wprintf`, `ftable`, the division helpers, `memcpy`, `memset`, `strlen`),
 and `Rts6xVariant` packs those objects a second time, plus `eh-none\pr3.obj`, a stub personality the real unwinder
-never calls, and - since 2026-11-12 - `boot\version.obj`, which holds the two libraries' own lines, `RTS6x 1.2 - ...`
-and `printf6x 1.2 - ...`: printf6x is made of RTS6x's objects, so it is numbered with RTS6x and the two move together. Each member is byte for byte the same as its `rts6x.lib` copy, so a program gets the same code whichever
+never calls, and - since 2026-11-12 - `boot\version.obj`, which holds the two libraries' own lines, `RTS6x 1.6 - ...`
+and `printf6x 1.6 - ...`: printf6x is made of RTS6x's objects, so it is numbered with RTS6x and the two move together. Each member is byte for byte the same as its `rts6x.lib` copy, so a program gets the same code whichever
 library the linker reads first, and the pair cannot link a program alone (no `_c_int00`). They exist so that a CCS
 project's link line, and toolchain.json's "when printf" entry, find the names they expect. cpp11's own driver links
 `rts6x.lib` alone. No code depends on them, and no change is planned.
@@ -706,6 +706,16 @@ message. **The rule:** from stage 2's exit on, every benchmark must be within 5%
 faster, the 5% being the measurement's noise. A slower one is a bug against the runtime. Stage 1 records the
 benchmarks, and it is slower than the prototype on none of them.
 
+**On the C6747 the measure is TI's own toolchain** (2026-11-18, with CCS 7.4 on the development machine).
+`toolchain\TI\RTS6x\bench\bench6x.cpp` holds 40 tests, one compiled in at a time - 19 of the library (formatted
+output and input, conversions, memory and strings, `qsort`, the heap, the math functions, division, a file) and
+21 of the compiler (loops over bytes, integers and doubles, calls, a switch, structures, classes, virtual calls,
+exceptions, a volatile register). `bench6x.ps1` builds each at -O2 by GRIDE's chain (cpp11, asm6x, lnk6x,
+rts6x.lib) and by TI's (cl6x, its linker, its library), and runs both on sim6747: the cycles from main to exit,
+the bytes of code and data, the seconds each chain took, and whether the two printed the same check.
+`bench\results.md` keeps each measurement and what it showed. No rule is set yet - the first measurement is the
+baseline a rule will be drawn from; RTS6x being C++ that cpp11 compiles, a library row measures the compiler too.
+
 ---
 
 ## 11 Correctness
@@ -745,6 +755,36 @@ benchmarks, and it is slower than the prototype on none of them.
 8. **Completeness.** A test program referencing every function the shipped headers declare links against
    GRIDE's runtime alone. So does a Shalimar program using every built-in shalimar can emit. Each stage's
    catalogue says what is expected to be there.
+9. **TI's own runtime, where Code Composer Studio is installed** (2026-11-18: CCS 7.4, cl6x 8.2.2, on the
+   development machine). `toolchain\TI\RTS6x\tests\oracle-ti.ps1` builds RTS6x's probes with TI's compiler,
+   linker and run-time support library and runs them on sim6747 beside the expectation RTS6x is held to; it is
+   not part of the gate, and without CCS it says so. TI's tools are an oracle: their output is read, nothing of
+   theirs is copied. cl6x 8.2 reads C++03, so the C++11 probes are refused by it, as are the probes of
+   Microsoft's names. What the first run found:
+   - **The same on both runtimes**: `atexitcap`, `deep200`, `statics65`, `trivdtor`, `mapstring` and the suite's
+     wl04, the C++ ones on TI's exceptions-enabled library (which CCS ships as sources; TI's `mklib` builds it).
+     TI's unwinder and its `SPLOOP` code run on sim6747 as written, which is a check of the simulator too -
+     and found it out once: a loop buffer that had drained before `SPKERNEL`'s fetch delay had passed, and waited
+     for the outer loop's `SPMASKR` to reload it (cl6x's `SPLOOPD 1` ... `SPKERNEL 9,0` in a nest), never had its
+     program fetch resumed, and the simulator stayed in the empty buffer. sim6747 1.4 and vm6747 1.2 resume it
+     (`C6xLoop.cpp`, and `Cpu.cpp` in both); cpp11 writes no such nest, so no program of GRIDE's met it.
+   - **`ftell` after `ungetc` at the start of a file**: 0 on RTS6x, as the UCRT answers; -1 on TI's. C99
+     7.19.7.11/5 leaves the position indeterminate there, so neither is wrong and RTS6x stays with the UCRT.
+   - **`fopen` with a mode that is no mode** (`"r+b+"`, `"rbb"`, `"q"`, `"rw"`): RTS6x returns null with
+     `EINVAL`, as the UCRT does; TI's opens the file. C99 7.19.5.3/3 makes it undefined; RTS6x keeps the refusal.
+   - **`typeid` of a null pointer throws `std::bad_typeid` on TI's**: cl6x writes the call of
+     `__cxa_bad_typeid`, and TI's library has it and `__cxa_bad_cast` under the Itanium names RTS6x uses. That
+     was the one thing `EXCLUSIONS.md` could not say of a build that links TI's runtime in RTS6x's place.
+   - **CCS 7.4 is the master oracle; CCS 20.0 is a second opinion** (installed the same day). Its cl6x 8.3.13
+     reads C++14, so it can be asked a C++11 program that 8.2.2 refuses, and its programs run on sim6747 as
+     well; what RTS6x and cpp11 are measured against, in the probes and in the benchmark, stays 7.4's. One thing
+     8.3.13 showed: TI's own run-time has no `exception_ptr` - a program that calls `current_exception` prints
+     "exception_ptr not yet implemented" and ends - where RTS6x 1.6 has it.
+   - **`sim6747 --watch NAME[:BYTES]`** (1.5) counts the loads and stores that touch an object from `main` on, and
+     lists the first sixty-four in their order: what a program does to a volatile object, which nothing it
+     prints can show. cpp11's `tests\volatile` is held to it, and TI's compilers can be asked the same program.
+   - **`set_terminate`'s first answer** is a function on TI's, a null pointer on RTS6x ([get.terminate]'s note
+     allows either); `bad_typeid::what()` and `bad_cast::what()` are empty strings on TI's.
 
 ---
 
@@ -1056,6 +1096,16 @@ Left for stage 2 by the numbers there (Microsoft's static CRT = 1):
   - `rethrow_exception` raises the block's object again;
   - a catch that ends leaves that object to the block, which destroys it when the last `exception_ptr` goes.
   - `throw_with_nested` and `rethrow_if_nested` work over them.
+  - **On the C6747 the same three are RTS6x 1.6's, and nothing is copied** (2026-11-18). `<exception>` has
+    libstdc++'s one-pointer `exception_ptr` there, a pointer to the exception object, and RTS6x's header in front
+    of each thrown object (`eh\Exception.h`, 64 bytes) counts who holds the object: the throw, until its last
+    handler ends, and each `exception_ptr`. `rethrow_exception` throws a *dependent exception* - a header of its
+    own that names the first as its primary and holds it once - so that one object may be in flight or handled
+    several times at once, each with its own place on the chain of exceptions caught, its own handler count and
+    its own `throw;`. `eh\ExceptionPointer.cpp` is the runtime's side (the object being handled, a hold taken
+    and let go, the dependent thrown from `context.s`'s `__rts6x_throw_again`), `cxx\exception_ptr.cpp` the
+    class's members over it. `tests\review\eptr01.cpp` holds what RTS6x decides where the standard leaves it
+    open: the same object every time, destroyed once.
 - **exp, log, sin, cos and pow** (10.4) are `c\mathfast.asm`, written with its tables by `tools\mathfast.py`.
   - exp: Tang's 2^(j/128) table.
   - log: 128 buckets, each with an 8-bit reciprocal so that z·invc − 1 is exact, and the large terms summed with their errors.

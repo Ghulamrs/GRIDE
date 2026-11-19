@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cstddef>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace editor {
 
@@ -34,7 +36,10 @@ public:
     // its two streams as one; and a program a person talks to, with a real input. README.md, "Input".
     // On Windows a command is one program and its quoted arguments, started in directory when one
     // is named - there is no cmd (runCaptured runs a line's "cd" and "&&" itself); elsewhere a shell line.
-    bool startCaptured(const std::string& command, const std::string& directory = std::string());
+    // `environment`: variables added to this process's own for the child, a name already there replaced -
+    // a step of compile.dll's plan carries its own (block.cpp), and nothing of this process changes.
+    bool startCaptured(const std::string& command, const std::string& directory = std::string(),
+                       const std::vector<std::pair<std::string, std::string> >* environment = 0);
     bool startInteractive(const std::string& command);
 
     // Bytes to an interactive child's input, as they are; the end of that input.

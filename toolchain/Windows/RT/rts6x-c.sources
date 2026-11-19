@@ -22,12 +22,18 @@ math/*.cpp
 -math/rint.cpp
 -math/nearbyint.cpp
 -math/fma.cpp
+# nexttoward is c\mathexact.cpp (RTS6x 1.4 has one of its own, for a long double that is a double)
+-math/nexttoward.cpp
 # exit: atexit is c\atexit.cpp, RTS6x's with its list locked once a program has threads; exit is c\exit.cpp, which
 # ends the calling thread's thread_local objects first; abort is c\abort.cpp, the Release and Debug runtimes' ends
 exit/*.cpp
 -exit/atexit.cpp
 -exit/exit.cpp
 -exit/abort.cpp
+# quick_exit and at_quick_exit are c\exit.cpp (RTS6x 1.4 has its own, with a list of its own)
+-exit/QuickExit.cpp
+-exit/at_quick_exit.cpp
+-exit/quick_exit.cpp
 # string: memcpy, memmove and memset are c\memory.asm; strlen, strchr, strrchr, memchr, memcmp, strcmp, strncmp,
 # strcpy and strcat are c\string\*.asm (SSE2); the rest are RTS6x's C++
 string/*.cpp
@@ -43,6 +49,10 @@ string/*.cpp
 -string/strncmp.cpp
 -string/strcpy.cpp
 -string/strcat.cpp
+# strncat and strxfrm are c\string99.cpp and wcslen c\wide.cpp (RTS6x 1.4 has its own)
+-string/strncat.cpp
+-string/strxfrm.cpp
+-string/wcslen.cpp
 # stdlib: the heap is Windows' (win\heap.c); qsort is c\qsort.cpp, the Microsoft runtime's order of equal elements;
 # rand and srand are c\rand.cpp, the Microsoft runtime's generator; mblen is c\multibyte.cpp, which reads UTF-8 once
 # setlocale asks for it
@@ -58,6 +68,17 @@ stdlib/*.cpp
 -stdlib/realloc.cpp
 -stdlib/free.cpp
 -stdlib/_msize.cpp
+# llabs is c\stdlib99.cpp, the multibyte conversions c\multibyte.cpp (UTF-8 once setlocale asks) and the intmax_t
+# functions c\wide.cpp (RTS6x 1.4 has its own, the "C" locale's)
+-stdlib/llabs.cpp
+-stdlib/mbtowc.cpp
+-stdlib/mbstowcs.cpp
+-stdlib/wctomb.cpp
+-stdlib/wcstombs.cpp
+-stdlib/imaxabs.cpp
+-stdlib/imaxdiv.cpp
+-stdlib/strtoimax.cpp
+-stdlib/strtoumax.cpp
 # stdio: the scanning engine and the float conversions are RTS6x's; the printf family reads its format as the
 # Microsoft runtime does (c\fmt\Printer.h), into memory (c\sprintf.cpp ...) or a stream. The stream itself (its
 # buffer, opening and closing, position) is the Windows stream layer's (c\Stream*.cpp), and so are fflush,
@@ -108,6 +129,16 @@ stdio/*.cpp
 -stdio/vsnprintf.cpp
 -stdio/_snprintf.cpp
 -stdio/_vsnprintf.cpp
+# setvbuf and setbuf are c\setvbuf.cpp (the stream layer's buffer), fgetpos and fsetpos c\fpos.cpp, tmpnam
+# c\tmpnam.cpp and the vscanf three c\vscanf.cpp (RTS6x 1.4 has its own)
+-stdio/setvbuf.cpp
+-stdio/setbuf.cpp
+-stdio/fgetpos.cpp
+-stdio/fsetpos.cpp
+-stdio/tmpnam.cpp
+-stdio/vscanf.cpp
+-stdio/vfscanf.cpp
+-stdio/vsscanf.cpp
 # time: the calendar and the formatter; the clock and the time zone are Windows' (win\time.c, c\time64.cpp)
 time/Calendar.cpp
 time/TimeFormatter.cpp

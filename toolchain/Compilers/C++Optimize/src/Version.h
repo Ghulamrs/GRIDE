@@ -333,9 +333,54 @@
 // And `const` or `volatile` written twice among one declaration's specifiers - `const int const`, `S volatile
 // volatile` - is refused, where every release took the second silently ([dcl.type]/2); one a typedef holds is not
 // a second. Conformance set p168: one program of every place the qualifier may follow a name, three refused.
-#define CXX1_VERSION      "1.67"
-#define CXX1_SEAL_DATE    "13-11-2026"
-#define CXX1_SEAL_FILE    "cxx1-1.67.dat"
+// 1.68 (2026-11-13): what the conformance suite's first whole run on the C6747 found that no document listed
+// (tests\conformance\run-conformance-c6747.ps1: 1,008 of 1,096 valid programs at 1.67). The difference of two
+// pointers is of the type <cstddef> calls ptrdiff_t on every target - the C6747 gave `long` where its ptrdiff_t is
+// `int`, so `decltype(q - p)`, an overload and a deduced argument each saw another type ([expr.add]/6). The type_info
+// of a class that only a `throw(T...)` list names is emitted where the list is the unwinder's table, which names it -
+// it was dropped as unused and the program did not link (q200 b33). And __STDCPP_THREADS__ is 1 on the hosted
+// targets, not defined on the C6747 ([cpp.predefined]/2). Conformance set p169; EXCLUSIONS.md says which text is
+// tracked, IMPLEMENTATION-DEFINED.md lists mbstowcs and nexttoward among what RTS6x lacks.
+// 1.69 (2026-11-18): a handler's locals when an exception leaves the handler ([except.ctor]/1), on the Itanium targets and
+// the C6000. A cleanup inside a handler hands over to the handler's own end and does not resume, so no enclosing cleanup
+// runs after it - and its pad destroyed its own block's objects alone: `catch (int e) { T t(e); { T u(e); throw; } }` left
+// t standing, and so did a `try` in a handler whose own handler threw or that caught nothing. A pad now destroys what
+// the handler's block built since it was entered, as a `try` body's always did for the `try`; EXCLUSIONS.md loses the
+// item (the suite's eh05 and eh09 on the C6747). And on x86_64-windows a handler's by-value parameter is destroyed
+// when an exception leaves the handler - a throw from its block, or `throw;` ([except.handle]/16): the handler's
+// funclet had no state for it, so `catch (E e) { throw 1; }` left e standing, on Microsoft's runtime and GRIDE's
+// alike (found by p170's first program, which the C6747 passed and Windows did not). Conformance set p170.
+// 1.70 (2026-11-18): several files in one command say how they get on (the user's: cppparse's 39 files were all
+// started within five seconds and the screen then stood still for ten more, which reads as a compiler that hangs).
+// A file says when it is done, with its seconds and the count so far - `[thread 4] done Sema.cpp - 9.8 s, 31 of 39` -
+// and while files are compiling and nothing has been written for two seconds, a line says how many are done and
+// which are in hand, the longest first. The threads are made three at a time, a set at work - each with its file in
+// hand and said - before the next set is made, and none is made for work the earlier ones have taken; the assembler's
+// runs the same. -nologo keeps all of it off, and a single file's output is as it was. No instruction changes.
+// 1.71 (2026-11-18): an exception leaving a noexcept function calls std::terminate on the Itanium targets and the
+// C6000 ([except.spec]/9, [except.terminate]/2). The pad that ends such a function called abort itself, so a handler
+// set with set_terminate was never reached (the suite's nx01; a destructor's implicit noexcept the same, eh02).
+// With RTS6x 1.5, whose unwinder now takes a throw(T...) list for the barrier it is, EXCLUSIONS.md loses the item.
+// 1.72 (2026-11-18): on the C6000 a function that reads or writes a volatile object keeps its -O (the first
+// measurement against TI's cl6x: 70.7 times its cycles on a register read in a loop, because such a function was
+// written as at -O0, the whole of it - and on a DSP every device register is volatile). A volatile local stays in
+// memory; the loads and stores of each expression that touches a volatile lvalue are marked in the text the
+// scheduler reads (`*A4!v`), and the scheduler keeps a marked access as written: never the remake of another, never
+// dropped where its value is unused, in its order among the marked ones, its loop left to run as written. Fewer marked
+// accesses after the passes than before writes the function again as at -O0 (CPP11_VOLATILE_O0 asks for that way).
+// tests\volatile holds thirty shapes of access whose loads and stores, counted and listed by sim6747 1.5's --watch,
+// are the same at -O0, -O1 and -O2. Beside the master oracle, CCS 7.4's cl6x 8.2.2, they are the same but where it
+// reads C++03's rules: it makes no read for a volatile lvalue whose value is discarded (`v;`, the left of a comma,
+// a delay loop of them), which C++11 [expr]/11 makes one; and `b = ++v` it reads back, which cpp11 does not.
+// 1.73 (2026-11-19): <tuple>'s constructors from a pair belong to a tuple of two elements ([tuple.cnstr]/17-22).
+// They were candidates for any tuple, so forward_as_tuple(std::move(key)) of a key that is itself a pair - what
+// map's operator[] makes of an rvalue key - took the pair apart instead of holding it, and
+// `std::map<std::pair<int, std::vector<long> >, V> m; m[Key(a, b)]` was refused ("'__cxx1_head' is 'struct pair<...>'
+// and this is 'int'"). Found by the cppparse example at cpp's 5f463e2 (eh\EhClFunclets.cpp); the suite's mk01.
+// The headers alone change; the compiler's code is 1.72's.
+#define CXX1_VERSION      "1.73"
+#define CXX1_SEAL_DATE    "19-11-2026"
+#define CXX1_SEAL_FILE    "cxx1-1.73.dat"
 
 // The line every run prints first; what it claims is docs/EXCLUSIONS.md's to measure (review of 2026-10-08).
 #define CXX1_BANNER "©2026 G. R. Akhtar - C++03 with C++11 extensions"

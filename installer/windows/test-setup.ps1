@@ -76,10 +76,12 @@ foreach ($c in $Choices) {
   Check ($missing.Count -eq 0) "the ten programs and gride-dbg beside it$(if ($missing) { ' - missing: ' + ($missing -join ', ') })"
   # Black and Grey read toolchain.json, White the settings.json it ships beside it; all three install the one
   # examples folder - cppparse's .pro (the one GRIDE format) and its Visual Studio solution, the projects, the programs
-  if ($c -eq "White") { Check (Test-Path "$dir\settings.json") "settings.json" } else { Check (Test-Path "$dir\toolchain.json") "toolchain.json" }
-  # the block, compile.dll, plans Black's builds since Setup 1.7.0 (common\Common_Compilation_Design.md, step 3):
-  # the DLL and its front end beside GRIDE.exe, the two of one release, and a dry run that names every command
-  if ($c -in "Black", "Grey") {
+  if ($c -eq "White") { Check (Test-Path "$dir\settings.json") "settings.json" }
+  Check (Test-Path "$dir\toolchain.json") "toolchain.json"
+  # the block, compile.dll, plans Black's builds since Setup 1.7.0 (common\Common_Compilation_Design.md, step 3),
+  # Grey's since 1.8.0 and White's since 1.9.0: the DLL and its front end beside GRIDE.exe, the two of one release,
+  # and a dry run that names every command
+  if ($c -in "Black", "Grey", "White") {
     Check ((Test-Path "$dir\compile.dll") -and (Test-Path "$dir\gride-plan.exe")) "compile.dll and gride-plan.exe beside it"
     $said = @(& "$dir\gride-plan.exe" --version 2>&1)
     Check ($said.Count -ge 3 -and $said[0] -match '^gride-plan \d+\.\d+ - ' -and $said[2] -match '^compile \d+\.\d+ - ') "gride-plan --version names itself and the block -> $($said[0]) / $($said[2])"

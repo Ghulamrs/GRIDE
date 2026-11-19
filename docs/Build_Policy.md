@@ -75,6 +75,20 @@ gate. A release of a compiler also runs the harnesses of what it builds, on the 
 
 A change that should not touch generated code, such as these link settings, must leave that assembly byte-identical.
 
+A release of `cpp11` that touches the C6000 back end or its optimizer also runs
+`toolchain/Compilers/C++Optimize/tests/volatile/run-volatile-c6747.ps1`: thirty shapes of access to volatile
+objects, whose loads and stores - counted and listed by `sim6747 --watch` - must be the same at `-O1` and `-O2` as at
+`-O0` (since cpp11 1.72, which optimises the functions that hold them).
+
+**Where TI's Code Composer Studio is installed** (the development machine, since 2026-11-18), a change to the
+C6747 side of `cpp11`, to `asm6x`, `lnk6x` or `rts6x` is also measured against TI's own toolchain; neither script
+is part of the gate, and each says so and stops where CCS is not found:
+
+- `toolchain/TI/RTS6x/tests/oracle-ti.ps1`: RTS6x's probes asked of TI's compiler and library; a new difference is
+  read and recorded in `docs/Runtime_Design.md` 11.
+- `toolchain/TI/RTS6x/bench/bench6x.ps1 -Record <title>`: cycles, code size and build time beside TI's, kept in
+  `bench/results.md`. Efficiency is judged with correctness: a release that makes a row slower says why.
+
 ## Status
 
 | Project | Program | Status | Before | After |

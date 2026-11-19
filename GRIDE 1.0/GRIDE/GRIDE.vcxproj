@@ -134,6 +134,8 @@
     <ClCompile Include="..\src\options.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
     <ClCompile Include="..\src\about.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
     <ClCompile Include="..\src\compile.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
+    <!-- White's way to the block, compile.dll: the one file that includes its header (common\compile\gride_compile.h) -->
+    <ClCompile Include="..\src\block.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
     <ClCompile Include="..\src\convert.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
     <ClCompile Include="..\src\toolchain.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
     <!-- The Shalimar half. The window reaches it through the same seam as
@@ -147,6 +149,31 @@
     <ClCompile Include="..\src\shalimar\channel.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
     <ClCompile Include="..\src\shalimar\session.cpp"><CompileAsManaged>false</CompileAsManaged><ExceptionHandling>Sync</ExceptionHandling></ClCompile>
   </ItemGroup>
+
+  <!-- The block, compile.dll (common\compile): built with White, by the same compiler and against the same runtime,
+       and never mixed from two releases. Its import library is linked; the DLL is delay-loaded, so that White
+       starts without it and says what is missing instead of failing to start (src\block.cpp). gride-plan.exe, the
+       block's command-line front end, is built with it. Both are copied beside GRIDE.exe below, with the one
+       toolchain.json of the three outlooks, which the block reads. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\common\compile\compile.vcxproj">
+      <Project>{7A3F2C10-52B4-4E0E-9A61-0C0DE0C0DE01}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>true</LinkLibraryDependencies>
+    </ProjectReference>
+    <ProjectReference Include="..\..\common\compile\plan\gride-plan.vcxproj">
+      <Project>{7A3F2C10-52B4-4E0E-9A61-0C0DE0C0DE02}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+    <None Include="..\..\common\toolchain.json" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <Link>
+      <DelayLoadDLLs>compile.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 
@@ -163,6 +190,8 @@
       <GrideDocs Include="$(ProjectDir)..\..\docs\*.html;$(ProjectDir)..\..\docs\*.md" />
     </ItemGroup>
     <Copy SourceFiles="$(ProjectDir)..\settings.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\common\toolchain.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\common\compile\$(Platform)\$(Configuration)\compile.dll;$(ProjectDir)..\..\common\compile\$(Platform)\$(Configuration)\gride-plan.exe" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(GrideCcs)" DestinationFolder="$(OutDir)share\ccs" SkipUnchangedFiles="true" />
     <RemoveDir Directories="$(OutDir)lib\ccs" />
     <Copy SourceFiles="@(GrideDocs)" DestinationFolder="$(OutDir)docs" SkipUnchangedFiles="true" />

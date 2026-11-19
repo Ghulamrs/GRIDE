@@ -466,6 +466,15 @@ void setAskNative(AskNative ask, void* context) {
     askNativeContext = context;
 }
 
+bool askNativeQuestion(const std::string& question, std::string& unasked) {
+    unasked.clear();
+    if (!askNative) {
+        unasked = question + " (nothing here can ask - the build stands)";
+        return false;
+    }
+    return askNative(askNativeContext, question);
+}
+
 // Whether a failed build is one the native tools might make: it failed, the compilers found no
 // fault in the source (a fault of the user's is not the tools'), one of the project's own tools
 // was in play for this target, and the settings say to ask. The question names what was in play.
@@ -659,6 +668,38 @@ unsigned jobs() {
     const size_t n = named > 0 ? named : (std::max)(1u, std::thread::hardware_concurrency());
     return static_cast<unsigned>((std::min<size_t>)(n, kLive));
 }
+
+}
+
+unsigned buildEpoch() { return epochNow(); }
+unsigned buildJobs() { return jobs(); }
+
+int runStep(const std::string& command, const std::string& directory,
+            const std::vector<std::pair<std::string, std::string> >& environment, unsigned epoch,
+            std::string& output) {
+    if (cancelEpoch.load() != epoch) { output += "[stopped]\n"; return kStoppedStatus; }
+    Process child;
+    if (!child.startCaptured(command, directory, &environment)) return -1;
+    int slot = enlist(&child);
+    if (cancelEpoch.load() != epoch) child.kill();
+
+    Lines lines(output, 0, 0);
+    std::string chunk;
+    for (;;) {
+        chunk.clear();
+        int said = child.readAny(chunk, 0, 200);
+        if (said < 0) break;
+        if (said > 0) lines.add(chunk);
+    }
+    lines.end();
+
+    unlist(slot);
+    int status = child.finish();
+    if (cancelEpoch.load() != epoch) { output += "[stopped]\n"; return kStoppedStatus; }
+    return status;
+}
+
+namespace {
 
 // **A recipe's commands at once, on min(commands, jobs) threads (P3).** Each one's output is captured
 // whole and handed on in source order as it completes; the status is the first failure's, in that order.

@@ -1858,9 +1858,9 @@ void Parser::topLevel(Program &program) {
             std::vector<StmtPtr> padSteps;
             padSteps.push_back(StmtPtr(new ExprStmt(
                 runtimeCall("__cxa_begin_catch", voidPtr, std::move(beginArgs)))));
-            padSteps.push_back(StmtPtr(new ExprStmt(
-                runtimeCall("abort", types_.get(Kind::Void),
-                            std::vector<ExprPtr>()))));
+            // std::terminate, which calls the program's terminate handler ([except.terminate]/2) - until 1.71 this
+            // pad called abort itself, and a handler set with set_terminate was never reached (the suite's nx01).
+            padSteps.push_back(StmtPtr(new ExprStmt(terminateCall())));
             Block *padBlock = new Block(std::move(padSteps));
             padBlock->setScope(-1);
 

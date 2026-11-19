@@ -8,6 +8,7 @@
     "cppparse/frontend",
     "cppparse/middle",
     "cppparse/backend",
+    "cppparse/eh",
     "cppparse/analyzer",
     "cppparse/analyzer/report"
   ],
@@ -40,6 +41,16 @@
       "cppparse/backend/MangleSema.cpp",
       "cppparse/backend/MapFile.cpp",
       "cppparse/backend/X86.cpp"
+    ],
+    "eh": [
+      "cppparse/eh/EhClFuncInfo.cpp",
+      "cppparse/eh/EhClFunclets.cpp",
+      "cppparse/eh/EhClThrowInfo.cpp",
+      "cppparse/eh/EhRegions.cpp",
+      "cppparse/eh/EhSjlj.cpp",
+      "cppparse/eh/EhTable.cpp",
+      "cppparse/eh/EhThrow.cpp",
+      "cppparse/eh/EhUnwindInfo.cpp"
     ],
     "analyzer": [
       "cppparse/analyzer/Ast.cpp",
@@ -88,10 +99,21 @@
       "cppparse/backend/Mangle.hpp",
       "cppparse/backend/MapFile.hpp",
       "cppparse/backend/X86.hpp",
+      "cppparse/common/Int64.hpp",
       "cppparse/common/Literal.hpp",
       "cppparse/common/Parallel.hpp",
       "cppparse/common/PathUtil.hpp",
       "cppparse/common/Target.hpp",
+      "cppparse/eh/EhClFuncInfo.hpp",
+      "cppparse/eh/EhClFunclets.hpp",
+      "cppparse/eh/EhClThrowInfo.hpp",
+      "cppparse/eh/EhEmitter.hpp",
+      "cppparse/eh/EhModel.hpp",
+      "cppparse/eh/EhRegions.hpp",
+      "cppparse/eh/EhSjlj.hpp",
+      "cppparse/eh/EhTable.hpp",
+      "cppparse/eh/EhThrow.hpp",
+      "cppparse/eh/EhUnwindInfo.hpp",
       "cppparse/frontend/CxxAst.hpp",
       "cppparse/frontend/CxxParser.hpp",
       "cppparse/frontend/Pp.hpp",
@@ -104,7 +126,7 @@
   },
   "build": {
     "target": "cppparse",
-    "groups": ["driver", "common", "frontend", "middle", "backend", "analyzer", "report"],
+    "groups": ["driver", "common", "frontend", "middle", "backend", "eh", "analyzer", "report"],
     "args": ["--health", "."]
   }
 }

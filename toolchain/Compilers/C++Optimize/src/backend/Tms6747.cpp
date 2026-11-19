@@ -650,6 +650,7 @@ void Tms6747::fpConst(const Type *t, double v, const char *reg) {
 
 // ---- addresses, loads, stores --------------------------------------------
 void Tms6747::genAddr(const Expr &e) {
+    VolatileScope volatileScope(*this, e);
     if (const Var *v = dynamic_cast<const Var *>(&e)) {
         if (v->isLocal()) {
             const Type *t = v->type();   // null where the parser typed the object through its Assign alone
@@ -909,6 +910,7 @@ void Tms6747::isZero(const Type *t) {
     }
 }
 void Tms6747::genTruth(const Expr &e) {
+    VolatileScope volatileScope(*this, e);
     e.accept(*this);
     if (e.type()->kind() == Kind::Bool) return;   // a bool is already 0 or 1
     isZero(e.type());
@@ -924,6 +926,7 @@ void Tms6747::visit(const Num &n) {
 // A local in a register is read from it; any other scalar local where it sits, A15-relative
 // (the review's C-B1); an aggregate answers with its address.
 void Tms6747::visit(const Var &n) {
+    VolatileScope volatileScope(*this, n);
     if (const std::string *r = regFor(n)) { regRead(*r, isWide(n.type())); return; }
     int disp;
     if (!n.type()->isArray() && !n.type()->isStructOrUnion() && frameSlot(n, disp) && frameFits(disp, accessSize(n.type()))) {
@@ -936,10 +939,28 @@ void Tms6747::visit(const Var &n) {
     load(n.type());
 }
 
+// ---- volatile ----------------------------------------------------------------
+// The outermost expression that touches a volatile lvalue: where its text begins, and at its end the marks.
+Tms6747::VolatileScope::VolatileScope(Tms6747 &backend, const Node &n) : b(backend) {
+    if (!b.fnVolatile_ || b.optimize_ <= 0) return;
+    if (b.volatileDepth_ > 0) { b.volatileDepth_++; from = -2; return; }
+    if (!touchesVolatile(n)) return;
+    from = static_cast<long>(b.out_.tellp());
+    b.volatileDepth_ = 1;
+}
+Tms6747::VolatileScope::~VolatileScope() {
+    if (from == -1) return;
+    b.volatileDepth_--;
+    if (from < 0) return;
+    b.out_.str(c6xMarkVolatile(b.out_.str(), static_cast<std::size_t>(from)));
+    b.out_.seekp(0, std::ios_base::end);
+}
+
 // ---- locals in registers ---------------------------------------------------
 bool Tms6747::regCandidate(const Var &v) const {
     if (!v.isLocal() || optimize_ <= 0) return false;
     const Type *t = v.type();   // a target the parser typed through the Assign alone stays in memory
+    if (t != nullptr && t->isVolatile()) return false;      // a volatile local is an object in memory, read and written there
     if (t == nullptr || t->isStructOrUnion() || t->isArray() || t->isFunction() || t->isVoid()) return false;
     const int size = t->size(target_);
     return size == 4 || size == 8 || size == 2 || size == 1;
@@ -1100,6 +1121,7 @@ void Tms6747::bitFieldInsert(const MemberAccess &m) {     // value A4 -> *A6
 }
 
 void Tms6747::visit(const Assign &n) {
+    VolatileScope volatileScope(*this, n);
     const MemberAccess *bf = dynamic_cast<const MemberAccess *>(&n.target());
     if (bf != nullptr && !bf->isBitField()) bf = nullptr;
 
@@ -1140,6 +1162,7 @@ void Tms6747::visit(const Assign &n) {
 }
 
 void Tms6747::visit(const Unary &n) {
+    VolatileScope volatileScope(*this, n);
     switch (n.op()) {
     case '+': n.operand().accept(*this); return;
     case '-':
@@ -1224,6 +1247,7 @@ bool Tms6747::immediateBinary(const Binary &n) {
 static bool low32(const Expr &e, const Target &t, unsigned &v);
 
 void Tms6747::visit(const Binary &n) {
+    VolatileScope volatileScope(*this, n);
     if (n.op() == BinOp::LAnd || n.op() == BinOp::LOr) {
         int id = nextLabel();
         std::string sc = label("shortcut", id);
@@ -1531,6 +1555,7 @@ void Tms6747::wideBinary(const Binary &n) {
 }
 
 void Tms6747::visit(const Postfix &n) {
+    VolatileScope volatileScope(*this, n);
     const Type *t = n.type();
     // The old value in A4 (A5:A4) to the new one in the same place, by the step.
     auto stepValue = [&]() {
@@ -1630,6 +1655,7 @@ void Tms6747::storePair(int size, int align) {
 }
 
 void Tms6747::visit(const Return &n) {
+    VolatileScope volatileScope(*this, n);
     markLine(n);
     if (n.hasValue()) {
         n.value().accept(*this);    // result in A4
@@ -1703,6 +1729,7 @@ void Tms6747::genAlloca(const Call &n) {
 // above the reserved word at *B15, B3 built by hand, B + NOP 5, result in A4.
 // A variadic callee takes its last named argument onward on the stack.
 void Tms6747::visit(const Call &n) {
+    VolatileScope volatileScope(*this, n);
     if (n.isAlloca()) { genAlloca(n); return; }
     const std::vector<ExprPtr> &args = n.args();
     bool pair = inPair(n.type());
@@ -1900,6 +1927,7 @@ void Tms6747::call(const std::string &target) {
 // holds every value extended to the word, so widening is nothing and an
 // array decays to the address it already is.
 void Tms6747::visit(const Cast &n) {
+    VolatileScope volatileScope(*this, n);
     n.value().accept(*this);
     const Type *from = n.value().type(), *to = n.type();
     if (to->isVoid()) return;
@@ -1947,6 +1975,7 @@ void Tms6747::visit(const VaStart &n) {
     out_ << "\tSTW\tA6, *A4\n";
 }
 void Tms6747::visit(const VaArg &n) {
+    VolatileScope volatileScope(*this, n);
     const Type *t = n.type();
     bool byRef = t->isStructOrUnion() && !inPair(t);
     int slot = isWide(t) || inPairWide(t) ? 8 : 4;
@@ -1966,6 +1995,7 @@ void Tms6747::visit(const Switch &n) {
 }
 
 void Tms6747::visit(const MemberAccess &n) {
+    VolatileScope volatileScope(*this, n);
     if (n.isBitField()) {
         bitFieldUnitAddr(n);
         load(n.type());
@@ -2318,11 +2348,16 @@ void Tms6747::emitTypes() {
 
 void Tms6747::emitFunction(const Function &fn) {
     resetLabels();
-    // **A function that reads or writes a volatile lvalue is written as at -O0**: neither the scheduler
-    // nor the register planning asks the qualifier, and a volatile access must stay a memory access in
-    // its place. The file keeps its -O for the other functions.
+    // **A function that reads or writes a volatile lvalue keeps its -O** (1.72): a volatile local stays in memory
+    // (regCandidate), each expression that touches a volatile lvalue has its accesses marked (VolatileScope), and the
+    // scheduler keeps a marked access as it is, in its order, as often as the program runs it. Until 1.72 such a
+    // function was written as at -O0, the whole of it; it still is where the scheduler reports a marked access lost,
+    // which no pass should cause, and where CPP11_VOLATILE_O0 asks for the old way.
     const int fileLevel = optimize_;
-    if (optimize_ > 0 && touchesVolatile(fn.body())) {
+    fnVolatile_ = optimize_ > 0 && touchesVolatile(fn.body());
+    volatileDepth_ = 0;
+    if (fnVolatile_ && (volatileAsO0_ || std::getenv("CPP11_VOLATILE_O0") != nullptr)) {
+        fnVolatile_ = false;
         optimize_ = 0;
         opt::noteDecline("volatile-no-scheduler", fn.symbol());
     }
@@ -2453,8 +2488,22 @@ void Tms6747::emitFunction(const Function &fn) {
     epi << "\tB\tB3\n\tNOP\t5\n";
     emitVariables(fn);                                      // -g: after the label, outside the scheduled code
     // Scheduled with the body at -O1 and -O2, so a result in flight at its end lands under the return's delay slots.
-    if (optimize_ > 0 && !backendSkipped("pro")) out_ << c6xSchedule(early + pro.str() + params + body + epi.str(), optimize_);
-    else out_ << pro.str() << c6xSchedule(early + params + body + epi.str(), optimize_);
+    bool volatileLost = false;
+    const bool withPrologue = optimize_ > 0 && !backendSkipped("pro");
+    const std::string scheduled = withPrologue ? c6xSchedule(early + pro.str() + params + body + epi.str(), optimize_, &volatileLost)
+                                               : c6xSchedule(early + params + body + epi.str(), optimize_, &volatileLost);
+    if (volatileLost && !volatileAsO0_) {
+        // Fewer marked accesses left the scheduler than entered it: the function is written again, as at -O0.
+        opt::noteDecline("volatile-access-lost", fn.symbol());
+        out_.str(std::string());
+        optimize_ = fileLevel;
+        volatileAsO0_ = true;
+        emitFunction(fn);
+        volatileAsO0_ = false;
+        return;
+    }
+    if (withPrologue) out_ << scheduled;
+    else out_ << pro.str() << scheduled;
     // TI's index entry for a function an exception can pass through - one that calls, so saves B3 - naming the table
     // when there are handlers, holding the word itself when there are none. A function that calls nothing gets no
     // entry, as cl6x gives none: the linker covers the run it sits in with one EXIDX_CANTUNWIND.

@@ -56,7 +56,7 @@ they are answered, so the words are written once, in the tool.
 
 | component | number | where the number is written | the line |
 |---|---|---|---|
-| cpp11 | 1.67 | Compilers\C++Optimize\src\Version.h | `cpp11 1.67 - C++03 with C++11 extensions` |
+| cpp11 | 1.73 | Compilers\C++Optimize\src\Version.h | `cpp11 1.73 - C++03 with C++11 extensions` |
 | c90 | 1.3 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.3 - ISO C 90 compiler` |
 | shalimar, shmrt | 1.3 | Compilers\Compiler-Si\runtime\ShalimarVersion.h | `shalimar 1.3 - the Shalimar language compiler`, `shmrt 1.3 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.2 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.2 - C and Shalimar converter` |
@@ -66,9 +66,9 @@ they are answered, so the words are written once, in the tool.
 | grt | 1.0 | Windows\RT\c\version.cpp, `__grt_version` (in grtc.lib, grtcd.lib) | `grt 1.0 - GRIDE's Windows x64 run-time` |
 | asm6x | 1.4 | TI\ASM6x\src\main.cpp | `asm6x 1.4 - TMS320C6000 assembler, TI ELF` |
 | lnk6x | 1.2 | TI\LNK6x\src\main.cpp | `lnk6x 1.2 - TMS320C6000 linker, TI ELF` |
-| sim6747 | 1.3 | TI\SIM6747\src\main.cpp | `sim6747 1.3 - TMS320C6747 simulator, runs .out` |
-| vm6747 | 1.1 | TI\VM6747\src\main.cpp | `vm6747 1.1 - TMS320C6000 emulator, runs assembly` |
-| RTS6x, printf6x | 1.2 | TI\RTS6x\src\boot\version.s, `__rts6x_version` and `__printf6x_version` (a member of both libraries) | `RTS6x 1.2 - TMS320C6747 run-time support library`, `printf6x 1.2 - RTS6x's formatted output library` |
+| sim6747 | 1.5 | TI\SIM6747\src\main.cpp | `sim6747 1.5 - TMS320C6747 simulator, runs .out` |
+| vm6747 | 1.2 | TI\VM6747\src\main.cpp | `vm6747 1.2 - TMS320C6000 emulator, runs assembly` |
+| RTS6x, printf6x | 1.6 | TI\RTS6x\src\boot\version.s, `__rts6x_version` and `__printf6x_version` (a member of both libraries) | `RTS6x 1.6 - TMS320C6747 run-time support library`, `printf6x 1.6 - RTS6x's formatted output library` |
 | ar6x (a build tool, not installed) | 1.0 | TI\RTS6x\tools\ar6x\ar6x.cpp | `ar6x 1.0 - TMS320C6000 archiver, TI libraries` |
 
 How a number is given: a part built from another's sources is numbered with it and moves with it - shmrt with

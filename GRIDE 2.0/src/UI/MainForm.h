@@ -1024,10 +1024,41 @@ namespace Gride
             if (!CloseAllDocuments(nullptr)) return false;
             project = nullptr;
             props->SelectedObject = nullptr;
+            ClearLowerWindows();
             RefreshTree();
             RefreshCombos();
             UpdateUi();
             return true;
+        }
+
+        // A project closed takes what the lower windows held of it (2026-11-19: they kept the closed project's
+        // build log, errors, watches and breakpoints, and showed them under the next project): the debugger
+        // stopped, the Output pane and the Error List emptied, the debugger's panes cleared, the watches and
+        // the breakpoints gone - every editor is closed by now - and the Output pane in front.
+        void ClearLowerWindows()
+        {
+            if (debugger != nullptr)
+            {
+                // its last lines are not for the emptied pane
+                DebugEngine^ d = debugger;
+                debugger = nullptr;
+                d->Output -= gcnew TextLineHandler(this, &MainForm::OnDebuggerLine);
+                d->ProgramOutput -= gcnew TextLineHandler(this, &MainForm::OnDebugProgramLine);
+                d->Stop();
+            }
+            ClearStopArrow();
+            ClearBuildOutput();
+            txtInput->Clear();
+            if (!ProgramBusy()) txtInput->Enabled = false;
+            localsPane->ClearView();
+            callStackPane->ClearView();
+            registersPane->ClearView();
+            memoryPane->ClearView();
+            watchPane->Expressions->Clear();
+            watchPane->ClearView();
+            breakpoints->Clear();
+            breakpointsPane->Fill(breakpoints);
+            bottomTabs->SelectedTab = pageOutput;
         }
 
         void SaveProject()

@@ -20,6 +20,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -67,6 +69,8 @@ extern char **environ;
 namespace {
 
 const std::size_t kThreadFrom = 4;
+// How many threads a pool makes at a time: a set is at work before the next is made (runJobs).
+const std::size_t kThreadSet = 3;
 
 }
 
@@ -383,23 +387,124 @@ static std::string programOf(const std::string &command) {
     return command.substr(start, end == std::string::npos ? end : end - start);
 }
 
+// **The screen does not stand still** (1.70; the user's, 2026-11-18: a compiler that says nothing for ten seconds
+// reads as one that hangs). Whoever writes a line of progress notes the moment; while a Heartbeat lives, a thread
+// of its own looks four times a second, and when nothing has been noted for two seconds it writes one line saying
+// what is in hand - `  ... 12 s: 36 of 39 done, compiling X86.cpp 10 s` - and notes that.
+typedef std::chrono::steady_clock SteadyClock;
+static const SteadyClock::time_point kDriverBegan = SteadyClock::now();
+static std::atomic<long long> lastSaidAt{0};
+static long long sinceBeganMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - kDriverBegan).count();
+}
+static void noteSaid() { lastSaidAt.store(sinceBeganMs()); }
+
+namespace {
+class Heartbeat {
+public:
+    // `what` answers the line's text, or nothing when there is nothing to say; it is called on the heartbeat's
+    // own thread with no lock held, and takes diagnosticLock() itself for whatever it reads.
+    Heartbeat(bool on, std::function<std::string()> what) : stop_(false) {
+        if (!on) return;
+        noteSaid();
+        thread_ = std::thread([this, what] {
+            std::unique_lock<std::mutex> wait(sleep_);
+            while (!stop_) {
+                wake_.wait_for(wait, std::chrono::milliseconds(250));
+                if (stop_) break;
+                if (sinceBeganMs() - lastSaidAt.load() < 2000) continue;
+                const std::string line = what();
+                if (line.empty()) continue;
+                std::lock_guard<std::mutex> hold(diagnosticLock());
+                std::fprintf(stderr, "  ... %.0f s: %s\n", static_cast<double>(sinceBeganMs()) / 1000.0, line.c_str());
+                noteSaid();
+            }
+        });
+    }
+    // woken at once: a heartbeat adds nothing to the time of what it watches
+    ~Heartbeat() {
+        { std::lock_guard<std::mutex> hold(sleep_); stop_ = true; }
+        wake_.notify_all();
+        if (thread_.joinable()) thread_.join();
+    }
+private:
+    Heartbeat(const Heartbeat &);
+    Heartbeat &operator=(const Heartbeat &);
+    bool stop_;
+    std::mutex sleep_;
+    std::condition_variable wake_;
+    std::thread thread_;
+};
+}
+
 #ifdef _WIN32
+// One line a tool wrote, written whole to the stream it wrote it to: two tools at once do not write into each
+// other's lines.
+static void passOn(const std::string &line, FILE *to) {
+    std::lock_guard<std::mutex> hold(diagnosticLock());
+    std::fwrite(line.data(), 1, line.size(), to);
+    std::fflush(to);
+    noteSaid();
+}
+
+// What comes down one pipe from a tool, passed on line by line as it comes, until the tool closes its end.
+static void passOnPipe(HANDLE from, FILE *to) {
+    std::string pending;
+    char bytes[4096];
+    DWORD got = 0;
+    while (ReadFile(from, bytes, sizeof bytes, &got, nullptr) && got > 0) {
+        pending.append(bytes, got);
+        for (std::string::size_type end; (end = pending.find('\n')) != std::string::npos; ) {
+            passOn(pending.substr(0, end + 1), to);
+            pending.erase(0, end + 1);
+        }
+    }
+    if (!pending.empty()) passOn(pending + "\n", to);
+    CloseHandle(from);
+}
+
 // **Started directly, not through cmd.exe**: a machine may disable cmd by
 // policy (GRIDE's build machine does); the command line is the one a shell
 // would get - the quoted path, then the arguments - read by CreateProcess.
+//
+// **Each tool has pipes of its own** (1.70; the user's, 2026-11-18): what it writes to its output and to its
+// error stream comes down two pipes, read here as it is written - the error stream on a thread of its own - and
+// passed on to this compiler's streams a whole line at a time. A tool used to be handed this compiler's own
+// streams: several assemblers at once wrote into each other's lines, and nothing here knew that one had spoken.
 static int runDirect(const std::string &command) {
-    STARTUPINFOA si;
-    ZeroMemory(&si, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    static std::mutex oneAtATime;
+    HANDLE outRead = nullptr, outWrite = nullptr, errRead = nullptr, errWrite = nullptr;
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof pi);
-    std::vector<char> line(command.begin(), command.end());
-    line.push_back('\0');
-    if (!CreateProcessA(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return -1;
+    {
+        // One tool is made at a time: the writing ends of its pipes can be inherited for the moment it is made
+        // and are closed here before another tool is, so no tool holds another's pipe open.
+        std::lock_guard<std::mutex> one(oneAtATime);
+        SECURITY_ATTRIBUTES inherit;
+        inherit.nLength = sizeof inherit;
+        inherit.lpSecurityDescriptor = nullptr;
+        inherit.bInheritHandle = TRUE;
+        if (!CreatePipe(&outRead, &outWrite, &inherit, 0)) return -1;
+        if (!CreatePipe(&errRead, &errWrite, &inherit, 0)) { CloseHandle(outRead); CloseHandle(outWrite); return -1; }
+        SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOA si;
+        ZeroMemory(&si, sizeof si);
+        si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = outWrite;
+        si.hStdError = errWrite;
+        std::vector<char> line(command.begin(), command.end());
+        line.push_back('\0');
+        const BOOL made = CreateProcessA(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
+        CloseHandle(outWrite);
+        CloseHandle(errWrite);
+        if (!made) { CloseHandle(outRead); CloseHandle(errRead); return -1; }
+    }
+    std::thread errors(passOnPipe, errRead, stderr);
+    passOnPipe(outRead, stdout);
+    errors.join();
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -902,7 +1007,13 @@ bool Driver::linkTi() {
     for (const std::string &o : alreadyObjects_) command += " " + shellQuote(o);
     command += " -l " + rts + " -o " + shellQuote(linkTo_);
 
-    int rc = runTool(command);
+    // a link that takes long says so while it does (1.70)
+    const std::string linking = "linking " + linkTo_;
+    int rc;
+    {
+        Heartbeat beat(!quiet_, [&linking]() -> std::string { return linking; });
+        rc = runTool(command);
+    }
     if (rc != 0) {
         std::fprintf(stderr, "%s: the linker failed - the command was:\n  %s\n",
                      program_.c_str(), command.c_str());
@@ -986,7 +1097,13 @@ bool Driver::link() {
         command += " -lm";
     }
 
-    int rc = runTool(command);
+    // a link that takes long says so while it does (1.70)
+    const std::string linking = "linking " + linkTo_;
+    int rc;
+    {
+        Heartbeat beat(!quiet_, [&linking]() -> std::string { return linking; });
+        rc = runTool(command);
+    }
     if (rc != 0) {
         std::fprintf(stderr, "%s: the assembler or linker failed - the command "
                              "was:\n  %s\n", program_.c_str(), command.c_str());
@@ -1465,6 +1582,19 @@ bool Driver::runCommands(const std::vector<std::string> &commands) {
                      program_.c_str(), commands.size(),
                      commands.size() == 1 ? "" : "s", n, n == 1 ? "" : "s");
 
+    // Said when there are several, as the compiles are, and while they run and the screen stands still (1.70):
+    // cppparse's 39 assemblies took nine seconds without a word.
+    std::atomic<std::size_t> finished{0};
+    const bool several = !quiet_ && commands.size() > 1;
+    if (several) {
+        std::lock_guard<std::mutex> hold(diagnosticLock());
+        std::fprintf(stderr, "%zu assembler runs, %u thread%s\n", commands.size(), n, n == 1 ? "" : "s");
+        noteSaid();
+    }
+    Heartbeat beat(several, [&finished, &commands]() -> std::string {
+        return "assembling, " + std::to_string(finished.load()) + " of " + std::to_string(commands.size()) + " done";
+    });
+
     std::mutex say;
     std::string failed;
     std::atomic<std::size_t> next{0};
@@ -1473,12 +1603,15 @@ bool Driver::runCommands(const std::vector<std::string> &commands) {
     // **The first failure by index, not by arrival.**
     std::size_t failedAt = commands.size();
 
+    std::atomic<unsigned> atWork{0};       // threads that have taken their first command, or found none left
     auto work = [&] {
+        bool counted = false;
         for (;;) {
             std::size_t i = next.fetch_add(1);
+            if (!counted) { atWork.fetch_add(1); counted = true; }
             if (i >= commands.size()) return;
             if (!ok.load()) return;          // somebody failed; stop starting more
-            if (runTool(commands[i]) == 0) continue;
+            if (runTool(commands[i]) == 0) { finished.fetch_add(1); continue; }
             std::lock_guard<std::mutex> hold(say);
             if (i < failedAt) { failedAt = i; failed = lastToolCommand; }
             ok.store(false);
@@ -1489,9 +1622,14 @@ bool Driver::runCommands(const std::vector<std::string> &commands) {
     if (n <= 1) {
         work();
     } else {
+        // made kThreadSet at a time, each set at work before the next is made - and no more once the work is handed out
         std::vector<std::thread> pool;
         pool.reserve(n);
-        for (unsigned t = 0; t < n; t++) pool.emplace_back(work);
+        while (pool.size() < n && next.load() < commands.size()) {
+            const std::size_t upTo = pool.size() + kThreadSet < n ? pool.size() + kThreadSet : n;
+            while (pool.size() < upTo) pool.emplace_back(work);
+            while (atWork.load() < pool.size()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         for (std::thread &t : pool) t.join();
     }
 
@@ -1539,23 +1677,91 @@ bool Driver::runJobs() {
     std::atomic<std::size_t> next{0};
     std::atomic<bool> ok{true};
 
-    // **Which thread took which file, said as it happens.** A pool that hands
-    // out the next index has no fixed assignment - the numbers are the threads
-    // and not the files - so this is the only place the work can be seen.
+    // **Which thread took which file, said as it happens - and when it is done with it** (1.70). A pool that
+    // hands out the next index has no fixed assignment - the numbers are the threads and not the files - so this
+    // is the only place the work can be seen. Until 1.70 a file's start was all that was said: cppparse's 39
+    // files were all started within five seconds and the screen then stood still for ten more, until the last
+    // had ended - which reads as a compiler that hangs. Now a file says when it ends, with its seconds and the
+    // count so far, and while files are still compiling and nothing has been written for two seconds, a line
+    // says how many are done and which are being compiled, the longest first.
+    typedef SteadyClock Clock;
+    const Clock::time_point began = Clock::now();
+    auto secondsSince = [](Clock::time_point from) {
+        return std::chrono::duration<double>(Clock::now() - from).count();
+    };
+    struct Working { bool busy; std::size_t job; Clock::time_point since; };
+    std::vector<Working> working(n, Working{ false, 0, began });      // under diagnosticLock()
+    std::size_t done = 0;                                             // under diagnosticLock()
+    std::atomic<unsigned> atWork{0};       // threads that have their first file in hand, or found none left
+
+    // **The threads are made a few at a time, and a set is at work before the next is made** (the user's,
+    // 2026-11-18): a loop that made twenty threads at once had ended before the first of them had run, the files
+    // were taken in whatever order the system woke the threads, and a thread was made for work its elders had
+    // already done. Now kThreadSet are made, each takes its file and says so, and only then the next set - and
+    // none once every file is handed out.
+    // While the pool works and the screen stands still: how many are done and which are in hand, the longest first.
+    Heartbeat beat(!quiet_, [this, n, &working, &done, secondsSince]() -> std::string {
+        std::lock_guard<std::mutex> hold(diagnosticLock());
+        std::vector<std::pair<double, std::size_t> > inHand;
+        for (unsigned t = 0; t < n; t++)
+            if (working[t].busy) inHand.push_back(std::make_pair(secondsSince(working[t].since), working[t].job));
+        if (inHand.empty()) return std::string();
+        std::sort(inHand.begin(), inHand.end(), [](const std::pair<double, std::size_t> &a,
+                                                   const std::pair<double, std::size_t> &b) { return a.first > b.first; });
+        std::string names;
+        const std::size_t shown = inHand.size() < 3 ? inHand.size() : 3;
+        for (std::size_t k = 0; k < shown; k++) {
+            const std::string &in = jobs_[inHand[k].second].input;
+            const std::size_t slash = in.find_last_of("/\\");
+            char took[32];
+            std::snprintf(took, sizeof took, " %.0f s", inHand[k].first);
+            names += (k ? ", " : "") + (slash == std::string::npos ? in : in.substr(slash + 1)) + took;
+        }
+        if (inHand.size() > shown) names += ", and " + std::to_string(inHand.size() - shown) + " more";
+        return std::to_string(done) + " of " + std::to_string(jobs_.size()) + " done, compiling " + names;
+    });
     std::vector<std::thread> pool;
     pool.reserve(n);
-    for (unsigned t = 0; t < n; t++) {
-        pool.emplace_back([this, t, &next, &ok] {
-            for (;;) {
-                std::size_t i = next.fetch_add(1);
-                if (i >= jobs_.size()) return;
+    auto work = [this, &next, &ok, &working, &done, &atWork, secondsSince](unsigned t) {
+        bool counted = false;
+        for (;;) {
+            std::size_t i = next.fetch_add(1);
+            if (i >= jobs_.size()) break;
+            {
+                std::lock_guard<std::mutex> hold(diagnosticLock());
+                working[t].busy = true;
+                working[t].job = i;
+                working[t].since = Clock::now();
                 if (!quiet_) {
-                    std::lock_guard<std::mutex> hold(diagnosticLock());
                     std::fprintf(stderr, "  [thread %u] %s\n", t + 1, jobs_[i].input.c_str());
+                    noteSaid();
                 }
-                if (!compileCaught(jobs_[i])) ok.store(false);
             }
-        });
+            // at work: its first file is in hand and said - the thread that makes the pool may make the next set
+            if (!counted) { atWork.fetch_add(1); counted = true; }
+            const bool compiled = compileCaught(jobs_[i]);
+            if (!compiled) ok.store(false);
+            {
+                std::lock_guard<std::mutex> hold(diagnosticLock());
+                working[t].busy = false;
+                done++;
+                if (!quiet_) {
+                    std::fprintf(stderr, "  [thread %u] %s %s - %.1f s, %zu of %zu\n", t + 1,
+                                 compiled ? "done" : "failed", jobs_[i].input.c_str(),
+                                 secondsSince(working[t].since), done, jobs_.size());
+                    noteSaid();
+                }
+            }
+        }
+        if (!counted) atWork.fetch_add(1);       // it found every file taken
+    };
+    while (pool.size() < n && next.load() < jobs_.size()) {
+        const std::size_t upTo = pool.size() + kThreadSet < n ? pool.size() + kThreadSet : n;
+        while (pool.size() < upTo) {
+            const unsigned t = static_cast<unsigned>(pool.size());
+            pool.emplace_back(work, t);
+        }
+        while (atWork.load() < pool.size()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     for (std::thread &t : pool) t.join();
     return ok.load();

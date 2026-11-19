@@ -1944,8 +1944,17 @@ StmtPtr Parser::tryStatement(std::size_t pos, const std::function<StmtPtr()> &bo
             }
             // Falling off the end destroys the caught object; a jump out did for itself.
             if (alive_.size() > aliveBeforeCaught) {
+                // **And an exception leaving the handler destroys it too** - a throw from the block, or `throw;`
+                // ([except.handle]/16): a state of the funclet, as a local of the block has. Until 1.69 there
+                // was none, and `catch (E e) { throw 1; }` left e standing on Windows, where the other targets'
+                // pad destroys it.
+                std::vector<StmtPtr> guarded;
+                guarded.push_back(std::move(mh.body));
+                std::vector<StmtPtr> onUnwind;
+                emitDestructors(onUnwind, aliveBeforeCaught, cpos);
+                StmtPtr covered = cleanupRegion(std::move(guarded), StmtPtr(new Block(std::move(onUnwind))));
                 std::vector<StmtPtr> both;
-                both.push_back(std::move(mh.body));
+                both.push_back(std::move(covered));
                 emitDestructors(both, aliveBeforeCaught, cpos);
                 alive_.resize(aliveBeforeCaught);
                 Block *b = new Block(std::move(both));
@@ -2121,10 +2130,12 @@ StmtPtr Parser::tryStatement(std::size_t pos, const std::function<StmtPtr()> &bo
         const std::string wasHandlerLabel2 = handlerResumeLabel_;
         const int wasHandlerPtr2 = handlerResumePtr_;
         const int wasHandlerSel2 = handlerResumeSel_;
+        const std::size_t wasHandlerAliveFrom2 = handlerAliveFrom_;
         if (!microsoft) {
             handlerResumeLabel_ = endCatchLabel;
             handlerResumePtr_ = padPtr;
             handlerResumeSel_ = padSel;
+            handlerAliveFrom_ = alive_.size();       // what the handler's block builds from here is its pads' to destroy
         }
         const bool wasCtorHandler = inCtorTryHandler_;
         inCtorTryHandler_ = rethrows;
@@ -2146,6 +2157,7 @@ StmtPtr Parser::tryStatement(std::size_t pos, const std::function<StmtPtr()> &bo
         handlerResumeLabel_ = wasHandlerLabel2;
         handlerResumePtr_ = wasHandlerPtr2;
         handlerResumeSel_ = wasHandlerSel2;
+        handlerAliveFrom_ = wasHandlerAliveFrom2;
         const bool canThrow = mayThrow_ > throwsBefore || padNamed;
         handlerFrom_.pop_back();
         handlerSwitchDepth_.pop_back();
@@ -2176,6 +2188,10 @@ StmtPtr Parser::tryStatement(std::size_t pos, const std::function<StmtPtr()> &bo
             // what its body built before this `try` is destroyed here first.
             if (!beyond.empty() && beyond == wasChain && aliveOutside > wasAliveFrom)
                 emitDestructors(padSteps, wasAliveFrom, pos, -1, aliveOutside);
+            // **Or to the pad of the handler this `try` sits in**: what that handler's block built before this
+            // `try` is destroyed here first, for the same reason (1.69; the suite's eh05, whose `b` stood).
+            if (!beyond.empty() && beyond == wasHandlerLabel && aliveOutside > handlerAliveFrom_)
+                emitDestructors(padSteps, handlerAliveFrom_, pos, -1, aliveOutside);
             if (!beyond.empty()) {
                 padSteps.push_back(StmtPtr(new Goto(beyond)));
             } else {
@@ -2322,6 +2338,9 @@ StmtPtr Parser::tryStatement(std::size_t pos, const std::function<StmtPtr()> &bo
     // what its body built before this `try` is destroyed here first.
     if (!beyondTry.empty() && beyondTry == wasChain && aliveOutside > wasAliveFrom)
         emitDestructors(resume, wasAliveFrom, pos, -1, aliveOutside);
+    // the same where it is the pad of the handler this `try` sits in that takes over (1.69)
+    if (!beyondTry.empty() && beyondTry == wasHandlerLabel && aliveOutside > handlerAliveFrom_)
+        emitDestructors(resume, handlerAliveFrom_, pos, -1, aliveOutside);
     if (beyondTry.empty()) resume.push_back(resumeUnwinding(pointerSlot));
     else                   resume.push_back(StmtPtr(new Goto(beyondTry)));
     StmtPtr chain = unwindPad(std::move(resume));

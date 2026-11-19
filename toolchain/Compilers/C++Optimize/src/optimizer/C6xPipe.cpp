@@ -2004,6 +2004,16 @@ void pipelineLoops(std::vector<Line> &v) {
             if (tracing()) std::fprintf(stderr, "pipe %s: %s [window: %s]\n", to.c_str(), why.c_str(), "the head is not above");
             continue;
         }
+        // **A loop with a volatile access is kept as written**: the pipeliner reads ahead of the turn it is in and runs a
+        // prologue and an epilogue of partial turns, and a volatile object is read and written exactly when the program does.
+        if (above) {
+            bool touches = false;
+            for (std::size_t k = index.lastBefore(v[i].ops[0], i, i); k < i && !touches; k++) touches = volatileAccess(v[k]);
+            if (touches) {
+                if (tracing()) std::fprintf(stderr, "pipe %s: a volatile access, kept as written [window: a volatile access]\n", v[i].ops[0].c_str());
+                continue;
+            }
+        }
         if (v[i].pred.empty() || !recognise(v, i, labels, named, L, why)) {
             if (v[i].pred.empty()) why = "an unconditional back branch";
             // Not counted: a loop that leaves on a byte it reads takes eight turns of one aligned block at a time.

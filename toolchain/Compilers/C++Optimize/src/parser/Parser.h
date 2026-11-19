@@ -1871,6 +1871,7 @@ private:
         std::string tryChainLabel;
         int tryChainPointerSlot = 0, tryChainSelectorSlot = 0;
         std::size_t tryChainAliveFrom = 0;
+        std::size_t handlerAliveFrom = 0;
         std::vector<Try *> tryBodySegments;
         int tryBodySerial = -1;
         int mayThrow = 0;
@@ -2531,6 +2532,12 @@ private:
     // everything the *body* built, not only what its own block did: it jumps to
     // the chain instead of resuming, so no enclosing pad runs after it.
     std::size_t tryChainAliveFrom_ = 0;
+    // The same for a handler: how much was alive when its block was entered. A cleanup inside the handler hands
+    // over to the handler's own pad ($endcatch) and does not resume, so no enclosing cleanup of the handler runs
+    // after it - its pad destroys everything the handler's block built so far, not only its own block's. Until
+    // 1.69 it destroyed its own block's alone: `catch (int e) { T t(e); { T u(e); throw; } }` left t standing
+    // on the Itanium targets and the C6000 ([except.ctor]/1; the suite's eh05 and eh09).
+    std::size_t handlerAliveFrom_ = 0;
     std::vector<Try *> tryBodySegments_;
     // 1-based, first occurrence winning, matching Walker::lsdaTable byte for byte.
     int typeIndexFor(const std::string &symbol);
