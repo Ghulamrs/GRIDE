@@ -1,7 +1,7 @@
 {
   "name": "strsplit",
   "groups": {
-    "Sources": ["strsplit.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "strsplit",

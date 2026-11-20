@@ -1,7 +1,7 @@
 {
   "name": "demo",
   "groups": {
-    "Sources": ["greet.c", "main.c"]
+    "Sources": ["*.c"]
   },
   "build": {
     "target": "demo",

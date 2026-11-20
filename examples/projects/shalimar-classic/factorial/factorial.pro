@@ -1,7 +1,7 @@
 {
   "name": "factorial",
   "groups": {
-    "Sources": ["factorial.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "factorial",

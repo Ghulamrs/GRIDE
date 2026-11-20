@@ -2177,6 +2177,7 @@ void Sema::localDecl(cxx::Decl* d, Scope* in, bool isHandler)
         if (!dcl) continue;
         std::vector<Symbol*> params;
         const Type* t = completedArray(applyDeclarator(base, *dcl, in, &params), id.init);
+        if (isHandler) t = handlerType(t, dcl->loc);
         const std::string& name = dcl->name.parts.empty() ? std::string("") : dcl->name.parts.back().ident;
         if (d->spec.isTypedef) { Symbol* td = m_prog.newSymbol(Symbol::Typedef, name, in); td->type = t; td->loc = dcl->loc; dcl->semaSym = td; continue; }
         if (t->kind == Type::Function) { declareFunction(d, dcl, d->spec, in, cxx::AccessPublic, t, params); continue; }
@@ -2340,13 +2341,107 @@ void Sema::stmt(cxx::Stmt* s, Scope* in, Symbol* fn)
         for (size_t i = 0; i < s->kids.size(); ++i) stmt(s->kids[i], in, fn);
         break;
     }
-    case cxx::Stmt::Try: for (size_t i = 0; i < s->kids.size(); ++i) stmt(s->kids[i], in, fn); break;
+    case cxx::Stmt::Try: for (size_t i = 0; i < s->kids.size(); ++i) stmt(s->kids[i], in, fn); handlerOrder(s); break;
     case cxx::Stmt::Handler: {
         Scope* b = m_prog.newScope(Scope::Block, in, fn);
         if (s->decl) localDecl(s->decl, b, true);
         for (size_t i = 0; i < s->kids.size(); ++i) stmt(s->kids[i], b, fn);
         break;
     }
+    }
+}
+
+// The type of a handler's exception-declaration (15.3). "Array of T" and "function returning T" are "pointer to T"
+// and "pointer to function returning T" (15.3/2), as for a parameter: the handler's variable is that pointer, and so
+// is the type the handler is matched by (an unnamed `catch (void ())` stopped the compiler, a named one declared a
+// function; `catch (int a[3])` was matched as an array, which nothing thrown is). The type shall not be incomplete,
+// nor a pointer or a reference to an incomplete type, cv void* apart (15.3/1): S163, and the type is the error type
+// from there on. An incomplete class, void and an array of unknown bound are the incomplete types; a pointer to a
+// pointer to one, a reference to a pointer to one and a pointer to a member of one are complete. cl 19.52 refuses the
+// type itself (C2687) and the reference (C2316) and takes the pointer without a word; clang refuses all three
+const Type* Sema::handlerType(const Type* t, const cxx::Loc& at)
+{
+    if (!t || t->kind == Type::Error || t->isDependent()) return t;
+    if (t->kind == Type::Array) t = m_types.pointer(t->inner);
+    else if (t->kind == Type::Function) t = m_types.pointer(t);
+    const bool reference = t->kind == Type::Reference;
+    const Type* object = reference ? t->inner : t;
+    const bool pointer = !reference && object && object->kind == Type::Pointer;
+    const Type* to = pointer ? object->inner : object;
+    if (!to || to->kind == Type::Error || to->isDependent()) return t;
+    if (pointer && to->isVoid()) return t;
+    const bool incomplete = to->isVoid() || (to->kind == Type::Class && to->decl && !to->decl->isDefinition) || (to->kind == Type::Array && to->arraySize < 0);
+    if (!incomplete) return t;
+    error(at, "S163", "'" + t->text() + "': a handler cannot catch " + (pointer ? "a pointer to " : reference ? "a reference to " : "") + "the incomplete type '" + to->text()
+        + "' (C++98 15.3/1; " + (pointer ? "cl accepts it" : reference ? "cl C2316" : "cl C2687") + ")");
+    return m_types.error();
+}
+
+// The handlers of one try block, in their order (15.3). A handler after catch (...) is ill-formed (15.3/6: S161,
+// cl C2311). A handler that an earlier one of the block hides is valid and never entered (15.3/5), so it is a warning
+// (S162) where cl reports it: for the same type, cv-qualifiers and references apart (cl makes these errors: C2312,
+// C2313 when the earlier one is the reference, C2315 when the later one is), for a class after an unambiguous public
+// base class of it and for a pointer to one after a pointer to the other (cl's warning C4286), and for a pointer
+// after one to the same type with more qualifiers (C2312). Given only where 15.3/3 says the earlier handler catches
+// everything the later one would: cl's C4286 for a private or ambiguous base and for `B*` before `const D*` is not
+// repeated. Not given where cl is silent though the handler is dead (`D&` before `const D&`, `B` before `D&`,
+// `void*` before a pointer, a reference to a pointer before a pointer to a derived class)
+void Sema::handlerOrder(cxx::Stmt* tryStmt)
+{
+    std::vector<cxx::Stmt*> hs;
+    for (size_t i = 0; i < tryStmt->kids.size(); ++i) if (tryStmt->kids[i] && tryStmt->kids[i]->kind == cxx::Stmt::Handler) hs.push_back(tryStmt->kids[i]);
+    std::vector<const Type*> types(hs.size(), static_cast<const Type*>(0));
+    for (size_t i = 0; i < hs.size(); ++i) {
+        const cxx::Decl* d = hs[i]->decl;
+        if (hs[i]->catchAll || !d || d->kind != cxx::Decl::Simple || d->declarators.empty() || !d->declarators[0].decl) continue;
+        const Symbol* var = d->declarators[0].decl->semaSym;
+        if (var && var->kind == Symbol::Variable && var->type && !var->type->isDependent()) types[i] = var->type;
+    }
+    for (size_t i = 1; i < hs.size(); ++i) {
+        size_t all = i;
+        for (size_t k = 0; k < i && all == i; ++k) if (hs[k]->catchAll) all = k;
+        if (all != i) {
+            error(hs[i]->loc, "S161", "a handler after 'catch (...)' on line " + intToString(hs[all]->loc.line) + ": '...' must be the last handler of its try block (C++98 15.3/6; cl C2311)");
+            continue;
+        }
+        if (!types[i]) continue;
+        const bool ref2 = types[i]->kind == Type::Reference;
+        const Type* u2 = m_types.decay(m_types.unref(types[i]));
+        const Type* v2 = m_types.unqualified(u2);
+        if (v2->kind == Type::Error) continue;
+        for (size_t k = 0; k < i; ++k) {
+            if (!types[k]) continue;
+            const bool ref1 = types[k]->kind == Type::Reference;
+            const Type* u1 = m_types.decay(m_types.unref(types[k]));
+            const Type* v1 = m_types.unqualified(u1);
+            const char* how = 0;
+            if (v1 == v2) {
+                // two references: cl reports the later one only when it has no qualifier the earlier one lacks
+                if (ref1 && ref2 && ((u2->isConst && !u1->isConst) || (u2->isVolatile && !u1->isVolatile))) continue;
+                how = ref2 && !ref1 ? "reference is caught by '%' (cl C2315)" : ref1 && !ref2 ? "is caught by reference ('%') (cl C2313)" : "is caught by '%' (cl C2312)";
+            } else {
+                const Type* c1 = v1; const Type* c2 = v2;
+                bool pointers = false;
+                if (v1->kind == Type::Pointer && v2->kind == Type::Pointer && !ref1 && !ref2 && v1->inner && v2->inner) {
+                    // a qualification conversion of the pointer thrown: the earlier pointee has every qualifier of the later
+                    if ((v2->inner->isConst && !v1->inner->isConst) || (v2->inner->isVolatile && !v1->inner->isVolatile)) continue;
+                    c1 = m_types.unqualified(v1->inner); c2 = m_types.unqualified(v2->inner);
+                    pointers = true;
+                }
+                if (pointers && c1 == c2) how = "is caught by '%' (cl C2312)";
+                else if (c1->kind == Type::Class && c2->kind == Type::Class && c1->decl && c2->decl && c1->decl != c2->decl && c2->decl->isDefinition
+                         && (pointers || ref1 || !ref2)
+                         && derivesFrom(c2->decl, c1->decl, 0) && baseSubobjects(c2->decl, c1->decl) == 1
+                         && accessIn(c2->decl, c1->decl, cxx::AccessPublic, 0, 0) == 0) how = "is caught by base class ('%') (cl C4286)";
+            }
+            if (!how) continue;
+            std::string text = how;
+            const size_t at = text.find('%');
+            text = text.substr(0, at) + types[k]->text() + text.substr(at + 1);
+            const size_t tail = text.rfind(" (cl");
+            warning(hs[i]->loc, "S162", "'" + types[i]->text() + "': " + text.substr(0, tail) + " on line " + intToString(hs[k]->loc.line) + ": the handler is never entered" + text.substr(tail));
+            break;
+        }
     }
 }
 

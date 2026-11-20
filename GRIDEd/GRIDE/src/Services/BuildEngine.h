@@ -1785,7 +1785,10 @@ namespace Gride { namespace Services {
             }
             // the C runtime in force, which every name a project has for it (libc.a, rts6740*, rts6x.lib ...) is read as
             List<String^>^ libs = gcnew List<String^>();
-            String^ rts = rts6x ? RideToolchain::RtsLibrary(debug) : eh ? cd->RuntimeLibrary : cd->RuntimeFallback;
+            // A project read from CCS links RTS6x's optimized library in both configurations, as CCS links its one
+            // rts6740 library in both: the project's linker command file is a board's memory, sized for that. With
+            // rts6xd.lib the Debug program of ccsSampleExt asked 339 KB of the 256 KB its C6747.cmd gives.
+            String^ rts = rts6x ? RideToolchain::RtsLibrary(debug && !p->IsCcs) : eh ? cd->RuntimeLibrary : cd->RuntimeFallback;
             bool namedRts = false;
             for each (String^ lib in Filled(p, cfg->Libs))
             {

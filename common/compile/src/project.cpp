@@ -1,6 +1,7 @@
 #include "project.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <set>
 
 namespace gride { namespace compile {
@@ -392,6 +393,165 @@ std::vector<Group> compacted(const Project &p, FileSystem &fs, const Words &neve
         groups[most].entries = kept;
     }
     return groups;
+}
+
+}}
+
+// ---- what an outlook writes (3.4, "What an outlook writes") ----
+
+namespace gride { namespace compile {
+
+namespace {
+
+// a file's path as an entry has it: relative to the project with '/', or whole when it is not under the project
+std::string entryFor(const Project &p, const std::string &file) {
+    std::string f = tidy(file);
+    return under(p.folder, f) && !samePath(p.folder, f) ? forward(relative(p.folder, f)) : forward(f);
+}
+
+std::string folderPart(const std::string &rel) {
+    size_t slash = rel.find_last_of('/');
+    return slash == std::string::npos ? std::string() : rel.substr(0, slash);
+}
+
+// the entry of the project that names this file, as (group, entry) indices; false when none does
+bool namedAt(const Project &p, const std::string &file, size_t &group, size_t &entry) {
+    for (size_t g = 0; g < p.groups.size(); ++g)
+        for (size_t e = 0; e < p.groups[g].entries.size(); ++e)
+            if (!wildcard(p.groups[g].entries[e]) && samePath(combine(p.folder, p.groups[g].entries[e]), file)) { group = g; entry = e; return true; }
+    return false;
+}
+
+// the group a file is in as the project stands, or "" - and the entry that gave it
+std::string groupOf(const Project &p, FileSystem &fs, const std::string &file, std::string *entry = 0) {
+    ProjectFiles all = resolveFiles(p, fs, neverMatched(p));
+    for (size_t i = 0; i < all.files.size(); ++i)
+        if (samePath(all.files[i].path, file)) { if (entry) *entry = all.files[i].entry; return all.files[i].group; }
+    return std::string();
+}
+
+Group &groupNamed(Project &p, const std::string &name) {
+    for (size_t g = 0; g < p.groups.size(); ++g) if (same(p.groups[g].name, name)) return p.groups[g];
+    Group made;
+    made.name = name;
+    p.groups.push_back(made);
+    return p.groups.back();
+}
+
+}
+
+Words neverMatched(const Project &p) {
+    Words never;
+    never.push_back(combine(p.folder, "out"));
+    never.push_back(combine(p.folder, "obj"));
+    if (p.configurations.is(Json::Object))
+        for (size_t i = 0; i < p.configurations.size(); ++i) {
+            const Json &c = p.configurations.valueAt(i);
+            const char *keys[2] = { "outDir", "objDir" };
+            for (int k = 0; k < 2; ++k) {
+                std::string dir = trim(c.get(keys[k]).text());
+                if (dir.empty()) continue;
+                dir = combine(p.folder, dir);
+                if (!samePath(dir, p.folder)) addOnce(never, tidy(dir));
+            }
+        }
+    return never;
+}
+
+bool addFile(Project &p, FileSystem &fs, const Definitions &d, const std::string &group, const std::string &file, std::string &note) {
+    std::string f = tidy(file);
+    if (!groupOf(p, fs, f).empty()) return false;                       // a name or a pattern has it already
+    std::string rel = entryFor(p, f);
+    bool inside = under(p.folder, f) && !samePath(p.folder, f);
+    bool changed = false;
+    // taken out before ("exclude" names it): the entry that keeps it out goes, and a pattern may have it again
+    for (size_t i = 0; i < p.exclude.size();)
+        if (!wildcard(p.exclude[i]) && same(forward(tidy(p.exclude[i])), rel)) { p.exclude.erase(p.exclude.begin() + i); changed = true; }
+        else ++i;
+    if (changed && !groupOf(p, fs, f).empty()) {
+        note = rel + " is no longer in \"exclude\"";
+        return true;
+    }
+    Group &g = groupNamed(p, group);
+    std::string folder = folderPart(rel), ext = extension(rel);
+    // names are how this project lists files of this kind in this folder: one more name
+    bool byName = !inside || ext.empty() || excluded(p.exclude, rel);
+    for (size_t k = 0; k < p.groups.size() && !byName; ++k)
+        for (size_t e = 0; e < p.groups[k].entries.size() && !byName; ++e) {
+            const std::string &entry = p.groups[k].entries[e];
+            if (wildcard(entry) || absolute(entry)) continue;
+            std::string er = forward(tidy(entry));
+            if (same(folderPart(er), folder) && extension(er) == ext) byName = true;
+        }
+    Words never = neverMatched(p);
+    for (size_t n = 0; n < never.size() && !byName; ++n) if (under(never[n], f)) byName = true;
+    if (!byName) {
+        // no entry covers the folder: its pattern, the file's own name before it where the language's first file is
+        // the program's own and this is the group's first of the kind
+        std::string pattern = (folder.empty() ? std::string() : folder + "/") + "*" + ext;
+        const LanguageDef *language = d.languageOf("x" + ext);
+        bool first = true;
+        for (size_t e = 0; e < g.entries.size(); ++e) if (extension(g.entries[e]) == ext) first = false;
+        Words before = g.entries;
+        if (language && d.compiledAsOne(*language) && first) g.entries.push_back(rel);
+        g.entries.push_back(pattern);
+        ProjectFiles all = resolveFiles(p, fs, never);
+        size_t came = 0;
+        bool has = false;
+        for (size_t i = 0; i < all.files.size(); ++i) {
+            if (samePath(all.files[i].path, f)) has = true;
+            else if (same(all.files[i].group, g.name) && all.files[i].entry == pattern) ++came;
+        }
+        if (has) {
+            // said only where the pattern brought more than the file asked for: a new project's first file needs no line
+            std::string head = g.name + ": " + pattern + " is written for " + rel;
+            if (came == 1) note = head + " - 1 more file of the folder is in the project with it";
+            else if (came > 1) { char n[24]; std::sprintf(n, "%lu", static_cast<unsigned long>(came)); note = head + " - " + n + " more files of the folder are in the project with it"; }
+            return true;
+        }
+        g.entries = before;                                             // the file is not there yet, or another group's pattern would not let it in
+    }
+    g.entries.push_back(rel);
+    return true;
+}
+
+bool removeFile(Project &p, FileSystem &fs, const std::string &file, std::string &note) {
+    std::string f = tidy(file);
+    size_t g = 0, e = 0;
+    bool changed = false;
+    if (namedAt(p, f, g, e)) {
+        p.groups[g].entries.erase(p.groups[g].entries.begin() + e);
+        changed = true;
+    }
+    // a pattern gives it (or gives it now that its name is gone): "exclude" keeps it out of every group
+    std::string entry, group = groupOf(p, fs, f, &entry);
+    if (!group.empty()) {
+        std::string rel = entryFor(p, f);
+        p.exclude.push_back(rel);
+        note = rel + " is in \"exclude\" now: " + entry + " of " + group + " would take it";
+        changed = true;
+    }
+    return changed;
+}
+
+bool renameFile(Project &p, FileSystem &, const std::string &from, const std::string &to) {
+    size_t g = 0, e = 0;
+    if (!namedAt(p, tidy(from), g, e)) return false;
+    p.groups[g].entries[e] = entryFor(p, to);
+    return true;
+}
+
+bool namesAsPatterns(Project &p, FileSystem &fs, const Definitions &d, std::string &note) {
+    std::vector<Group> after = compacted(p, fs, neverMatched(p), d);
+    std::string said;
+    for (size_t g = 0; g < after.size() && g < p.groups.size(); ++g) {
+        if (after[g].entries == p.groups[g].entries) continue;
+        said +=(said.empty() ? "" : "; ") + after[g].name + ": " + join(after[g].entries, ", ");
+    }
+    if (said.empty()) return false;
+    p.groups = after;
+    note = "the project's lists of names are written as patterns, which give the same files - " + said;
+    return true;
 }
 
 }}

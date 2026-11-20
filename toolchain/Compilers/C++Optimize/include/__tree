@@ -34,11 +34,11 @@ struct __tree_node : __tree_link {
     explicit __tree_node(const V &v) : value(v) { height = 1; }
 };
 
-inline __tree_link *__tree_leftmost(__tree_link *n) { while (n->left != 0) n = n->left; return n; }
-inline __tree_link *__tree_rightmost(__tree_link *n) { while (n->right != 0) n = n->right; return n; }
+inline __tree_link *__tree_leftmost(__tree_link *n) noexcept { while (n->left != 0) n = n->left; return n; }
+inline __tree_link *__tree_rightmost(__tree_link *n) noexcept { while (n->right != 0) n = n->right; return n; }
 
 // In-order successor; the largest element's is the sentinel, the root's parent.
-inline __tree_link *__tree_next(__tree_link *n) {
+inline __tree_link *__tree_next(__tree_link *n) noexcept {
     if (n->right != 0) return __tree_leftmost(n->right);
     __tree_link *p = n->parent;
     while (p->right == n) { n = p; p = p->parent; }
@@ -46,7 +46,7 @@ inline __tree_link *__tree_next(__tree_link *n) {
 }
 
 // In-order predecessor; the sentinel's is the largest element.
-inline __tree_link *__tree_prev(__tree_link *n, __tree_link *head) {
+inline __tree_link *__tree_prev(__tree_link *n, __tree_link *head) noexcept {
     if (n == head) return __tree_rightmost(head->left);
     if (n->left != 0) return __tree_rightmost(n->left);
     __tree_link *p = n->parent;
@@ -65,8 +65,8 @@ public:
     typedef V *pointer;
     typedef V &reference;
     typedef bidirectional_iterator_tag iterator_category;
-    __tree_iterator() : n_(0), head_(0) {}
-    __tree_iterator(__tree_link *n, __tree_link *head) : n_(n), head_(head) {}
+    __tree_iterator() noexcept : n_(0), head_(0) {}
+    __tree_iterator(__tree_link *n, __tree_link *head) noexcept : n_(n), head_(head) {}
     V &operator*() const { return static_cast<__tree_node<V> *>(n_)->value; }
     V *operator->() const { return &static_cast<__tree_node<V> *>(n_)->value; }
     __tree_iterator &operator++() { n_ = __tree_next(n_); return *this; }
@@ -75,8 +75,8 @@ public:
     __tree_iterator operator--(int) { __tree_iterator was = *this; n_ = __tree_prev(n_, head_); return was; }
     bool operator==(const __tree_iterator &o) const { return n_ == o.n_; }
     bool operator!=(const __tree_iterator &o) const { return n_ != o.n_; }
-    __tree_link *link() const { return n_; }
-    __tree_link *head() const { return head_; }
+    __tree_link *link() const noexcept { return n_; }
+    __tree_link *head() const noexcept { return head_; }
 private:
     __tree_link *n_;
     __tree_link *head_;
@@ -90,10 +90,10 @@ public:
     typedef const V *pointer;
     typedef const V &reference;
     typedef bidirectional_iterator_tag iterator_category;
-    __tree_const_iterator() : n_(0), head_(0) {}
-    __tree_const_iterator(const __tree_link *n, const __tree_link *head)
+    __tree_const_iterator() noexcept : n_(0), head_(0) {}
+    __tree_const_iterator(const __tree_link *n, const __tree_link *head) noexcept
         : n_(const_cast<__tree_link *>(n)), head_(const_cast<__tree_link *>(head)) {}
-    __tree_const_iterator(const __tree_iterator<V> &i) : n_(i.link()), head_(i.head()) {}
+    __tree_const_iterator(const __tree_iterator<V> &i) noexcept : n_(i.link()), head_(i.head()) {}
     const V &operator*() const { return static_cast<const __tree_node<V> *>(n_)->value; }
     const V *operator->() const { return &static_cast<const __tree_node<V> *>(n_)->value; }
     __tree_const_iterator &operator++() { n_ = __tree_next(n_); return *this; }
@@ -102,8 +102,8 @@ public:
     __tree_const_iterator operator--(int) { __tree_const_iterator was = *this; n_ = __tree_prev(n_, head_); return was; }
     bool operator==(const __tree_const_iterator &o) const { return n_ == o.n_; }
     bool operator!=(const __tree_const_iterator &o) const { return n_ != o.n_; }
-    __tree_link *link() const { return n_; }
-    __tree_link *head() const { return head_; }
+    __tree_link *link() const noexcept { return n_; }
+    __tree_link *head() const noexcept { return head_; }
 private:
     __tree_link *n_;
     __tree_link *head_;
@@ -157,14 +157,14 @@ public:
     }
     ~__tree() { clear(); }
 
-    size_type size() const { return size_; }
+    size_type size() const noexcept { return size_; }
     size_type max_size() const {
         typedef typename nodes_::node_alloc node_alloc;
         node_alloc na(alloc_);
         return allocator_traits<node_alloc>::max_size(na);
     }
-    bool empty() const { return size_ == 0; }
-    void clear() { destroy(head_.left); head_.left = 0; size_ = 0; }
+    bool empty() const noexcept { return size_ == 0; }
+    void clear() noexcept { destroy(head_.left); head_.left = 0; size_ = 0; }
     Alloc allocator() const { return alloc_; }
     // The two exchange their nodes; the roots are re-hung from the sentinel each belongs to.
     void swap(__tree &o) {
@@ -177,12 +177,12 @@ public:
     }
     const Compare &compare() const { return comp_; }
 
-    iterator begin() { return iterator(head_.left != 0 ? __tree_leftmost(head_.left) : &head_, &head_); }
-    iterator end() { return iterator(&head_, &head_); }
-    const_iterator begin() const {
+    iterator begin() noexcept { return iterator(head_.left != 0 ? __tree_leftmost(head_.left) : &head_, &head_); }
+    iterator end() noexcept { return iterator(&head_, &head_); }
+    const_iterator begin() const noexcept {
         return const_iterator(head_.left != 0 ? __tree_leftmost(head_.left) : &head_, &head_);
     }
-    const_iterator end() const { return const_iterator(&head_, &head_); }
+    const_iterator end() const noexcept { return const_iterator(&head_, &head_); }
 
     // The first element not ordered before k, and the first ordered after it.
     __tree_link *lowerLink(const key_type &k) const {

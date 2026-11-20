@@ -1,8 +1,8 @@
 {
   "name": "average-c90",
   "groups": {
-    "Sources": ["src/main.c", "src/rng.c", "src/stats.c"],
-    "Headers": ["src/rng.h", "src/stats.h"]
+    "Sources": ["src/*.c"],
+    "Headers": ["src/*.h"]
   },
   "build": {
     "target": "average-c90",

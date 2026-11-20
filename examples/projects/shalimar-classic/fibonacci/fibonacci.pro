@@ -1,7 +1,7 @@
 {
   "name": "fibonacci",
   "groups": {
-    "Sources": ["fibonacci.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "fibonacci",

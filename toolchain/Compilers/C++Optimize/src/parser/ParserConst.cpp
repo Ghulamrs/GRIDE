@@ -82,7 +82,7 @@ void Parser::refuseDeleted(const Signature &f, std::size_t pos) const {
     const std::string name = f.owner.empty() ? f.name : f.owner + "::" + f.name;
     if (f.implicit)
         src_.fail(pos, "'" + name + "' is deleted - the compiler would write it, and [class.copy] deletes "
-                       "it: a move written '= default', or a base or member whose own is deleted");
+                       "it: a move the class declares, or a base or member whose own is deleted");
     src_.fail(pos, "'" + name + "' is deleted - it was declared '= delete', and a deleted function "
                    "cannot be called, copied from or taken the address of");
 }
@@ -92,6 +92,8 @@ void Parser::defaultedMember(DefaultedMember &m, Access access, std::size_t pos,
     if (m.is) src_.fail(pos, what + " is defaulted twice");
     m.is = true;
     m.access = access;
+    m.quiet = pendingNoexcept_;
+    pendingNoexcept_ = false;
 }
 
 // What the class wrote `= default` on, or nothing.
@@ -163,21 +165,23 @@ bool Parser::isFriendClassOf(const Type *cls) const {
     return false;
 }
 
-// The implicit member a `= default` stands for was declared public; it takes the access it was written under.
+// The implicit member a `= default` stands for was declared public; it takes the access it was written under,
+// and `noexcept` where it was written with it.
 void Parser::applyDefaultedAccess(const std::string &tag, const Type *type) {
     std::map<std::string, Defaulted>::const_iterator it = defaulted_.find(tag);
     if (it == defaulted_.end()) return;
     const Defaulted &df = it->second;
-    if (const Signature *f = defaultConstructorOf(type))
-        if (df.defaultCtor.is) functions_[static_cast<std::size_t>(f - &functions_[0])].access = df.defaultCtor.access;
-    if (const Signature *f = copyConstructorOf(type))
-        if (df.copyCtor.is) functions_[static_cast<std::size_t>(f - &functions_[0])].access = df.copyCtor.access;
-    if (const Signature *f = moveConstructorOf(type))
-        if (df.moveCtor.is) functions_[static_cast<std::size_t>(f - &functions_[0])].access = df.moveCtor.access;
-    if (const Signature *f = copyAssignOf(type))
-        if (df.copyAssign.is) functions_[static_cast<std::size_t>(f - &functions_[0])].access = df.copyAssign.access;
-    if (const Signature *f = destructorOf(type))
-        if (df.dtor.is) functions_[static_cast<std::size_t>(f - &functions_[0])].access = df.dtor.access;
+    auto apply = [this](const Signature *f, const DefaultedMember &m) {
+        if (f == nullptr || !m.is) return;
+        Signature &made = functions_[static_cast<std::size_t>(f - &functions_[0])];
+        made.access = m.access;
+        if (m.quiet) made.isNoexcept = true;
+    };
+    apply(defaultConstructorOf(type), df.defaultCtor);
+    apply(copyConstructorOf(type), df.copyCtor);
+    apply(moveConstructorOf(type), df.moveCtor);
+    apply(copyAssignOf(type), df.copyAssign);
+    apply(destructorOf(type), df.dtor);
 }
 
 bool Parser::staticAssertion() {
@@ -222,6 +226,18 @@ bool Parser::staticAssertion() {
 // **The exception specification, and the one thing it does not touch.** In C++11 it is
 // *not* part of the function's type - measured, both spellings mangle alike - so what
 // it buys is `noexcept(e)`, or `throw(T...)`'s list, kept in pendingSpec_ for the definition.
+// Whether the operand of `noexcept(`, from token `from`, holds an unevaluated operand of its own - the only
+// place a constant expression can name a function parameter.
+bool Parser::noexceptOperandMayNameParameters(std::size_t from) const {
+    int depth = 0;
+    for (std::size_t i = from; i < tokens_.size() && tokens_[i].kind != TokenKind::End; i++) {
+        if (tokens_[i].is("(")) depth++;
+        else if (tokens_[i].is(")")) { if (depth == 0) break; depth--; }
+        else if (tokens_[i].is("noexcept") || tokens_[i].is("sizeof") || tokens_[i].is("decltype")) return true;
+    }
+    return false;
+}
+
 bool Parser::exceptionSpecification() {
     skipAttributes();
     pendingSpec_ = DynamicSpec();
@@ -229,7 +245,32 @@ bool Parser::exceptionSpecification() {
     if (consume("noexcept")) {
         noexc = true;
         if (consume("(")) {
+            // [basic.scope.block]/2: the function's parameters are in scope here, and an unevaluated operand
+            // may name them - `noexcept(noexcept(x.swap(y)))`, the standard's own spelling (1.77: they were
+            // not declared yet). Found from the list this follows, past the cv- and ref-qualifiers, and
+            // declared only where an operand that can name one is written.
+            std::size_t open = 0;
+            if (noexceptOperandMayNameParameters(at_)) {
+                std::size_t i = at_ >= 3 ? at_ - 3 : 0;      // the token before `noexcept (`
+                while (i > 0 && (tokens_[i].is("const") || tokens_[i].is("volatile") || tokens_[i].is("&") ||
+                                 tokens_[i].is("&&")))
+                    i--;
+                if (i > 0 && tokens_[i].is(")")) {
+                    int nest = 0;
+                    for (;; i--) {
+                        if (tokens_[i].is(")")) nest++;
+                        else if (tokens_[i].is("(") && --nest == 0) { open = i; break; }
+                        if (i == 0) break;
+                    }
+                }
+            }
+            const std::size_t operandAt = at_;
+            if (open != 0) { declareParametersAt(open); at_ = operandAt; }
             const long long value = constantExpression("a constant in 'noexcept('");
+            if (open != 0) {
+                locals_.resize(scopeStarts_.back());
+                scopeStarts_.pop_back();
+            }
             expect(")");
             noexc = value != 0;
             pendingSpec_.allowsAll = !noexc;

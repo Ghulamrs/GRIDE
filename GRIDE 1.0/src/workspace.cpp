@@ -30,11 +30,14 @@ std::string baseName(const std::string& path) {
     return at == std::string::npos ? path : path.substr(at + 1);
 }
 
+// What the project's files were written as, where that is worth saying (the design's 3.4: a pattern that brought
+// more files, a file put into "exclude", names written as patterns), follows what was done.
 Outcome andSave(Project& project, const std::string& said, const std::string& path) {
     if (!project.loaded()) return yes(said, path);
     std::string error;
     if (!project.save(error)) return no(error);
-    return yes(said, path);
+    const std::string note = project.takeNote();
+    return yes(note.empty() ? said : said.empty() ? note : said + " - " + note, path);
 }
 
 }

@@ -7,6 +7,15 @@
 // the first of them in the program building the streams in that storage and the last flushing them.
 // Each stream's buffer is a basic_filebuf over the C library's stdin, stdout or stderr that leaves the FILE
 // open; cerr and wcerr are unitbuf, and cin, cerr and their wide twins are tied to cout and wcout.
+//
+// **The four wide streams are made in a program that names one of them, and in no other** (1.76). Until then
+// every Init made all eight, so a program that printed one line with `std::cout` carried basic_filebuf<wchar_t>,
+// basic_ostream<wchar_t>, basic_istream<wchar_t> and the wide facets they reach: a quarter of its code, 39 KB
+// unoptimized on the C6747. A library in object files leaves that to the linker; this one is headers, so each of
+// wcin, wcout, wcerr and wclog is declared `[[__cxx1::when_spelled(...)]]` - cpp11 reads the declaration only in
+// a unit that spells the name - and the first of them a unit initialises makes the four, once for the program.
+// The last Init flushes them through a pointer that is null until then. Another compiler ignores the attribute
+// and has the four in every unit, as before.
 #ifndef _CXX1_IOSTREAM
 #define _CXX1_IOSTREAM
 
@@ -60,16 +69,23 @@ template <class C> typename __cxx1_std_streams<C>::template slot<typename __cxx1
 template <class T> struct __cxx1_init_count { static int n; };
 template <class T> int __cxx1_init_count<T>::n = 0;
 
+// Whether the wide streams are made, and how the last Init flushes them: a template's statics, so one of each
+// in the program, and neither names a wide stream.
+template <class T> struct __cxx1_wide_streams {
+    static bool made;
+    static void (*flush)();
+};
+template <class T> bool __cxx1_wide_streams<T>::made = false;
+template <class T> void (*__cxx1_wide_streams<T>::flush)() = 0;
+
 inline ios_base::Init::Init() {
-    if (__cxx1_init_count<void>::n++ == 0) {
-        __cxx1_std_streams<char>::make();
-        __cxx1_std_streams<wchar_t>::make();
-    }
+    if (__cxx1_init_count<void>::n++ == 0) __cxx1_std_streams<char>::make();
 }
 inline ios_base::Init::~Init() {
     if (--__cxx1_init_count<void>::n == 0) {
         __cxx1_std_streams<char>::flush();
-        __cxx1_std_streams<wchar_t>::flush();
+        void (*wide)() = __cxx1_wide_streams<void>::flush;
+        if (wide != 0) wide();
     }
 }
 
@@ -79,10 +95,21 @@ static basic_istream<char> &cin = __cxx1_std_streams<char>::cin_.get();
 static basic_ostream<char> &cout = __cxx1_std_streams<char>::cout_.get();
 static basic_ostream<char> &cerr = __cxx1_std_streams<char>::cerr_.get();
 static basic_ostream<char> &clog = __cxx1_std_streams<char>::clog_.get();
-static basic_istream<wchar_t> &wcin = __cxx1_std_streams<wchar_t>::cin_.get();
-static basic_ostream<wchar_t> &wcout = __cxx1_std_streams<wchar_t>::cout_.get();
-static basic_ostream<wchar_t> &wcerr = __cxx1_std_streams<wchar_t>::cerr_.get();
-static basic_ostream<wchar_t> &wclog = __cxx1_std_streams<wchar_t>::clog_.get();
+
+// One wide stream's storage, the four made first where they are not yet. A template, so that a unit which keeps
+// none of the four declarations below instantiates nothing of it.
+template <class S> S &__cxx1_wide_stream(S &stream) {
+    if (!__cxx1_wide_streams<void>::made) {
+        __cxx1_wide_streams<void>::made = true;
+        __cxx1_std_streams<wchar_t>::make();
+        __cxx1_wide_streams<void>::flush = &__cxx1_std_streams<wchar_t>::flush;
+    }
+    return stream;
+}
+[[__cxx1::when_spelled(wcin)]] static basic_istream<wchar_t> &wcin = __cxx1_wide_stream(__cxx1_std_streams<wchar_t>::cin_.get());
+[[__cxx1::when_spelled(wcout)]] static basic_ostream<wchar_t> &wcout = __cxx1_wide_stream(__cxx1_std_streams<wchar_t>::cout_.get());
+[[__cxx1::when_spelled(wcerr)]] static basic_ostream<wchar_t> &wcerr = __cxx1_wide_stream(__cxx1_std_streams<wchar_t>::cerr_.get());
+[[__cxx1::when_spelled(wclog)]] static basic_ostream<wchar_t> &wclog = __cxx1_wide_stream(__cxx1_std_streams<wchar_t>::clog_.get());
 
 }  // namespace std
 

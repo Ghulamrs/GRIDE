@@ -1,8 +1,8 @@
 {
   "name": "example",
   "groups": {
-    "Sources": ["hello.c", "counter.c"],
-    "Headers": ["counter.h"]
+    "Sources": ["*.c"],
+    "Headers": ["*.h"]
   },
   "build": {
     "target": "example",

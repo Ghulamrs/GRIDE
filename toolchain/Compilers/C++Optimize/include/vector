@@ -75,7 +75,7 @@ public:
     }
     vector(const vector &o, const Alloc &a) : items_(0), size_(0), cap_(0), alloc_(a) { copyFrom(o); }
     // The buffer changes hands; the source is empty afterwards, as [container.requirements] has it.
-    vector(vector &&o) : items_(o.items_), size_(o.size_), cap_(o.cap_), alloc_(std::move(o.alloc_)) {
+    vector(vector &&o) noexcept : items_(o.items_), size_(o.size_), cap_(o.cap_), alloc_(std::move(o.alloc_)) {
         o.items_ = 0; o.size_ = 0; o.cap_ = 0;
     }
     // With an allocator that is not equal to the source's, the buffer cannot change hands and the
@@ -528,7 +528,7 @@ public:
         copyFrom(o);
     }
     vector(const vector &o, const Alloc &a) : w_(0), size_(0), words_(0), alloc_(a) { copyFrom(o); }
-    vector(vector &&o) : w_(o.w_), size_(o.size_), words_(o.words_), alloc_(std::move(o.alloc_)) {
+    vector(vector &&o) noexcept : w_(o.w_), size_(o.size_), words_(o.words_), alloc_(std::move(o.alloc_)) {
         o.w_ = 0; o.size_ = 0; o.words_ = 0;
     }
     vector(vector &&o, const Alloc &a) : w_(0), size_(0), words_(0), alloc_(a) {

@@ -45,6 +45,30 @@ std::string logFile(const Asked& asked);
 // Build > Clean: the folders a build of this configuration and target writes, removed; each by its full name.
 std::vector<std::string> clean(const Asked& asked);
 
+// ---- a project's files by pattern (the design's 3.4, step 5b) ----
+// A group's entries are what the .pro says - names and patterns, "backend/*.cpp" - and the block says what they
+// give and what a change makes of them: White expands no pattern itself. Each call is false when the block
+// cannot be used, and the project then keeps to its names.
+struct Entries {
+    std::vector<std::string> groups;                    // the groups' names, in order
+    std::vector<std::vector<std::string> > entries;     // each one's entries, as written
+    std::vector<std::string> exclude;                   // the .pro's "exclude"
+    bool changed;                                       // of an answer: there is something to write
+    std::string note;                                   // of an answer: one line to say, or ""
+    Entries() : changed(false) {}
+};
+
+// the files each group's entries give, in the groups' order, each relative to the project with '/'
+bool files(const std::string& project, const Entries& held, std::vector<std::vector<std::string> >& ofGroups);
+// Add File: nothing where a pattern already gives the file; the pattern of a folder no entry covers; else its name.
+bool withFile(const std::string& project, const Entries& held, const std::string& group, const std::string& file, Entries& answer);
+// Remove from project: a named entry is taken out; a file a pattern gives goes into "exclude".
+bool withoutFile(const std::string& project, const Entries& held, const std::string& file, Entries& answer);
+// A file renamed on disk: its named entry follows.
+bool renamed(const std::string& project, const Entries& held, const std::string& from, const std::string& to, Entries& answer);
+// A list of names, on a save: written as patterns where nothing is lost by it.
+bool asPatterns(const std::string& project, const Entries& held, Entries& answer);
+
 }
 }
 

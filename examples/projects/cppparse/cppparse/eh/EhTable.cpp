@@ -75,4 +75,19 @@ void EhPads::catchEnd(EhEmitter& out)
     out.ehLine("call cppparse_catch_end");
 }
 
+bool EhPads::isDestroy(const std::string& callee)
+{
+    return callee == "cppparse_unwind_destroy";   // IrGen::emitPads
+}
+
+const char* EhPads::destroyNext()
+{
+    return "cppparse_unwind_destroy_next";
+}
+
+void EhPads::next(EhEmitter& out, const std::string& padLabel)
+{
+    out.ehLine("jmp " + padLabel + "        ; the exception goes on at the frame's next landing pad");
+}
+
 } // namespace cppparse

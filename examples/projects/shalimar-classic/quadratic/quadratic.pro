@@ -1,7 +1,7 @@
 {
   "name": "quadratic",
   "groups": {
-    "Sources": ["quadratic.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "quadratic",

@@ -24,4 +24,11 @@ installer/dist/
 /toolchain/msbuild/Toolchain.user.props
 # The third-party example's prebuilt library is a source of that example, not build output.
 !/examples/projects/thirdparty-mathx/third_party/mathx/libs/**/*.lib
+# The cppparse example is a whole project of its own: its sandbox\ holds that project's build and test scripts,
+# which are its sources; what they and its Visual Studio solution build there (sandbox\vs, out, obj) stays out.
+!/examples/projects/cppparse/sandbox/
+/examples/projects/cppparse/sandbox/*
+!/examples/projects/cppparse/sandbox/*.ps1
+!/examples/projects/cppparse/sandbox/scripts/
 .DS_Store
+__pycache__/

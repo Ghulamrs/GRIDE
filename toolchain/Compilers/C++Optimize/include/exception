@@ -48,14 +48,14 @@ extern "C" void __std_exception_destroy(__std_exception_data *);
 namespace __cxx1_crt {
 typedef void (*handler)();
 extern "C" {
-void terminate();
+void terminate() noexcept;
 handler set_terminate(handler) throw();
 handler _get_terminate();
 void unexpected();
 handler set_unexpected(handler) throw();
 handler _get_unexpected();
 }
-inline void callTerminate() { terminate(); }
+inline void callTerminate() noexcept { terminate(); }
 inline handler setTerminate(handler f) { return set_terminate(f); }
 inline handler getTerminate() { return _get_terminate(); }
 inline void callUnexpected() { unexpected(); }
@@ -81,13 +81,13 @@ namespace std {
 #if defined(_WIN32)
 class exception {
 public:
-    exception() { data_.what = 0; data_.doFree = false; }
+    exception() noexcept { data_.what = 0; data_.doFree = false; }
     // `char const *const`, as vcruntime_exception.h writes them: cl spells the parameter QEBD.
     explicit exception(const char *const msg) { data_.what = 0; data_.doFree = false;
                                  __std_exception_data d; d.what = msg; d.doFree = true;
                                  __std_exception_copy(&d, &data_); }
-    exception(const char *const msg, int) { data_.what = msg; data_.doFree = false; }
-    exception(const exception &o) { data_.what = 0; data_.doFree = false;
+    exception(const char *const msg, int) noexcept { data_.what = msg; data_.doFree = false; }
+    exception(const exception &o) noexcept { data_.what = 0; data_.doFree = false;
                                     __std_exception_copy(&o.data_, &data_); }
     virtual ~exception() { __std_exception_destroy(&data_); }
     virtual const char *what() const {
@@ -100,14 +100,14 @@ private:
 #elif defined(__TMS320C6X__)
 class exception {
 public:
-    exception() {}
+    exception() noexcept {}
     virtual ~exception() {}
     virtual const char *what() const { return "std::exception"; }
 };
 #else
 class exception {
 public:
-    exception() {}
+    exception() noexcept {}
     virtual ~exception();
     virtual const char *what() const;
 };
@@ -117,7 +117,7 @@ public:
 typedef void (*terminate_handler)();
 inline terminate_handler set_terminate(terminate_handler f) throw() { return __cxx1_crt::setTerminate(f); }
 inline terminate_handler get_terminate() throw() { return __cxx1_crt::getTerminate(); }
-inline void terminate() { __cxx1_crt::callTerminate(); }
+inline void terminate() noexcept { __cxx1_crt::callTerminate(); }
 bool uncaught_exception() throw();
 typedef void (*unexpected_handler)();
 inline unexpected_handler set_unexpected(unexpected_handler f) throw() { return __cxx1_crt::setUnexpected(f); }
@@ -127,7 +127,7 @@ inline void unexpected() { __cxx1_crt::callUnexpected(); }
 typedef void (*terminate_handler)();
 terminate_handler set_terminate(terminate_handler) throw();
 terminate_handler get_terminate() throw();
-void terminate();
+void terminate() noexcept;
 bool uncaught_exception() throw();
 typedef void (*unexpected_handler)();
 unexpected_handler set_unexpected(unexpected_handler) throw();
@@ -137,20 +137,20 @@ void unexpected();
 #if defined(_WIN32)
 class bad_exception : public exception {
 public:
-    bad_exception() : exception("bad exception", 1) {}
+    bad_exception() noexcept : exception("bad exception", 1) {}
     virtual ~bad_exception() {}
 };
 #elif defined(__TMS320C6X__)
 class bad_exception : public exception {
 public:
-    bad_exception() {}
+    bad_exception() noexcept {}
     virtual ~bad_exception() {}
     virtual const char *what() const { return "std::bad_exception"; }
 };
 #else
 class bad_exception : public exception {
 public:
-    bad_exception() {}
+    bad_exception() noexcept {}
     virtual ~bad_exception();
     virtual const char *what() const;
 };

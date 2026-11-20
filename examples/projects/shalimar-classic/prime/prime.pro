@@ -1,7 +1,7 @@
 {
   "name": "prime",
   "groups": {
-    "Sources": ["prime.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "prime",

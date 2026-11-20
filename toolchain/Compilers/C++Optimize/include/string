@@ -52,10 +52,10 @@ template <class C> struct char_traits {
     typedef streamoff off_type;
     typedef streampos pos_type;
     typedef __cxx1_mbstate state_type;
-    static void assign(char_type &c1, const char_type &c2) { c1 = c2; }
-    static bool eq(char_type a, char_type b) { return a == b; }
+    static void assign(char_type &c1, const char_type &c2) noexcept { c1 = c2; }
+    static bool eq(char_type a, char_type b) noexcept { return a == b; }
     static bool lt(char_type a, char_type b) { return a < b; }
-    static int compare(const char_type *a, const char_type *b, std::size_t n) {
+    static int compare(const char_type *a, const char_type *b, std::size_t n) noexcept {
         for (std::size_t i = 0; i < n; i++)
             if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
         return 0;
@@ -65,27 +65,27 @@ template <class C> struct char_traits {
         while (s[n] != char_type()) n++;
         return n;
     }
-    static const char_type *find(const char_type *s, std::size_t n, const char_type &c) {
+    static const char_type *find(const char_type *s, std::size_t n, const char_type &c) noexcept {
         for (std::size_t i = 0; i < n; i++)
             if (s[i] == c) return s + i;
         return 0;
     }
-    static char_type *move(char_type *to, const char_type *from, std::size_t n) {
+    static char_type *move(char_type *to, const char_type *from, std::size_t n) noexcept {
         if (n != 0) std::memmove(to, from, n * sizeof(char_type));
         return to;
     }
-    static char_type *copy(char_type *to, const char_type *from, std::size_t n) {
+    static char_type *copy(char_type *to, const char_type *from, std::size_t n) noexcept {
         if (n != 0) std::memcpy(to, from, n * sizeof(char_type));
         return to;
     }
-    static char_type *assign(char_type *s, std::size_t n, char_type c) {
+    static char_type *assign(char_type *s, std::size_t n, char_type c) noexcept {
         for (std::size_t i = 0; i < n; i++) s[i] = c;
         return s;
     }
     static int_type not_eof(int_type c) { return c != eof() ? c : 0; }
     static char_type to_char_type(int_type c) { return (char_type)c; }
     static int_type to_int_type(char_type c) { return (int_type)c; }
-    static bool eq_int_type(int_type a, int_type b) { return a == b; }
+    static bool eq_int_type(int_type a, int_type b) noexcept { return a == b; }
     static int_type eof() { return (int_type)-1; }
 };
 
@@ -95,30 +95,30 @@ template <> struct char_traits<char> {
     typedef streamoff off_type;
     typedef streampos pos_type;
     typedef __cxx1_mbstate state_type;
-    static void assign(char_type &c1, const char_type &c2) { c1 = c2; }
-    static bool eq(char_type a, char_type b) { return a == b; }
+    static void assign(char_type &c1, const char_type &c2) noexcept { c1 = c2; }
+    static bool eq(char_type a, char_type b) noexcept { return a == b; }
     static bool lt(char_type a, char_type b) { return (unsigned char)a < (unsigned char)b; }
-    static int compare(const char_type *a, const char_type *b, std::size_t n) { return n == 0 ? 0 : std::memcmp(a, b, n); }
+    static int compare(const char_type *a, const char_type *b, std::size_t n) noexcept { return n == 0 ? 0 : std::memcmp(a, b, n); }
     static std::size_t length(const char_type *s) { return std::strlen(s); }
-    static const char_type *find(const char_type *s, std::size_t n, const char_type &c) {
+    static const char_type *find(const char_type *s, std::size_t n, const char_type &c) noexcept {
         return n == 0 ? 0 : (const char_type *)std::memchr(s, (unsigned char)c, n);
     }
-    static char_type *move(char_type *to, const char_type *from, std::size_t n) {
+    static char_type *move(char_type *to, const char_type *from, std::size_t n) noexcept {
         if (n != 0) std::memmove(to, from, n);
         return to;
     }
-    static char_type *copy(char_type *to, const char_type *from, std::size_t n) {
+    static char_type *copy(char_type *to, const char_type *from, std::size_t n) noexcept {
         if (n != 0) std::memcpy(to, from, n);
         return to;
     }
-    static char_type *assign(char_type *s, std::size_t n, char_type c) {
+    static char_type *assign(char_type *s, std::size_t n, char_type c) noexcept {
         if (n != 0) std::memset(s, (unsigned char)c, n);
         return s;
     }
     static int_type not_eof(int_type c) { return c != eof() ? c : 0; }
     static char_type to_char_type(int_type c) { return (char_type)c; }
     static int_type to_int_type(char_type c) { return (unsigned char)c; }
-    static bool eq_int_type(int_type a, int_type b) { return a == b; }
+    static bool eq_int_type(int_type a, int_type b) noexcept { return a == b; }
     static int_type eof() { return -1; }
 };
 
@@ -561,14 +561,14 @@ private:
     // chosen per access rather than by a pointer into the object, because cxx1 hands
     // a returned local to its caller as bytes and a self-pointer would dangle.
     enum { small = 15 };
-    C *p() { return heap_ != 0 ? heap_ : small_; }
-    const C *p() const { return heap_ != 0 ? static_cast<const C *>(heap_) : small_; }
+    C *p() noexcept { return heap_ != 0 ? heap_ : small_; }
+    const C *p() const noexcept { return heap_ != 0 ? static_cast<const C *>(heap_) : small_; }
     // A heap buffer holds `units` and the terminator, from the allocator, [string.require]/3.
     C *grab(size_type units) { return alloc_traits_::allocate(alloc_, units + 1); }
     void drop(C *h, size_type units) { alloc_traits_::deallocate(alloc_, h, units + 1); }
     void release() { if (heap_ != 0) drop(heap_, cap_); }
-    void empty0() { heap_ = 0; len_ = 0; cap_ = 0; Tr::assign(small_[0], C()); }
-    void takeFrom(basic_string &o) {
+    void empty0() noexcept { heap_ = 0; len_ = 0; cap_ = 0; Tr::assign(small_[0], C()); }
+    void takeFrom(basic_string &o) noexcept {
         if (o.heap_ != 0) {
             heap_ = o.heap_;
             cap_ = o.cap_;

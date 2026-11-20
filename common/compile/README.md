@@ -52,7 +52,8 @@ gride-plan <project.pro> [-config Debug|Release] [-target <arch>] [-rebuild | -c
 ```
 
 With nothing more it prints the build log as it is planned before anything runs. `-steps` prints every step for a
-script. `-files` prints the project's groups with what each pattern gave. `-build` runs the steps one after another
+script. `-files` prints the project's groups with what each pattern gave. `-patterns` rewrites the `.pro`, its lists
+of names as patterns where nothing is lost by it (design 3.4, step 5b). `-build` runs the steps one after another
 and prints the log as it is released - the block plans, and this program, like an outlook, runs; a step that is
 up to date is not run (`-rebuild` runs them all). `-dry` prints the dry run of the design's 5.2: `DRY RUN ONLY`,
 then every command of a full build written whole, and nothing run. `-tools` is the

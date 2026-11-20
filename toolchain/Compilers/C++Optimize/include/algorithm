@@ -687,14 +687,18 @@ It __sort_split(It from, It to, Less &less) {
         if (less(*mid, *from)) std::__sort_swap(mid, from);
     }
     std::__sort_swap(from, mid);
-    auto pivot = *from;
+    // The pivot is compared where it lies and followed when a swap moves it: [sort]/2 asks that an element can be
+    // moved, not copied (until 1.76 a copy of it was kept, and a vector of a move-only type did not sort).
+    It pivot = from;
     It i = from - 1;
     It j = to;
     for (;;) {
-        do { ++i; } while (less(*i, pivot));
-        do { --j; } while (less(pivot, *j));
+        do { ++i; } while (less(*i, *pivot));
+        do { --j; } while (less(*pivot, *j));
         if (i >= j) break;
         std::__sort_swap(i, j);
+        if (pivot == i) pivot = j;
+        else if (pivot == j) pivot = i;
     }
     return j + 1;
 }

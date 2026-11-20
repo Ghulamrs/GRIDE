@@ -806,6 +806,9 @@ Parser::Rank Parser::rankArgument(const Expr &arg, const Type *param) {
                 rankingConversion_--;
                 if (usable) return userDefinedRank(given, want);
             }
+            // [dcl.init.ref]/5, [over.ics.ref]/1: an lvalue reference binds what a class's conversion function to an
+            // lvalue of the type returns - `bump(std::ref(n))` for `bump(int &)` - a user-defined conversion (1.75).
+            if (!param->isRValueReference() && referenceConversion(given, want) != nullptr) return Rank::UserDefined;
             // **And a standard conversion makes that temporary too.**
             if (takesTemporary) {
                 const Rank direct = rankArgument(arg, want->unqualified());
@@ -1509,7 +1512,30 @@ Parser::Signature Parser::resolveOverload(const std::string &written,
         if (const std::vector<std::size_t> *s = overloadsOf(name))
             for (std::size_t i : *s)
                 if (!visibleBefore(functions_[i], pos)) later = true;
-    if (later) {
+    // **A set a template call put together** (`$adl:swap`: ordinary lookup's, the specializations this call
+    // deduced, and what argument-dependent lookup added) is kept as it is, less what ordinary lookup alone
+    // would have found too late - 1.77: it was looked up again under its own made-up name, which no
+    // namespace has, so `n::swap(E &, E &)` declared after <utility> never reached std::swap's callers.
+    if (later && written.compare(0, 1, "$") == 0) {
+        std::string bare = written.substr(written.rfind(':') + 1);      // `$adl:swap`, `$adl:swap#4`
+        if (bare.find('#') != std::string::npos) bare.erase(bare.find('#'));
+        std::vector<std::string> spaces;
+        for (const ExprPtr &a : args) associatedNamespaces(a->type(), &spaces, 0);
+        std::set<std::size_t> byArguments;
+        for (const std::string &ns : spaces) {
+            std::vector<std::string> keys(1, ns.empty() ? bare : ns + "::" + bare);
+            if (ns.empty()) keys.push_back("::" + bare);
+            else for (const std::string &a : inlineAliasPrefixes(ns + "::")) keys.push_back(a + bare);
+            for (const std::string &k : keys)
+                if (const std::vector<std::size_t> *s = overloadsOf(k)) byArguments.insert(s->begin(), s->end());
+        }
+        for (std::size_t i : *overloadsOf(name))
+            if (visibleBefore(functions_[i], pos) || byArguments.count(i) != 0) visible.push_back(i);
+        if (visible.empty())
+            src_.fail(pos, "'" + bare + "' is not declared before this use, and argument-dependent "
+                           "lookup finds none - [temp.res]/10 binds a name in a template where the template "
+                           "is written, not where it is instantiated");
+    } else if (later) {
         visibleAt_ = pos;
         const std::string seen = qualifyForLookup(written, &Parser::hasVisibleFunctionNamed);
         visibleAt_ = 0;
@@ -1541,7 +1567,10 @@ Parser::Signature Parser::resolveOverload(const std::string &written,
 
     // **[basic.lookup.argdep]/2: the associated namespaces join ordinary lookup's set** - every argument's
     // class, its bases and its template arguments' classes - so `who(w)` for a `B::W<A::X>` finds A's `who`.
-    // Not where ordinary lookup found a class member (/3); the global namespace is ordinary lookup's own.
+    // Not where ordinary lookup found a class member (/3). The global namespace is ordinary lookup's own
+    // only where that lookup reached it: a name found in a namespace nearer the call hides the global one,
+    // and a global class's own function is then found here (1.77: it was not, and `swp(c, c)` written in a
+    // namespace that has a `swp` of its own never reached `::swp(C &, C &)`).
     std::vector<std::size_t> withAdl;
     if (unqualified && !later && !args.empty()) {
         bool member = false;
@@ -1553,7 +1582,16 @@ Parser::Signature Parser::resolveOverload(const std::string &written,
             if (set != nullptr) withAdl = *set;
             const std::size_t before = withAdl.size();
             for (const std::string &ns : spaces) {
-                if (ns.empty()) continue;
+                if (ns.empty()) {
+                    if (name == written || name.compare(0, 1, "$") == 0) continue;
+                    if (const std::vector<std::size_t> *s = overloadsOf(written))
+                        for (std::size_t i : *s)
+                            if (!functions_[i].fromTemplate && functions_[i].owner.empty() &&
+                                visibleBefore(functions_[i], pos) &&
+                                std::find(withAdl.begin(), withAdl.end(), i) == withAdl.end())
+                                withAdl.push_back(i);
+                    continue;
+                }
                 std::vector<std::string> keys(1, ns + "::" + written);
                 const std::vector<std::string> alts = inlineAliasPrefixes(ns + "::");
                 for (const std::string &a : alts) keys.push_back(a + written);

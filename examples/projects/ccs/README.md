@@ -13,10 +13,13 @@ it; they are here to try that on.
 
 ## Opening one
 
-They are in `examples\projects\ccs` beside `GRIDE.exe`. White's CCS switch in
-`settings.json` ships on, `"ccs": { "enabled": true }`, and White copies them
-into `Documents\GRIDE\projects\ccs`, where Project > Open starts: choose a
-project's `.project`, or its folder. Black (File > Open > Project / Workspace)
+Setup installs them, with the other examples, in the user's
+`Documents\GRIDE\Examples\projects\ccs` (Setup 1.10.0; before it they were in
+`examples\projects\ccs` beside `GRIDE.exe`, under Program Files). White's CCS
+switch in `settings.json` ships on, `"ccs": { "enabled": true }`, and its
+Project > Open starts among the examples while the user's own
+`Documents\GRIDE\projects` holds nothing: choose a project's `.project`, or its
+folder. Black (File > Open > Project / Workspace)
 and Grey (File > Open Project) open the same `.project`, read-only. `"root"`
 may name a CCS install (`C:/ti/ccsv7`); on a machine without CCS it is left
 empty.

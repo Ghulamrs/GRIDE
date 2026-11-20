@@ -1,7 +1,7 @@
 {
   "name": "gaussseidel",
   "groups": {
-    "Sources": ["gaussseidel.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "gaussseidel",

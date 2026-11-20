@@ -100,11 +100,26 @@ before the first one set, and `get_terminate` one until then - the default handl
   the last pointer has gone, whichever is later.
 - **`thread::hardware_concurrency()`** is the processors the system reports; on tms6747 threads cannot be
   started and `std::thread`'s constructor throws `system_error` with `resource_unavailable_try_again`.
-- **The atomic types** are not lock-free: every operation takes one lock shared by the program, and
-  `is_lock_free()` and the `ATOMIC_*_LOCK_FREE` macros say so ([atomics.lockfree]). `atomic_flag` is the
-  exception [atomics.flag]/2 requires: an exchange with no lock, `xchg` on x86-64, a load-exclusive and
-  store-exclusive pair on arm64, and on the one-CPU C6747 a load and a store in a branch's delay slots,
-  which no interrupt can come between.
+- **The wide standard streams** ([iostream.objects]): `wcin`, `wcout`, `wcerr` and `wclog` are made in a program
+  that names one of them, before the first constructor of a static object of the unit that names it runs, and are
+  not made in a program that names none (cpp11 1.76; until then every program that included `<iostream>` carried
+  them, a quarter of the code of one that prints with `std::cout`). The four narrow streams are made as before,
+  by the first `ios_base::Init`. A program cannot tell the difference except by its size.
+- **An attribute of this compiler's own, for its headers** ([dcl.attr.grammar]/5 lets an implementation have its
+  own): `[[__cxx1::when_spelled(name)]]` at the head of a declaration at namespace scope has the declaration read
+  only in a translation unit that spells the identifier `name` again after it; in any other the declaration is
+  passed over whole, its initialiser unread. `<iostream>` declares the four wide streams so. Another compiler
+  ignores the attribute and reads the declaration.
+- **The atomic types** ([atomics.lockfree]). On x86-64 and arm64 an atomic scalar of 1, 2, 4 or 8 bytes - `bool`,
+  the integer and character types, an enumeration, a pointer, `float`, `double` (and `long double` where it is
+  8 bytes) - is lock-free since cpp11 1.75: `is_lock_free()` says true and the `ATOMIC_*_LOCK_FREE` macros 2. Its
+  operations are the processor's: `xchg`, `lock xadd` and `lock cmpxchg` on x86-64, a load-exclusive and
+  store-exclusive pair on arm64; `fetch_and`, `fetch_or` and `fetch_xor` are a compare-and-exchange retried; a
+  store is an exchange, and every `memory_order` asked for is given as `memory_order_seq_cst`. An atomic of any
+  other type - a class of whatever size, a pointer to member - and every atomic on the C6747 takes one lock
+  shared by the program, and `is_lock_free()` says false and the macros 0 there. `atomic_flag` is lock-free on
+  every target, as [atomics.flag]/2 requires: on the one-CPU C6747 its exchange is a load and a store in a
+  branch's delay slots, which no interrupt can come between. `compare_exchange_weak` never fails spuriously.
 - **The locale names** ([locale.cons]/8): `"C"`, `"POSIX"` and `""` name the "C" locale; any other name throws
   `runtime_error`, from `locale`'s constructors and the `_byname` facets' alike. A program's own facets are
   used as the standard's are; the "C" locale's are made the first time one is asked for.

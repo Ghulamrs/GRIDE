@@ -124,13 +124,15 @@ int usage() {
     out("");
     out("  gride-plan <project.pro> [-config Debug|Release] [-target <arch>] [-rebuild | -clean | -compile <file>]");
     out("             [-tools <folder>] [-settings <file> | -no-settings] [-outlook <name>] [-native]");
-    out("             [-steps | -files | -build | -dry]");
+    out("             [-steps | -files | -build | -dry | -patterns]");
     out("");
     out("  (nothing)  the build log as it is planned before anything runs");
     out("  -steps     every step for a script: kind, tool, folder, command line, environment, files to write");
     out("  -files     the project's groups, entry by entry, with the files each pattern gave");
     out("  -build     runs the steps in order and prints the log as it is released");
     out("  -dry       the dry run: every command of a full build, each written whole, and nothing run");
+    out("  -patterns  rewrites the .pro: a list of file names becomes a pattern (*.cpp, backend/*.cpp) where the");
+    out("             names are every file of their kind in their folder, so the same files are given; else it stays");
     out("  -tools     where toolchain.json and the tools are; default: the folder of this program");
     return 2;
 }
@@ -169,7 +171,7 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == "-no-settings") noSettings = true;
         else if (a == "-outlook" && more) outlook = args[++i];
         else if (a == "-native") request.native = true;
-        else if (a == "-steps" || a == "-files" || a == "-build" || a == "-dry") mode = a;
+        else if (a == "-steps" || a == "-files" || a == "-build" || a == "-dry" || a == "-patterns") mode = a;
         else if (!a.empty() && a[0] != '-' && request.project.empty()) request.project = fullPath(a);
         else return usage();
     }
@@ -179,6 +181,13 @@ int wmain(int argc, wchar_t **argv) {
     if (!settings.empty()) paths.settings = settings;
     if (noSettings) { paths.settings.clear(); paths.userToolchain.clear(); }
     Workspace workspace = Workspace::load(paths, systemFileSystem(), systemEnvironment());
+
+    if (mode == "-patterns") {
+        // the design's 3.4, "an existing .pro that lists names": what an outlook does on a save, asked for here
+        EntriesChange done = workspace.writeAsPatterns(request.project);
+        out(done.note);
+        return 0;
+    }
 
     if (mode == "-files") {
         std::vector<Listed> listed = workspace.files(request.project);

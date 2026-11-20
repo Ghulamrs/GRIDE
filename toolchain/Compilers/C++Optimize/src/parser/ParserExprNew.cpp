@@ -120,7 +120,74 @@ ExprPtr Parser::classTemporary(const Type *cls, std::size_t pos) {
         }
     }
     if (!builtArgs) parseArguments(args);
+    return classTemporaryFrom(cls, std::move(args), pos);
+}
 
+// **[expr.static.cast]/4: `static_cast<T>(e)` is `T t(e);`** - so a cast of an object to its own class, or
+// to a base of it, is a copy of it: a temporary the copy or move constructor makes, as `T(e)` is. It was
+// the object itself (1.77): `static_cast<K>(k).set(7)` wrote into k, no copy constructor ran, and the
+// base's member read through such a cast of a derived object was refused by the code generator. A prvalue
+// of the class itself is left as it is - the copy [class.copy]/31 lets an implementation leave out.
+ExprPtr Parser::castToOwnClass(ExprPtr &v, const Type *to, std::size_t pos) {
+    if (to->isReference() || v->type() == nullptr) return nullptr;
+    const Type *plain = to->unqualified();
+    const Type *from = v->type()->unqualified();
+    if (!plain->isStructOrUnion() || !from->isStructOrUnion()) return nullptr;
+    const bool same = from == plain;
+    if (same ? !isGlvalue(*v) : accessibleBaseOffset(from, plain) < 0) return nullptr;
+    std::vector<ExprPtr> one;
+    one.push_back(std::move(v));
+    return classTemporaryFrom(plain, std::move(one), pos);
+}
+
+int Parser::freshTemporarySlot(const Expr &e, const Type *cls) const {
+    if (!e.isXvalue() || e.declCategory() != Expr::Category::Prvalue) return 0;
+    if (e.type() == nullptr || cls == nullptr || e.type()->unqualified() != cls->unqualified()) return 0;
+    const Expr *at = &e;
+    // `*(construction, &$tmp)`, the shape a constructed temporary has; or the slot itself.
+    if (const Unary *u = dynamic_cast<const Unary *>(at)) {
+        if (u->op() != '*') return 0;
+        const Comma *c = dynamic_cast<const Comma *>(&u->operand());
+        if (c == nullptr) return 0;
+        const Unary *a = dynamic_cast<const Unary *>(&c->right());
+        if (a == nullptr || a->op() != '&') return 0;
+        at = &a->operand();
+    }
+    const Var *v = dynamic_cast<const Var *>(at);
+    if (v == nullptr || !v->isLocal() || v->name() != "$tmp") return 0;
+    return v->offset();
+}
+
+Call *Parser::temporaryConstruction(const Expr &e) const {
+    const Unary *u = dynamic_cast<const Unary *>(&e);
+    if (u == nullptr || u->op() != '*') return nullptr;
+    const Comma *both = dynamic_cast<const Comma *>(&u->operand());
+    if (both == nullptr) return nullptr;
+    const Expr *left = &both->left();
+    if (const Comma *marked = dynamic_cast<const Comma *>(left)) left = &marked->left();
+    const Call *call = dynamic_cast<const Call *>(left);
+    if (call == nullptr || call->args().empty()) return nullptr;
+    const Unary *at = dynamic_cast<const Unary *>(call->args()[0].get());
+    if (at == nullptr || at->op() != '&') return nullptr;
+    const Var *v = dynamic_cast<const Var *>(&at->operand());
+    if (v == nullptr || !v->isLocal() || v->name() != "$tmp") return nullptr;
+    return const_cast<Call *>(call);
+}
+
+void Parser::adoptTemporary(int slot) {
+    for (std::size_t i = 0; i < pendingTemps_.size(); i++)
+        if (pendingTemps_[i].slot == slot) {
+            pendingTemps_.erase(pendingTemps_.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
+}
+
+ExprPtr Parser::classTemporaryFrom(const Type *cls, std::vector<ExprPtr> args, std::size_t pos) {
+    const Type *plain = cls->unqualified();
+    // `K(K(5))`: the temporary a temporary of the class would be copied into is that temporary ([class.copy]/31).
+    if (args.size() == 1 && freshTemporarySlot(*args[0], plain) != 0 &&
+        (copyConstructorOf(plain) != nullptr || moveConstructorOf(plain) != nullptr))
+        return std::move(args[0]);
     const std::string key = constructorKey(plain->tag());
     buildBracedArguments(key, args, pos);
     if (hasConstructors(plain->tag()))
@@ -549,6 +616,21 @@ ExprPtr Parser::listedElementValue(const Type *made, Init &clause) {
 // **The conversion function on `from` that answers something usable.** The
 // mirror of the converting constructor: that one is a constructor of the
 // *target*, this one a member of the *source*.
+// [over.ics.rank]/3 for the implied object: of two conversion functions to one type, the one the object may be
+// given to wins, and of two it may, the one whose `this` is the less qualified - `operator T() const` before
+// `operator T() const volatile` for an object that is not volatile, as <atomic> declares the pair. Negative
+// for a, positive for b, 0 where neither is better. (Until 1.75 two to one type were none: `int x = a;` of a
+// std::atomic<int> was "no conversion function".)
+static int betterForObject(bool aConst, bool aVolatile, bool bConst, bool bVolatile, const Type *object) {
+    const bool oc = object->isConst(), ov = object->isVolatile();
+    const bool aFits = (!oc || aConst) && (!ov || aVolatile), bFits = (!oc || bConst) && (!ov || bVolatile);
+    if (aFits != bFits) return aFits ? -1 : 1;
+    const bool aWithinB = (!aConst || bConst) && (!aVolatile || bVolatile);
+    const bool bWithinA = (!bConst || aConst) && (!bVolatile || aVolatile);
+    if (aWithinB != bWithinA) return aWithinB ? -1 : 1;
+    return 0;
+}
+
 const Parser::Signature *Parser::conversionFunction(const Type *from,
                                                     const Type *to,
                                                     bool allowExplicit) {
@@ -563,6 +645,7 @@ const Parser::Signature *Parser::conversionFunction(const Type *from,
     bool exact = false;
     // Two inexact answers are none - unless an exact one comes later in the table (cl09).
     bool inexactTwice = false;
+    bool boolFound = false;
     for (const Type *c = plain; c != nullptr; c = c->base()) {
         for (std::size_t k = 0; k < functions_.size(); k++) {
             const Signature &f = functions_[k];
@@ -573,8 +656,23 @@ const Parser::Signature *Parser::conversionFunction(const Type *from,
             const Type *gives = f.returns->isReference() ? f.returns->referent() : f.returns;
             if (to == nullptr) {
                 if (!gives->unqualified()->isScalar()) continue;
-                if (gives->isBool()) return &f;          // the one asked for
-                if (best != nullptr) inexactTwice = true;
+                if (gives->isBool()) {                   // the one asked for
+                    if (best != nullptr && boolFound &&
+                        betterForObject(best->constThis, best->volatileThis, f.constThis, f.volatileThis, from) <= 0)
+                        continue;
+                    best = &f;
+                    boolFound = true;
+                    inexactTwice = false;
+                    continue;
+                }
+                if (boolFound) continue;
+                if (best != nullptr) {
+                    const Type *had = best->returns->isReference() ? best->returns->referent() : best->returns;
+                    const int which = had->unqualified() == gives->unqualified()
+                        ? betterForObject(best->constThis, best->volatileThis, f.constThis, f.volatileThis, from) : 0;
+                    if (which > 0) best = &f;
+                    else if (which == 0) inexactTwice = true;
+                }
                 else best = &f;
                 continue;
             }
@@ -584,18 +682,63 @@ const Parser::Signature *Parser::conversionFunction(const Type *from,
                     if (best->fromTemplate) best = &f;
                     continue;
                 }
-                if (exact) return nullptr;               // two exact answers
+                if (exact) {                             // two exact answers, unless the object tells them apart
+                    const int which = betterForObject(best->constThis, best->volatileThis, f.constThis, f.volatileThis, from);
+                    if (which == 0) return nullptr;
+                    if (which > 0) best = &f;
+                    continue;
+                }
                 best = &f;
                 exact = true;
                 continue;
             }
             if (exact) continue;
             if (!gives->unqualified()->isScalar() || !to->isScalar()) continue;
-            if (best != nullptr) { inexactTwice = true; continue; }
+            if (best != nullptr) {
+                const Type *had = best->returns->isReference() ? best->returns->referent() : best->returns;
+                const int which = had->unqualified() == gives->unqualified()
+                    ? betterForObject(best->constThis, best->volatileThis, f.constThis, f.volatileThis, from) : 0;
+                if (which > 0) best = &f;
+                else if (which == 0) inexactTwice = true;
+                continue;
+            }
             best = &f;
         }
     }
     return exact || !inexactTwice ? best : nullptr;
+}
+
+// [dcl.init.ref]/5: the conversion function of class `from` that gives an lvalue a reference to `referent` binds
+// directly - one returning `U &`, U the referent's type and no more qualified - or null for none, or for two that
+// nothing tells apart. `int &r = std::ref(n);`.
+const Parser::Signature *Parser::referenceConversion(const Type *from, const Type *referent) {
+    if (!from->unqualified()->isStructOrUnion()) return nullptr;
+    const Signature *via = nullptr;
+    bool several = false;
+    for (const Type *c = from->unqualified(); c != nullptr; c = c->base())
+        for (std::size_t k = 0; k < functions_.size(); k++) {
+            const Signature &f = functions_[k];
+            if (f.owner != c->tag() || !isConversionName(f.name) || !f.params.empty() || f.isExplicit) continue;
+            if (!f.returns->isReference() || f.returns->isRValueReference()) continue;
+            const Type *gives = f.returns->referent();
+            if (gives->unqualified() != referent->unqualified()) continue;
+            if ((gives->isConst() && !referent->isConst()) || (gives->isVolatile() && !referent->isVolatile()))
+                continue;
+            if ((from->isConst() && !f.constThis) || (from->isVolatile() && !f.volatileThis)) continue;
+            if (via != nullptr && via->returns == f.returns && via->constThis == f.constThis &&
+                via->volatileThis == f.volatileThis)
+                continue;                                   // the same function, inherited twice
+            // of two, the one whose `this` is the less qualified, as an object not const is given
+            if (via != nullptr) {
+                const bool fLess = (!f.constThis || via->constThis) && (!f.volatileThis || via->volatileThis);
+                const bool viaLess = (!via->constThis || f.constThis) && (!via->volatileThis || f.volatileThis);
+                if (fLess == viaLess) several = true;
+                else if (fLess) via = &f;
+                continue;
+            }
+            via = &f;
+        }
+    return several ? nullptr : via;
 }
 
 // **The one conversion this class has to a number or pointer**, or null for
@@ -611,7 +754,13 @@ const Parser::Signature *Parser::soleNumericConversion(const Type *from) {
             if (f.owner != c->tag()) continue;
             if (!isConversionName(f.name) || !f.params.empty() || f.isExplicit) continue;
             if (!f.returns->unqualified()->isScalar()) continue;
-            if (only != nullptr) return nullptr;
+            if (only != nullptr) {
+                const int which = only->returns->unqualified() == f.returns->unqualified()
+                    ? betterForObject(only->constThis, only->volatileThis, f.constThis, f.volatileThis, from) : 0;
+                if (which == 0) return nullptr;
+                if (which > 0) only = &f;
+                continue;
+            }
             only = &f;
         }
     return only;
@@ -880,6 +1029,10 @@ ExprPtr Parser::buildInto(const Type *cls, int slot, ExprPtr value, int guard,
 ExprPtr Parser::constructTemporary(const Type *plain, const Signature &ctor,
                                    std::vector<ExprPtr> args, bool zeroFirst,
                                    std::size_t pos) {
+    // [expr.unary.noexcept]/3: a constructor called is a call of the expression like any other, also
+    // the one an implicit conversion or a cast calls - `noexcept(c = 1)` with a `C(int)` that may throw
+    // is false (1.77: only a constructor found by overload resolution at the call was counted).
+    if (!ctor.isNoexcept) mayThrow_++;
     const int slot = allocateFrameSlot(plain);
     int guard = 0;
     if (destructorOf(plain) != nullptr) {
@@ -1119,6 +1272,22 @@ ExprPtr Parser::dynamicCastFrom(ExprPtr v, const Type *to, std::size_t pos, bool
                        "and this is '" + from->describe() + "'");
 
     const Type *source = from->pointee()->unqualified();
+    // **[expr.dynamic.cast]/3 and /5: the same class, or an upcast, is not a question** - asked of any
+    // class, polymorphic or not (1.77: the polymorphism was asked for first), and of a base reachable from here.
+    if (!toVoid) {
+        const Type *target = to->pointee()->unqualified();
+        for (const Type::BaseSpec &b : source->bases())
+            if (b.type->unqualified() == target && accessibleBaseOffset(source, target) < 0)
+                src_.fail(pos, "'" + target->describe() + "' is an inaccessible base of '" + source->describe() +
+                               "', so 'dynamic_cast' cannot convert to it - [expr.dynamic.cast]/5");
+        if (source == target || publicBaseOffset(source, target) >= 0) {
+            if ((from->pointee()->isConst() && !to->pointee()->isConst()) ||
+                (from->pointee()->isVolatile() && !to->pointee()->isVolatile()))
+                src_.fail(pos, "'dynamic_cast' from '" + from->describe() + "' to '" + to->describe() +
+                               "' would cast away a qualifier - [expr.dynamic.cast]/1");
+            return convert(std::move(v), to);
+        }
+    }
     // [expr.dynamic.cast]/6: the operand's class must be polymorphic, because
     // the answer is read out of the vtable and a class without one has nothing
     // to read.
@@ -1129,13 +1298,6 @@ ExprPtr Parser::dynamicCastFrom(ExprPtr v, const Type *to, std::size_t pos, bool
     if (toVoid) return dynamicCastToVoid(std::move(v), to);
 
     const Type *target = to->pointee()->unqualified();
-    // **[expr.dynamic.cast]/5: an upcast is not a question** - and is asked of a base reachable from here.
-    for (const Type::BaseSpec &b : source->bases())
-        if (b.type->unqualified() == target && accessibleBaseOffset(source, target) < 0)
-            src_.fail(pos, "'" + target->describe() + "' is an inaccessible base of '" + source->describe() +
-                           "', so 'dynamic_cast' cannot convert to it - [expr.dynamic.cast]/5");
-    if (publicBaseOffset(source, target) >= 0)
-        return convert(std::move(v), to);
 
     const Type *voidPtr = types_.pointerTo(types_.get(Kind::Void));
 
@@ -2247,21 +2409,35 @@ ExprPtr Parser::newExpression(std::size_t pos) {
         // is built by hand, one argument per parameter, and `new M` of an
         // `M(int a = 5)` was refused after resolution had already accepted it.
         applyDefaults(ctor, ctorArgs, pos);
-        std::vector<ExprPtr> all;
-        ExprPtr self(Var::local(temp, slot));
-        self->setType(pointer);
-        all.push_back(std::move(self));
-        for (std::size_t i = 0; i < ctorArgs.size(); i++)
-            all.push_back(std::move(ctorArgs[i]));
+        // **[class.copy]/31: `new K(K(6))` builds the temporary in the storage** - its constructor is given
+        // the new object's address, and the copy or move resolution chose above is not called (1.78).
+        ExprPtr build;
+        Call *inPlace = ctorArgs.size() == 1 && freshTemporarySlot(*ctorArgs[0], made) != 0
+                      ? temporaryConstruction(*ctorArgs[0]) : nullptr;
+        if (inPlace != nullptr) {
+            const int was = freshTemporarySlot(*ctorArgs[0], made);
+            ExprPtr self(Var::local(temp, slot));
+            self->setType(pointer);
+            inPlace->setArg(0, std::move(self));
+            adoptTemporary(was);
+            build = std::move(ctorArgs[0]);
+        } else {
+            std::vector<ExprPtr> all;
+            ExprPtr self(Var::local(temp, slot));
+            self->setType(pointer);
+            all.push_back(std::move(self));
+            for (std::size_t i = 0; i < ctorArgs.size(); i++)
+                all.push_back(std::move(ctorArgs[i]));
 
-        std::vector<const Type *> full;
-        full.push_back(pointer);
-        for (std::size_t i = 0; i < ctor.params.size(); i++)
-            full.push_back(ctor.params[i]);
+            std::vector<const Type *> full;
+            full.push_back(pointer);
+            for (std::size_t i = 0; i < ctor.params.size(); i++)
+                full.push_back(ctor.params[i]);
 
-        ExprPtr build = completeCall(made->tag(), ctor.symbol, nullptr,
-                                     types_.get(Kind::Void), full, false, pos,
-                                     std::move(all));
+            build = completeCall(made->tag(), ctor.symbol, nullptr,
+                                 types_.get(Kind::Void), full, false, pos,
+                                 std::move(all));
+        }
         if (zeroFirst) {
             ExprPtr p(Var::local(temp, slot));
             p->setType(pointer);
@@ -2358,7 +2534,9 @@ ExprPtr Parser::deleteExpression(std::size_t pos) {
     bool array = false;
     if (consume("[")) { expect("]"); array = true; }
 
-    ExprPtr what = decay(unary());
+    // [expr.delete]/1: the operand is a cast-expression - `delete (int *)p` (1.77; it was read as a
+    // unary-expression, which refused the cast).
+    ExprPtr what = decay(castExpr());
     const Type *t = what->type();
     if (!t->isPointer())
         src_.fail(pos, "'delete' needs a pointer, and this is '" +

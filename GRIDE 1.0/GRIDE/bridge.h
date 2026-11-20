@@ -74,6 +74,8 @@ int gride_project_load(GRIDEProject* project, const char* directory,
 
 const char* gride_project_name(GRIDEProject* project);
 int gride_project_groups(GRIDEProject* project);
+// The files the project's patterns give, looked up again: 1 when they are no longer what they were.
+int gride_project_refresh_files(GRIDEProject* project);
 const char* gride_project_group_name(GRIDEProject* project, int group);
 int gride_project_files(GRIDEProject* project, int group);
 const char* gride_project_file(GRIDEProject* project, int group, int file);

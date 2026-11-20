@@ -1087,6 +1087,20 @@ void Parser::flattenScalar(const Type *type, Init &in, int base,
 }
 
 void Parser::typedefFunctionSuffix(Declared &td) {
+    // `typedef int (*Picker(double))(double);` - a function that returns a pointer to a function. The name's own
+    // parameter list stood inside the parentheses, where the declarator passed over it: it is read from there
+    // ([dcl.fct]; until 1.75 the list was dropped and the typedef named the pointer the function returns).
+    if (td.paramsAt != 0) {
+        const std::size_t after = at_;
+        at_ = td.paramsAt;
+        std::vector<const Type *> inner;
+        bool innerVariadic = false;
+        parameterTypes(inner, innerVariadic);
+        at_ = after;
+        td.type = types_.functionType(td.type, std::move(inner), innerVariadic);
+        td.paramsAt = 0;
+        return;
+    }
     if (!peek().is("(")) return;
     std::vector<const Type *> params;
     bool variadic = false;
@@ -2065,13 +2079,16 @@ void Parser::staticLocalWithConstructor(Declared &d,
 void Parser::bindStaticReference(const Declared &d, const std::string &symbol,
                                  std::vector<GlobalPiece> &pieces, bool &hasInit,
                                  std::vector<StmtPtr> *into) {
-    if (!peek().is("="))
+    // `int &g(x);`, [dcl.init]/16's other spelling (1.79).
+    const bool paren = peek().is("(") && atParenInitialiser();
+    if (!peek().is("=") && !paren)
         src_.fail(d.pos, "'" + d.name + "' is a reference and has to be "
                          "initialised here - there is no later assignment "
                          "that would bind it, only one that writes through it");
     at_++;
     ExprPtr init;
     { OverloadTarget hold(*this, d.type); init = assign(); }
+    if (paren) expect(")");
     // [class.temporary]/5: a static reference's temporary is a static object
     // of its own (clang's `_ZGR`, cl's `?$S`): a scalar laid down or stored
     // before main, a class built at `into`, destroyed at exit in order.

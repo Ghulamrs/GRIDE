@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 
+#include "block.h"
 #include "json.h"
 #include "path.h"
 #include "settings.h"
@@ -90,6 +91,8 @@ void Project::begin(const std::string& dir, const std::string& name) {
     name_ = name;
     read_ = Json();
     groups_.clear();
+    exclude_.clear();
+    note_.clear();
     includes_.clear();
     libraries_.clear();
     open_.clear();
@@ -332,7 +335,9 @@ bool Project::load(const std::string& dir, std::string& error) {
                 if (error.empty()) error = relative + ": " + reason;
                 continue;
             }
-            group.files.push_back(relative);
+            // the entry as written; a name is its own file until the block has said what the entries give
+            group.entries.push_back(relative);
+            if (relative.find_first_of("*?") == std::string::npos) group.files.push_back(relative);
         }
         groups_.push_back(group);
     }
@@ -341,6 +346,12 @@ bool Project::load(const std::string& dir, std::string& error) {
         all.name = "Sources";
         groups_.push_back(all);
     }
+    exclude_.clear();
+    const Json& excluded = root.get("exclude");
+    for (size_t i = 0; i < excluded.size(); ++i)
+        if (!excluded.at(i).text().empty()) exclude_.push_back(withSlashes(excluded.at(i).text()));
+    note_.clear();
+    resolveFiles();
 
     includes_.clear();
     const Json& includes = root.get("include");
@@ -428,6 +439,13 @@ bool Project::save(std::string& error) {
         return true;
     }
 
+    // A list of names is written as patterns when the names are every file of their kind in their folder: nothing
+    // is lost by it at that moment, and the list no longer goes stale (the design's 3.4). The note says so.
+    {
+        block::Entries answer;
+        if (block::asPatterns(file_, held(), answer) && answer.changed) apply(answer);
+    }
+
     // **Started from the file as it was read** (2026-10-21), as Black and Grey start: a key keeps its place, a new
     // one goes at the end, one with nothing to say goes, and what the other two outlooks keep in the one .pro
     // format - Black's configurations and exclusions, Grey's language and configurations - stays as it was read.
@@ -454,8 +472,8 @@ bool Project::save(std::string& error) {
     Json groups = Json::object();
     for (size_t i = 0; i < groups_.size(); ++i) {
         Json files = Json::array();
-        for (size_t j = 0; j < groups_[i].files.size(); ++j)
-            files.push(Json::fromText(groups_[i].files[j]));
+        for (size_t j = 0; j < groups_[i].entries.size(); ++j)
+            files.push(Json::fromText(groups_[i].entries[j]));
 
         if (groups_[i].toolchain == ToolAuto) {
             groups.set(groups_[i].name, files);
@@ -467,6 +485,12 @@ bool Project::save(std::string& error) {
         }
     }
     root.set("groups", groups);
+    if (exclude_.empty()) root.remove("exclude");
+    else {
+        Json out = Json::array();
+        for (size_t i = 0; i < exclude_.size(); ++i) out.push(Json::fromText(exclude_[i]));
+        root.set("exclude", out);
+    }
 
     if (!includes_.empty()) {
         Json dirs = Json::array();
@@ -620,17 +644,87 @@ size_t Project::groupOf(const std::string& rel) const {
     return groups_.size();
 }
 
+// ---- files by pattern (the design's 3.4, step 5b) ----
+
+namespace {
+
+// an entry's own name gone from wherever it stands, or given another; false when no entry is that name
+bool changeEntry(std::vector<Group>& groups, const std::string& was, const std::string* now) {
+    for (size_t i = 0; i < groups.size(); ++i) {
+        std::vector<std::string>& entries = groups[i].entries;
+        for (size_t j = 0; j < entries.size(); ++j) {
+            if (entries[j] != was) continue;
+            if (now) entries[j] = *now; else entries.erase(entries.begin() + static_cast<long>(j));
+            return true;
+        }
+    }
+    return false;
+}
+
+}
+
+// the groups and "exclude" as the project holds them, which may be ahead of the .pro on disk
+block::Entries Project::held() const {
+    block::Entries h;
+    for (size_t i = 0; i < groups_.size(); ++i) {
+        h.groups.push_back(groups_[i].name);
+        h.entries.push_back(groups_[i].entries);
+    }
+    h.exclude = exclude_;
+    return h;
+}
+
+bool Project::resolveFiles() {
+    if (ccs_ || file_.empty()) return false;
+    std::vector<std::vector<std::string> > given;
+    const bool asked = block::files(file_, held(), given) && given.size() == groups_.size();
+    bool changed = false;
+    for (size_t i = 0; i < groups_.size(); ++i) {
+        std::vector<std::string> now;
+        if (asked) now = given[i];
+        else {
+            // without the block the names stand, and a pattern gives nothing
+            for (size_t j = 0; j < groups_[i].entries.size(); ++j)
+                if (groups_[i].entries[j].find_first_of("*?") == std::string::npos) now.push_back(groups_[i].entries[j]);
+        }
+        if (now != groups_[i].files) { groups_[i].files = now; changed = true; }
+    }
+    return changed;
+}
+
+// the block's answer taken: the entries as they are to be written, the files they give, its line kept to be said
+void Project::apply(const block::Entries& answer) {
+    for (size_t g = 0; g < answer.groups.size() && g < answer.entries.size(); ++g) {
+        addGroup(answer.groups[g]);
+        for (size_t i = 0; i < groups_.size(); ++i)
+            if (groups_[i].name == answer.groups[g]) { groups_[i].entries = answer.entries[g]; break; }
+    }
+    exclude_ = answer.exclude;
+    resolveFiles();
+    if (!answer.note.empty()) note_ = answer.note;
+}
+
 bool Project::addFile(const std::string& rel, const std::string& group) {
     std::string want = withSlashes(rel);
     std::string why;
     if (!allows(want, why)) return false;
     if (groupOf(want) < groups_.size()) return false;
 
-    addGroup(group.empty() ? std::string("Sources") : group);
     std::string into = group.empty() ? std::string("Sources") : group;
+    addGroup(into);
 
+    // nothing is written where a pattern already gives the file; a folder no entry covers gets its pattern; else
+    // the file's name (the block's rule, the same in the three outlooks)
+    block::Entries answer;
+    if (!ccs_ && block::withFile(file_, held(), into, absolute(want), answer)) {
+        if (answer.changed) apply(answer);
+        else resolveFiles();
+        return true;
+    }
     for (size_t i = 0; i < groups_.size(); ++i) {
         if (groups_[i].name != into) continue;
+        groups_[i].entries.push_back(want);
+        std::sort(groups_[i].entries.begin(), groups_[i].entries.end());
         groups_[i].files.push_back(want);
         std::sort(groups_[i].files.begin(), groups_[i].files.end());
         return true;
@@ -640,6 +734,14 @@ bool Project::addFile(const std::string& rel, const std::string& group) {
 
 bool Project::removeFile(const std::string& rel) {
     std::string want = withSlashes(rel);
+    // a named entry is taken out; a file a pattern gives goes into "exclude"
+    block::Entries answer;
+    if (!ccs_ && block::withoutFile(file_, held(), absolute(want), answer)) {
+        if (!answer.changed) return false;
+        apply(answer);
+        return true;
+    }
+    changeEntry(groups_, want, 0);
     for (size_t i = 0; i < groups_.size(); ++i) {
         std::vector<std::string>& files = groups_[i].files;
         for (size_t j = 0; j < files.size(); ++j) {
@@ -656,6 +758,14 @@ bool Project::renameFile(const std::string& from, const std::string& to) {
     std::string now = withSlashes(to);
     std::string why;
     if (!allows(now, why)) return false;
+    // a named entry follows the file; a file a pattern gives needs nothing written, only looking again
+    block::Entries answer;
+    if (!ccs_ && block::renamed(file_, held(), absolute(was), absolute(now), answer)) {
+        if (answer.changed) apply(answer);
+        else resolveFiles();
+        return groupOf(now) < groups_.size();
+    }
+    changeEntry(groups_, was, &now);
     for (size_t i = 0; i < groups_.size(); ++i) {
         std::vector<std::string>& files = groups_[i].files;
         for (size_t j = 0; j < files.size(); ++j) {
@@ -668,20 +778,22 @@ bool Project::renameFile(const std::string& from, const std::string& to) {
     return false;
 }
 
+// A file is put into a group by its name there: a name beats a pattern, so the pattern that gave it lets it go.
 bool Project::moveToGroup(const std::string& rel, const std::string& group) {
     std::string want = withSlashes(rel);
     size_t from = groupOf(want);
     if (from >= groups_.size()) return false;
 
-    if (!removeFile(want)) return false;
+    changeEntry(groups_, want, 0);
     addGroup(group);
     for (size_t i = 0; i < groups_.size(); ++i) {
         if (groups_[i].name != group) continue;
-        groups_[i].files.push_back(want);
-        std::sort(groups_[i].files.begin(), groups_[i].files.end());
-        return true;
+        groups_[i].entries.push_back(want);
+        std::sort(groups_[i].entries.begin(), groups_[i].entries.end());
+        break;
     }
-    return false;
+    resolveFiles();
+    return groupOf(want) < groups_.size();
 }
 
 ToolchainKind toolchainOf(const Toolchain& tool, const Part& part) {

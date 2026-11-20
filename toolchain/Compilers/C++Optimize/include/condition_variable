@@ -36,7 +36,10 @@ public:
     template <class Clock, class Duration>
     cv_status wait_until(unique_lock<mutex> &lock, const chrono::time_point<Clock, Duration> &t) {
         const unsigned long ms = __cxx1_ms_until(t);
-        if (ms != 0) c_.wait(*lock.mutex()->native_handle(), ms);
+        // A wait whose time ran out says so itself (1.76). The clock was asked instead, and a wait the system
+        // ended a fraction of a millisecond before `t` - its time is counted in whole milliseconds - was reported
+        // as no_timeout with nobody having notified: wait_for(lock, 20ms) on a quiet variable, once in twenty runs.
+        if (ms != 0 && !c_.wait(*lock.mutex()->native_handle(), ms)) return cv_status::timeout;
         return Clock::now() < t ? cv_status::no_timeout : cv_status::timeout;
     }
     template <class Clock, class Duration, class Predicate>

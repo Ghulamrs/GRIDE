@@ -1,7 +1,7 @@
 {
   "name": "sqroot",
   "groups": {
-    "Sources": ["sqroot.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "sqroot",

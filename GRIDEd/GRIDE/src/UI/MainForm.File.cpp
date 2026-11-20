@@ -38,7 +38,7 @@ namespace Gride { namespace UI {
         p->Name = Path::GetFileNameWithoutExtension(d->FilePath);
         p->FilePath = Path::Combine(Path::GetDirectoryName(d->FilePath), p->Name + ".pro");
         p->Lang = d->Lang;
-        p->AddFile(d->FilePath, "src");
+        p->AddNamedFile(d->FilePath, "src");
         p->Options->CopyFrom(settings->CompilerOptions);
         p->IsReadOnly = true;       // nothing of it is saved
         lone = Workspace::ForSingleProject(p);

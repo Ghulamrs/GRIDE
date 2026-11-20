@@ -186,6 +186,7 @@ const Type *TypeTable::functionType(const Type *returns,
 const Type *TypeTable::qualified(const Type *t, bool isConst, bool isVolatile) {
     const Type *u = t->unqualified();
     if (!isConst && !isVolatile) return u;
+    if (u->isReference()) return u;         // [dcl.ref]/1, as withConst
     for (Type *d : derived_)
         if (d->unqual_ == u && d->const_ == isConst && d->volatile_ == isVolatile) return d;
     Type *c = new Type(*u);
@@ -207,6 +208,10 @@ const Type *TypeTable::withConst(const Type *t) {
 
     // A function type cannot be const-qualified.
     if (t->isFunction()) return t;
+    // Nor a reference: [dcl.ref]/1 - cv brought to one by a typedef or a template argument is ignored, so
+    // `const T` with T = int & is int & itself, the type add_const<int &> must name (until 1.75 it was a type
+    // of its own that behaved as the reference and compared unequal to it).
+    if (t->isReference()) return t;
     return qualified(t, true, t->isVolatile());
 }
 
@@ -222,6 +227,7 @@ const Type *TypeTable::withVolatile(const Type *t) {
     if (t->isArray())
         return arrayOf(withVolatile(t->pointee()), t->length());
     if (t->isFunction()) return t;
+    if (t->isReference()) return t;
     return qualified(t, t->isConst(), true);
 }
 
@@ -289,6 +295,21 @@ const Type *TypeTable::memberFunctionPointerTo(const Type *cls, const Type *fn,
     made->complete(ms, !microsoft ? 2 * word : model == 0 ? word : 2 * word, word);
     derived_.push_back(made);
     return derived_.back();
+}
+
+void TypeTable::settleMemberFunctionPointers(const Type *cls, const Target &t) {
+    if (!t.microsoftNames()) return;
+    const int word = t.sizeOf(Kind::Pointer);
+    const int model = cls->microsoftInheritanceModel();
+    for (Type *d : derived_) {
+        if (d->unqual_ != nullptr || !d->isMemberFunctionPointer() || d->enclosing() != cls) continue;
+        const Type *code = pointerTo(get(Kind::Void));
+        std::vector<Member> ms;
+        ms.push_back(Member{ "$fn", code, 0, 0, 0, Access::Public });
+        if (model >= 1) ms.push_back(Member{ "$adj", get(Kind::Int), word, 0, 0, Access::Public });
+        if (model == 2) ms.push_back(Member{ "$vbi", get(Kind::Int), word + 4, 0, 0, Access::Public });
+        d->complete(ms, model == 0 ? word : 2 * word, word);
+    }
 }
 
 const Type *TypeTable::referenceTo(const Type *t) {

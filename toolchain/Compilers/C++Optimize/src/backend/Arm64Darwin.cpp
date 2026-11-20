@@ -1,4 +1,5 @@
 #include "Arm64Darwin.h"
+#include "Spelling.h"
 
 #include "../optimizer/A64Peep.h"
 #include "../optimizer/OptDeclines.h"
@@ -1331,6 +1332,37 @@ void Arm64Darwin::run(const Program &program) {
     if (program.usesFlagExchange)
         out_ << "  .section __TEXT,__text,regular,pure_instructions\n  .p2align 2\n___cxx1_flag_exchange:\n"
                 "  ldaxrb w2, [x0]\n  stlxrb w3, w1, [x0]\n  cbnz w3, ___cxx1_flag_exchange\n  mov w0, w2\n  ret\n";
+    // <atomic>'s interlocked operations (Spelling.h), private to the file too: the object's address in x0, the value
+    // or the expected value's address in x1, the desired value in x2. An exclusive pair is retried until nothing came
+    // between its halves; a byte or a halfword is read zero-extended, and so compared and answered.
+    for (const std::string &name : program.atomicHelpers) {
+        const Spelling::AtomicHelper h = Spelling::atomicHelperOf(name);
+        if (h.op == Spelling::AtomicHelper::None) continue;
+        const std::string sym = "_" + name, again = "L" + name + "_again", differs = "L" + name + "_differs";
+        const std::string s = h.k == 0 ? "b" : h.k == 1 ? "h" : "", r = h.k == 3 ? "x" : "w";
+        out_ << "  .section __TEXT,__text,regular,pure_instructions\n  .p2align 2\n" << sym << ":\n";
+        switch (h.op) {
+        case Spelling::AtomicHelper::Load:
+            out_ << "  ldar" << s << " " << r << "0, [x0]\n  ret\n";
+            break;
+        case Spelling::AtomicHelper::Xchg:
+            out_ << "  ldaxr" << s << " " << r << "2, [x0]\n  stlxr" << s << " w3, " << r << "1, [x0]\n  cbnz w3, " << sym
+                 << "\n  mov " << r << "0, " << r << "2\n  ret\n";
+            break;
+        case Spelling::AtomicHelper::Add:
+            out_ << "  ldaxr" << s << " " << r << "2, [x0]\n  add " << r << "3, " << r << "2, " << r << "1\n  stlxr" << s
+                 << " w4, " << r << "3, [x0]\n  cbnz w4, " << sym << "\n  mov " << r << "0, " << r << "2\n  ret\n";
+            break;
+        case Spelling::AtomicHelper::Cas:
+            out_ << "  ldr" << s << " " << r << "3, [x1]\n" << again << ":\n  ldaxr" << s << " " << r << "4, [x0]\n  cmp "
+                 << r << "4, " << r << "3\n  b.ne " << differs << "\n  stlxr" << s << " w5, " << r << "2, [x0]\n  cbnz w5, "
+                 << again << "\n  mov w0, #1\n  ret\n" << differs << ":\n  clrex\n  str" << s << " " << r << "4, [x1]\n"
+                 << "  mov w0, #0\n  ret\n";
+            break;
+        case Spelling::AtomicHelper::None:
+            break;
+        }
+    }
     emitTlsWrappers(program);
     // Measured from clang: the init function's address in __mod_init_func.
     if (!program.initFunction.empty())

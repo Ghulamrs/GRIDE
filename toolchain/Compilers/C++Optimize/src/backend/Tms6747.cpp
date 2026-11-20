@@ -815,6 +815,36 @@ static std::size_t codeBytes(const std::string &text) {
 // Past 64 KB a 16-bit scope cannot hold an offset: cl6x's pr2, 32-bit scope, the frame as byte-codes.
 static const std::size_t kLongScope = 0xF000;
 
+// **Which of a function's labels have no instruction between them.** A scope written from two such labels has
+// the length 0, and in the 32-bit form a descriptor's first word is its length alone - where the 16-bit form
+// packs the offset beside it - and a first word of 0 is how the list of descriptors ends (EHABI 9.2, and TI's
+// tdeh_pr_common.cpp reads it so, as RTS6x does). Until 1.76 such a scope was written: a `try` is split around
+// the regions inside it, a piece of it can be empty, and in a function past kLongScope every handler after
+// that piece was then no part of the table - `try { std::stoi("99999999999"); } catch (const
+// std::out_of_range &)` ended the program when an earlier `try` of a 64 KB main had an empty first piece.
+namespace {
+struct CodeLines {
+    std::map<std::string, std::size_t> label;      // a label's line
+    std::vector<char> code;                        // per line: an instruction
+    explicit CodeLines(const std::string &text) {
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);) {
+            const std::size_t k = line.find_first_not_of(" 	|");
+            const bool isLabel = k != std::string::npos && line.back() == ':';
+            if (isLabel) label.insert(std::make_pair(line.substr(k, line.size() - 1 - k), code.size()));
+            code.push_back(k != std::string::npos && line[k] != '.' && line[k] != ';' && !isLabel);
+        }
+    }
+    // False where either label is not this text's: a range is left out only when it is known to be empty.
+    bool noneBetween(const std::string &begin, const std::string &end) const {
+        const std::map<std::string, std::size_t>::const_iterator b = label.find(begin), e = label.find(end);
+        if (b == label.end() || e == label.end() || e->second < b->second) return false;
+        for (std::size_t i = b->second + 1; i < e->second; i++) if (code[i]) return false;
+        return true;
+    }
+};
+}
+
 // The function's exception table in TI's form (lib/src/tdeh_pr_common.cpp):
 // the unwind word (pr3's compact one, or pr2's byte-codes past kLongScope),
 // then the scope descriptors the personality routine reads in order, and a zero.
@@ -863,8 +893,11 @@ void Tms6747::emitExceptionTable(const Function &fn) {
         std::snprintf(word, sizeof word, "0x%08x", w);
         t << "\t.ulong\t" << word << "\n";
     }
+    const CodeLines lines(wide ? out_.str() : std::string());
     for (std::size_t i = 0; i < rows.size(); i++) {
         const CallSite &c = rows[i];
+        // No return address lies in a range without an instruction, and its length of 0 would end the list.
+        if (wide && lines.noneBetween(c.begin, c.end)) continue;
         std::string len = "$EXTAB_SCOPE(" + c.end + ") - $EXTAB_SCOPE(" + c.begin + ")";
         std::string off = "$EXTAB_SCOPE(" + c.begin + ") - $EXTAB_SCOPE(" + fn.symbol() + ") + 2";
         if (c.terminate) {           // catch anything, and terminate: cl6x's scope over a cleanup pad

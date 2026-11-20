@@ -680,6 +680,13 @@ int gride_project_groups(GRIDEProject* project) {
     return static_cast<int>(project->project.groups().size());
 }
 
+// The files the project's patterns give, looked up again (the design's 3.4): 1 when a group's files are no longer
+// what they were, and the tree is to be filled anew.
+int gride_project_refresh_files(GRIDEProject* project) {
+    if (!project || !project->project.loaded()) return 0;
+    return project->project.resolveFiles() ? 1 : 0;
+}
+
 const char* gride_project_group_name(GRIDEProject* project, int group) {
     if (!project) return "";
     if (group < 0 || group >= gride_project_groups(project)) return "";

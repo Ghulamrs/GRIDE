@@ -316,6 +316,12 @@ ExprPtr Parser::lambdaExpression() {
 
     // **`mutable` decides whether `operator()` is const** - [expr.prim.lambda].
     const bool isMutable = consume("mutable");
+    // [expr.prim.lambda]/5: the lambda-declarator's exception-specification is the call operator's -
+    // `[]() noexcept { ... }` (1.79: "expected the lambda's body"). Its tokens go into the operator's text.
+    const std::size_t specFrom = at_;
+    const bool lambdaNoexcept = (peek().is("noexcept") || peek().is("throw")) ? exceptionSpecification() : false;
+    const DynamicSpec lambdaSpec = pendingSpec_;
+    const std::size_t specTo = at_;
 
     const Type *returns = nullptr;
     if (consume("->")) {
@@ -443,6 +449,8 @@ ExprPtr Parser::lambdaExpression() {
     d.name = "operator()";
     d.type = types_.functionType(returns, params, false);
     d.pos = pos;
+    pendingNoexcept_ = lambdaNoexcept;
+    pendingSpec_ = specTo > specFrom ? lambdaSpec : DynamicSpec();
     declareMember(tag, d, !isMutable, RefQual::None, Access::Public, false, false);
 
     // The tokens the replay will read. Appended rather than spliced: an index
@@ -463,6 +471,7 @@ ExprPtr Parser::lambdaExpression() {
     if (!isMutable) {
         t.kind = TokenKind::Keyword; t.text = "const"; tokens_.push_back(t);
     }
+    for (std::size_t i = specFrom; i < specTo; i++) tokens_.push_back(tokens_[i]);
     for (std::size_t i = bodyFrom; i < bodyTo; i++) tokens_.push_back(tokens_[i]);
     t.kind = TokenKind::End;    t.text = "";           tokens_.push_back(t);
 

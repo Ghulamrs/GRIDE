@@ -206,7 +206,7 @@ private:
     void layoutFrame();
     void emitBody();
     void emitInst(const IrInst& in, int blockIndex);
-    void emitCall(const IrInst& in);
+    void emitCall(const IrInst& in, const char* callee = 0);
     void extend(const std::string& rd, const Type* t);
 
     bool isFloatType(const Type* t) const { return t && (t->kind == Type::Float || t->kind == Type::Double); }
@@ -243,6 +243,9 @@ private:
     }
     std::string label(int b) const { return m_label + "_B" + intToString(b); }
     std::string catchType(int hb) const;
+    std::string nextPad();
+    int         regionPadBlock(long region);
+    void        orderPads();
     void        line(const std::string& s) { m_out << "        " << s << "\n"; ++m_stats.instructions; m_openEnd = s.compare(0, 5, "call ") == 0; }
     void        directive(const std::string& s) { m_out << "        " << s << "\n"; }   // for the assembler, not an instruction
     void        comment(const std::string& s) { m_out << "        ; " << s << "\n"; }
@@ -328,6 +331,7 @@ private:
     bool                m_tableEh;
     bool                m_tableRegs;             // table regions whose handlers take nothing in registers: all registers
     std::map<long, std::string> m_padLabel;   // region -> the block its ranges name in place of a dispatch stub (an object's pad, catch (...) first)
+    std::map<long, int> m_regionPad;          // region -> the block that is its landing pad, -1 for a dispatch stub (regionPadBlock)
     bool                m_openEnd;        // the code so far ends with a call (one that does not return, else a jump or ret would follow): int 3 closes the function
 
     // cl's exception model (--eh=cl): the funclets, states and tables are cppparse/eh's (EhClFunclets). Here: a value
@@ -1275,7 +1279,8 @@ void X86Function::extend(const std::string& rd, const Type* t)
     line(std::string(zero ? "movzx " : "movsx ") + reg32(rd) + ", " + regSized(rd, size));
 }
 
-void X86Function::emitCall(const IrInst& in)
+// (callee: the entry to call in place of in.sub, EhPads::destroyNext)
+void X86Function::emitCall(const IrInst& in, const char* callee)
 {
     static const char* const argRegs[] = { "rcx", "rdx", "r8", "r9" };
     const bool indirect = in.sub == "(indirect)" && !in.args.empty();   // args[0] is the function pointer: called through r10
@@ -1350,9 +1355,9 @@ void X86Function::emitCall(const IrInst& in)
     } else if (in.sub == "(indirect)") {
         line("call r10");
     } else {
-        std::string callee = m_m.symbol(in.sub);
-        m_m.useExtern(callee);
-        line("call " + callee);
+        const std::string target = m_m.symbol(callee ? std::string(callee) : in.sub);
+        m_m.useExtern(target);
+        line("call " + target);
     }
     if (in.dst >= 0) {
         bool fl = tempIsFloat(in.dst);
@@ -1732,7 +1737,17 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         finish(in.dst, spill, false, rd);
         break;
     }
-    case IrInst::Call: case IrInst::VCall: emitCall(in); break;
+    case IrInst::Call: case IrInst::VCall: {
+        // the call of an object's landing pad that destroys the object, inside a region of this function: the
+        // exception goes on at that region's landing pad, in this frame, so the call returns and a jump to the pad
+        // follows it (EhTable.hpp; no jump to the block that is laid out next)
+        const std::string next = in.op == IrInst::Call && EhPads::isDestroy(in.sub) ? nextPad() : std::string();
+        if (next.empty()) { emitCall(in); break; }
+        emitCall(in, EhPads::destroyNext());
+        const int after = m_next[static_cast<size_t>(blockIndex)];
+        if (after < 0 || next != label(after)) EhPads::next(*this, next);
+        break;
+    }
     case IrInst::Br:
         if (m_skipBr) { m_skipBr = false; break; }   // after a catchend: the funclet has returned the target's address
         if (in.args[0].id != m_next[static_cast<size_t>(blockIndex)]) line("jmp " + label(in.args[0].id));
@@ -1845,6 +1860,73 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         break;
     default: break;
     }
+}
+
+// table model: the landing pad at which this frame goes on when an exception passes the code being emitted: the pad
+// of the innermost region open here, which is the block the ranges name (an object's pad, catch (...) first) or the
+// region's dispatch stub, as emitBody writes them. Empty in no region, and in the other models
+std::string X86Function::nextPad()
+{
+    if (!m_tableEh || m_cl || m_ranges.now().empty()) return std::string();
+    const long region = m_ranges.now().back();
+    const int block = regionPadBlock(region);
+    if (block == -2) return std::string();
+    return block >= 0 ? label(block) : EhRanges::stubLabel(m_label, region);
+}
+
+// the block that is a region's landing pad (an object's pad, catch (...) first: the ranges name it), -1 when the pad is
+// the region's dispatch stub, -2 for a region whose trybegin the layout did not place
+int X86Function::regionPadBlock(long region)
+{
+    if (m_regionPad.empty())
+        for (size_t b = 0; b < m_f.blocks.size(); ++b)
+            for (size_t i = 0; m_emitted[b] && i < m_f.blocks[b].insts.size(); ++i) {
+                const IrInst& in = m_f.blocks[b].insts[i];
+                if (in.op != IrInst::TryBegin) continue;
+                const int first = in.args.empty() || in.args[0].kind != IrOperand::Block ? -1 : in.args[0].id;
+                m_regionPad[in.extra] = first >= 0 && catchType(first) == "..." ? first : -1;
+            }
+    const std::map<long, int>::const_iterator pad = m_regionPad.find(region);
+    return pad != m_regionPad.end() ? pad->second : -2;
+}
+
+// table model, after the layout: an object's pad that ends with the call that destroys the object goes on at the
+// pad of the region around it (nextPad). Such a pad is one block; it is placed right before that pad's block, so the
+// code falls through and the jump is not written: the pads of objects built one after another lie newest first.
+// Where several pads go on at one block, the lowest-numbered is the one before it. The hot part stays as it is
+void X86Function::orderPads()
+{
+    const size_t n = m_f.blocks.size();
+    std::vector<int> before(n, -1);        // block -> the pad placed right before it
+    std::vector<bool> moved(n, false);
+    for (size_t o = m_hotCount; o < m_order.size(); ++o) {
+        const size_t b = static_cast<size_t>(m_order[o]);
+        const std::vector<IrInst>& insts = m_f.blocks[b].insts;
+        bool destroys = false, branches = false;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            if (insts[i].op == IrInst::Call && EhPads::isDestroy(insts[i].sub)) destroys = true;
+            else if (insts[i].op == IrInst::Br || insts[i].op == IrInst::CondBr || insts[i].op == IrInst::TryBegin || insts[i].op == IrInst::TryEnd) branches = true;
+        }
+        if (!destroys || branches || m_regions.in(b).empty()) continue;
+        const int to = regionPadBlock(m_regions.in(b).back());
+        if (to < 0 || static_cast<size_t>(to) >= n || !m_emitted[static_cast<size_t>(to)] || before[static_cast<size_t>(to)] >= 0) continue;
+        before[static_cast<size_t>(to)] = static_cast<int>(b);
+        moved[b] = true;
+    }
+    std::vector<int> order;
+    order.reserve(m_order.size());
+    for (size_t o = 0; o < m_hotCount && o < m_order.size(); ++o) order.push_back(m_order[o]);
+    std::vector<int> chain;
+    for (size_t o = m_hotCount; o < m_order.size(); ++o) {
+        if (moved[static_cast<size_t>(m_order[o])]) continue;   // placed with the block it goes on at
+        chain.clear();
+        for (int b = m_order[o]; b >= 0; b = before[static_cast<size_t>(b)]) chain.push_back(b);
+        for (size_t c = chain.size(); c > 0; --c) order.push_back(chain[c - 1]);
+    }
+    if (order.size() != m_order.size()) return;   // (a pad that goes on at a block of the hot part: the layout stays)
+    m_order = order;
+    m_next.assign(n, -1);
+    for (size_t k = 0; k + 1 < m_order.size(); ++k) m_next[static_cast<size_t>(m_order[k])] = m_order[k + 1];
 }
 
 // the type a handler block catches: its catchparam's, "..." without one (catch (...), an object's landing pad)
@@ -2041,7 +2123,7 @@ std::string X86Function::run()
             }
         // regions that are not nested the same way on every path keep the setjmp frames (the runtime handles both)
         m_tableEh = !handlers.empty() && m_regions.compute(m_f);
-        if (m_tableEh) m_regions.computeEdges(m_f);
+        if (m_tableEh) { m_regions.computeEdges(m_f); orderPads(); }
         // a landing pad finds every register as it was at the call that threw, so the setjmp rules (callee-saved
         // registers only, no coalescing) are not needed, as long as a handler takes no value in a register from
         // the code before it (the optimiser keeps what handlers read in memory; checked here all the same)

@@ -227,7 +227,7 @@ bool Parser::traitWellFormed(TraitForm form, const Type *to, const std::vector<c
         std::vector<const Type *> operands, classes;
         const Type *cls;
         std::string function, instantiation;
-        std::vector<bool> used;
+        std::vector<char> used;
         int mayThrow;
         FrameSave frame;
         // The trial's temporaries and their guards live in the trial's frame: left on the function's lists,
@@ -240,7 +240,7 @@ bool Parser::traitWellFormed(TraitForm form, const Type *to, const std::vector<c
               function(pp->currentFunction_), instantiation(pp->instantiationOf_), mayThrow(pp->mayThrow_),
               frame(pp->openFrame()), temps(pp->pendingTemps_), statementTemps(pp->statementTemps_),
               guards(pp->guardSlots_) {
-            for (const Signature &f : p->functions_) used.push_back(f.used);
+            p->holdUses(used);
             p->traitOperands_ = ops;
             p->classStack_.clear();
             p->currentClass_ = nullptr;
@@ -259,18 +259,7 @@ bool Parser::traitWellFormed(TraitForm form, const Type *to, const std::vector<c
             p->currentClass_ = cls;
             p->classStack_ = classes;
             p->traitOperands_ = operands;
-            // What the trial's own specializations called is asked for again if the program turns out to use one.
-            TrialUses kept;
-            kept.from = used.size();
-            kept.to = p->functions_.size();
-            for (std::size_t i = 0; i < kept.to; i++)
-                if (p->functions_[i].used && (i >= used.size() || !used[i])) kept.called.push_back(i);
-            if (kept.from < kept.to && !kept.called.empty()) p->trialUses_.push_back(kept);
-            // What the trial would have called is not used by the program for being asked about.
-            for (std::size_t i = 0; i < used.size() && i < p->functions_.size(); i++)
-                p->functions_[i].used = used[i];
-            // Nor anything the trial made (its marks were just put back)
-            for (std::size_t i = used.size(); i < p->functions_.size(); i++) p->functions_[i].used = false;
+            p->releaseUses(used);
         }
     };
 
@@ -301,6 +290,22 @@ bool Parser::traitWellFormed(TraitForm form, const Type *to, const std::vector<c
     }
     *nothrow = ok && mayThrow_ == 0;
     return ok;
+}
+
+void Parser::holdUses(std::vector<char> &used) {
+    usesHeld_++;
+    used.resize(functions_.size());
+    for (std::size_t i = 0; i < used.size(); i++) used[i] = functions_[i].used ? 1 : 0;
+}
+
+void Parser::releaseUses(const std::vector<char> &used) {
+    usesHeld_--;
+    // What a member template's body, read in between, called is kept beside that specialization where the body
+    // is read (instantiateMemberTemplate) and asked for again if the program turns out to use it.
+    // What the trial would have called is not used by the program for being asked about.
+    for (std::size_t i = 0; i < used.size() && i < functions_.size(); i++) functions_[i].used = used[i] != 0;
+    // Nor anything the trial made (its marks were just put back)
+    for (std::size_t i = used.size(); i < functions_.size(); i++) functions_[i].used = false;
 }
 
 // [class.dtor]/11 as [meta.unary.prop] asks it: a destructor that is there, not deleted, and public.
@@ -343,7 +348,9 @@ bool Parser::traitConstructible(const Type *t, const std::vector<const Type *> &
                      ? traitWellFormed(kTraitCast, u, args, pos, &quiet)
                      : traitWellFormed(kTraitConvert, u, args, pos, &quiet);
         *nothrow = ok && quiet;
-        *trivial = ok;
+        // a class's conversion function is a function called: not trivial ([meta.unary.prop]; 1.75)
+        *trivial = ok && !(args.size() == 1 &&
+                           classType(args[0]->isReference() ? args[0]->referent()->unqualified() : args[0]->unqualified()));
         return ok;
     }
     if (u->abstract() || !traitDestructible(u) || (args.empty() && implicitDefaultDeleted(u))) return false;
@@ -628,8 +635,10 @@ bool Parser::typeTraitHolds(int trait, const std::vector<const Type *> &ops, std
     case IsNothrowDestructible: {
         if (!traitDestructible(t)) return false;
         const Type *c = t->isReference() ? nullptr : elementOf(t);
-        const Signature *d = c != nullptr && classType(c) ? destructorOf(c) : nullptr;
-        return d == nullptr || d->isNoexcept;
+        // [class.dtor]/3: a destructor declared with no exception-specification has the one an implicit
+        // destructor would have - `noexcept`, unless a base's or a member's may throw (1.77: the trait read
+        // the written `noexcept` alone, and said false of every class with a destructor of its own).
+        return c == nullptr || !classType(c) || !destructorMayThrow(c);
     }
     case IsTriviallyDestructible:
         return traitDestructible(t) && (t->isReference() || trivialSpecial(t, kDestructor));

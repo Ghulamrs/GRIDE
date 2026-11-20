@@ -1,7 +1,7 @@
 {
   "name": "shl-matrix",
   "groups": {
-    "Sources": ["matrix.shl", "linalg.shl"]
+    "Sources": ["matrix.shl", "*.shl"]
   },
   "build": {
     "target": "matrix",

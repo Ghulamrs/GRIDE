@@ -1,7 +1,7 @@
 {
   "name": "rotations",
   "groups": {
-    "Sources": ["rotations.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "rotations",

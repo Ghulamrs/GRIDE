@@ -416,6 +416,75 @@ std::vector<std::string> clean(const Asked& asked) {
     return removed;
 }
 
+// ---- a project's files by pattern ----
+
+namespace {
+
+bc::ProjectEntries heldOf(const Entries& held) {
+    bc::ProjectEntries e;
+    for (size_t g = 0; g < held.groups.size(); ++g) {
+        bc::FileGroup made;
+        made.name = held.groups[g];
+        if (g < held.entries.size()) made.entries = held.entries[g];
+        e.groups.push_back(made);
+    }
+    e.exclude = held.exclude;
+    return e;
+}
+
+void answerOf(const bc::EntriesChange& c, Entries& answer) {
+    answer = Entries();
+    for (size_t g = 0; g < c.entries.groups.size(); ++g) {
+        answer.groups.push_back(c.entries.groups[g].name);
+        answer.entries.push_back(c.entries.groups[g].entries);
+    }
+    answer.exclude = c.entries.exclude;
+    answer.changed = c.changed;
+    answer.note = c.note;
+}
+
+bc::Workspace loaded() { return bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment()); }
+
+}
+
+bool files(const std::string& project, const Entries& held, std::vector<std::vector<std::string> >& ofGroups) {
+    ofGroups.clear();
+    if (!problem().empty()) return false;
+    const std::vector<bc::Listed> listed = loaded().files(native(project), heldOf(held));
+    ofGroups.resize(held.groups.size());
+    for (size_t i = 0; i < listed.size(); ++i)
+        for (size_t g = 0; g < held.groups.size(); ++g)
+            if (held.groups[g] == listed[i].group) {
+                ofGroups[g].insert(ofGroups[g].end(), listed[i].files.begin(), listed[i].files.end());
+                break;
+            }
+    return true;
+}
+
+bool withFile(const std::string& project, const Entries& held, const std::string& group, const std::string& file, Entries& answer) {
+    if (!problem().empty()) return false;
+    answerOf(loaded().withFile(native(project), heldOf(held), group, native(file)), answer);
+    return true;
+}
+
+bool withoutFile(const std::string& project, const Entries& held, const std::string& file, Entries& answer) {
+    if (!problem().empty()) return false;
+    answerOf(loaded().withoutFile(native(project), heldOf(held), native(file)), answer);
+    return true;
+}
+
+bool renamed(const std::string& project, const Entries& held, const std::string& from, const std::string& to, Entries& answer) {
+    if (!problem().empty()) return false;
+    answerOf(loaded().renamed(native(project), heldOf(held), native(from), native(to)), answer);
+    return true;
+}
+
+bool asPatterns(const std::string& project, const Entries& held, Entries& answer) {
+    if (!problem().empty()) return false;
+    answerOf(loaded().asPatterns(native(project), heldOf(held)), answer);
+    return true;
+}
+
 }
 }
 
@@ -433,6 +502,11 @@ Built build(const Asked&, LineSink, void*) { return Built(); }
 std::string dryRun(const Asked&) { return std::string(); }
 std::string logFile(const Asked&) { return std::string(); }
 std::vector<std::string> clean(const Asked&) { return std::vector<std::string>(); }
+bool files(const std::string&, const Entries&, std::vector<std::vector<std::string> >&) { return false; }
+bool withFile(const std::string&, const Entries&, const std::string&, const std::string&, Entries&) { return false; }
+bool withoutFile(const std::string&, const Entries&, const std::string&, Entries&) { return false; }
+bool renamed(const std::string&, const Entries&, const std::string&, const std::string&, Entries&) { return false; }
+bool asPatterns(const std::string&, const Entries&, Entries&) { return false; }
 
 }
 }

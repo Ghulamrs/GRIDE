@@ -1,7 +1,7 @@
 {
   "name": "rotmat",
   "groups": {
-    "Sources": ["rotmat.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "rotmat",

@@ -793,14 +793,41 @@ const Type *Parser::readTemplateDeclaration(const TemplateDecl &decl,
             // **`noexcept(e)` read with the arguments bound** -
             // [except.spec]/1: the promise the definition's replay reads,
             // `noexcept(noexcept(X()))` at X = int; a dependent e stays.
+            // A type parameter is bound to a type that depends on none; a pack to types that all are; a
+            // non-type or template parameter has no type here to ask (1.79: any parameter without one made
+            // the specification wait, so `noexcept(noexcept(x.swap(y)))` on a variadic template was never read).
             bool concrete = true;
-            for (std::size_t k = 0; k < binding.size(); k++)
+            for (std::size_t k = 0; k < binding.size(); k++) {
+                const bool typeParam = k >= decl.params.size() ||
+                                       (decl.params[k].type == nullptr && !decl.params[k].isTemplate);
+                if (!typeParam) continue;
+                if (k < decl.params.size() && decl.params[k].isPack) {
+                    if (packs == nullptr || k >= packs->size()) { concrete = false; continue; }
+                    for (const Type *t : (*packs)[k])
+                        if (t == nullptr || dependentType(t)) concrete = false;
+                    continue;
+                }
                 if (binding[k] == nullptr || binding[k]->kind() == Kind::TemplateParam) concrete = false;
+            }
             if (tokens_[q].is("noexcept") && tokens_[q + 1].is("(")) {
                 if (concrete) {
                     const std::size_t back = at_;
+                    // [basic.scope.block]/2: the parameters are in scope in the operand (1.77).
+                    const bool named = noexceptOperandMayNameParameters(q + 2);
+                    if (named) declareParametersAt(paramsOpen);
                     at_ = q + 2;
+                    // A non-member template's operand names nothing of the class the call is written in:
+                    // `swap(a, b)` there is not that class's member `swap`.
+                    struct Outside {
+                        Parser *p; bool on; std::vector<const Type *> classes; const Type *cls;
+                        ~Outside() { if (on) { p->classStack_ = classes; p->currentClass_ = cls; } }
+                    } outside{ this, !decl.isMember && !decl.isConstructor, classStack_, currentClass_ };
+                    if (outside.on) { classStack_.clear(); currentClass_ = nullptr; }
                     patternNoexcept_ = constantExpression("a constant in 'noexcept('") != 0;
+                    if (named) {
+                        locals_.resize(scopeStarts_.back());
+                        scopeStarts_.pop_back();
+                    }
                     at_ = back;
                 }
             } else {
@@ -2844,8 +2871,8 @@ bool Parser::carryTrialUses() {
     bool carried = false;
     for (std::size_t t = 0; t < trialUses_.size(); ) {
         bool real = false;
-        for (std::size_t i = trialUses_[t].from; i < trialUses_[t].to && i < functions_.size() && !real; i++)
-            real = functions_[i].used;
+        for (std::size_t i : trialUses_[t].made)
+            real = real || (i < functions_.size() && functions_[i].used);
         if (!real) { t++; continue; }
         for (std::size_t i : trialUses_[t].called)
             if (i < functions_.size() && !functions_[i].used) {
@@ -3261,9 +3288,29 @@ bool Parser::deduceOne(const Type *pattern, const Type *arg,
         int tt;
         // **[temp.deduct.type]/8's `TT<T>`**: a template template parameter deduces from the argument's own template, then the arguments pairwise.
         const bool viaParam = ttRefName(pattern->templateName(), &tt);
+        // **`C<T...>` against `vector<int, allocator<int>>`** ([temp.deduct.type]/9): the pattern's one pack
+        // takes every argument of a template that lists its own one by one - held here as the pack the
+        // pattern expects (1.79: only a variadic template's specialization matched, "is not a template's
+        // specialization").
+        std::vector<TemplateArg> folded;
+        const std::vector<TemplateArg> *given = arg->isSpecialization() ? &arg->templateArgs() : nullptr;
+        if (viaParam && given != nullptr && pattern->templateArgs().size() == 1 &&
+            pattern->templateArgs()[0].isType && pattern->templateArgs()[0].isPack &&
+            pattern->templateArgs()[0].expandsParam >= 0 && !pattern->templateArgs()[0].packIsValue &&
+            !(given->size() == 1 && (*given)[0].isPack)) {
+            bool allTypes = true;
+            TemplateArg one;
+            one.isType = true;
+            one.isPack = true;
+            for (const TemplateArg &a : *given) {
+                if (!a.isType || a.isPack || a.isTemplate || a.type == nullptr) { allTypes = false; break; }
+                one.pack.push_back(a.type);
+            }
+            if (allTypes) { folded.push_back(one); given = &folded; }
+        }
         if (!arg->isSpecialization() ||
             (!viaParam && arg->templateName() != pattern->templateName()) ||
-            arg->templateArgs().size() != pattern->templateArgs().size()) {
+            given->size() != pattern->templateArgs().size()) {
             *why = "'" + arg->describe() + "' is not a '" +
                    (viaParam ? "template's specialization" : pattern->templateName()) + "'";
             return false;
@@ -3280,7 +3327,7 @@ bool Parser::deduceOne(const Type *pattern, const Type *arg,
         }
         for (std::size_t i = 0; i < pattern->templateArgs().size(); i++) {
             const TemplateArg &p = pattern->templateArgs()[i];
-            const TemplateArg &a = arg->templateArgs()[i];
+            const TemplateArg &a = (*given)[i];
             // **A non-type argument: `V<N>` against `V<3>` gives N=3.** The
             // pattern carries N as a parameter reference; the argument carries a
             // value, and the value is what N is deduced to be.
@@ -5395,10 +5442,19 @@ ExprPtr Parser::templateCall(Program *program, const std::string &scope) {
             instantiateViableTemplates(more, argTypes, pos, &deduced);
             if (const std::vector<std::size_t> *s = overloadsOf(key)) joined = *s;
             const std::size_t before = joined.size();
-            for (const std::string &ns : spaces)
+            for (const std::string &ns : spaces) {
                 if (const std::vector<std::size_t> *s = overloadsOf(ns.empty() ? "::" + bare : ns + "::" + bare))
                     for (std::size_t i : *s)
                         if (std::find(joined.begin(), joined.end(), i) == joined.end()) joined.push_back(i);
+                // The global namespace's ordinary functions are under the bare name (1.77: only its templates'
+                // specializations were added, so a global class's own `swap(C &, C &)` lost to std::swap<C>).
+                if (ns.empty())
+                    if (const std::vector<std::size_t> *s = overloadsOf(bare))
+                        for (std::size_t i : *s)
+                            if (!functions_[i].fromTemplate && functions_[i].owner.empty() &&
+                                std::find(joined.begin(), joined.end(), i) == joined.end())
+                                joined.push_back(i);
+            }
             if (joined.size() > before) {
                 key = "$adl:" + bare;
                 functionIndex_[key] = joined;
@@ -5913,9 +5969,21 @@ const Parser::Signature *Parser::instantiateMemberTemplate(
         ~Where() { p->namespaceStack_ = was; }
     } where{ this, namespaceStack_ };
     if (!mt.ns.empty()) namespaceStack_ = namespacePathStack(mt.ns);
+    // **Read once, and perhaps inside a trial or an unevaluated operand**, whose marks of use are put back when
+    // it ends: what this body called is kept beside the specialization, and asked for again if the program
+    // turns out to use it (carryTrialUses). Only this - what the operand itself named stays unused (1.77).
+    std::vector<char> usedBefore;
+    if (usesHeld_ > 0) {
+        usedBefore.resize(functions_.size());
+        for (std::size_t i = 0; i < usedBefore.size(); i++) usedBefore[i] = functions_[i].used ? 1 : 0;
+    }
     replayInlineBodies(one);
     unbindTemplateParameters(undo);
     undo.clear();
+    TrialUses calledByBody;
+    if (usesHeld_ > 0)
+        for (std::size_t i = 0; i < functions_.size(); i++)
+            if (functions_[i].used && (i >= usedBefore.size() || !usedBefore[i])) calledByBody.called.push_back(i);
 
     // The function this replay declared under the key - the first one past `before`.
     const std::vector<std::size_t> *had = overloadsOf(key);
@@ -5924,6 +5992,10 @@ const Parser::Signature *Parser::instantiateMemberTemplate(
         if ((*had)[i] >= before) {
             memberTemplateMade_[made] = (*had)[i];
             functions_[(*had)[i]].fromMemberTemplate = true;
+            if (!calledByBody.called.empty()) {
+                calledByBody.made.push_back((*had)[i]);
+                trialUses_.push_back(calledByBody);
+            }
             // [class.conv.ctor]: an `explicit` constructor template makes explicit constructors (item 29).
             if (mt.isConstructor && tokens_[mt.afterParams].is("explicit")) functions_[(*had)[i]].isExplicit = true;
             return &functions_[(*had)[i]];
@@ -6077,7 +6149,12 @@ ExprPtr Parser::templateIdMember(const Type *cls, std::size_t pos) {
             if (named->isStructOrUnion()) { at_++; return classTemporary(named, mpos); }
             return functionalCast(named, mpos);
         }
-    if (peek().is("(")) {
+    // **`X<void>::f()` where `f` is a data member** - a pointer to function, or an object with an
+    // `operator()`: the member is the postfix-expression of [expr.call]/1 and the call is made of its
+    // value, so the member is read as one not called is, and the `(` is left to the caller (1.77).
+    const bool dataMemberCalled = peek().is("(") && overloadsOf(key) == nullptr &&
+                                  (cls->findStaticMember(member) != nullptr || cls->findMember(member) != nullptr);
+    if (peek().is("(") && !dataMemberCalled) {
         at_++;
         std::vector<ExprPtr> callArgs;
         parseArguments(callArgs);

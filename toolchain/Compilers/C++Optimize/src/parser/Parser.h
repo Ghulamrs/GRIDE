@@ -1892,12 +1892,36 @@ private:
         Discarded &operator=(const Discarded &) = delete;
     };
 
+    // **An unevaluated operand uses nothing** ([basic.def.odr]/2): what the outermost one marked as used is
+    // put back as it leaves, as a trait's trial does it (holdUses, releaseUses) - a specialization named only
+    // in a `sizeof`, a `decltype` or a `noexcept` was written into the program, and what it called had to
+    // be defined for the link (1.77).
     struct Unevaluated {
         Parser *p;
-        explicit Unevaluated(Parser *pp) : p(pp) { p->unevaluated_++; }
-        ~Unevaluated() { p->unevaluated_--; }
+        bool holds;
+        std::vector<char> used;
+        // Every one keeps and puts back its own: a mark made in an operand nested in another, or in a
+        // trial, is not that outer one's to carry into a body read in between.
+        explicit Unevaluated(Parser *pp) : p(pp), holds(true) {
+            p->unevaluated_++;
+            if (holds) p->holdUses(used);
+        }
+        ~Unevaluated() {
+            if (holds) p->releaseUses(used);
+            p->unevaluated_--;
+        }
         Unevaluated(const Unevaluated &) = delete;
         Unevaluated &operator=(const Unevaluated &) = delete;
+    };
+    // [expr.unary.noexcept]/3 counts the potentially-evaluated calls: what an unevaluated operand inside
+    // the operand would call is not one - `noexcept(sizeof(K(k)))` is true (1.77).
+    struct NotCounted {
+        Parser *p;
+        int was;
+        explicit NotCounted(Parser *pp) : p(pp), was(pp->mayThrow_) {}
+        ~NotCounted() { p->mayThrow_ = was; }
+        NotCounted(const NotCounted &) = delete;
+        NotCounted &operator=(const NotCounted &) = delete;
     };
 
     // **How deep the parser's own recursion is**, at each level of nesting it
@@ -2178,6 +2202,21 @@ private:
     // table keys it as it keys `get`. Then a lambda - rung 7.6 - and `P(1)`, a class
     // temporary built into a slot of this frame.
     ExprPtr classTemporary(const Type *cls, std::size_t pos);
+    // The temporary `T(args)` makes, its arguments read already.
+    ExprPtr classTemporaryFrom(const Type *cls, std::vector<ExprPtr> args, std::size_t pos);
+    // **[class.copy]/31: the temporary that would be copied into an object of its own class is that object.**
+    // The frame slot of the temporary a prvalue `T(args)` is - as classTemporary and constructTemporary build
+    // it, not one an arm of `?:` or a call made - or 0. Who takes the slot for the object it initialises
+    // calls no copy or move constructor and no destructor of a temporary (1.78).
+    int freshTemporarySlot(const Expr &e, const Type *cls) const;
+    // The temporary in that slot is no longer the full-expression's to destroy.
+    void adoptTemporary(int slot);
+    // The constructor's call inside a constructed temporary, `*((call[, guard = 1]), &$tmp)`, whose first
+    // argument is the temporary's address - or null where the temporary was made another way. Given another
+    // address there, the same expression builds the object at that address.
+    Call *temporaryConstruction(const Expr &e) const;
+    // [expr.static.cast]/4: a cast of an object to its own class, or to a base of it, by value - a copy.
+    ExprPtr castToOwnClass(ExprPtr &v, const Type *to, std::size_t pos);
     ExprPtr lambdaExpression();
     // [expr.prim.lambda]/4 with no trailing return type: a body that is one
     // `return expression;` has that expression's type, and anything else is void. The
@@ -2437,9 +2476,17 @@ private:
     struct TrialUses {
         std::size_t from = 0, to = 0;
         std::vector<std::size_t> called;
+        // The member templates' specializations the trial made: theirs are the bodies read once, so a real
+        // use of one of these - and of nothing else made in the trial - asks for `called` again (1.77).
+        std::vector<std::size_t> made;
     };
     std::vector<TrialUses> trialUses_;
     bool carryTrialUses();
+    // The functions' `used` marks kept, and put back with what was marked in between remembered for the
+    // specializations made in between (TrialUses). `usesHeld_` counts the holders, so that only the outermost keeps.
+    void holdUses(std::vector<char> &used);
+    void releaseUses(const std::vector<char> &used);
+    int usesHeld_ = 0;
     // `object` is the type the call is made on for a member function and null for a free
     // one: **the implicit object parameter is ranked like any other**, which is what
     // tells `get()` from `get() const`. **By value** - `functions_` can move under you.
@@ -2566,6 +2613,8 @@ private:
     // scalar, `bool` first. The mirror of the constructor above.
     const Signature *conversionFunction(const Type *from, const Type *to,
                                         bool allowExplicit = false);
+    // The conversion function a reference to `referent` is bound through, [dcl.init.ref]/5 (ParserExprNew.cpp).
+    const Signature *referenceConversion(const Type *from, const Type *referent);
     // A class where a number or a pointer is wanted, converted by its own.
     ExprPtr contextualScalar(ExprPtr e, std::size_t pos, const char *what);
     // The single conversion to a scalar, or null where there are none or two.
@@ -2789,6 +2838,8 @@ private:
     // WS-D: `auto f(params) -> T`, the return type read after the parameters.
     void refuseTrailingBase(const Type *declared, std::size_t pos);
     const Type *readTrailingReturn(std::size_t paramsOpen);
+    void declareParametersAt(std::size_t paramsOpen);
+    bool noexceptOperandMayNameParameters(std::size_t from) const;
     std::size_t skipFunctionQualifiers(std::size_t i) const;
     bool autoBeforeQualifiedName() const;
     bool trailingArrowAhead() const;
@@ -3195,6 +3246,9 @@ private:
     void requireStringFits(const Type *array, const StrLit *s, std::size_t pos);
 
     void topLevel(Program &program);
+    // `[[__cxx1::when_spelled(name)]]` at the head of a declaration: true when the unit never spells the name
+    // again and the declaration has been passed over.
+    bool passedOverUnspelled();
     // A `{...}`, or with `functionTry` a function's whole body that is one `try` statement, [dcl.fct.def.general].
     StmtPtr block(bool functionTry = false);
     StmtPtr statement();
@@ -3263,7 +3317,12 @@ private:
     void readDefaultedOrDeleted();
     SpecialDef takeSpecialDef() { SpecialDef s = pendingSpecial_; pendingSpecial_ = SpecialDef::None; return s; }
     // A special member written `= default` is the implicit one, with the access it was written under.
-    struct DefaultedMember { bool is; Access access; DefaultedMember() : is(false), access(Access::Public) {} };
+    // `quiet`: written `noexcept = default` - the function is noexcept as declared, whatever the implicit one
+    // would be (as cl and clang have it; 1.77).
+    struct DefaultedMember {
+        bool is; Access access; bool quiet;
+        DefaultedMember() : is(false), access(Access::Public), quiet(false) {}
+    };
     struct Defaulted { DefaultedMember defaultCtor, copyCtor, moveCtor, copyAssign, moveAssign, dtor; };
     std::map<std::string, Defaulted> defaulted_;
     void defaultedMember(DefaultedMember &m, Access access, std::size_t pos, const std::string &what);
@@ -3299,6 +3358,9 @@ private:
     // How many potentially-throwing things the expression being parsed has
     // reached. `noexcept(e)` reads it; nothing else does.
     int mayThrow_ = 0;
+    // Set for the one completeCall that follows: its callee expression is a virtual function's slot, and
+    // the function is noexcept.
+    bool calleeNoexcept_ = false;
     long long constantExpression(const char *what);
     bool foldPointerConstant(const Expr &e, long long *out, std::size_t pos) const;
     bool fold(const Expr &e, long long *out, std::size_t pos) const;

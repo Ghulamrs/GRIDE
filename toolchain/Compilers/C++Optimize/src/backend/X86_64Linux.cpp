@@ -2701,6 +2701,10 @@ void X86_64Linux::run(const Program &program) {
         a_->flagExchange();
         finishChunk();
     }
+    for (const std::string &helper : program.atomicHelpers) {
+        a_->atomicHelper(helper);
+        finishChunk();
+    }
     if (!program.initFunction.empty()) {
         a_->initialiserEntry(program.initFunction, program.usesDsoHandle);
         finishChunk();

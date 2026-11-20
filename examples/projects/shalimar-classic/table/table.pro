@@ -1,7 +1,7 @@
 {
   "name": "table",
   "groups": {
-    "Sources": ["table.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "table",

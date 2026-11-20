@@ -24,18 +24,24 @@
 #include "CcsReading.h"
 #include "VsSolution.h"
 #include "../Settings/CompilerOptions.h"
+#include "../../../../common/compile/clr/Block.h"
 
 namespace Gride { namespace Model {
 
     using namespace Gride::Core;
 
-    // A named group of files shown as a folder in Project Explorer
+    // A named group of files shown as a folder in Project Explorer.
+    // **Entries are what the .pro says, Files what that gives** (the design's 3.4, step 5b): an entry is a name or a
+    // pattern - "src/*.c" - and the block, compile.dll, works out the files; Black expands no pattern itself.
+    // Everything that shows or builds a project reads Files. Only the load, the save and the project's AddFile,
+    // RemoveFile and RenameFile touch Entries. A project read from CCS or Visual Studio has Files alone.
     public ref class ProjectFolder
     {
     public:
-        ProjectFolder(String^ name) { Name = name; Files = gcnew List<String^>(); }
+        ProjectFolder(String^ name) { Name = name; Files = gcnew List<String^>(); Entries = gcnew List<String^>(); }
         property String^ Name;
         property List<String^>^ Files;      // relative paths with '/'
+        property List<String^>^ Entries;    // as written: names and patterns
     };
 
     // Extra information read from a CCS 7.4 project
@@ -151,6 +157,7 @@ namespace Gride { namespace Model {
             Configurations = gcnew List<BuildConfiguration^>();
             DependsOn = gcnew List<String^>();
             ExcludedFiles = gcnew List<String^>();
+            Exclude = gcnew List<String^>();
             ExcludedByConfig = gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
             Toolchain = "auto";
             EmulateOnly = false;
@@ -353,11 +360,72 @@ namespace Gride { namespace Model {
             return "src";
         }
 
+        // ---- files by pattern (the design's 3.4) ---------------------------------
+        // The .pro's "exclude": files that are in no group, whatever a pattern says - what Remove from project
+        // writes for a file a pattern gives.
+        property List<String^>^ Exclude;
+        // One line for Output when a change of a project's files wrote something worth saying (a pattern that
+        // brought more files with it, a file put into "exclude", names written as patterns). The main window sets it.
+        static Action<String^>^ Said;
+
+        // the groups and "exclude" as this model holds them, which may be ahead of the .pro on disk
+        GrideBlock::BlockEntries^ Held()
+        {
+            GrideBlock::BlockEntries^ h = gcnew GrideBlock::BlockEntries();
+            for each (ProjectFolder^ f in Folders) h->Add(f->Name, gcnew List<String^>(f->Entries));
+            h->Exclude->AddRange(Exclude);
+            return h;
+        }
+
+        // Every folder's Files from its Entries, asked of the block: when the project is read, after each change of
+        // its entries, and when the window comes forward - a file another program put in the folder is then in
+        // the project without the .pro being touched. True when a folder's files are no longer what they were.
+        bool ResolveFiles()
+        {
+            if (IsImported || String::IsNullOrEmpty(FilePath)) return false;
+            List<GrideBlock::BlockListed^>^ listed = nullptr;
+            try { listed = GrideBlock::Block::Files(FilePath, Held()); } catch (Exception^) { }
+            bool changed = false;
+            for each (ProjectFolder^ f in Folders)
+            {
+                List<String^>^ now = gcnew List<String^>();
+                if (listed == nullptr)
+                {
+                    // without the block the names stand, and a pattern gives nothing
+                    for each (String^ e in f->Entries) if (e->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) < 0) now->Add(e);
+                }
+                else
+                    for each (GrideBlock::BlockListed^ l in listed)
+                        if (String::Compare(l->Group, f->Name, true) == 0) now->AddRange(l->Files);
+                bool same = now->Count == f->Files->Count;
+                for (int i = 0; same && i < now->Count; i++) same = String::Equals(now[i], f->Files[i]);
+                if (!same) { f->Files = now; changed = true; }
+            }
+            return changed;
+        }
+
+        // A file by its name, whatever else its folder holds: the project made around one file that is built without
+        // a project has that file and no other, where a pattern would take its neighbours with it.
+        void AddNamedFile(String^ abs, String^ folderName)
+        {
+            ProjectFolder^ f = GetOrAddFolder(folderName);
+            String^ rel = ToRelative(abs);
+            f->Entries->Add(rel);
+            f->Files->Add(rel);
+        }
+
         bool AddFile(String^ abs, String^ folderName)
         {
             if (IsReadOnly || ContainsFile(abs)) return false;
             if (String::IsNullOrEmpty(folderName)) folderName = DefaultFolderFor(abs);
-            GetOrAddFolder(folderName)->Files->Add(ToRelative(abs));
+            ProjectFolder^ f = GetOrAddFolder(folderName);
+            // nothing is written where a pattern already gives the file; a folder no entry covers gets its pattern;
+            // else the file's name (the block's rule, the same in the three outlooks)
+            GrideBlock::BlockEntries^ a = nullptr;
+            try { a = GrideBlock::Block::WithFile(FilePath, Held(), folderName, abs); } catch (Exception^) { }
+            if (a == nullptr) { String^ rel = ToRelative(abs); f->Entries->Add(rel); f->Files->Add(rel); }
+            else if (a->Changed) Apply(a);
+            else ResolveFiles();
             IsDirty = true;
             return true;
         }
@@ -365,11 +433,21 @@ namespace Gride { namespace Model {
         bool RemoveFile(String^ abs)
         {
             if (IsReadOnly) return false;
+            // a named entry is taken out; a file a pattern gives goes into "exclude"
+            GrideBlock::BlockEntries^ a = nullptr;
+            try { a = GrideBlock::Block::WithoutFile(FilePath, Held(), abs); } catch (Exception^) { }
+            if (a != nullptr)
+            {
+                if (!a->Changed) return false;
+                Apply(a);
+                return true;
+            }
             for each (ProjectFolder^ f in Folders)
-                for (int i = 0; i < f->Files->Count; i++)
-                    if (PathUtil::SamePath(ToAbsolute(f->Files[i]), abs))
+                for (int i = 0; i < f->Entries->Count; i++)
+                    if (PathUtil::SamePath(ToAbsolute(f->Entries[i]), abs))
                     {
-                        f->Files->RemoveAt(i);
+                        f->Files->Remove(f->Entries[i]);
+                        f->Entries->RemoveAt(i);
                         IsDirty = true;
                         return true;
                     }
@@ -378,16 +456,38 @@ namespace Gride { namespace Model {
 
         bool RenameFile(String^ oldAbs, String^ newAbs)
         {
+            // a named entry follows the file; a file a pattern gives needs nothing written, only looking again
+            GrideBlock::BlockEntries^ a = nullptr;
+            try { a = GrideBlock::Block::Renamed(FilePath, Held(), oldAbs, newAbs); } catch (Exception^) { }
+            if (a != nullptr)
+            {
+                if (a->Changed) { Apply(a); return true; }
+                return ResolveFiles();
+            }
             for each (ProjectFolder^ f in Folders)
-                for (int i = 0; i < f->Files->Count; i++)
-                    if (PathUtil::SamePath(ToAbsolute(f->Files[i]), oldAbs))
+                for (int i = 0; i < f->Entries->Count; i++)
+                    if (PathUtil::SamePath(ToAbsolute(f->Entries[i]), oldAbs))
                     {
-                        f->Files[i] = ToRelative(newAbs);
+                        int at = f->Files->IndexOf(f->Entries[i]);
+                        f->Entries[i] = ToRelative(newAbs);
+                        if (at >= 0) f->Files[at] = f->Entries[i];
                         IsDirty = true;
                         return true;
                     }
             return false;
         }
+
+    private:
+        // the block's answer taken: the entries as they are to be written, the files they give, its line said
+        void Apply(GrideBlock::BlockEntries^ answer)
+        {
+            for (int g = 0; g < answer->Groups->Count; g++) GetOrAddFolder(answer->Groups[g])->Entries = answer->Entries[g];
+            Exclude = answer->Exclude;
+            IsDirty = true;
+            ResolveFiles();
+            if (!String::IsNullOrEmpty(answer->Note) && Said != nullptr) Said(Name + ": " + answer->Note);
+        }
+    public:
 
         String^ FolderOfFile(String^ abs)
         {
@@ -439,11 +539,11 @@ namespace Gride { namespace Model {
                     JsonValue^ g = groups->Get(name);
                     if (g != nullptr && g->IsObject)
                     {
-                        f->Files = g->GetStringList("files");
+                        f->Entries = g->GetStringList("files");
                         String^ w = g->GetString("toolchain", String::Empty);
                         if (!String::IsNullOrWhiteSpace(w) && String::Compare(w, "auto", true) != 0) p->FolderToolchains[name] = w;
                     }
-                    else f->Files = groups->GetStringList(name);
+                    else f->Entries = groups->GetStringList(name);
                     p->Folders->Add(f);
                 }
             JsonValue^ folders = groups == nullptr ? j->GetObject("folders") : nullptr;
@@ -451,9 +551,12 @@ namespace Gride { namespace Model {
                 for each (String^ name in folders->KeyNames)
                 {
                     ProjectFolder^ f = gcnew ProjectFolder(name);
-                    f->Files = folders->GetStringList(name);
+                    f->Entries = folders->GetStringList(name);
                     p->Folders->Add(f);
                 }
+            // what the entries give - the files - before anything below asks about them (3.4)
+            p->Exclude = j->GetStringList("exclude");
+            p->ResolveFiles();
             // the language a .pro of the one format does not say, from its files
             p->Lang = j->Has("language") ? LanguageInfo::Parse(j->GetString("language", "C90")) : LanguageOfFiles(p->Folders);
             p->Includes = j->GetStringList("include");
@@ -516,13 +619,14 @@ namespace Gride { namespace Model {
                 if (FolderToolchains->TryGetValue(f->Name, w) && !String::IsNullOrWhiteSpace(w))
                 {
                     JsonValue^ g = JsonValue::MakeObject();
-                    g->SetList("files", f->Files);
+                    g->SetList("files", f->Entries);
                     g->SetString("toolchain", w);
                     groups->SetValue(f->Name, g);
                 }
-                else groups->SetList(f->Name, f->Files);
+                else groups->SetList(f->Name, f->Entries);
             }
             j->SetValue("groups", groups);
+            if (Exclude->Count > 0) j->SetList("exclude", Exclude); else j->Remove("exclude");
             if (Includes->Count > 0) j->SetList("include", Includes); else j->Remove("include");
             if (Libraries->Count > 0) j->SetList("libraries", Libraries); else j->Remove("libraries");
             if (EmulateOnly) j->SetBool("emulateOnly", true);
@@ -597,6 +701,14 @@ namespace Gride { namespace Model {
         void Save()
         {
             if (IsReadOnly) return;
+            // A list of names is written as patterns when the names are every file of their kind in their folder:
+            // nothing is lost by it at that moment, and the list no longer goes stale (3.4). Output says so.
+            if (!IsImported)
+            {
+                GrideBlock::BlockEntries^ a = nullptr;
+                try { a = GrideBlock::Block::AsPatterns(FilePath, Held()); } catch (Exception^) { }
+                if (a != nullptr && a->Changed) Apply(a);
+            }
             JsonValue^ j = ToJson();
             JsonWriter::WriteFile(FilePath, j);
             raw = j;

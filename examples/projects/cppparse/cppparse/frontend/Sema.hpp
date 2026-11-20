@@ -479,6 +479,8 @@ private:
     void   analyzeFunctionBody(Symbol* fn, cxx::Decl* def, Scope* enclosing);
     void   stmt(cxx::Stmt* s, Scope* in, Symbol* fn);
     void   localDecl(cxx::Decl* d, Scope* in, bool isHandler = false);
+    void   handlerOrder(cxx::Stmt* tryStmt);   // S161: a handler after catch (...); S162: a handler an earlier one hides
+    const Type* handlerType(const Type* t, const cxx::Loc& at);   // 15.3/2: an array or function is a pointer; S163: an incomplete type (15.3/1)
 
     // lookup
     Symbol*  lookupUnqualified(const std::string& name, Scope* from, bool typesOnly, std::vector<Symbol*>* all);

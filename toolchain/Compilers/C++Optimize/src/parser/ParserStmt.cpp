@@ -74,10 +74,17 @@ bool Parser::atParenInitialiser() {
     // `auto` among them: a parameter declared with it is C++14 and is refused
     // by name where the parameter list is read, which only happens if this
     // says parameter list.
-    const bool parameters = peek().is(")") || peek().is("...") || pack ||
-                            peek().is("static") || peek().is("register") ||
-                            peek().is("auto") || atTypeName() ||
-                            (peek().is("[") && peekAt(1).is("["));  // an attribute, never an expression
+    bool parameters = peek().is(")") || peek().is("...") || pack ||
+                      peek().is("static") || peek().is("register") ||
+                      peek().is("auto") || atTypeName() ||
+                      (peek().is("[") && peekAt(1).is("["));  // an attribute, never an expression
+    // [dcl.ambig.res]/1: a declaration where it can be one - and `K g(K(42));` cannot: a type's name, a `(`
+    // and a literal is no parameter, whose declarator would be a name. It is the object g, built from a
+    // temporary (1.78: read as a function's declaration at namespace scope, "expected ')'").
+    if (parameters && (peek().kind == TokenKind::Ident || peek().kind == TokenKind::Keyword) && peekAt(1).is("(") &&
+        (peekAt(2).kind == TokenKind::Num || peekAt(2).kind == TokenKind::Str || peekAt(2).is("true") ||
+         peekAt(2).is("false") || peekAt(2).is("nullptr")))
+        parameters = false;
     at_ = save;
     return !parameters;
 }
@@ -332,9 +339,21 @@ StmtPtr Parser::declarationBody() {
                           destructorOf(d.type) != nullptr)
                        ? dynamic_cast<Call *>(ci.args[0].get()) : nullptr;
 
+            // **And where it is a temporary of the class itself**, `K h = K(5);` and `K h(K(5));`: the temporary
+            // is the variable - its slot is the variable's, no copy or move constructor is called, and what
+            // would have destroyed the temporary at the end of the statement does not (1.78; cl and clang
+            // leave the copy out too, [class.copy]/31).
+            const int isTemporary = !early && quals.alignAs == 0 && ci.args.size() == 1
+                                  ? freshTemporarySlot(*ci.args[0], d.type) : 0;
+
             if (made != nullptr && made->type() == d.type &&
                 returnsIndirectly(d.type, made->hasThis())) {
                 claimCallResult(*made, off);
+                inits.push_back(StmtPtr(new ExprStmt(std::move(ci.args[0]))));
+            } else if (isTemporary != 0) {
+                adoptTemporary(isTemporary);
+                locals_.back().offset = isTemporary;
+                off = isTemporary;
                 inits.push_back(StmtPtr(new ExprStmt(std::move(ci.args[0]))));
             } else if (ci.trivialCopy) {
                 ExprPtr target(Var::local(d.name, off));
@@ -389,6 +408,9 @@ StmtPtr Parser::declarationBody() {
         const bool parenInit = peek().is("(") && !d.type->isStructOrUnion() &&
                                !d.type->isArray() && !d.type->isReference() &&
                                atParenInitialiser();
+        // **`int &r(v);` is direct-initialisation of a reference**, [dcl.init]/16 - also what `T t(e);` is in
+        // a template whose T is a reference (1.79: it was read as a function's declaration, "expected a type").
+        const bool refParen = peek().is("(") && d.type->isReference() && atParenInitialiser();
         // **Not in a condition**, which takes `= expr` or braces and nothing
         // else - [stmt.select]/1 spells the grammar out, and clang says so by
         // name.
@@ -399,7 +421,7 @@ StmtPtr Parser::declarationBody() {
                                   "condition its own grammar, and this one "
                                   "would read like a call");
 
-        if (peek().is("(") && !parenInit) {
+        if (peek().is("(") && !parenInit && !refParen) {
             if (sc == StorageStatic)
                 src_.fail(d.pos, "'" + d.name + "' is a function declared inside a "
                                  "block, and such a declaration is always extern - "
@@ -430,7 +452,7 @@ StmtPtr Parser::declarationBody() {
                     inits.push_back(guardOnce(symbol, std::move(body)));
                 continue;
             }
-            if (!peek().is("=") && !peek().is("{"))
+            if (!peek().is("=") && !peek().is("{") && !refParen)
                 src_.fail(d.pos, "'" + d.name + "' is a reference and has to be "
                                  "initialised here - there is no later "
                                  "assignment that would bind it, only one that "
@@ -500,6 +522,7 @@ StmtPtr Parser::declarationBody() {
                 at_++;
                 OverloadTarget hold(*this, d.type);
                 init = assign();
+                if (refParen) expect(")");
             }
             // [expr.const]/2-3 with [dcl.constexpr]/9: a constexpr reference binds an object of static
             // storage duration, and a temporary in a block has none.
@@ -2665,8 +2688,12 @@ StmtPtr Parser::statementBody() {
             if (ExprPtr made = userConversion(returnType_, returned, pos))
                 returned = std::move(made);
         bool ownedTemporary = false;
-        if (!returnType_->isReference() && returnType_->isStructOrUnion())
-            ownedTemporary = releaseTemporary(*returned);
+        if (!returnType_->isReference() && returnType_->isStructOrUnion()) {
+            // A temporary of the returned class is the returned object whether or not the class has a
+            // destructor (1.78: only one with a destructor was, and `return M(a);` of another called M's move).
+            const bool fresh = freshTemporarySlot(*returned, returnType_) != 0;
+            ownedTemporary = releaseTemporary(*returned) || fresh;
+        }
         // **A reference is bound before the full expression ends**, so what outlives its temporaries is the
         // address: `return os << v.str();` kept a copy of the ostream and returned the copy's.
         ExprPtr value;

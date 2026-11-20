@@ -378,9 +378,172 @@
 // `std::map<std::pair<int, std::vector<long> >, V> m; m[Key(a, b)]` was refused ("'__cxx1_head' is 'struct pair<...>'
 // and this is 'int'"). Found by the cppparse example at cpp's 5f463e2 (eh\EhClFunclets.cpp); the suite's mk01.
 // The headers alone change; the compiler's code is 1.72's.
-#define CXX1_VERSION      "1.73"
-#define CXX1_SEAL_DATE    "19-11-2026"
-#define CXX1_SEAL_FILE    "cxx1-1.73.dat"
+// 1.74 (2026-11-19): two of what Fable 5.1's note on 1.62 and 1.73's own finding left.
+// A member value-initialised in a constructor's list, `: m()`, was zeroed or had its default constructor run by an
+// index into the functions, "none" being the count of functions when the list was read - and the members built
+// before it add functions. A constructor template instantiated for an earlier member took that index, and
+// `: first(std::forward<A>(a)...), second()` then called it on an int `second` and did not zero it: pair's
+// piecewise constructor with a key that is a pair of a class, which is map's operator[] with such an rvalue key
+// (the call was to a constructor nothing wrote out, so the program did not link - 1.73's exclusion, gone). "None"
+// is a value of its own now. The suite's vi01.
+// On the C6747 `typeid(*p)` tests p and a null one throws std::bad_typeid ([expr.typeid]/2) through
+// `__cxa_bad_typeid`, as on the other Itanium targets: RTS6x has the routine since 1.3, and TI's own runtime has
+// it (CCS 7.4, cl6x 8.2.2), which is what the compiler had waited to know. The exclusion goes.
+// 1.75 (2026-11-19): <atomic> lock-free, which Fable 5.1's note on 1.62 had as the library's one item, and what
+// its test found in passing.
+// On x86-64 and arm64 an atomic scalar of 1, 2, 4 or 8 bytes - bool, the integers, an enumeration, a pointer,
+// float, double - is lock-free: is_lock_free() true, the ATOMIC_*_LOCK_FREE macros 2. Its operations are sixteen
+// functions the backend writes into each file that calls them, as it writes atomic_flag's exchange
+// (`__cxx1_atomic_<load|xchg|add|cas>_<1|2|4|8>`, Spelling.h): `xchg`, `lock xadd` and `lock cmpxchg` on x86-64 in
+// MASM's and AT&T's spellings, exclusive load-and-store pairs on arm64. and, or and xor are the compare-and-exchange
+// retried; every order is given as seq_cst. A class, and every type on the C6747, stays under the one lock.
+// Four threads on Windows count exactly with each size, and GRIDE's masm encodes the sixteen as ml64 does (but for
+// the order of two prefixes); the Linux and arm64 texts are assembled by clang and not run, as all of those targets.
+// `int x = a;` of a std::atomic<int> was refused: of two conversion functions to one type - <atomic> declares
+// `operator T() const volatile` beside `operator T() const` - the compiler took neither. The one that fits the
+// object is taken, the less qualified of two that fit ([over.ics.rank]/3).
+// is_integral, and so is_arithmetic, is_fundamental and is_scalar, said false of wchar_t, char16_t and char32_t
+// (atomic<char16_t> had no fetch_add), and is_signed and is_unsigned both said false of plain char and of those
+// three; is_fundamental said false of std::nullptr_t. <type_traits> has them (a sweep of every unary trait over
+// forty-eight kinds of type, beside cl's and clang's answers, found the last and no more).
+// A like sweep of the relations and the transformations found two faults of the compiler's.
+// cv brought to a reference by a typedef or a template argument was kept as a type of its own: `const T` with
+// T = int & behaved as int & and was not the same type, so add_const<int &>::type was not int & ([dcl.ref]/1,
+// [meta.trans.cv]). TypeTable gives a reference no cv.
+// A type-id for a function that returns a pointer or reference to a function or an array, the name left out -
+// `int (*(double))(double)` - was "expected ')'": the parenthesis after the `*` was read as one more parenthesised
+// declarator, where it opens the parameter list. And `typedef int (*Picker(double))(double);` dropped that list
+// and named the pointer the function returns.
+// A third sweep, of tuples, pairs and function objects in use, found these.
+// A reference was not bound through a class's conversion function to an lvalue ([dcl.init.ref]/5): `int &r =
+// std::ref(n);` and `bump(std::ref(n))` were refused, a `const int &` took a copy, and make_tuple(std::ref(n))
+// did not compile - reference_wrapper's whole use. bindReference binds what the function returns, and
+// rankArgument counts it a user-defined conversion.
+// In the headers: std::function made from or assigned nullptr was refused (its template took std::nullptr_t
+// beside the constructor meant for it); tuple_cat took tuples only, not a pair; tuple_element of a const pair or
+// tuple was refused, and tuple_size knew const alone; a tuple of an rvalue reference could not be copied where
+// forward_as_tuple's is returned; std::hash of unique_ptr and shared_ptr was not there. is_trivially_constructible
+// <int, C> said true where C's conversion function does the work.
+// Left as it is, rare: is_nothrow_assignable<C, int> says true where the int is converted by a constructor that
+// may throw (EXCLUSIONS.md).
+// The suite's p175: at01, at02, tr01, cr01, dc01, rb01, tu01.
+//
+// 1.76 (2026-11-19): what a second round of sweeps beside cl found - the sequence containers, the associative and
+// unordered ones with the adaptors, the algorithms, strings with their conversions and the streams, smart pointers
+// with <chrono>, <ratio>, <random>'s engines and <regex>, threads with locks and futures. Six programs, each built
+// by cl and by cpp11 and their outputs laid side by side; five faults, one of them silent.
+// The silent one, in the x86-64 optimizer at -O2: a function that kept a pointer to function in a preserved
+// register and called through it (`call *%r13`) had that register's save dropped as unused - dropUnusedSaves
+// counted registers named as operands and as bases, not the one an indirect call goes through - so its caller's
+// value in the register was lost. partition_copy, its predicate the sixth argument, was one such: a count computed
+// before the call read 0 after it. Present since at least 1.73; -O0 and -O1 were right.
+// A braced list as an argument, where an overload set holds a function and a specialization of a template beside
+// it that take the same type, goes to the function ([over.match.best]/1): `m.insert({ "e", 5 })` after
+// `m.insert(std::make_pair("d", 4))` was refused as ambiguous, the earlier call's specialization standing beside
+// insert(const value_type &).
+// A member function template hides a variable of the same name at namespace scope inside its class, as any member
+// does: a program with a global `go` did not compile <future>, whose packaged_task has a member template `go`.
+// In the headers: std::sort, stable or not, of move-only elements was refused (the pivot was copied; it is now
+// followed in place); stoi, stol, stoul, stoll, stoull, stof, stod and stold on Windows printed a message and
+// ended the program where [string.conversions]/2 has them throw invalid_argument and out_of_range.
+// condition_variable::wait_until and wait_for said no_timeout for a wait that had timed out, once in twenty runs:
+// the clock was asked afterwards, and the system's wait, counted in whole milliseconds, can end a fraction of one
+// before the time point. The wait's own answer is used.
+// On the C6747, in a function whose code passes 61 KB - its exception table is then in the 32-bit form - a handler
+// was not found and the program ended in std::terminate when an earlier try block of the function had a piece
+// with no instruction in it: a try is split around the regions inside it, such a piece was written with the
+// length 0, and in that form a first word of 0 ends the table. Found by the strings sweep's main, 64 KB
+// unoptimized; such a piece is now left out.
+// And what a report from the field brought (CCS's SampleExt, Debug, "does not fit in SHRAM"): `<iostream>` made
+// the four wide streams in every program - basic_filebuf<wchar_t>, the wide stream classes and the facets they
+// reach, a quarter of the code of a program that prints with std::cout, 39 KB unoptimized on the C6747. They are
+// made in a program that names one of them: `[[__cxx1::when_spelled(name)]]`, this compiler's own attribute for
+// its headers, has a declaration read only in a unit that spells the name after it.
+// Seen on the way and left for the next release: `X<void>::f()` is refused where f is a static data member that
+// is a pointer to function.
+// The suite's p176: sq01, as01, al01, st01, sm01, th01, so01, lk01, ws01, ex01.
+//
+// 1.77 (2026-11-20): the gaps 1.76 left, and what filling them showed. A probe of `noexcept` beside cl - five
+// hundred questions of the language and the library - was the measure; it began as one line of EXCLUSIONS.md.
+// Wrong code, silent: `static_cast<K>(k)` and `(K)k` of an object to its own class were the object itself - no
+// copy constructor ran, and `static_cast<K>(k).set(7)` wrote into k ([expr.static.cast]/4); the same cast of a
+// derived object to a base by value, read through `.`, ended in the code generator. A call written in a
+// namespace that has a function of the name never reached the global namespace's function of a global class
+// (`swp(c, c)` inside `lib` with a `lib::swp`), and a template's call missed the function of the argument's
+// namespace declared after the template - so `n::swap(E &, E &)`, declared after <utility>, was not what
+// std::swap of an array of E, pair<E, C>::swap or iter_swap called ([basic.lookup.argdep], [temp.dep.candidate]).
+// Refused where valid: `X<void>::f()` through a static data member that is a pointer to function; `delete (T *)p`
+// ([expr.delete]/1, a cast-expression); `dynamic_cast` to the operand's own class or a base of a class with no
+// virtual function ([expr.dynamic.cast]/3, /5); `a = b` of a class that writes both assignments `= default`;
+// `noexcept(noexcept(x.swap(y)))` and every exception-specification that names the function's parameters
+// ([basic.scope.block]/2).
+// What `noexcept(e)` and the traits answered wrong: is_nothrow_destructible said false of every class with a
+// destructor of its own ([class.dtor]/3 makes it noexcept), and with it is_nothrow_move_constructible of
+// unique_ptr and of everything holding one; the constructor an implicit conversion calls, the copy that
+// initialises a by-value parameter and the copy a cast makes were not counted (is_nothrow_assignable<C &, int>,
+// the last line of 1.75's list); what a `sizeof` or `decltype` inside the operand names was counted; a call of a
+// virtual function was "through a pointer" whatever the function promised; a member template's specialization
+// had no exception-specification at all, so `shared_ptr<B>(d)` could throw; a move assignment written
+// `= default` had none either, and `noexcept = default` was not noexcept.
+// What it cost in code: a `noexcept` specialization of a function template carried a handler calling
+// std::terminate whatever its body - std::move's too - because the count of calls was not started at the body;
+// and a specialization named only in an unevaluated operand was written into the program ([basic.def.odr]/2),
+// so what it called had to be defined for the link.
+// In the headers, what C++11 writes noexcept and was not: the observers of map, multimap, set, multiset and
+// array, initializer_list, move, forward, swap and pair's and tuple's swap (as the standard conditions them),
+// tuple's copy, move and move assignment, the constructors of exception, bad_alloc, bad_cast and bad_typeid,
+// terminate, type_info's members, duration's default constructor; and the leaf helpers a destructor calls
+// (the tree's walk, char_traits, allocator::deallocate, the string's internals), vector's move constructor.
+// `what()` is left without it: a program's override written without noexcept, which cl takes, would be refused.
+// Measured on the C6747 with CCS's SampleExt: 4.8 KB less unoptimized, 2.6 KB less at -O2, the output the same.
+// Left, in EXCLUSIONS.md: a member declared after it named in a member's exception-specification (CWG 1330);
+// `noexcept(e)` on a variadic function template; a copy constructor [class.copy]/7 deletes for a written move
+// assignment is still called; `T t(e);` where a template's T is a reference; and - no fault, a cost - a temporary
+// copied into the object it initialises where [class.copy]/31 lets the copy be left out, as cl and clang leave it.
+// An unevaluated operand puts back the marks of use it made, each its own (a mark is what has a specialization's
+// body written): 0.3 s more on the suite's heaviest program, 1.3 s to 1.6 s.
+// The suite's p177: dm01, dc01, nx01, df01, cc01, ad01, ns01, ns02, lb01.
+//
+// 1.78 (2026-11-20): the copies [class.copy]/31 lets an implementation leave out, left out - the cost 1.77's
+// probe measured and listed. A temporary of a class that would be copied or moved into an object of that class
+// is that object: a local (`K h = K(5);`, `K h(K(5));` - the variable takes the temporary's frame slot), a
+// by-value argument (`take(K(5))` - the temporary's address is what is passed; who destroys it stays as the ABI
+// has it for a copy), the returned object of a class with no destructor (`return M(a);` called M's move; one
+// with a destructor was built in place already), a temporary's own argument (`K(K(5))`), and - the temporary's
+// constructor given the object's address - an object at namespace scope, a static member, a static local, an
+// array's element, a member named in an initialiser list (`k(K(a))`), the object of `new K(K(6))`. The
+// constructor left out is still the one that is chosen and checked: accessible, and not explicit in a
+// copy-initialisation. What is not left out: an arm of `?:` (cl copies one there too), and a derived temporary
+// into a base. With it a program that counts its constructors prints cl's and clang's numbers.
+// Refused where valid, met on the way: `K g(K(42));` at namespace scope was read as a function's declaration
+// ([dcl.ambig.res]/1: `K(42)` is no parameter).
+// Measured on the C6747 at -O2: 0.6 % less code over the suite's seventeen sweep programs, 3.6 % in the one of
+// tuples and pairs; none in CCS's SampleExt, which writes no such initialisation.
+// The suite's p178: ce01, ce02, dg01.
+//
+// 1.79 (2026-11-20): three of 1.77's listed gaps, and what three sweeps of the language beside cl found - lambdas,
+// classes, templates with the rest of C++11, each a program built by cl and by cpp11 and the outputs compared.
+// Refused where valid: a reference initialised in parentheses, `int &r(v);` - in a block, as a static local, at
+// namespace scope, and as `T t(e);` where a template's T is a reference ([dcl.init]/16); a reference to a pointer
+// given an array or a function, `void f(const char *const &); f("s");`, and with it `std::tuple<int, const char
+// *> t(1, "s");` and make_tuple of a string literal ([dcl.init.ref]/5 with [conv.array]); a lambda with an
+// exception-specification, `[]() noexcept { }` ([expr.prim.lambda]/5); a pointer to a member of the class being
+// defined, written inside it, on Windows (`int Outer::*pick();` - a member function pointer made there takes
+// cl's shape for the class's model once the class is complete); a member function whose parameter list is
+// inside its declarator's parentheses - `int (*f())(int);`, `int (C::*g())();`, `int (&h())[3];` - which was a
+// data member, or was declared with no parameters ([dcl.fct]); a template template parameter's pack deduced
+// from a template that lists its parameters one by one, `C<T...>` against `std::vector<int>`
+// ([temp.deduct.type]/9).
+// Accepted where ill-formed: the copy constructor of a class that writes a move assignment is deleted
+// ([class.copy]/7) - such a class was copied by its bytes; three programs of the suite now refused.
+// Answered wrong: `noexcept(e)` on a variadic function template was never read - a pack, or a non-type
+// parameter, made the specification wait - so `noexcept(std::swap(t, t))` of two tuples said false.
+// Left, in EXCLUSIONS.md: `c + 3` where c's class has both `operator+` and a conversion to double is ambiguous
+// and is taken as the member's; an attribute on a declaration it does not apply to is not refused.
+// The suite's p179: rf01, pb01, nv01, mp01, tt01; neg dc01, dc02, dc03.
+#define CXX1_VERSION      "1.79"
+#define CXX1_SEAL_DATE    "20-11-2026"
+#define CXX1_SEAL_FILE    "cxx1-1.79.dat"
 
 // The line every run prints first; what it claims is docs/EXCLUSIONS.md's to measure (review of 2026-10-08).
 #define CXX1_BANNER "©2026 G. R. Akhtar - C++03 with C++11 extensions"

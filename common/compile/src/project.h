@@ -72,6 +72,17 @@ bool excluded(const Words &entries, const std::string &relativePath);
 // the groups with every name list written as a pattern where nothing is lost by it; as written where not
 std::vector<Group> compacted(const Project &p, FileSystem &fs, const Words &never, const Definitions &d);
 
+// ---- what an outlook writes (3.4) ----
+// Each changes p.groups and p.exclude and says whether it did; `note` is one line for Output, or stays empty.
+// `file` is absolute. The folders no pattern takes from are neverMatched(p).
+
+// the project's own out and obj folders, and every stored configuration's outDir and objDir
+Words neverMatched(const Project &p);
+
+bool addFile(Project &p, FileSystem &fs, const Definitions &d, const std::string &group, const std::string &file, std::string &note);
+bool removeFile(Project &p, FileSystem &fs, const std::string &file, std::string &note);
+bool renameFile(Project &p, FileSystem &fs, const std::string &from, const std::string &to);
+bool namesAsPatterns(Project &p, FileSystem &fs, const Definitions &d, std::string &note);
 // ---- the build settings of settings.json (3.2) ----
 
 struct BuildSettings {

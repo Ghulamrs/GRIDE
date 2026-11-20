@@ -75,6 +75,115 @@ std::vector<Listed> Workspace::files(const std::string &project) const {
     return resolveFiles(p, *data_->fs, Words()).listed;
 }
 
+namespace {
+
+// the project as the .pro has it where it can be read - its configurations name folders no pattern takes from -
+// with the groups and "exclude" the outlook holds in place of the file's
+Project heldProject(const WorkspaceData &d, const std::string &project, const ProjectEntries &held) {
+    Project p;
+    std::string why;
+    if (!readProject(project, *d.fs, p, why)) {
+        p = Project();
+        p.file = tidy(project);
+        p.folder = parent(p.file);
+        p.name = stem(project);
+    }
+    std::vector<Group> groups;
+    for (size_t g = 0; g < held.groups.size(); ++g) {
+        Group made;
+        made.name = held.groups[g].name;
+        const Group *was = p.group(made.name);
+        if (was) made.toolchain = was->toolchain;
+        made.entries = held.groups[g].entries;
+        groups.push_back(made);
+    }
+    p.groups = groups;
+    p.exclude = held.exclude;
+    return p;
+}
+
+EntriesChange answer(const Project &p, const ProjectEntries &held, bool changed, const std::string &note) {
+    EntriesChange r;
+    r.changed = changed;
+    r.note = note;
+    if (!changed) { r.entries = held; return r; }
+    for (size_t g = 0; g < p.groups.size(); ++g) {
+        FileGroup made;
+        made.name = p.groups[g].name;
+        made.entries = p.groups[g].entries;
+        r.entries.groups.push_back(made);
+    }
+    r.entries.exclude = p.exclude;
+    return r;
+}
+
+}
+
+std::vector<Listed> Workspace::files(const std::string &project, const ProjectEntries &held) const {
+    Project p = heldProject(*data_, project, held);
+    return resolveFiles(p, *data_->fs, neverMatched(p)).listed;
+}
+
+EntriesChange Workspace::withFile(const std::string &project, const ProjectEntries &held, const std::string &group, const std::string &file) const {
+    Project p = heldProject(*data_, project, held);
+    std::string note;
+    bool changed = addFile(p, *data_->fs, data_->defs, group, file, note);
+    return answer(p, held, changed, note);
+}
+
+EntriesChange Workspace::withoutFile(const std::string &project, const ProjectEntries &held, const std::string &file) const {
+    Project p = heldProject(*data_, project, held);
+    std::string note;
+    bool changed = removeFile(p, *data_->fs, file, note);
+    return answer(p, held, changed, note);
+}
+
+EntriesChange Workspace::renamed(const std::string &project, const ProjectEntries &held, const std::string &from, const std::string &to) const {
+    Project p = heldProject(*data_, project, held);
+    bool changed = renameFile(p, *data_->fs, from, to);
+    return answer(p, held, changed, std::string());
+}
+
+EntriesChange Workspace::asPatterns(const std::string &project, const ProjectEntries &held) const {
+    Project p = heldProject(*data_, project, held);
+    std::string note;
+    bool changed = namesAsPatterns(p, *data_->fs, data_->defs, note);
+    return answer(p, held, changed, note);
+}
+
+EntriesChange Workspace::writeAsPatterns(const std::string &project) const {
+    EntriesChange r;
+    FileSystem &fs = *data_->fs;
+    Project p;
+    std::string why, text;
+    if (!readProject(project, fs, p, why)) { r.note = why; return r; }
+    fs.read(project, text);
+    bool bom = text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0;
+    if (bom) text.erase(0, 3);
+    Json root = Json::parse(text, why);
+    const Json &groups = root.get("groups");
+    if (!groups.is(Json::Object)) { r.note = leaf(project) + ": its groups are not written as the one format has them, and it is left as it is"; return r; }
+    std::string note;
+    if (!namesAsPatterns(p, fs, data_->defs, note)) { r.note = leaf(project) + ": left as it is - its lists are patterns already, or name a part of what their folders hold"; return r; }
+    // every group in its place, a group written as { files, toolchain } kept in that form
+    Json written = Json::object();
+    for (size_t i = 0; i < groups.size(); ++i) {
+        const Group *g = p.group(groups.keyAt(i));
+        Json entries = Json::array();
+        if (g) for (size_t e = 0; e < g->entries.size(); ++e) entries.push(Json::fromText(g->entries[e]));
+        if (groups.valueAt(i).is(Json::Object)) {
+            Json kept = groups.valueAt(i);
+            kept.set("files", entries);
+            written.set(groups.keyAt(i), kept);
+        } else written.set(groups.keyAt(i), entries);
+    }
+    root.set("groups", written);
+    if (!fs.write(project, (bom ? std::string("\xEF\xBB\xBF") : std::string()) + root.document())) { r.note = "cannot write " + project; return r; }
+    ProjectEntries none;
+    r = answer(p, none, true, leaf(project) + ": " + note);
+    return r;
+}
+
 std::string Workspace::describe() const {
     return std::string("compile ") + GRIDE_COMPILE_NUMBER + ", toolchain.json " +
            (data_->defs.userChanges ? "with the user's changes" : "as shipped") + "; from " + tidy(data_->paths.programFolder);

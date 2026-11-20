@@ -37,14 +37,14 @@ public:
     allocator() throw() {}
     allocator(const allocator &) throw() {}
     template <class U> allocator(const allocator<U> &) throw() {}
-    ~allocator() {}
+    ~allocator() noexcept {}
 
     pointer address(reference x) const { return &x; }
     const_pointer address(const_reference x) const { return &x; }
     pointer allocate(size_type n, allocator<void>::const_pointer = 0) {
         return static_cast<pointer>(operator new(n * sizeof(T)));
     }
-    void deallocate(pointer p, size_type) { operator delete(p); }
+    void deallocate(pointer p, size_type) noexcept { operator delete(p); }
     size_type max_size() const throw() { return (size_type)-1 / sizeof(T); }
     template <class U, class... Args> void construct(U *p, Args &&... args) {
         ::new ((void *)p) U(std::forward<Args>(args)...);

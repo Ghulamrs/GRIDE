@@ -1,8 +1,8 @@
 {
   "name": "cpp-table",
   "groups": {
-    "Sources": ["main.cpp", "table.cpp"],
-    "Headers": ["table.h"]
+    "Sources": ["*.cpp"],
+    "Headers": ["*.h"]
   },
   "build": {
     "target": "cpp-table",

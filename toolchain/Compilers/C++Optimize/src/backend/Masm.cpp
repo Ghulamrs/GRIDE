@@ -906,6 +906,42 @@ void MasmSpelling::flagExchange() {
     defined_.insert("__cxx1_flag_exchange");
 }
 
+// Win64: the object's address in rcx, the value or the expected value's address in rdx, the desired value in r8.
+// A byte or a word comes back zero-extended; `lock cmpxchg` leaves what the object held in the accumulator either
+// way, and writing it back to *e when they were equal writes what *e had.
+void MasmSpelling::atomicHelper(const std::string &name) {
+    const AtomicHelper h = atomicHelperOf(name);
+    if (h.op == AtomicHelper::None) return;
+    flushPending();
+    closeDataBlock();
+    if (seg_ != Code) { o_ += "\n.CODE\n"; seg_ = Code; }
+    static const char *const width[] = { "BYTE", "WORD", "DWORD", "QWORD" };
+    static const char *const acc[] = { "al", "ax", "eax", "rax" };
+    static const char *const desired[] = { "r8b", "r8w", "r8d", "r8" };
+    const std::string object = std::string(width[h.k]) + " PTR [rcx]";
+    const std::string expected = std::string(width[h.k]) + " PTR [rdx]";
+    const char *const widen = h.k == 0 ? "  movzx eax, al\n" : h.k == 1 ? "  movzx eax, ax\n" : "";
+    std::string body;
+    switch (h.op) {
+    case AtomicHelper::Load:
+        body = h.k < 2 ? "  movzx eax, " + object + "\n" : std::string("  mov ") + acc[h.k] + ", " + object + "\n";
+        break;
+    case AtomicHelper::Xchg:
+    case AtomicHelper::Add:
+        body = h.k == 3 ? "  mov rax, rdx\n" : "  mov eax, edx\n";
+        body += (h.op == AtomicHelper::Xchg ? "  xchg " : "  lock xadd ") + object + ", " + acc[h.k] + "\n" + widen;
+        break;
+    case AtomicHelper::Cas:
+        body = std::string("  mov ") + acc[h.k] + ", " + expected + "\n  lock cmpxchg " + object + ", " + desired[h.k] +
+               "\n  mov " + expected + ", " + acc[h.k] + "\n  sete al\n  movzx eax, al\n";
+        break;
+    case AtomicHelper::None:
+        break;
+    }
+    o_ += name + " PROC\n" + body + "  ret\n" + name + " ENDP\n";
+    defined_.insert(name);
+}
+
 void MasmSpelling::initialiserEntry(const std::string &fn, bool) {
     flushPending();
     closeDataBlock();

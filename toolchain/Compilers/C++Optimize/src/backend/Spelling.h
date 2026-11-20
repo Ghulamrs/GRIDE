@@ -152,6 +152,32 @@ public:
     // of its own has it from here: a function private to the file, `bool __cxx1_flag_exchange(volatile bool *, bool)`,
     // which to the optimizer is a call like any other.
     virtual void flagExchange() {}
+    // **<atomic>'s interlocked operations** ([atomics.lockfree]; 1.75): `__cxx1_atomic_<op>_<bytes>`, op one of load,
+    // xchg, add and cas, bytes 1, 2, 4 or 8, each a function private to the file as flagExchange's is -
+    //   uN   load(const volatile void *)            the object's value
+    //   uN   xchg(volatile void *, uN)              the old value; a store is one whose answer is dropped
+    //   uN   add (volatile void *, uN)              the old value
+    //   bool cas (volatile void *, uN *e, uN d)     d stored where the object held *e, else *e takes what it holds
+    // - written with the processor's locked instructions (x86-64) or exclusive pairs (arm64), so that an atomic
+    // scalar is lock-free there. The header asks for none on a target whose spelling writes none.
+    virtual void atomicHelper(const std::string &name) { (void)name; }
+    struct AtomicHelper {
+        enum Op { None, Load, Xchg, Add, Cas } op;
+        int k;      // 0, 1, 2, 3 for 1, 2, 4, 8 bytes
+    };
+    static AtomicHelper atomicHelperOf(const std::string &name) {
+        AtomicHelper h = { AtomicHelper::None, 0 };
+        static const char prefix[] = "__cxx1_atomic_";
+        const std::size_t n = sizeof prefix - 1;
+        if (name.compare(0, n, prefix) != 0 || name.size() < n + 5 || name[name.size() - 2] != '_') return h;
+        const char size = name[name.size() - 1];
+        if (size == '1') h.k = 0; else if (size == '2') h.k = 1; else if (size == '4') h.k = 2; else if (size == '8') h.k = 3;
+        else return h;
+        const std::string op = name.substr(n, name.size() - n - 2);
+        h.op = op == "load" ? AtomicHelper::Load : op == "xchg" ? AtomicHelper::Xchg : op == "add" ? AtomicHelper::Add
+             : op == "cas" ? AtomicHelper::Cas : AtomicHelper::None;
+        return h;
+    }
 
     virtual void predefine(const std::vector<std::string> &) {}
     // Every chunk of the file's text, written and in order, before the preamble: what only the whole
@@ -254,6 +280,7 @@ public:
     void dataSym(const std::string &s, long long off) override;
     void initialiserEntry(const std::string &fn, bool dsoHandle) override;
     void flagExchange() override;
+    void atomicHelper(const std::string &name) override;
 
 protected:
     // How a symbol is written. Identity for GNU-as on ELF and Mach-O.
@@ -294,6 +321,7 @@ public:
     void noteHasEh(bool yes) override { hasEh_ = yes; }
     void initialiserEntry(const std::string &fn, bool dsoHandle) override;
     void flagExchange() override;
+    void atomicHelper(const std::string &name) override;
     void tlsInitialiserEntry(const std::string &fn) override;
     // CodeView's line entries in place of DWARF's - see CodeView.h.
     void fileEntry(int n, const std::string &name) override;

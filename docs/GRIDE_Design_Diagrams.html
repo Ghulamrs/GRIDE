@@ -1,0 +1,949 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GRIDE - the design in diagrams</title>
+<style>
+  @page { size: A3 landscape; margin: 9mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 11.5px; color: #1b1f24; background: #e9ecef; margin: 0; }
+  .sheet { background: #fff; width: 1500px; margin: 14px auto; padding: 16px 20px 18px; border: 1px solid #c9ced6;
+           border-radius: 6px; page-break-after: always; break-after: page; }
+  .sheet:last-child { page-break-after: auto; break-after: auto; }
+  @media print { body { background: #fff; } .sheet { margin: 0; border: 0; width: auto; padding: 0; } }
+  h1 { font-size: 30px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 0 0 3px; padding: 6px 12px; color: #fff; background: #263238; border-radius: 4px; }
+  h2 small { font-weight: 400; font-size: 12px; opacity: .85; margin-left: 10px; }
+  h3 { font-size: 13px; margin: 10px 0 5px; color: #263238; text-transform: uppercase; letter-spacing: .04em; }
+  p.lead { margin: 5px 2px 9px; font-size: 12px; color: #37424d; }
+  code { font-family: Consolas, monospace; font-size: 11px; }
+  .row { display: flex; gap: 8px; align-items: stretch; }
+  .col { display: flex; flex-direction: column; gap: 6px; }
+  .grow { flex: 1 1 0; min-width: 0; }
+  .wrap { flex-wrap: wrap; }
+  .center { align-items: center; }
+  .lane { border: 1.5px solid #b8c0cc; border-radius: 7px; padding: 6px 8px 8px; background: #f7f9fb; }
+  .lane > .t { font-weight: 700; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 5px; color: #37424d; }
+  /* a component: every exe, dll and lib is one of these */
+  .c { border-radius: 5px; padding: 4px 7px 5px; border: 1.5px solid; min-width: 0; line-height: 1.28; }
+  .c b { display: block; font-size: 12.5px; font-family: Consolas, monospace; overflow-wrap: anywhere; }
+  .c i { font-style: normal; font-size: 10px; opacity: .9; float: right; margin-left: 6px; font-family: Consolas, monospace; }
+  .c span { display: block; font-size: 10.5px; }
+  .c span.tag, .c span span { display: inline-block; }
+  .c b b { display: inline; }
+  .exe  { background: #1565c0; border-color: #0d47a1; color: #fff; }
+  .dll  { background: #6a1b9a; border-color: #4a148c; color: #fff; }
+  .lib  { background: #ef6c00; border-color: #bf5600; color: #fff; }
+  .libd { background: #ffe0b2; border-color: #ef6c00; color: #4e2a00; }
+  .hdr  { background: #fff8e1; border-color: #f9a825; color: #4e3b00; }
+  .file { background: #fff; border: 1.5px dashed #607d8b; color: #263238; }
+  .data { background: #e0f2f1; border-color: #00897b; color: #00352f; }
+  .ext  { background: repeating-linear-gradient(135deg, #eceff1, #eceff1 6px, #dfe5e8 6px, #dfe5e8 12px); border-color: #78909c; color: #263238; }
+  .src  { background: #eceff1; border-color: #90a4ae; color: #263238; }
+  .blk  { background: #1e1e1e; border-color: #000; color: #fff; }
+  .gry  { background: #8a9099; border-color: #5f656d; color: #fff; }
+  .wht  { background: #fff; border-color: #263238; color: #111; }
+  .mac  { background: #5d4037; border-color: #3e2723; color: #fff; }
+  .lc   { background: #1976d2; color: #fff; border-color: #0d47a1; }
+  .lcpp { background: #7b1fa2; color: #fff; border-color: #4a148c; }
+  .lshl { background: #2e7d32; color: #fff; border-color: #1b5e20; }
+  .twin { background: #e3f2fd; border-color: #1e88e5; }
+  .t6x  { background: #ffebee; border-color: #e53935; }
+  .tlin { background: #fff8e1; border-color: #f9a825; }
+  .tmac { background: #f3e5f5; border-color: #8e24aa; }
+  .twin > .t { color: #0d47a1; } .t6x > .t { color: #b71c1c; } .tlin > .t { color: #8d6e00; } .tmac > .t { color: #6a1b9a; }
+  .a { font-size: 20px; font-weight: 700; color: #455a64; align-self: center; flex: 0 0 auto; padding: 0 1px; }
+  .a.v { text-align: center; line-height: 1; margin: 1px 0; }
+  .a small { display: block; font-size: 9.5px; font-weight: 400; letter-spacing: 0; }
+  .note { font-size: 10.5px; color: #455a64; margin-top: 4px; }
+  .tag { display: inline-block; font-size: 10px; padding: 0 5px; border-radius: 8px; border: 1px solid; margin: 1px 2px 1px 0; background: #fff; color: #263238; }
+  table { border-collapse: collapse; width: 100%; font-size: 10.8px; }
+  th, td { border: 1px solid #b8c0cc; padding: 3px 6px; vertical-align: top; text-align: left; }
+  th { background: #263238; color: #fff; font-weight: 600; }
+  td.k { font-family: Consolas, monospace; font-weight: 700; white-space: nowrap; }
+  tr.g td { background: #eceff1; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; font-size: 10.5px; }
+  .legend .c { display: inline-block; margin: 2px 4px 2px 0; }
+  .foot { margin-top: 8px; font-size: 10px; color: #607d8b; display: flex; justify-content: space-between; }
+  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .g4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .g5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .g6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  .g7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  ul.tight { margin: 2px 0 0 15px; padding: 0; } ul.tight li { margin: 0 0 1px; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ sheet 0 -->
+<div class="sheet">
+  <h1>GRIDE - the design in diagrams</h1>
+  <p class="lead" style="font-size:13.5px">Three outlooks of one IDE, its own toolchain of fourteen programs, one planning library and twenty-one runtime libraries; three languages
+  (C 90, C++ 11, Shalimar) for four targets (Windows x64, the TI TMS320C6747, Linux x64, macOS arm64). As built on 2026-11-20:
+  Setup 1.10.4, cpp11 1.79, compile 1.1, RTS6x 1.6. Every <code>.exe</code>, <code>.dll</code> and <code>.lib</code> GRIDE builds is a box on these sheets and a row of sheet 14.</p>
+  <div class="row">
+    <div class="lane grow legend"><div class="t">How to read the boxes</div>
+      <div class="c exe"><b>name.exe</b><span>a program GRIDE builds and installs</span></div>
+      <div class="c dll"><b>name.dll</b><span>a library loaded at run time</span></div>
+      <div class="c lib"><b>name.lib</b><span>a runtime library, Release</span></div>
+      <div class="c libd"><b>named.lib</b><span>its Debug build (suffix d)</span></div>
+      <div class="c hdr"><b>include\</b><span>headers</span></div>
+      <div class="c data"><b>file.json</b><span>a definition or settings file</span></div>
+      <div class="c file"><b>.ext</b><span>a file a step reads or writes</span></div>
+      <div class="c ext"><b>tool</b><span>not GRIDE's: a tool or library of the machine</span></div>
+      <div class="c src"><b>folder\</b><span>source code</span></div>
+      <div style="margin-top:6px">
+      <span class="c blk" style="display:inline-block"><b>Black</b></span> <span class="c gry" style="display:inline-block"><b>Grey</b></span>
+      <span class="c wht" style="display:inline-block"><b>White</b></span> <span class="c mac" style="display:inline-block"><b>macOS</b></span> the outlooks &nbsp;
+      <span class="c lc" style="display:inline-block"><b>C</b></span> <span class="c lcpp" style="display:inline-block"><b>C++</b></span>
+      <span class="c lshl" style="display:inline-block"><b>Shalimar</b></span> the languages</div>
+      <div style="margin-top:6px" class="row">
+        <div class="lane twin grow"><div class="t">x86_64-windows</div></div><div class="lane t6x grow"><div class="t">tms6747</div></div>
+        <div class="lane tlin grow"><div class="t">x86_64-linux</div></div><div class="lane tmac grow"><div class="t">arm64-darwin</div></div>
+      </div>
+      <div class="note">An arrow reads "is given to" or "makes". A lane is a layer or a target.</div>
+    </div>
+    <div class="lane grow"><div class="t">The sheets</div>
+      <table>
+        <tr><td class="k">1</td><td>The whole of GRIDE on one sheet</td><td class="k">8</td><td>The Linux and macOS targets</td></tr>
+        <tr><td class="k">2</td><td>The three outlooks and the macOS editor, inside</td><td class="k">9</td><td>cpp11 inside</td></tr>
+        <tr><td class="k">3</td><td>The common build block: <code>compile.dll</code>, <code>gride-plan.exe</code></td><td class="k">10</td><td>c90, shalimar and c2s inside</td></tr>
+        <tr><td class="k">4</td><td>Projects, folders and settings files</td><td class="k">11</td><td>The runtime libraries, member by member</td></tr>
+        <tr><td class="k">5</td><td>Three languages by four targets: the twelve chains</td><td class="k">12</td><td>The C and C++ library headers</td></tr>
+        <tr><td class="k">6</td><td>The Windows target, every program and library</td><td class="k">13</td><td>How GRIDE itself is built, and Setup</td></tr>
+        <tr><td class="k">7</td><td>The C6747 target, every program and library</td><td class="k">14</td><td>Every exe, dll and lib: the inventory</td></tr>
+        <tr><td class="k"></td><td></td><td class="k">15</td><td>How it is checked: the gate</td></tr>
+      </table>
+    </div>
+    <div class="lane grow"><div class="t">Versions</div>
+      <table>
+        <tr><th>part</th><th>no.</th><th>part</th><th>no.</th></tr>
+        <tr><td>GRIDE Setup</td><td class="k">1.10.4</td><td>cpp11</td><td class="k">1.79</td></tr>
+        <tr><td>Black (GRIDEd)</td><td class="k">1.5.0</td><td>c90</td><td class="k">1.3</td></tr>
+        <tr><td>Grey (GRIDE 2.0)</td><td class="k">2.0.0</td><td>shalimar, shmrt</td><td class="k">1.3</td></tr>
+        <tr><td>White (GRIDE 1.0)</td><td class="k">1.0</td><td>c2s</td><td class="k">1.2</td></tr>
+        <tr><td>compile (dll, gride-plan)</td><td class="k">1.1</td><td>masm, link</td><td class="k">1.0</td></tr>
+        <tr><td>grt</td><td class="k">1.0</td><td>gride-dbg</td><td class="k">1.1</td></tr>
+        <tr><td>RTS6x, printf6x</td><td class="k">1.6</td><td>asm6x</td><td class="k">1.4</td></tr>
+        <tr><td>sim6747</td><td class="k">1.5</td><td>lnk6x</td><td class="k">1.3</td></tr>
+        <tr><td>vm6747</td><td class="k">1.2</td><td>ar6x (build only)</td><td class="k">1.0</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="foot"><span>GRIDE - the design in diagrams</span><span>©2026 G. R. Akhtar · drawn from the repository at cpp11 1.79</span></div>
+</div>
+
+<!-- ============================================================ sheet 1 -->
+<div class="sheet">
+  <h2>1 · The whole of GRIDE on one sheet <small>what the user opens, what plans the build, what compiles, what links, what runs</small></h2>
+  <div class="col">
+    <div class="lane"><div class="t">What the user has</div>
+      <div class="row">
+        <div class="c file grow"><b>.c .h</b><span>C 90 sources</span></div>
+        <div class="c file grow"><b>.cpp .cc .cxx .hpp</b><span>C++ 11 sources</span></div>
+        <div class="c file grow"><b>.shl .shm</b><span>Shalimar sources</span></div>
+        <div class="c file grow"><b>.s .asm</b><span>assembly</span></div>
+        <div class="c data grow"><b>name.pro</b><span>GRIDE's project (JSON): groups of files by name or pattern</span></div>
+        <div class="c data grow"><b>name.grws</b><span>Black's workspace of projects</span></div>
+        <div class="c ext grow"><b>.project .cproject .ccsproject</b><span>a Code Composer Studio project, read only</span></div>
+        <div class="c ext grow"><b>.sln .vcxproj .vcproj</b><span>Visual Studio, read only (Black, Grey)</span></div>
+      </div>
+    </div>
+    <div class="a v">▼</div>
+    <div class="lane"><div class="t">The outlooks: one IDE in three windows, and RIDE's window on macOS</div>
+      <div class="row">
+        <div class="c blk grow"><i>1.5.0</i><b>Black · GRIDEd\ · GRIDE.exe</b><span>C++/CLI WinForms, .NET 4.8. Workspaces of projects, docking panes, three themes, Visual Studio's keys, Class View, Terminal, Disassembly / Registers / Memory.</span></div>
+        <div class="c gry grow"><i>2.0.0</i><b>Grey · GRIDE 2.0\ · GRIDE.exe</b><span>C++/CLI WinForms, .NET 4.8, one translation unit. One project at a time, White's keys, Dry Run, the debug panes.</span></div>
+        <div class="c wht grow"><i>1.0</i><b>White · GRIDE 1.0\ · GRIDE.exe</b><span>"The Simple": RIDE 4.7's window. A WinForms window over RIDE's portable native core, through a C seam. Emulate, Verify.</span></div>
+        <div class="c mac grow"><i>RIDE</i><b>macOS · macos\ · RIDE.app</b><span>AppKit (Objective-C++) over a copy of the same portable core; a console editor too. Built by Xcode, not by GRIDE3.sln.</span></div>
+      </div>
+    </div>
+    <div class="a v">▼ <small>a Request: project, configuration, target, action</small></div>
+    <div class="lane"><div class="t">The common build block: plans, and never runs</div>
+      <div class="row">
+        <div class="c dll grow"><i>1.1</i><b>compile.dll</b><span>reads the project and the definitions; answers a Plan: the steps, each a whole command line with its inputs and outputs. Black and Grey reach it through <code>clr\Block.h</code>, White through <code>src\block.cpp</code>.</span></div>
+        <div class="c exe grow"><i>1.1</i><b>gride-plan.exe</b><span>the same block from a command line: prints the plan, <code>-dry</code>, <code>-build</code> runs it, <code>-patterns</code> rewrites a <code>.pro</code>.</span></div>
+        <div class="c data grow"><b>toolchain.json</b><span>the definitions: languages, targets, tools, libraries, command templates. Beside <code>GRIDE.exe</code>; the user's merge in <code>%APPDATA%\GRIDE</code>.</span></div>
+        <div class="c data grow"><b>settings.json</b><span>one settings file for the three outlooks, <code>%APPDATA%\GRIDE</code>; White's own state in <code>%USERPROFILE%\.gride\state.json</code>.</span></div>
+      </div>
+    </div>
+    <div class="a v">▼ <small>the outlook starts each step and shows what it prints</small></div>
+    <div class="lane"><div class="t">The compilers: each writes assembly for any of the four targets</div>
+      <div class="row">
+        <div class="c exe grow"><i>1.3</i><b>c90.exe</b><span><span class="tag">C</span> ISO C 90 → <code>.s</code></span></div>
+        <div class="c exe grow"><i>1.79</i><b>cpp11.exe</b><span><span class="tag">C++</span> C++03 with C++11 → <code>.s</code>; its headers in <code>include\</code></span></div>
+        <div class="c exe grow"><i>1.3</i><b>shalimar.exe</b><span><span class="tag">Shalimar</span> the Shalimar language → <code>.s</code></span></div>
+        <div class="c exe grow"><i>1.2</i><b>c2s.exe</b><span>converts C to Shalimar and Shalimar to C: source to source</span></div>
+        <div class="c hdr grow"><b>include\</b><span>the library headers beside the tools: 89 for C++, 23 for C, 6 for Windows</span></div>
+      </div>
+    </div>
+    <div class="a v">▼ <small>assembly, one file a source</small></div>
+    <div class="row">
+      <div class="lane twin grow"><div class="t">x86_64-windows · runs here</div>
+        <div class="row"><div class="c exe grow"><i>1.0</i><b>masm.exe</b><span><code>.s</code> → <code>.obj</code> (COFF)</span></div>
+        <div class="c exe grow"><i>1.0</i><b>link.exe</b><span><code>.obj</code> + <code>.lib</code> → <code>.exe</code>, <code>.pdb</code></span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c lib grow"><b>grt: 5 libraries</b><span>grtstart, grtcompat, grtcxx, grtc, grtwin (+ d), kernel32.lib</span></div>
+        <div class="c lib grow"><b>shmrt.lib</b><span>Shalimar's runtime (+ d, and for MSVC)</span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c exe grow"><i>1.1</i><b>gride-dbg.exe</b><span>GRIDE's debugger: runs the <code>.exe</code> with its <code>.pdb</code></span></div></div>
+      </div>
+      <div class="lane t6x grow"><div class="t">tms6747 · the TI TMS320C6747, simulated here</div>
+        <div class="row"><div class="c exe grow"><i>1.4</i><b>asm6x.exe</b><span><code>.s</code> → <code>.obj</code> (TI ELF)</span></div>
+        <div class="c exe grow"><i>1.3</i><b>lnk6x.exe</b><span><code>.obj</code> + <code>.lib</code> + <code>.cmd</code> → <code>.out</code></span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c lib grow"><b>rts6x.lib · printf6x.lib</b><span>RTS6x, the C and C++ runtime (+ d)</span></div>
+        <div class="c lib grow"><b>shmrt6x.lib</b><span>Shalimar's runtime (+ d)</span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c exe grow"><i>1.5</i><b>sim6747.exe</b><span>runs the <code>.out</code></span></div>
+        <div class="c exe grow"><i>1.2</i><b>vm6747.exe</b><span>runs the assembly; the debugger there</span></div></div>
+      </div>
+      <div class="lane tlin grow"><div class="t">x86_64-linux · assembly written here</div>
+        <div class="row"><div class="c ext grow"><b>as</b><span>the system's assembler</span></div><div class="c ext grow"><b>cc</b><span>the system's link driver</span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c ext grow"><b>the system's C and C++ runtime</b><span>GRIDE ships no library for this target</span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c ext grow"><b>gdb</b><span>the debugger named for it</span></div></div>
+      </div>
+      <div class="lane tmac grow"><div class="t">arm64-darwin · assembly written here</div>
+        <div class="row"><div class="c ext grow"><b>as</b><span>the system's assembler</span></div><div class="c ext grow"><b>cc</b><span>the system's link driver</span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c ext grow"><b>the system's C and C++ runtime</b><span>GRIDE ships no library for this target</span></div></div>
+        <div class="row" style="margin-top:6px"><div class="c ext grow"><b>lldb</b><span>the debugger named for it</span></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Sheet 1 · the whole</span><span>14 programs, 1 dll, 21 libraries; the fifteenth program, ar6x.exe, only builds the C6747 libraries (sheet 13)</span></div>
+</div>
+
+<!-- ============================================================ sheet 2 -->
+<div class="sheet">
+  <h2>2 · The three outlooks and the macOS editor, inside <small>the same projects, the same build block, three windows</small></h2>
+  <div class="g4">
+    <div class="lane" style="border-color:#000"><div class="t">Black · GRIDEd\GRIDE\src · GRIDE.exe 1.5.0</div>
+      <div class="col">
+        <div class="c blk"><b>UI\</b><span>MainForm (.cpp, .Build, .Commands, .Edit, .File), Commands, Theme, IconFactory; Controls\, Dialogs\, Docking\, Editor\, Panes\</span></div>
+        <div class="a v">▼</div>
+        <div class="c blk"><b>Services\</b><span>BuildEngine, RideToolchain, ToolRunner, ProgramRunner, MacroExpander, VisualStudio, BuildMessage, CodeConverter (c2s), Debugger, DebugProcess, GdbDebugger, ShalimarSession, ProjectTemplates</span></div>
+        <div class="a v">▼</div>
+        <div class="c blk"><b>Model\</b><span>GrideProject (.pro), Workspace (.grws), BuildConfiguration, CcsReading / CcsProjectReader, VsSolution / VsProjectReader</span></div>
+        <div class="c blk"><b>Settings\</b><span>GrideSettings (SettingsManager), ToolchainDefinitions, ToolchainSettings, CompilerOptions</span></div>
+        <div class="a v">▼</div>
+        <div class="c blk"><b>Core\</b><span>Json, PathUtil, LanguageTarget, NativeMethods (job objects, pseudo-console)</span></div>
+      </div>
+      <div class="note"><b>Only Black:</b> <code>.grws</code> workspaces with a startup project, <code>dependsOn</code> and build order; batch build, configuration manager; docking panes, Dark / Light / Blue; Class View, Terminal, Disassembly, Registers, Memory; Visual Studio's and RIDE's key sets, snippets, external tools.</div>
+    </div>
+    <div class="lane" style="border-color:#5f656d"><div class="t">Grey · GRIDE 2.0\src · GRIDE.exe 2.0.0</div>
+      <div class="col">
+        <div class="c gry"><b>UI\</b><span>MainForm, Dialogs, OptionsDialog, CompilerOptionsEditor, DebugPanes (Locals, Watch, Call Stack, Registers, Memory, Breakpoints), HelpFiles</span></div>
+        <div class="a v">▼</div>
+        <div class="c gry"><b>Build\ · Debug\</b><span>BuildEngine, ProgramRunner · Debugger, DebugProcess, NativeConsole, ShalimarSession</span></div>
+        <div class="a v">▼</div>
+        <div class="c gry"><b>Project\ · Import\</b><span>GrideProject · CcsImporter, CcsReading, VsImporter, VsSolution; <code>lib\ccs\*.tsv</code>, TI's option definitions</span></div>
+        <div class="c gry"><b>Toolchain\ · Settings\</b><span>ToolchainFile (toolchain.json), Toolchain (the runner), VendorTools (Visual Studio, TI) · IdeSettings, CompilerOptions</span></div>
+        <div class="a v">▼</div>
+        <div class="c gry"><b>Editor\ · Common\</b><span>CodeEditor, Syntax · Common, Json</span></div>
+      </div>
+      <div class="note"><b>Grey:</b> one <code>Main.cpp</code> including header-only classes; one <code>.pro</code> open at a time; "Dry Run Project (commands only)", Show Build Log; CCS and Visual Studio projects planned by Grey's own planner still.</div>
+    </div>
+    <div class="lane" style="border-color:#263238"><div class="t">White · GRIDE 1.0 · GRIDE.exe 1.0</div>
+      <div class="col">
+        <div class="c wht"><b>GRIDE\ (C++/CLI window)</b><span>MainForm, DebugView (Locals, Watch, Call Stack), ErrorList, TextFile, Marshal, children, Program</span></div>
+        <div class="a v">▼ <small>bridge.h / bridge.cpp: the C seam, gride_*</small></div>
+        <div class="c wht"><b>src\ (RIDE's portable native core)</b><span>buffer, syntax, indent, find, symbols · project, workspace, settings, options · toolchain, compile, <b style="display:inline;font-size:11px">block</b>, process · debugger, convert, demangle_win · json, path, utf8, about</span></div>
+        <div class="c wht"><b>src\ccs\</b><span>ccsproject, ccsworkspace, ccsoptions, ccsxml</span></div>
+        <div class="c wht"><b>src\shalimar\</b><span>channel, session: the Shalimar debug session</span></div>
+      </div>
+      <div class="note"><b>White:</b> Build, Rebuild, Clean, Dry Run, Show build log; "Emulate on vm6747" and "Verify" for the C6747; Tools menu chooses the Windows C runtime and debugger; parallel compiles. <code>compile.dll</code> is delay-loaded.</div>
+    </div>
+    <div class="lane" style="border-color:#3e2723"><div class="t">macOS · macos\ · RIDE.app</div>
+      <div class="col">
+        <div class="c mac"><b>macos\macos\ (AppKit, Objective-C++)</b><span>main.mm, WindowController.mm, CodeView.mm, LineNumbers.mm; Window.xcodeproj → RIDE.app</span></div>
+        <div class="a v">▼ <small>macos\winforms\bridge.cpp: the same C seam</small></div>
+        <div class="c mac"><b>macos\src\ (the portable core, a copy)</b><span>the core as White has it, 17 files byte for byte; and the console editor: main, editor, terminal, menu, tree, help</span></div>
+        <div class="c mac"><b>macos\src\ccs\ · shalimar\</b><span>the CCS reader and the Shalimar session</span></div>
+        <div class="c mac"><b>macos\packaging · installer\macos</b><span>Installer.xcodeproj, build-pkg.sh (not run on this machine)</span></div>
+      </div>
+      <div class="note"><b>macOS:</b> plans its builds itself (no <code>block</code>); shares White's core by copy, not by reference.</div>
+    </div>
+  </div>
+  <h3>What the three Windows outlooks share</h3>
+  <div class="row">
+    <div class="c src grow"><b>common\Editors.h</b><span>the three version numbers, written once</span></div>
+    <div class="c src grow"><b>common\AboutBox.h</b><span>Help &gt; About: every tool's and library's own version line, as it answers</span></div>
+    <div class="c src grow"><b>common\compile\clr\Block.h, Block.cpp</b><span>the managed face of compile.dll for Black and Grey: Block.Plan, Files, WithFile, WithoutFile, Renamed, AsPatterns</span></div>
+    <div class="c dll grow"><i>1.1</i><b>compile.dll</b><span>one plan, one build log, one set of file-pattern rules for the three</span></div>
+    <div class="c data grow"><b>toolchain.json · settings.json</b><span>one definitions file, one settings file; each outlook writes back the others' keys</span></div>
+    <div class="c ext grow"><b>.NET Framework 4.8 · VC++ 2022 runtime DLLs</b><span>what GRIDE.exe (C++/CLI) needs; Setup puts the DLLs beside it. Every tool is linked statically (/MT).</span></div>
+  </div>
+  <div class="foot"><span>Sheet 2 · the outlooks</span><span>Black, Grey and White are each a GRIDE.exe; only one is installed at a time, chosen in Setup</span></div>
+</div>
+
+<!-- ============================================================ sheet 3 -->
+<div class="sheet">
+  <h2>3 · The common build block <small>common\compile: compile.dll 1.1 and gride-plan.exe - "plans and never runs"</small></h2>
+  <div class="row center">
+    <div class="col" style="flex:0 0 190px">
+      <div class="c blk"><b>Black</b><span>BuildEngine → clr\Block</span></div>
+      <div class="c gry"><b>Grey</b><span>BuildEngine → clr\Block</span></div>
+      <div class="c wht"><b>White</b><span>bridge → src\block.cpp</span></div>
+      <div class="c exe"><b>gride-plan.exe</b><span>plan\main.cpp</span></div>
+    </div>
+    <div class="a">▶<small>Request</small></div>
+    <div class="lane grow" style="border-color:#4a148c;background:#f6effa"><div class="t" style="color:#4a148c">compile.dll · namespace gride::compile · class Workspace</div>
+      <div class="row center">
+        <div class="col grow">
+          <div class="c dll"><b>definitions</b><span>toolchain.json and the user's merge: languages, targets, tools, templates</span></div>
+          <div class="c dll"><b>project</b><span>the .pro: groups, patterns, <code>exclude</code>, configurations; settings.json's build keys</span></div>
+          <div class="c dll"><b>context</b><span>where the tools, the libraries, Visual Studio and TI's tools are</span></div>
+        </div>
+        <div class="a">▶</div>
+        <div class="col grow">
+          <div class="c dll"><b>plan</b><span>the planner: for each file its compiler and assembler step, then the link step; the waves that may run side by side; what Clean removes</span></div>
+          <div class="c dll"><b>text · json</b><span>templates, words and command lines · the JSON reader and writer</span></div>
+        </div>
+        <div class="a">▶</div>
+        <div class="col grow">
+          <div class="c dll"><b>log</b><span>BuildLog: the one build log of the three, planned, dry run, begin / finished / end</span></div>
+          <div class="c dll"><b>stamps</b><span>Stamps: what is up to date, by each step's inputs, outputs and command</span></div>
+          <div class="c dll"><b>host</b><span>the only operating-system calls: FileSystem, Environment</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="a">▶<small>Plan</small></div>
+    <div class="col" style="flex:0 0 270px">
+      <div class="c file"><b>Plan</b><span>steps, files, problems, program, outputFolder, objectFolder, cleans, listed, notes</span></div>
+      <div class="c file"><b>Step</b><span>kind, tool, program, argv, directory, environment, inputs, outputs, stamp, encoding, diagnostics, shown, why, wave</span></div>
+      <div class="c file"><b>name.build.log</b><span>every command whole, in <code>obj\&lt;Config&gt;\&lt;Target&gt;</code></span></div>
+    </div>
+  </div>
+  <div class="a v">▼ <small>the outlook (or gride-plan -build) starts each step's program and reads what it prints</small></div>
+  <div class="row">
+    <div class="c exe grow"><b>c90 · cpp11 · shalimar</b><span>compile steps</span></div>
+    <div class="c exe grow"><b>masm · asm6x</b><span>assemble steps</span></div>
+    <div class="c exe grow"><b>link · lnk6x</b><span>link step</span></div>
+    <div class="c exe grow"><b>sim6747 · vm6747 · gride-dbg</b><span>run, emulate, verify, debug (the outlooks' own planning still: design steps 6-8)</span></div>
+  </div>
+  <div class="g3" style="margin-top:10px">
+    <div class="lane"><div class="t">The interface, gride_compile.h</div>
+      <ul class="tight">
+        <li><b>Request</b> {project, configuration, target, action, file, arguments, native, workspaceFolder}</li>
+        <li><b>Action</b>: Build, Rebuild, Clean, CompileFile, Run, Emulate, Simulate, Verify, Debug, Convert</li>
+        <li><b>Workspace</b>: load, problems, plan, files, withFile, withoutFile, renamed, asPatterns, writeAsPatterns, describe</li>
+        <li><b>BuildLog</b>: planned, dryRun, showCommands, begin, finished, upToDate, end, text, file, errors, warnings</li>
+        <li><b>Stamps</b>: upToDate, ran, save · <b>ProjectEntries</b> {groups, exclude}, EntriesChange</li>
+        <li>the caller may supply its own <b>FileSystem</b> and <b>Environment</b>: the tests run the planner on none of the machine</li>
+      </ul>
+    </div>
+    <div class="lane"><div class="t">gride-plan.exe</div>
+      <code>gride-plan &lt;project.pro&gt; [-config Debug|Release] [-target &lt;arch&gt;] [-rebuild | -clean | -compile &lt;file&gt;] [-tools &lt;folder&gt;] [-settings &lt;file&gt; | -no-settings] [-outlook &lt;name&gt;] [-native] [-steps | -files | -build | -dry | -patterns]</code>
+      <ul class="tight">
+        <li>no mode: the planned log · <code>-steps</code>: each step · <code>-files</code>: the groups with what each pattern gave</li>
+        <li><code>-dry</code>: DRY RUN ONLY, the commands as a script · <code>-build</code>: runs them</li>
+        <li><code>-patterns</code>: rewrites the .pro, names as patterns where nothing is lost</li>
+      </ul>
+    </div>
+    <div class="lane"><div class="t">Where the design stands</div>
+      <ul class="tight">
+        <li>done: the block, Black on it (step 3), Grey (4), White (5a), files by pattern in the three (5b)</li>
+        <li>open: the <code>build</code> vocabulary and pages (6); run, debug and diagnostics in the block (7); the CCS and Visual Studio readers in the block (8)</li>
+        <li>a CCS project and a Visual Studio project are planned by each outlook's own reader until step 8</li>
+        <li>the design: <code>common\Common_Compilation_Design.md</code></li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>Sheet 3 · the build block</span><span>compile.dll is native C++11 (/MD); 194 checks of its own in common\compile\tests</span></div>
+</div>
+
+<!-- ============================================================ sheet 4 -->
+<div class="sheet">
+  <h2>4 · Projects, folders and settings files <small>what is read, what is written, and where</small></h2>
+  <div class="g3">
+    <div class="lane"><div class="t">The project: name.pro (JSON, one format for the three)</div>
+      <table>
+        <tr><th>key</th><th>says</th></tr>
+        <tr><td class="k">name, toolchain, arch</td><td>the program's name, its language's compiler, its target</td></tr>
+        <tr><td class="k">groups</td><td>the files, by name or by pattern: <code>"Sources": ["*.cpp", "backend/*.cpp"]</code>; a name beats a pattern</td></tr>
+        <tr><td class="k">exclude</td><td>files a pattern takes and the project does not</td></tr>
+        <tr><td class="k">include, libraries, paths</td><td>include folders, libraries, library folders</td></tr>
+        <tr><td class="k">configurations</td><td>per <code>"Debug|Windows"</code>: outDir, objDir, includeDirs, libDirs, libs, linkerCmd, compileFlags, linkFlags, outputName</td></tr>
+        <tr><td class="k">options, build</td><td>the debug and release options; target, groups and arguments of a build</td></tr>
+        <tr><td class="k">excludeFromBuild, emulateOnly, open</td><td>files shown and not built; a C6747 program for vm6747 only; the files open</td></tr>
+        <tr><td class="k">dependsOn, language, template, targets</td><td>Black's own · Grey: language, buildConfigurations, activeConfiguration</td></tr>
+      </table>
+      <div class="note">No pattern takes from <code>out</code>, <code>obj</code> or a configuration's own folders. Add File, Remove and Rename are the block's calls, so the three write the same .pro.</div>
+    </div>
+    <div class="lane"><div class="t">What else is read, never written</div>
+      <div class="col">
+        <div class="c data"><b>name.grws</b><span>Black's workspace: the projects, the startup project, dependsOn, the breakpoints</span></div>
+        <div class="c ext"><b>Code Composer Studio 7.4 and 5.5</b><span><code>.project</code>, <code>.cproject</code>, <code>.ccsproject</code>, with TI's option tables; the project's own linker command file and heap and stack sizes are kept. Linked with the optimized rts6x.lib in Debug too.</span></div>
+        <div class="c ext"><b>Visual Studio</b><span><code>.sln</code>, <code>.vcxproj</code> (+ <code>.filters</code>), <code>.vcproj</code>: Black and Grey</span></div>
+      </div>
+      <h3>Where a build writes</h3>
+      <div class="col">
+        <div class="c file"><b>out\&lt;Config&gt;\&lt;Win | C6747 | Linux | macOS&gt;\</b><span>the program: <code>name.exe</code> (+ <code>.pdb</code>), <code>name.out</code>, <code>name.vm</code></span></div>
+        <div class="c file"><b>obj\&lt;Config&gt;\&lt;Target&gt;\</b><span>the assembly and objects, <code>name.build.log</code>, <code>ti-link.cmd</code>, the stamps</span></div>
+      </div>
+    </div>
+    <div class="lane"><div class="t">Definitions, settings and state</div>
+      <div class="col">
+        <div class="c data"><b>&lt;outlook&gt;\toolchain.json</b><span>shipped beside GRIDE.exe (format 1): languages, the four targets with each role's tool, tools, libraries, linker command files, compiler options, placeholders. <code>GRIDE_TOOLCHAIN</code> names another.</span></div>
+        <div class="c data"><b>%APPDATA%\GRIDE\toolchain.json</b><span>the user's own, merged over the shipped one</span></div>
+        <div class="c data"><b>%APPDATA%\GRIDE\settings.json</b><span>the one settings file of the three outlooks</span></div>
+        <div class="c data"><b>%USERPROFILE%\.gride\state.json</b><span>White's state: recent files, the frame, Debug or Release</span></div>
+        <div class="c data"><b>&lt;outlook&gt;\settings.json</b><span>White's installation defaults</span></div>
+        <div class="c file"><b>%TEMP%</b><span>GRIDE.log, GRIDE-fault.log, gride-parts-*, gride-ccs-*</span></div>
+      </div>
+      <div class="note">An uninstall removes all of these and leaves the user's projects, wherever they are.</div>
+    </div>
+  </div>
+  <h3>The targets as toolchain.json names them: each role and its tool</h3>
+  <table>
+    <tr><th>target</th><th>folder</th><th>compilers</th><th>assembler</th><th>linker</th><th>runtime</th><th>run</th><th>debugger</th><th>other choices the file names</th></tr>
+    <tr><td class="k">x86_64-windows</td><td>Win</td><td>c90, cpp11, shalimar</td><td>masm</td><td>link</td><td>grt (or the machine's MSVC CRT); shmrt for Shalimar</td><td>the program itself</td><td>gride-dbg</td><td>cl as host compiler; ml64 and Microsoft's link ("native"); clang as debug assembler; cdb, lldb as debuggers</td></tr>
+    <tr><td class="k">tms6747</td><td>C6747</td><td>c90, cpp11, shalimar</td><td>asm6x</td><td>lnk6x, with <code>ti-link.cmd</code></td><td>rts6x; printf6x where printf is used; shmrt6x for Shalimar</td><td>sim6747 (the .out); vm6747 (the assembly)</td><td>vm6747</td><td>TI's own linker for a "native" link</td></tr>
+    <tr><td class="k">x86_64-linux</td><td>Linux</td><td>c90, cpp11, shalimar</td><td>as</td><td>cc</td><td>the system's</td><td>none on this machine</td><td>gdb</td><td>the host's C++ compiler</td></tr>
+    <tr><td class="k">arm64-darwin</td><td>macOS</td><td>c90, cpp11, shalimar</td><td>as</td><td>cc</td><td>the system's</td><td>none on this machine</td><td>lldb</td><td>the host's C++ compiler</td></tr>
+  </table>
+  <div class="foot"><span>Sheet 4 · projects and files</span><span>the format: docs\TOOLCHAIN-FORMAT.md, docs\Settings_Files.html</span></div>
+</div>
+
+<!-- ============================================================ sheet 5 -->
+<div class="sheet">
+  <h2>5 · Three languages by four targets: the twelve chains <small>source → compiler → assembly → assembler → object → linker + runtime → program → run</small></h2>
+  <table style="font-size:11px">
+    <tr><th style="width:8%"></th><th style="width:23%;background:#1e88e5">x86_64-windows · built, run and debugged here</th><th style="width:23%;background:#e53935">tms6747 · built here, run on the simulator</th><th style="width:23%;background:#c79100">x86_64-linux · assembly written here</th><th style="width:23%;background:#8e24aa">arm64-darwin · assembly written here</th></tr>
+    <tr>
+      <td class="lc" style="font-weight:700;font-size:14px">C<br><small style="font-weight:400">ISO C 90<br>.c</small></td>
+      <td class="twin"><div class="row wrap center"><div class="c exe"><b>c90</b><span>-S -masm=masm</span></div><span class="a">→</span><div class="c exe"><b>masm</b></div><span class="a">→</span><div class="c exe"><b>link</b></div></div>
+        <div class="row wrap" style="margin-top:4px"><div class="c lib"><b>grtstart grtcompat grtc grtwin kernel32</b></div></div><div class="note">→ <code>name.exe</code> (+ <code>.pdb</code> in Debug) · debug: gride-dbg</div></td>
+      <td class="t6x"><div class="row wrap center"><div class="c exe"><b>c90</b><span>-arch tms6747 -S</span></div><span class="a">→</span><div class="c exe"><b>asm6x</b></div><span class="a">→</span><div class="c exe"><b>lnk6x</b></div></div>
+        <div class="row wrap" style="margin-top:4px"><div class="c lib"><b>rts6x (+ printf6x)</b></div><div class="c file"><b>ti-link.cmd</b></div></div><div class="note">→ <code>name.out</code> → sim6747 · the <code>.s</code> → vm6747</div></td>
+      <td class="tlin"><div class="row wrap center"><div class="c exe"><b>c90</b><span>-arch x86_64-linux -S</span></div><span class="a">→</span><div class="c ext"><b>as</b></div><span class="a">→</span><div class="c ext"><b>cc -lm</b></div></div><div class="note">ELF64 objects, glibc; gdb</div></td>
+      <td class="tmac"><div class="row wrap center"><div class="c exe"><b>c90</b><span>-arch arm64-darwin -S</span></div><span class="a">→</span><div class="c ext"><b>as</b></div><span class="a">→</span><div class="c ext"><b>cc</b></div></div><div class="note">Mach-O objects, libSystem; lldb</div></td>
+    </tr>
+    <tr>
+      <td class="lcpp" style="font-weight:700;font-size:14px">C++<br><small style="font-weight:400">C++03 with C++11<br>.cpp .cc .cxx</small></td>
+      <td class="twin"><div class="row wrap center"><div class="c exe"><b>cpp11</b><span>-S -masm=masm</span></div><span class="a">→</span><div class="c exe"><b>masm</b></div><span class="a">→</span><div class="c exe"><b>link</b></div></div>
+        <div class="row wrap" style="margin-top:4px"><div class="c lib"><b>grtstart grtcompat grtcxx grtc grtwin kernel32</b></div></div><div class="note">Microsoft's names and exception model, so a cl object links beside it · CodeView → <code>.pdb</code></div></td>
+      <td class="t6x"><div class="row wrap center"><div class="c exe"><b>cpp11</b><span>-arch tms6747 -S</span></div><span class="a">→</span><div class="c exe"><b>asm6x</b></div><span class="a">→</span><div class="c exe"><b>lnk6x</b></div></div>
+        <div class="row wrap" style="margin-top:4px"><div class="c lib"><b>rts6x (+ printf6x)</b></div><div class="c file"><b>ti-link.cmd</b></div></div><div class="note">Itanium names, TI's EABI unwinding · one thread · <code>.dwpsn</code> lines for the debugger</div></td>
+      <td class="tlin"><div class="row wrap center"><div class="c exe"><b>cpp11</b><span>-arch x86_64-linux -S</span></div><span class="a">→</span><div class="c ext"><b>as</b></div><span class="a">→</span><div class="c ext"><b>c++</b></div></div><div class="note">Itanium names and exceptions; the system's C++ runtime has <code>operator new</code>; DWARF 4</div></td>
+      <td class="tmac"><div class="row wrap center"><div class="c exe"><b>cpp11</b><span>-arch arm64-darwin -S</span></div><span class="a">→</span><div class="c ext"><b>as</b></div><span class="a">→</span><div class="c ext"><b>c++</b></div></div><div class="note">Itanium names and exceptions; libc++; DWARF 4</div></td>
+    </tr>
+    <tr>
+      <td class="lshl" style="font-weight:700;font-size:14px">Shalimar<br><small style="font-weight:400">.shl .shm</small></td>
+      <td class="twin"><div class="row wrap center"><div class="c exe"><b>shalimar</b><span>--target=x86_64-windows</span></div><span class="a">→</span><div class="c exe"><b>masm</b></div><span class="a">→</span><div class="c exe"><b>link</b></div></div>
+        <div class="row wrap" style="margin-top:4px"><div class="c lib"><b>shmrt</b></div><div class="c lib"><b>the grt libraries</b></div></div><div class="note">the runtime owns the program's entry · a debug session of its own (ShalimarSession)</div></td>
+      <td class="t6x"><div class="row wrap center"><div class="c exe"><b>shalimar</b><span>--target=tms6747</span></div><span class="a">→</span><div class="c exe"><b>asm6x</b></div><span class="a">→</span><div class="c exe"><b>lnk6x</b></div></div>
+        <div class="row wrap" style="margin-top:4px"><div class="c lib"><b>shmrt6x</b></div><div class="c lib"><b>rts6x</b></div><div class="c file"><b>ti-link.cmd</b></div></div><div class="note">to emulate: the <code>.s</code> and the runtime's assembly → vm6747</div></td>
+      <td class="tlin"><div class="row wrap center"><div class="c exe"><b>shalimar</b><span>--target=x86_64-linux</span></div><span class="a">→</span><div class="c ext"><b>as</b></div><span class="a">→</span><div class="c ext"><b>cc</b></div></div><div class="note">assembly only from this tree: no Shalimar runtime is built for this target</div></td>
+      <td class="tmac"><div class="row wrap center"><div class="c exe"><b>shalimar</b><span>--target=arm64-darwin</span></div><span class="a">→</span><div class="c ext"><b>as</b></div><span class="a">→</span><div class="c ext"><b>cc</b></div></div><div class="note">assembly only from this tree: no Shalimar runtime is built for this target</div></td>
+    </tr>
+    <tr>
+      <td class="src" style="font-weight:700">Between the languages</td>
+      <td colspan="4"><div class="row wrap center"><div class="c file"><b>.c</b></div><span class="a">⇄</span><div class="c exe"><i>1.2</i><b>c2s.exe</b><span>C → Shalimar and Shalimar → C, source to source; no target. In the outlooks: Convert (Black's CodeConverter, White's convert).</span></div><span class="a">⇄</span><div class="c file"><b>.shl</b></div>
+      <span style="margin-left:20px" class="note">A project may hold several languages: each file goes to its language's compiler, and the one link takes all the objects.</span></div></td>
+    </tr>
+  </table>
+  <div class="g4" style="margin-top:10px">
+    <div class="lane twin"><div class="t">Windows: what the choice of runtime changes</div>The setting <code>windowsRuntime</code> (grt / msvc / auto). With <b>grt</b> the five libraries are linked by full path and Microsoft's are refused; with <b>msvc</b> the machine's libcmt, libucrt, libvcruntime, libcpmt are, and Shalimar takes <code>lib\x86_64-windows\msvc\shmrt.lib</code>. No Visual Studio is needed for grt.</div>
+    <div class="lane t6x"><div class="t">C6747: three ways to run</div><b>Run</b>: the linked <code>.out</code> on sim6747, cycle by cycle. <b>Emulate</b>: the compilers' assembly on vm6747, no link. <b>Verify</b>: both, and their outputs compared. A CCS project keeps its own memory map; TI's linker and <code>rts6740</code> may take lnk6x's and RTS6x's place.</div>
+    <div class="lane tlin"><div class="t">Linux</div>On Windows the build stops at assembly (<code>-S</code>). On a Linux machine: GNU <code>as</code>, then the <code>cc</code> or <code>c++</code> driver. Nothing of this tree has been built on that host yet.</div>
+    <div class="lane tmac"><div class="t">macOS</div>The same: assembly here; <code>as</code> and <code>cc</code> / <code>c++</code> there. The macOS editor (RIDE.app) is the outlook for that host; its own compilers come from RIDE's build.</div>
+  </div>
+  <div class="foot"><span>Sheet 5 · the twelve chains</span><span>Debug adds -g and /DEBUG; Release compiles at the project's level (-O0, -O1, -O2)</span></div>
+</div>
+
+<!-- ============================================================ sheet 6 -->
+<div class="sheet">
+  <h2>6 · The Windows target, every program and library <small>x86_64-windows · folder Win · 8 programs, 15 libraries</small></h2>
+  <div class="lane twin">
+    <div class="row center">
+      <div class="col" style="flex:0 0 150px">
+        <div class="c file"><b>.c</b></div><div class="c file"><b>.cpp</b></div><div class="c file"><b>.shl</b></div><div class="c file"><b>.s .asm</b><span>written by hand</span></div>
+      </div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 215px">
+        <div class="c exe"><i>1.3</i><b>c90.exe</b><span>-S -masm=masm [-g] [-O1]</span></div>
+        <div class="c exe"><i>1.79</i><b>cpp11.exe</b><span>-S -arch x86_64-windows -masm=masm [-g] [-O1 -O2]</span></div>
+        <div class="c exe"><i>1.3</i><b>shalimar.exe</b><span>--target=x86_64-windows</span></div>
+      </div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 150px"><div class="c file"><b>name.s</b><span>MASM spelling; CodeView as <code>.debug$S</code>, <code>.debug$T</code></span></div></div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 185px"><div class="c exe"><i>1.0</i><b>masm.exe</b><span>-t x64 · x64 assembler, MASM syntax → COFF with <code>.pdata</code>, <code>.xdata</code></span></div></div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 110px"><div class="c file"><b>name.obj</b><span>COFF AMD64</span></div></div>
+      <div class="a">→</div>
+      <div class="col grow">
+        <div class="c exe"><i>1.0</i><b>link.exe</b><span>/subsystem:console [/DEBUG] · the linker; as <code>link /LIB</code> the librarian, as <code>/LIB /DEF</code> the maker of import libraries</span></div>
+      </div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 150px">
+        <div class="c file"><b>name.exe</b><span>PE32+</span></div><div class="c file"><b>name.pdb</b><span>with /DEBUG</span></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="lane grow" style="background:#fff3e0;border-color:#ef6c00"><div class="t" style="color:#bf5600">grt 1.0: GRIDE's own Windows runtime · lib\x86_64-windows · linked in this order, each calling only those after it</div>
+        <div class="g6">
+          <div class="col"><div class="c lib"><b>grtstart.lib</b><span>the four entry points (mainCRTStartup, wmain…, WinMain…, wWinMain…), the initialiser tables, <code>__chkstk</code>, <code>_fltused</code></span></div><div class="c libd"><b>grtstartd.lib</b></div></div>
+          <div class="col"><div class="c lib"><b>grtcompat.lib</b><span>the POSIX and legacy names, the 32-bit time functions</span></div><div class="c libd"><b>grtcompatd.lib</b></div></div>
+          <div class="col"><div class="c lib"><b>grtcxx.lib</b><span>C++ support: new and delete, RTTI and <code>__RTDynamicCast</code>, static-local guards, thread_local, <code>_purecall</code>, exceptions (Microsoft's model)</span></div><div class="c libd"><b>grtcxxd.lib</b></div></div>
+          <div class="col"><div class="c lib"><b>grtc.lib</b><span>the ISO C library: RTS6x's sources, with a Windows stream layer, mem* in assembly, setjmp, math, 64-bit time</span></div><div class="c libd"><b>grtcd.lib</b></div></div>
+          <div class="col"><div class="c lib"><b>grtwin.lib</b><span>the only one that calls Windows: heap, file descriptors, errno, environment and argv, locks, TLS, SEH, threads</span></div><div class="c libd"><b>grtwind.lib</b></div></div>
+          <div class="col"><div class="c lib"><b>kernel32.lib</b><span>the import library, made from <code>kernel32.def</code> (118 names) by <code>link /LIB /DEF</code>: no SDK library</span></div><div class="c ext"><b>kernel32.dll</b><span>Windows' own, at run time</span></div></div>
+        </div>
+      </div>
+      <div class="lane" style="flex:0 0 330px;background:#e8f5e9;border-color:#2e7d32"><div class="t" style="color:#1b5e20">Shalimar's runtime, shmrt 1.3</div>
+        <div class="g2">
+          <div class="col"><div class="c lib"><b>shmrt.lib</b><span>over grt; built by cpp11, masm, link</span></div><div class="c libd"><b>shmrtd.lib</b></div></div>
+          <div class="col"><div class="c lib"><b>msvc\shmrt.lib</b><span>over Microsoft's CRT; built by cl</span></div><div class="c libd"><b>msvc\shmrtd.lib</b></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="lane grow"><div class="t">Running and debugging</div>
+        <div class="row">
+          <div class="c exe grow"><i>1.1</i><b>gride-dbg.exe</b><span>GRIDE's console debugger: the Win32 debug API, the PDB of GRIDE's <code>link /DEBUG</code>, cdb's command dialect on stdin, the program on a pseudo-console. The outlooks' Locals, Watch, Call Stack, Registers, Memory and breakpoints speak to it.</span></div>
+          <div class="c ext grow"><b>cdb · lldb</b><span>the machine's debuggers, as alternatives the settings name</span></div>
+          <div class="c file grow"><b>the program</b><span>Run: in the outlook's console or a pseudo-console; its output in the Output pane</span></div>
+        </div>
+      </div>
+      <div class="lane" style="flex:0 0 430px"><div class="t">The other road, where the user asks for it</div>
+        <div class="row"><div class="c ext grow"><b>ml64 · Microsoft's link</b><span>"native": Visual Studio's assembler and linker</span></div><div class="c ext grow"><b>libcmt, libucrt, libvcruntime, libcpmt</b><span><code>windowsRuntime: msvc</code></span></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="g3" style="margin-top:8px">
+    <div class="lane"><div class="t">What the object files carry</div>C++ names in Microsoft's spelling, <code>__CxxFrameHandler3</code> and <code>_CxxThrowException</code> for exceptions, CodeView C13 for the debugger: a unit compiled by cl and one compiled by cpp11 link into one program.</div>
+    <div class="lane"><div class="t">Debug and Release</div>Debug: <code>-g</code>, <code>/DEBUG</code>, the <code>d</code> libraries (built -O0 -g -DGRT_DEBUG). Release: the project's level, the plain libraries (built -O2 -g).</div>
+    <div class="lane"><div class="t">Who built the libraries</div>c90, cpp11, masm and <code>link /LIB</code> - GRIDE's own tools, never cl - by <code>grt.vcxproj</code>'s target GrtLibraries, with three checks: LibraryClosed, FrameCheck, CatalogueCheck.</div>
+  </div>
+  <div class="foot"><span>Sheet 6 · Windows</span><span>programs here: c90, cpp11, shalimar, c2s, masm, link, gride-dbg, and GRIDE.exe with compile.dll and gride-plan</span></div>
+</div>
+
+<!-- ============================================================ sheet 7 -->
+<div class="sheet">
+  <h2>7 · The C6747 target, every program and library <small>tms6747 · the TI TMS320C6747 DSP · folder C6747 · 4 programs of its own, 6 libraries</small></h2>
+  <div class="lane t6x">
+    <div class="row center">
+      <div class="col" style="flex:0 0 130px"><div class="c file"><b>.c</b></div><div class="c file"><b>.cpp</b></div><div class="c file"><b>.shl</b></div><div class="c file"><b>.s</b></div></div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 205px">
+        <div class="c exe"><i>1.3</i><b>c90.exe</b><span>-arch tms6747 -S</span></div>
+        <div class="c exe"><i>1.79</i><b>cpp11.exe</b><span>-arch tms6747 -S [-O1 -O2 -Os]</span></div>
+        <div class="c exe"><i>1.3</i><b>shalimar.exe</b><span>--target=tms6747</span></div>
+      </div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 150px"><div class="c file"><b>name.s</b><span>C6000 assembly; <code>.dwpsn</code> lines, <code>.dwtag</code> variables</span></div></div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 185px"><div class="c exe"><i>1.4</i><b>asm6x.exe</b><span>the TMS320C6000 assembler → TI ELF32, DWARF 3 line tables</span></div></div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 110px"><div class="c file"><b>name.obj</b><span>TI ELF</span></div></div>
+      <div class="a">→</div>
+      <div class="col grow"><div class="c exe"><i>1.3</i><b>lnk6x.exe</b><span>-mv6740 --abi=eabi --heap_size --stack_size · the linker; says what does not fit, with both numbers</span></div>
+        <div class="c file"><b>ti-link.cmd</b><span>the linker command file: GRIDE's flat one, or the CCS project's own (the board's memory)</span></div></div>
+      <div class="a">→</div>
+      <div class="col" style="flex:0 0 140px"><div class="c file"><b>name.out</b><span>ELF, executable</span></div><div class="c file"><b>name.map</b></div></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="lane grow" style="background:#fff3e0;border-color:#ef6c00"><div class="t" style="color:#bf5600">RTS6x 1.6: the C and C++ runtime of the C6747 · lib\tms6747</div>
+        <div class="g3">
+          <div class="col"><div class="c lib"><b>rts6x.lib</b><span>the whole runtime, built -O2: start-up, the C library, the helpers the compiler calls, C++ support and exceptions. Linked in Release, and in a CCS project's Debug.</span></div><div class="c libd"><b>rts6xd.lib</b><span>the same, built -O0 -g: a GRIDE project's Debug</span></div></div>
+          <div class="col"><div class="c lib"><b>printf6x.lib</b><span>27 members of rts6x under one name - formatted output, the host's console, the divisions it needs - for a CCS link line that names it; linked "when printf"</span></div><div class="c libd"><b>printf6xd.lib</b></div></div>
+          <div class="col"><div class="c lib"><b>shmrt6x.lib</b><span>Shalimar's runtime 1.3 for the C6747; its assembly is also kept in <code>lib\tms6747\shmrt</code> for vm6747</span></div><div class="c libd"><b>shmrt6xd.lib</b></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="lane grow"><div class="t">Run: the linked program</div><div class="c exe"><i>1.5</i><b>sim6747.exe</b><span><code>--run name.out</code> · the TMS320C6747 simulator: the pipeline phases cycle by cycle, the host's console and files (CIO), CYCLES and a profile; <code>--debug</code> with the program's lines and variables; <code>--watch</code> counts accesses</span></div></div>
+      <div class="lane grow"><div class="t">Emulate: the assembly, no link</div><div class="c exe"><i>1.2</i><b>vm6747.exe</b><span>runs the compilers' <code>.s</code> directly: registers, delay slots, packets, the loop buffer; the C library answered by its own stubs; <code>--debug</code>, a gdb-style session - the debugger the outlooks use for this target</span></div></div>
+      <div class="lane grow"><div class="t">Verify</div><div class="c data"><b>both, compared</b><span>the same program on sim6747 and on vm6747, and the two outputs side by side: White's and Black's Verify</span></div></div>
+      <div class="lane grow"><div class="t">The oracle, not GRIDE's</div><div class="c ext"><b>TI Code Composer Studio 7.4</b><span>cl6x 8.2.2, TI's linker and <code>rts6740</code>: what GRIDE's tools are measured against where it is installed. GRIDE reads its projects and copies nothing of it.</span></div></div>
+    </div>
+  </div>
+  <div class="g4" style="margin-top:8px">
+    <div class="lane"><div class="t">What the objects carry</div>C++ names in Itanium's spelling; exceptions by TI's EABI tables (<code>.c6xabi.extab</code>, <code>.c6xabi.exidx</code>, <code>__c6xabi_unwind_cpp_pr3</code>); the 32-bit table form past 61 KB of a function.</div>
+    <div class="lane"><div class="t">The memory</div>GRIDE's own <code>ti-link.cmd</code>: one flat RAM at 0xC0000000. A CCS project's <code>.cmd</code>: the board's, e.g. 256 KB of SHRAM for SampleExt, which the Debug build must fit.</div>
+    <div class="lane"><div class="t">One thread, freestanding</div><code>__STDC_HOSTED__</code> is 0; the hosted library is there as an extension. <code>std::thread</code> throws; a thread_local object is static; no wide streams unless named.</div>
+    <div class="lane"><div class="t">Who built the libraries</div>cpp11 for the <code>.cpp</code>, asm6x for the <code>.s</code>, and <b>ar6x.exe</b> packs them - <code>rts6x.vcxproj</code>'s target Rts6xLibraries.</div>
+  </div>
+  <div class="foot"><span>Sheet 7 · the C6747</span><span>programs of this target: asm6x, lnk6x, sim6747, vm6747; and ar6x, which only builds</span></div>
+</div>
+
+<!-- ============================================================ sheet 8 -->
+<div class="sheet">
+  <h2>8 · The Linux and macOS targets <small>x86_64-linux and arm64-darwin: GRIDE's compilers write their assembly; the host's tools do the rest</small></h2>
+  <div class="g2">
+    <div class="lane tlin"><div class="t">x86_64-linux · folder Linux</div>
+      <div class="row center">
+        <div class="col grow"><div class="c exe"><b>c90.exe</b><span>-arch x86_64-linux</span></div><div class="c exe"><b>cpp11.exe</b><span>-arch x86_64-linux</span></div><div class="c exe"><b>shalimar.exe</b><span>--target=x86_64-linux</span></div></div>
+        <div class="a">→</div><div class="c file"><b>name.s</b><span>GNU spelling, System V calls, DWARF 4</span></div>
+        <div class="a" style="color:#c79100">┆</div>
+        <div class="col grow"><div class="c ext"><b>as</b><span>GNU's assembler → ELF64 <code>.o</code></span></div><div class="c ext"><b>cc · c++</b><span>the link driver, <code>-lm</code></span></div><div class="c ext"><b>glibc · libstdc++</b><span>the C and C++ runtime</span></div><div class="c ext"><b>gdb</b></div></div>
+      </div>
+      <div class="note">Left of the dotted line: on this Windows machine, with GRIDE's own programs. Right of it: on a Linux machine, with its tools. C++ in Itanium's names and exception model (<code>__gxx_personality_v0</code>, <code>__cxa_throw</code>).</div>
+    </div>
+    <div class="lane tmac"><div class="t">arm64-darwin · folder macOS</div>
+      <div class="row center">
+        <div class="col grow"><div class="c exe"><b>c90.exe</b><span>-arch arm64-darwin</span></div><div class="c exe"><b>cpp11.exe</b><span>-arch arm64-darwin</span></div><div class="c exe"><b>shalimar.exe</b><span>--target=arm64-darwin</span></div></div>
+        <div class="a">→</div><div class="c file"><b>name.s</b><span>Apple's spelling, AAPCS64 with Apple's rules, DWARF 4</span></div>
+        <div class="a" style="color:#8e24aa">┆</div>
+        <div class="col grow"><div class="c ext"><b>as</b><span>the system's assembler → Mach-O <code>.o</code></span></div><div class="c ext"><b>cc · c++</b><span>the link driver</span></div><div class="c ext"><b>libSystem · libc++</b><span>the C and C++ runtime</span></div><div class="c ext"><b>lldb</b></div></div>
+      </div>
+      <div class="note">The same division. cpp11 has a peephole of its own for arm64 (A64Peep). The outlook on that host is RIDE.app (sheet 2).</div>
+    </div>
+  </div>
+  <div class="g3" style="margin-top:10px">
+    <div class="lane"><div class="t">What GRIDE has for these two</div><ul class="tight"><li>a back end in each compiler (X86_64Linux, Arm64Darwin)</li><li>the same C and C++ headers</li><li>the roles in <code>toolchain.json</code>: <code>as</code>, <code>cc</code>, gdb or lldb</li><li>an output folder: <code>out\&lt;Config&gt;\Linux</code>, <code>…\macOS</code></li></ul></div>
+    <div class="lane"><div class="t">What it has not</div><ul class="tight"><li>no assembler, linker, runtime library or simulator of its own</li><li>no library in <code>lib\</code> for them, Shalimar's runtime included</li><li>nothing of this tree has been built or run on those hosts; the conformance suite's figures are Windows' and the C6747's</li></ul></div>
+    <div class="lane"><div class="t">What differs from Windows, said once</div><ul class="tight"><li><code>long double</code>: x87's on Linux, a double on the others</li><li>a violated <code>noexcept</code> or <code>throw()</code> list is not run there</li><li>threads by pthreads</li><li>see cpp11's <code>EXCLUSIONS.md</code> and <code>IMPLEMENTATION-DEFINED.md</code></li></ul></div>
+  </div>
+  <div class="foot"><span>Sheet 8 · Linux and macOS</span><span>the four -arch values: x86_64-windows, x86_64-linux, arm64-darwin, tms6747</span></div>
+</div>
+
+<!-- ============================================================ sheet 9 -->
+<div class="sheet">
+  <h2>9 · cpp11 inside <small>cpp11.exe 1.79 · toolchain\Compilers\C++Optimize\src · one program, four back ends</small></h2>
+  <div class="row center">
+    <div class="c file" style="flex:0 0 95px"><b>.cpp</b><span>and the headers of <code>include\</code></span></div>
+    <div class="a">→</div>
+    <div class="lane grow" style="background:#f3e5f5;border-color:#7b1fa2"><div class="t" style="color:#4a148c">front: the text</div>
+      <div class="col"><div class="c exe"><b>Driver · Source</b><span>the command line, <code>-arch</code>, <code>-S</code>, <code>-O</code>, <code>-g</code>, <code>-masm</code>; starts the assembler and linker where asked</span></div>
+      <div class="c exe"><b>Preprocessor</b><span>on text lines: macros, <code>#if</code>, includes</span></div>
+      <div class="c exe"><b>Lexer</b><span>one vector of tokens</span></div></div></div>
+    <div class="a">→</div>
+    <div class="lane" style="flex:2.9 1 0;background:#f3e5f5;border-color:#7b1fa2"><div class="t" style="color:#4a148c">parser\ - 19 files: one recursive descent that reads, checks and lowers</div>
+      <div class="g3">
+        <div class="c exe"><b>Parser · ParserTopLevel · ParserStmt</b><span>declarations, definitions, statements</span></div>
+        <div class="c exe"><b>ParserType · ParserClass · ParserVtable · ParserInit</b><span>types, classes, special members, vtables, initialisers</span></div>
+        <div class="c exe"><b>ParserExpr · Call · New · Lambda · Operator</b><span>expressions, calls, new and delete, casts, lambdas</span></div>
+        <div class="c exe"><b>ParserOverload</b><span>overload resolution, conversions, argument-dependent lookup</span></div>
+        <div class="c exe"><b>ParserTemplate · ParserDependent</b><span>templates: instantiated by replaying their tokens with the arguments bound</span></div>
+        <div class="c exe"><b>ParserConst · ParserTraits</b><span>constant expressions, <code>static_assert</code>, exception specifications, the type traits</span></div>
+      </div>
+      <div class="note">Its result is a tree at the level of C: the vtables, the run-time type information and the exception tables are already written out in it. <b>Type, Ast, Name, Operator, Mangle</b> (Microsoft's or Itanium's names), <b>Abi</b> (each target's calling facts).</div></div>
+    <div class="a">→</div>
+    <div class="lane grow" style="background:#e3f2fd;border-color:#1565c0"><div class="t" style="color:#0d47a1">backend\ - a walker a target</div>
+      <div class="col"><div class="c exe"><b>Backend · Walker</b><span>the tree → the target's instructions</span></div>
+      <div class="col"><div class="c exe twin" style="color:#0d47a1"><b>X86_64Windows</b></div><div class="c exe t6x" style="color:#b71c1c"><b>Tms6747</b></div><div class="c exe tlin" style="color:#6d5600"><b>X86_64Linux</b></div><div class="c exe tmac" style="color:#6a1b9a"><b>Arm64Darwin</b></div></div></div></div>
+    <div class="a">→</div>
+    <div class="lane grow" style="background:#e8f5e9;border-color:#2e7d32"><div class="t" style="color:#1b5e20">optimizer\ - in front of the spelling</div>
+      <div class="col"><div class="c exe"><b>OptPipeline · OptIr · Mir</b><span>the passes named in order; an instruction IR, pseudo registers</span></div>
+      <div class="c exe"><b>Inliner</b><span>on the tree, before the walk</span></div></div></div>
+    <div class="a">→</div>
+    <div class="lane grow" style="background:#fff8e1;border-color:#f9a825"><div class="t" style="color:#6d5600">the spelling</div>
+      <div class="col"><div class="c exe"><b>Spelling · Masm</b><span>the assembly's syntax: MASM for GRIDE's masm, GNU elsewhere</span></div>
+      <div class="c exe"><b>CodeView · Dwarf</b><span>the debugger's information</span></div></div></div>
+    <div class="a">→</div>
+    <div class="c file" style="flex:0 0 80px"><b>.s</b></div>
+  </div>
+  <div class="g4" style="margin-top:10px">
+    <div class="lane"><div class="t">The optimizer's passes</div>
+      <div><span class="tag">OptValues</span><span class="tag">OptDead</span><span class="tag">OptJumps</span><span class="tag">OptDivide</span><span class="tag">OptMemory</span><span class="tag">OptFlow</span><span class="tag">OptDataflow</span><span class="tag">OptEffects</span> values and flow<br>
+      <span class="tag">MirWebs</span><span class="tag">MirLocals</span><span class="tag">MirAlloc</span><span class="tag">OptFrame</span> registers and the frame<br>
+      <span class="tag">OptHoist</span><span class="tag">OptLoops</span><span class="tag">OptShrink</span><span class="tag">OptAlign</span><span class="tag">OptTable</span> loops and layout<br>
+      <span class="tag">C6xSched</span><span class="tag">C6xPipe</span> the C6000's parallel packets and software pipelining<br>
+      <span class="tag">A64Peep</span> arm64's peephole</div>
+      <div class="note"><code>-O0</code> (default) · <code>-O1</code>, the cost model for size · <code>-O2</code>, for speed · <code>-Os</code> on the C6747</div></div>
+    <div class="lane"><div class="t">What differs by target</div>
+      <table>
+        <tr><th></th><th>names</th><th>exceptions</th><th>debug</th></tr>
+        <tr><td class="k">windows</td><td>Microsoft</td><td><code>__CxxFrameHandler3</code>, <code>_CxxThrowException</code></td><td>CodeView C13 → PDB</td></tr>
+        <tr><td class="k">tms6747</td><td>Itanium</td><td>TI EABI tables, <code>__c6xabi_unwind_cpp_pr3</code></td><td><code>.dwpsn</code>, <code>.dwtag</code></td></tr>
+        <tr><td class="k">linux</td><td>Itanium</td><td><code>__gxx_personality_v0</code></td><td>DWARF 4</td></tr>
+        <tr><td class="k">darwin</td><td>Itanium</td><td><code>__gxx_personality_v0</code></td><td>DWARF 4</td></tr>
+      </table></div>
+    <div class="lane"><div class="t">What it reads beside the source</div>
+      <div class="col"><div class="c hdr"><b>include\ and include\c++\</b><span>89 C++ headers, 23 C headers, 6 Windows headers: the library is mostly these (sheet 12)</span></div>
+      <div class="c file"><b>cxx1-1.79.dat</b><span>the release's seal: the date the banner prints</span></div></div>
+      <div class="note"><code>[[__cxx1::when_spelled(name)]]</code>: its own attribute, for its headers - a declaration read only in a unit that spells the name.</div></div>
+    <div class="lane"><div class="t">What says where it stops</div>
+      <div class="col"><div class="c data"><b>docs\EXCLUSIONS.md</b><span>what of ISO C++11 it does not yet do, each with its clause</span></div>
+      <div class="c data"><b>docs\IMPLEMENTATION-DEFINED.md</b><span>what the standard leaves to it, per target</span></div>
+      <div class="c data"><b>tests\conformance\</b><span>2,034 programs: 1,139 valid, 895 ill-formed; a baseline for Windows and one for the C6747</span></div></div></div>
+  </div>
+  <div class="foot"><span>Sheet 9 · cpp11</span><span>project ide\cxx1.vcxproj; the program is linked /MT and with /OPT:REF, /OPT:ICF</span></div>
+</div>
+
+<!-- ============================================================ sheet 10 -->
+<div class="sheet">
+  <h2>10 · c90, shalimar and c2s inside <small>c90.exe 1.3 · shalimar.exe 1.3 with its runtime · c2s.exe 1.2</small></h2>
+  <div class="g3">
+    <div class="lane" style="border-color:#0d47a1"><div class="t" style="color:#0d47a1">c90.exe · Compilers\Compiler-Ci · ISO C 90</div>
+      <div class="col">
+        <div class="c lc"><b>Driver</b><span>the command line; without <code>-S</code>, the assembler and linker too</span></div><div class="a v">▼</div>
+        <div class="c lc"><b>Preprocessor → Lexer → Parser</b><span>Ast, Type: the same shape as cpp11's front</span></div><div class="a v">▼</div>
+        <div class="c lc"><b>backend\ Walker</b><span>X86_64Windows · Tms6747 · X86_64Linux · Arm64Darwin</span></div><div class="a v">▼</div>
+        <div class="c lc"><b>backend\ Optimizer</b><span>an instruction IR for x86-64; the C6000 output is serial, "correct, not fast"</span></div><div class="a v">▼</div>
+        <div class="c lc"><b>Spelling · Masm · CodeView · Dwarf</b><span>→ <code>.s</code>; its own CodeView with <code>-g -masm=masm</code>; a <code>__chkstk</code> probe on Windows</span></div>
+      </div>
+      <div class="note">Reads the C headers of <code>include\</code> (c, win). Also compiles the C parts of grt.</div>
+    </div>
+    <div class="lane" style="border-color:#1b5e20"><div class="t" style="color:#1b5e20">shalimar.exe · Compilers\Compiler-Si · the Shalimar language</div>
+      <div class="col">
+        <div class="c lshl"><b>Lexer → Parser → Ast</b></div><div class="a v">▼</div>
+        <div class="c lshl"><b>Resolve → Check → Type</b><span>names, the language's rules, types; Builtin and <code>Library.inc</code>, the C library as Shalimar sees it</span></div><div class="a v">▼</div>
+        <div class="c lshl"><b>CodeGen → backend\ Emitter</b><span>X86_64 (Coff, Windows, Linux) · Arm64Darwin · Tms6747; Optimize, a peephole for x86</span></div><div class="a v">▼</div>
+        <div class="c lshl"><b>CodeView · Dwarf</b><span>→ <code>.s</code> for <code>--target=</code> any of the four</span></div>
+      </div>
+      <h3>Its runtime, Compiler-Si\runtime → shmrt</h3>
+      <div class="row"><div class="c src grow"><b>Runtime, Array, Borrow, Console, Debug, Failure, Numbers</b><span>and <code>wrappers\</code>: 33 <code>shm_c_*</code> files, one a C header</span></div></div>
+      <div class="row" style="margin-top:5px"><div class="c lib grow"><b>shmrt.lib</b><span>Windows over grt</span></div><div class="c lib grow"><b>msvc\shmrt.lib</b><span>Windows over MSVC's</span></div><div class="c lib grow"><b>shmrt6x.lib</b><span>the C6747</span></div></div>
+      <div class="note">The runtime owns the program's entry point. A Shalimar program is debugged in a session of its own (ShalimarSession, channel).</div>
+    </div>
+    <div class="lane" style="border-color:#455a64"><div class="t">c2s.exe · Compilers\Converter-C2S · C ⇄ Shalimar</div>
+      <div class="row center">
+        <div class="col grow">
+          <div class="c exe"><b>c\</b><span>a C lexer that keeps macros and comments, prescan, parser, printer</span></div>
+          <div class="c exe"><b>s\</b><span>Shalimar's front end (a copy in <code>s\vendor</code>) and a printer</span></div>
+        </div>
+        <div class="a">⇄</div>
+        <div class="col grow">
+          <div class="c exe"><b>convert\ CToS</b><span>C → Shalimar</span></div>
+          <div class="c exe"><b>convert\ SToC</b><span>Shalimar → C</span></div>
+        </div>
+      </div>
+      <div class="note">Source text in, source text out: no target, no runtime. c90 and shalimar are its oracles - what it writes must compile and print the same.</div>
+      <h3>One catalogue behind the C library's three faces</h3>
+      <div class="row center"><div class="c data grow"><b>Windows\RT\catalogue.json</b><span>every function and macro of the C library: its link name, its library, its state on Windows and on the C6747, and whether Shalimar sees it</span></div><div class="a">→</div>
+      <div class="col grow"><div class="c hdr"><b>the C headers</b></div><div class="c src"><b>Library.inc · wrappers\</b><span>Shalimar's view</span></div><div class="c data"><b>CatalogueCheck · completeness</b><span>242 names linked on the C6747</span></div></div></div>
+    </div>
+  </div>
+  <div class="foot"><span>Sheet 10 · the other compilers</span><span>projects: Compiler-Ci\ide\cc1.vcxproj, Compiler-Si\ide\shc.vcxproj, Converter-C2S\c2s.vcxproj</span></div>
+</div>
+
+<!-- ============================================================ sheet 11 -->
+<div class="sheet">
+  <h2>11 · The runtime libraries, member by member <small>one C library written once, for two machines; C++ support to each machine's ABI</small></h2>
+  <div class="row">
+    <div class="lane t6x" style="flex:1.25 1 0"><div class="t">RTS6x 1.6 · toolchain\TI\RTS6x\src → rts6x.lib, rts6xd.lib</div>
+      <div class="g4">
+        <div class="c src"><b>boot\</b><span>Startup (<code>_c_int00</code>), <code>.cinit</code> unpacking, zeroing, version</span></div>
+        <div class="c src"><b>host\</b><span>TI's console and files (CIO, <code>C$$IO$$</code>), the end at <code>C$$EXIT</code></span></div>
+        <div class="c src"><b>helpers\</b><span><code>__c6xabi_*</code>: division, software floating point, 64-bit</span></div>
+        <div class="c src"><b>exit\</b><span>exit, atexit, quick_exit, abort</span></div>
+        <div class="c src" style="border-color:#ef6c00;border-width:2.5px"><b>string\ · ctype\ · locale\</b></div>
+        <div class="c src" style="border-color:#ef6c00;border-width:2.5px"><b>stdlib\ · time\ · misc\</b></div>
+        <div class="c src" style="border-color:#ef6c00;border-width:2.5px"><b>stdio\</b><span>80 files: streams, Format*, printf, scanf</span></div>
+        <div class="c src" style="border-color:#ef6c00;border-width:2.5px"><b>math\</b><span>138 files, C99's as well</span></div>
+        <div class="c src"><b>cxx\</b><span>new and delete, typeinfo, <code>__dynamic_cast</code>, <code>__cxa_guard_*</code>, bad_alloc and its kind, exception_ptr</span></div>
+        <div class="c src"><b>eh\</b><span>the <code>__cxa_*</code> functions, the unwinder (index, table, context), the personality, terminate and unexpected</span></div>
+        <div class="c src"><b>eh-none\</b><span>the personality for a program without exceptions</span></div>
+        <div class="c src"><b>oldnames\ · internal\</b></div>
+      </div>
+      <div class="row center" style="margin-top:6px"><div class="c exe"><b>cpp11</b><span>the .cpp</span></div><div class="c exe"><b>asm6x</b><span>the .s</span></div><span class="a">→</span><div class="c exe"><b>ar6x.exe</b><span>packs</span></div><span class="a">→</span>
+        <div class="c lib grow"><b>rts6x.lib</b><span>-O2</span></div><div class="c libd grow"><b>rts6xd.lib</b><span>-O0 -g</span></div><div class="c lib grow"><b>printf6x.lib</b><span>27 of its members</span></div><div class="c libd grow"><b>printf6xd.lib</b></div></div>
+    </div>
+    <div class="a" style="font-size:26px">⇒<small>the folders framed in orange,<br>by <code>rts6x-c.sources</code> (116 lines)<br>and <code>rts6x-cxx.sources</code> (13)</small></div>
+    <div class="lane twin grow"><div class="t">grt 1.0 · toolchain\Windows\RT → five libraries and an import library</div>
+      <div class="col">
+        <div class="row"><div class="c src grow"><b>start\</b><span>the entry points, the tables of initialisers, <code>__chkstk</code></span></div><span class="a">→</span><div class="c lib" style="flex:0 0 150px"><b>grtstart.lib</b></div></div>
+        <div class="row"><div class="c src grow"><b>compat\</b><span>POSIX and legacy names, 32-bit time</span></div><span class="a">→</span><div class="c lib" style="flex:0 0 150px"><b>grtcompat.lib</b></div></div>
+        <div class="row"><div class="c src grow"><b>cxx\</b><span>RTS6x's new and delete; its own RTTI, guards, thread_local, exceptions (<code>exceptions.cpp</code>, <code>ehcall.asm</code>)</span></div><span class="a">→</span><div class="c lib" style="flex:0 0 150px"><b>grtcxx.lib</b></div></div>
+        <div class="row"><div class="c src grow"><b>c\</b><span>RTS6x's C library; its own Windows streams, mem* in MASM, setjmp, faster math, 64-bit time, version</span></div><span class="a">→</span><div class="c lib" style="flex:0 0 150px"><b>grtc.lib</b></div></div>
+        <div class="row"><div class="c src grow"><b>win\</b><span>heap, descriptors, errno, environment, locks, TLS, SEH, threads: all that calls Windows</span></div><span class="a">→</span><div class="c lib" style="flex:0 0 150px"><b>grtwin.lib</b></div></div>
+        <div class="row"><div class="c data grow"><b>kernel32.def</b><span>the 118 functions of Windows grt uses</span></div><span class="a">→</span><div class="c lib" style="flex:0 0 150px"><b>kernel32.lib</b></div></div>
+      </div>
+      <div class="row center" style="margin-top:6px"><div class="c exe"><b>c90 · cpp11</b></div><div class="c exe"><b>masm</b></div><span class="a">→</span><div class="c exe"><b>link /LIB</b></div><span class="note">each library also as <b>…d.lib</b> (-O0 -g -DGRT_DEBUG); checks LibraryClosed, FrameCheck, CatalogueCheck</span></div>
+    </div>
+  </div>
+  <div class="g3" style="margin-top:8px">
+    <div class="lane" style="background:#e8f5e9;border-color:#2e7d32"><div class="t" style="color:#1b5e20">shmrt 1.3: three builds of one source</div>
+      <div class="row"><div class="col grow"><div class="c lib"><b>shmrt.lib · shmrtd.lib</b><span>Windows over grt: cpp11, masm, link (grt.vcxproj)</span></div></div>
+      <div class="col grow"><div class="c lib"><b>msvc\shmrt.lib · shmrtd.lib</b><span>Windows over Microsoft's CRT: cl (shc.vcxproj, ShalimarRuntimes)</span></div></div>
+      <div class="col grow"><div class="c lib"><b>shmrt6x.lib · shmrt6xd.lib</b><span>the C6747: cpp11's assembly, packed by ar6x (rts6x.vcxproj)</span></div></div></div></div>
+    <div class="lane"><div class="t">The layers of a linked Windows program</div>
+      <div class="col"><div class="c file"><b>the program's objects</b></div><div class="c lib"><b>shmrt</b> <span>only a Shalimar program</span></div><div class="c lib"><b>grtstart → grtcompat → grtcxx → grtc → grtwin</b><span>each calls only itself and those to its right</span></div><div class="c lib"><b>kernel32.lib</b></div><div class="c ext"><b>kernel32.dll</b><span>the one DLL a GRIDE program needs</span></div></div></div>
+    <div class="lane"><div class="t">The layers of a linked C6747 program</div>
+      <div class="col"><div class="c file"><b>the program's objects</b></div><div class="c lib"><b>shmrt6x</b> <span>only a Shalimar program</span></div><div class="c lib"><b>printf6x</b> <span>where a link line names it</span></div><div class="c lib"><b>rts6x</b><span>boot → the library → helpers → host</span></div><div class="c ext"><b>the host's CIO</b><span>sim6747, or Code Composer Studio on a board</span></div></div></div>
+  </div>
+  <div class="foot"><span>Sheet 11 · the runtimes</span><span>21 libraries: 15 for Windows (11 of grt, 4 of shmrt), 6 for the C6747</span></div>
+</div>
+
+<!-- ============================================================ sheet 12 -->
+<div class="sheet">
+  <h2>12 · The C and C++ library headers <small>installed as &lt;outlook&gt;\include · cpp11 reads c++, c, win; c90 reads c, win</small></h2>
+  <div class="lane hdr" style="background:#fffdf3"><div class="t">The C++ library: toolchain\Compilers\C++Optimize\include · 79 standard headers, 10 of its own · templates, compiled in each program</div>
+    <table>
+      <tr><td class="k" style="width:150px">language support</td><td><span class="tag">cstddef</span><span class="tag">limits</span><span class="tag">climits</span><span class="tag">cfloat</span><span class="tag">cstdint</span><span class="tag">cstdlib</span><span class="tag">new</span><span class="tag">typeinfo</span><span class="tag">typeindex</span><span class="tag">exception</span><span class="tag">initializer_list</span><span class="tag">cstdarg</span><span class="tag">csetjmp</span><span class="tag">csignal</span><span class="tag">cstdalign</span><span class="tag">cstdbool</span><span class="tag">ctime</span></td></tr>
+      <tr><td class="k">diagnostics</td><td><span class="tag">stdexcept</span><span class="tag">cassert</span><span class="tag">cerrno</span><span class="tag">system_error</span></td></tr>
+      <tr><td class="k">utilities</td><td><span class="tag">utility</span><span class="tag">tuple</span><span class="tag">bitset</span><span class="tag">memory</span><span class="tag">scoped_allocator</span><span class="tag">functional</span><span class="tag">type_traits</span><span class="tag">ratio</span><span class="tag">chrono</span></td></tr>
+      <tr><td class="k">strings</td><td><span class="tag">string</span><span class="tag">cctype</span><span class="tag">cwctype</span><span class="tag">cstring</span><span class="tag">cwchar</span><span class="tag">cuchar</span></td></tr>
+      <tr><td class="k">localization</td><td><span class="tag">locale</span><span class="tag">codecvt</span><span class="tag">clocale</span></td></tr>
+      <tr><td class="k">containers</td><td><span class="tag">array</span><span class="tag">vector</span><span class="tag">deque</span><span class="tag">list</span><span class="tag">forward_list</span><span class="tag">map</span><span class="tag">set</span><span class="tag">unordered_map</span><span class="tag">unordered_set</span><span class="tag">stack</span><span class="tag">queue</span></td></tr>
+      <tr><td class="k">iterators, algorithms</td><td><span class="tag">iterator</span><span class="tag">algorithm</span></td></tr>
+      <tr><td class="k">numerics</td><td><span class="tag">complex</span><span class="tag">ccomplex</span><span class="tag">random</span><span class="tag">valarray</span><span class="tag">numeric</span><span class="tag">cmath</span><span class="tag">ctgmath</span><span class="tag">cfenv</span><span class="tag">cinttypes</span></td></tr>
+      <tr><td class="k">input and output</td><td><span class="tag">iosfwd</span><span class="tag">ios</span><span class="tag">streambuf</span><span class="tag">istream</span><span class="tag">ostream</span><span class="tag">iostream</span><span class="tag">iomanip</span><span class="tag">sstream</span><span class="tag">fstream</span><span class="tag">strstream</span><span class="tag">cstdio</span></td></tr>
+      <tr><td class="k">regular expressions</td><td><span class="tag">regex</span></td></tr>
+      <tr><td class="k">atomics, threads</td><td><span class="tag">atomic</span><span class="tag">thread</span><span class="tag">mutex</span><span class="tag">condition_variable</span><span class="tag">future</span></td></tr>
+      <tr><td class="k">C compatibility</td><td><span class="tag">ciso646</span></td></tr>
+      <tr><td class="k">its own, shared</td><td><span class="tag">__allocator</span><span class="tag">__hashtable</span><span class="tag">__tree</span><span class="tag">__invoke</span><span class="tag">__iterator_base</span><span class="tag">__locale</span><span class="tag">__num_facets</span><span class="tag">__sbuf_iterator</span><span class="tag">__string_conversions</span><span class="tag">__threads</span></td></tr>
+    </table>
+  </div>
+  <div class="g4" style="margin-top:8px">
+    <div class="lane"><div class="t">The C headers</div><div class="c hdr"><b>toolchain\include\c</b><span>23 headers and <code>sys\</code>: assert, ctype, errno, float, limits, locale, math, setjmp, signal, stdarg, stddef, stdio, stdlib, string, time, wchar, … and <code>_gride.h</code></span></div>
+      <div class="c hdr" style="margin-top:5px"><b>toolchain\include\win</b><span>6 for Windows: windows.h, io.h, direct.h, fcntl.h, malloc.h, process.h</span></div></div>
+    <div class="lane"><div class="t">What is in the libraries, not in headers</div><ul class="tight"><li>the C library's functions: <b>grtc</b>, <b>rts6x</b></li><li><code>operator new</code> and <code>delete</code>, run-time type information, <code>dynamic_cast</code>, the guards of static locals: <b>grtcxx</b>, <b>rts6x</b> (cxx\)</li><li>throwing and catching: <b>grtcxx</b>, <b>rts6x</b> (eh\)</li><li>threads' and locks' calls: <b>grtwin</b></li></ul></div>
+    <div class="lane"><div class="t">By target</div><table>
+      <tr><th></th><th>hosted</th><th>threads</th><th>wide streams</th></tr>
+      <tr><td class="k">windows</td><td>yes</td><td>SRW locks, condition variables</td><td>where named</td></tr>
+      <tr><td class="k">tms6747</td><td>freestanding, the hosted library as an extension</td><td>one thread: <code>std::thread</code> throws</td><td>where named</td></tr>
+      <tr><td class="k">linux, darwin</td><td>yes</td><td>pthreads</td><td>yes</td></tr></table></div>
+    <div class="lane"><div class="t">How it is measured</div>The conformance suite compiles 1,139 valid programs and 895 ill-formed ones against these headers, on Windows and on the C6747; each valid one was built by cl too and judged valid by clang on these same headers (sheet 15).</div>
+  </div>
+  <div class="foot"><span>Sheet 12 · the headers</span><span>the headers are not a binary: they are installed as text, 118 files</span></div>
+</div>
+
+<!-- ============================================================ sheet 13 -->
+<div class="sheet">
+  <h2>13 · How GRIDE itself is built, and Setup <small>GRIDE3.sln · Visual Studio 2022's cl builds the programs; GRIDE's own tools build GRIDE's libraries</small></h2>
+  <div class="row center">
+    <div class="lane" style="flex:0 0 200px"><div class="t">Built by cl, first</div>
+      <div class="col"><div class="c exe"><b>c90 · cpp11 · c2s</b></div><div class="c exe"><b>masm · link · gride-dbg</b></div><div class="c exe"><b>asm6x · lnk6x · ar6x</b></div><div class="c exe"><b>sim6747 · vm6747</b></div><div class="c dll"><b>compile.dll</b></div><div class="c exe"><b>gride-plan</b></div></div></div>
+    <div class="a">→</div>
+    <div class="lane grow"><div class="t">Built with those: the tools build the libraries (toolchain\msbuild\Toolchain.targets)</div>
+      <div class="col">
+        <div class="row center"><div class="c exe" style="flex:0 0 150px"><b>shalimar</b><span>needs cpp11</span></div><span class="a">→</span><div class="c lib grow"><b>msvc\shmrt.lib, shmrtd.lib</b><span>target ShalimarRuntimes (cl)</span></div></div>
+        <div class="row center"><div class="c src" style="flex:0 0 150px"><b>rts6x.vcxproj</b><span>cpp11, asm6x, shalimar, ar6x</span></div><span class="a">→</span><div class="c lib grow"><b>rts6x, rts6xd, printf6x, printf6xd, shmrt6x, shmrt6xd</b><span>target Rts6xLibraries</span></div></div>
+        <div class="row center"><div class="c src" style="flex:0 0 150px"><b>grt.vcxproj</b><span>c90, cpp11, masm, link</span></div><span class="a">→</span><div class="c lib grow"><b>grtstart, grtcompat, grtcxx, grtc, grtwin (+ d), kernel32, shmrt, shmrtd</b><span>target GrtLibraries</span></div></div>
+      </div></div>
+    <div class="a">→</div>
+    <div class="lane" style="flex:0 0 210px"><div class="t">The outlooks</div>
+      <div class="col"><div class="c blk"><b>GRIDEd\GRIDE.vcxproj</b></div><div class="c gry"><b>GRIDE 2.0\GRIDE.vcxproj</b></div><div class="c wht"><b>GRIDE 1.0\GRIDE\GRIDE.vcxproj</b></div><div class="note">each depends on the 13 toolchain projects, on compile and gride-plan</div></div></div>
+    <div class="a">→</div>
+    <div class="lane" style="flex:0 0 190px"><div class="t">ToolchainBeside</div><div class="c src"><b>toolchain\msbuild</b><span>copies the tools, <code>lib\</code>, <code>include\</code>, <code>docs\</code> and <code>toolchain.json</code> beside each GRIDE.exe: <code>&lt;outlook&gt;\x64\&lt;Config&gt;</code></span></div></div>
+    <div class="a">→</div>
+    <div class="lane" style="flex:0 0 210px"><div class="t">Setup (Release)</div><div class="c src"><b>installer\windows</b><span>build-setup.ps1 writes the package through Windows Installer's own interface (no WiX); validate-msi.ps1 runs the 104 checks</span></div>
+      <div class="c file" style="margin-top:5px"><b>GRIDE-Setup-1.10.4.msi</b><span>about 31 MB, 3,530 files</span></div></div>
+  </div>
+  <div class="g3" style="margin-top:10px">
+    <div class="lane"><div class="t">What Setup installs: one outlook, chosen on its second page (IDE=Black | Grey | White)</div>
+      <div class="col">
+        <div class="c file"><b>C:\Program Files\GRIDE\&lt;outlook&gt;\</b><span>or <code>%LOCALAPPDATA%\Programs\GRIDE\&lt;outlook&gt;</code> for one user, without administrator rights</span></div>
+        <div class="row"><div class="c exe grow"><b>GRIDE.exe</b></div><div class="c dll grow"><b>compile.dll</b></div><div class="c exe grow"><b>13 tools</b><span>all but ar6x</span></div></div>
+        <div class="row"><div class="c lib grow"><b>lib\x86_64-windows</b><span>15</span></div><div class="c lib grow"><b>lib\tms6747</b><span>6, and shmrt's assembly</span></div><div class="c hdr grow"><b>include\</b></div></div>
+        <div class="row"><div class="c data grow"><b>toolchain.json</b><span>or White's settings.json</span></div><div class="c data grow"><b>docs\</b><span>the Help and the references</span></div><div class="c ext grow"><b>VC++ runtime DLLs</b><span>for GRIDE.exe</span></div></div>
+        <div class="c file"><b>Documents\GRIDE\Examples\</b><span>programs\, projects\ (29 projects), toolchain-demo\: the user's to build and change</span></div>
+      </div></div>
+    <div class="lane"><div class="t">The solution's folders (GRIDE3.sln, 20 projects)</div>
+      <table>
+        <tr><td class="k">Black · Grey · White</td><td>GRIDE (three projects of the name)</td></tr>
+        <tr><td class="k">Compilers</td><td>c90 (cc1), cpp11 (cxx1), shalimar (shc), c2s</td></tr>
+        <tr><td class="k">TI</td><td>asm6x, lnk6x, ar6x, rts6x, sim6747, vm6747</td></tr>
+        <tr><td class="k">Windows</td><td>masm, link, gride-dbg, grt</td></tr>
+        <tr><td class="k">top level</td><td>compile, gride-plan, ToolchainBeside, Setup</td></tr>
+      </table>
+      <div class="note">Each outlook also has a <code>GRIDE.sln</code> of its own. The three share the tools' intermediate folders: a plain Build, never a Rebuild, for the second and third.</div></div>
+    <div class="lane"><div class="t">What a build needs, and what a built GRIDE needs</div>
+      <ul class="tight"><li><b>to build GRIDE:</b> Visual Studio 2022 (cl, MSBuild), .NET Framework 4.8's targeting pack. Nothing else: no WiX, no Python, no SDK import library for the runtime.</li>
+      <li><b>to run GRIDE:</b> 64-bit Windows 10 or 11 and .NET 4.8. No Visual Studio, no Windows SDK: programs link with grt.</li>
+      <li><b>the source:</b> 1,797 files build everything; the tests are 4,180 more.</li>
+      <li><b>removal:</b> the outlook's folder, the settings, the installed examples with what building them left; the user's own files stay.</li></ul></div>
+  </div>
+  <div class="foot"><span>Sheet 13 · the build and Setup</span><span>build order: the tools → the libraries → the outlooks → ToolchainBeside → Setup</span></div>
+</div>
+
+<!-- ============================================================ sheet 14 -->
+<div class="sheet">
+  <h2>14 · Every exe, dll and lib: the inventory <small>as in &lt;outlook&gt;\x64\Release; sizes in KB, of the build of 2026-11-20</small></h2>
+  <div class="g2">
+    <div>
+    <table>
+      <tr><th>program</th><th>no.</th><th>KB</th><th>what it is</th><th>made from</th><th>started by</th></tr>
+      <tr class="g"><td colspan="6">The outlooks and the build block</td></tr>
+      <tr><td class="k">GRIDE.exe (Black)</td><td>1.5.0</td><td>1,064</td><td>the IDE, workspaces</td><td>GRIDEd\GRIDE</td><td>the user</td></tr>
+      <tr><td class="k">GRIDE.exe (Grey)</td><td>2.0.0</td><td>854</td><td>the IDE, one project</td><td>GRIDE 2.0</td><td>the user</td></tr>
+      <tr><td class="k">GRIDE.exe (White)</td><td>1.0</td><td>1,802</td><td>the IDE, "The Simple"</td><td>GRIDE 1.0</td><td>the user</td></tr>
+      <tr><td class="k">compile.dll</td><td>1.1</td><td>847</td><td>plans a build's commands</td><td>common\compile\src</td><td>loaded by GRIDE.exe, gride-plan</td></tr>
+      <tr><td class="k">gride-plan.exe</td><td>1.1</td><td>97</td><td>the block from a command line</td><td>common\compile\plan</td><td>the user, scripts</td></tr>
+      <tr class="g"><td colspan="6">The compilers</td></tr>
+      <tr><td class="k">cpp11.exe</td><td>1.79</td><td>5,010</td><td>C++ → assembly, 4 targets</td><td>Compilers\C++Optimize</td><td>a compile step; grt's and RTS6x's builds</td></tr>
+      <tr><td class="k">c90.exe</td><td>1.3</td><td>3,275</td><td>C 90 → assembly, 4 targets</td><td>Compilers\Compiler-Ci</td><td>a compile step; grt's build</td></tr>
+      <tr><td class="k">shalimar.exe</td><td>1.3</td><td>2,141</td><td>Shalimar → assembly, 4 targets</td><td>Compilers\Compiler-Si</td><td>a compile step</td></tr>
+      <tr><td class="k">c2s.exe</td><td>1.2</td><td>2,211</td><td>C ⇄ Shalimar, source to source</td><td>Compilers\Converter-C2S</td><td>Convert in the outlooks</td></tr>
+      <tr class="g"><td colspan="6">Windows</td></tr>
+      <tr><td class="k">masm.exe</td><td>1.0</td><td>1,611</td><td>x64 assembler, MASM syntax → COFF</td><td>Windows\MASM</td><td>an assemble step</td></tr>
+      <tr><td class="k">link.exe</td><td>1.0</td><td>1,355</td><td>x64 linker, librarian, PDB writer</td><td>Windows\LINK</td><td>the link step; the libraries' builds</td></tr>
+      <tr><td class="k">gride-dbg.exe</td><td>1.1</td><td>1,106</td><td>Windows x64 debugger</td><td>Windows\DBG</td><td>Debug in the outlooks</td></tr>
+      <tr class="g"><td colspan="6">The C6747</td></tr>
+      <tr><td class="k">asm6x.exe</td><td>1.4</td><td>1,636</td><td>TMS320C6000 assembler → TI ELF</td><td>TI\ASM6x</td><td>an assemble step</td></tr>
+      <tr><td class="k">lnk6x.exe</td><td>1.3</td><td>1,229</td><td>TMS320C6000 linker → .out</td><td>TI\LNK6x</td><td>the link step</td></tr>
+      <tr><td class="k">sim6747.exe</td><td>1.5</td><td>2,211</td><td>simulator: runs the .out</td><td>TI\SIM6747</td><td>Run, Verify, Debug</td></tr>
+      <tr><td class="k">vm6747.exe</td><td>1.2</td><td>1,973</td><td>emulator: runs the assembly</td><td>TI\VM6747</td><td>Emulate, Verify, Debug</td></tr>
+      <tr><td class="k">ar6x.exe</td><td>1.0</td><td>-</td><td>archiver of TI libraries</td><td>TI\RTS6x\tools\ar6x</td><td>the build of RTS6x only; not installed</td></tr>
+    </table>
+    <div class="note">15 programs and one DLL. All but GRIDE.exe and compile.dll are linked with the static C runtime: each is one file that needs nothing beside it.</div>
+    </div>
+    <div>
+    <table>
+      <tr><th>library</th><th>KB</th><th>Debug twin</th><th>KB</th><th>what is in it</th><th>built by</th></tr>
+      <tr class="g"><td colspan="6">lib\x86_64-windows: grt 1.0</td></tr>
+      <tr><td class="k">grtstart.lib</td><td>11</td><td class="k">grtstartd.lib</td><td>11</td><td>the program's entry and the initialiser tables</td><td>masm, cpp11</td></tr>
+      <tr><td class="k">grtcompat.lib</td><td>29</td><td class="k">grtcompatd.lib</td><td>30</td><td>POSIX and legacy names</td><td>c90, cpp11</td></tr>
+      <tr><td class="k">grtcxx.lib</td><td>213</td><td class="k">grtcxxd.lib</td><td>232</td><td>C++ support, Microsoft's ABI</td><td>cpp11, masm</td></tr>
+      <tr><td class="k">grtc.lib</td><td>2,318</td><td class="k">grtcd.lib</td><td>2,577</td><td>the ISO C library</td><td>cpp11, c90, masm</td></tr>
+      <tr><td class="k">grtwin.lib</td><td>155</td><td class="k">grtwind.lib</td><td>182</td><td>all that calls Windows</td><td>cpp11</td></tr>
+      <tr><td class="k">kernel32.lib</td><td>20</td><td>-</td><td></td><td>import library for kernel32.dll</td><td>link /LIB /DEF</td></tr>
+      <tr class="g"><td colspan="6">lib\x86_64-windows: shmrt 1.3</td></tr>
+      <tr><td class="k">shmrt.lib</td><td>746</td><td class="k">shmrtd.lib</td><td>795</td><td>Shalimar's runtime over grt</td><td>cpp11, masm, link</td></tr>
+      <tr><td class="k">msvc\shmrt.lib</td><td>469</td><td class="k">msvc\shmrtd.lib</td><td>1,450</td><td>Shalimar's runtime over Microsoft's CRT</td><td>cl</td></tr>
+      <tr class="g"><td colspan="6">lib\tms6747: RTS6x 1.6, shmrt 1.3</td></tr>
+      <tr><td class="k">rts6x.lib</td><td>1,267</td><td class="k">rts6xd.lib</td><td>3,389</td><td>the C6747's C and C++ runtime</td><td>cpp11, asm6x, ar6x</td></tr>
+      <tr><td class="k">printf6x.lib</td><td>113</td><td class="k">printf6xd.lib</td><td>331</td><td>formatted output, 27 members of rts6x</td><td>ar6x</td></tr>
+      <tr><td class="k">shmrt6x.lib</td><td>332</td><td class="k">shmrt6xd.lib</td><td>729</td><td>Shalimar's runtime for the C6747</td><td>cpp11, asm6x, ar6x</td></tr>
+    </table>
+    <div class="note">21 libraries: 11 of grt, 4 of shmrt for Windows, 6 for the C6747. None for Linux or macOS.</div>
+    <h3>Not GRIDE's, and where each meets it</h3>
+    <table>
+      <tr><td class="k">kernel32.dll</td><td>Windows: the one DLL a program linked with grt imports</td></tr>
+      <tr><td class="k">.NET 4.8, VC++ runtime DLLs</td><td>what GRIDE.exe itself runs on; Setup installs the DLLs beside it</td></tr>
+      <tr><td class="k">cl, ml64, Microsoft's link, libcmt…</td><td>Visual Studio: builds GRIDE; an optional road for a user's Windows program</td></tr>
+      <tr><td class="k">cdb, lldb, gdb</td><td>debuggers the settings may name in gride-dbg's place</td></tr>
+      <tr><td class="k">as, cc, c++, glibc, libSystem</td><td>the Linux and macOS hosts' tools and libraries</td></tr>
+      <tr><td class="k">Code Composer Studio 7.4</td><td>TI's: the oracle for the C6747, and the projects GRIDE reads</td></tr>
+      <tr><td class="k">clang</td><td>a third opinion on a test program's validity; never part of a build</td></tr>
+    </table>
+    </div>
+  </div>
+  <div class="foot"><span>Sheet 14 · the inventory</span><span>every row above is a box on sheets 1 to 13</span></div>
+</div>
+
+<!-- ============================================================ sheet 15 -->
+<div class="sheet">
+  <h2>15 · How it is checked: the gate <small>what must hold before a compiler or runtime release</small></h2>
+  <div class="row center">
+    <div class="lane grow"><div class="t">A test program's three judges</div>
+      <div class="row center"><div class="c file"><b>case.cpp</b></div><span class="a">→</span>
+      <div class="col grow"><div class="c ext"><b>cl</b><span>builds it: its output is <code>case.expected</code></span></div><div class="c ext"><b>clang -std=c++11 -pedantic-errors</b><span>on cpp11's own headers: is it valid C++11?</span></div><div class="c exe"><b>cpp11 at -O0 and -O2</b><span>must print the same, on Windows and on the C6747</span></div></div></div></div>
+    <div class="a">→</div>
+    <div class="lane" style="flex:2.2 1 0"><div class="t">The gate of a cpp11 release, in the order it runs</div>
+      <div class="g4">
+        <div class="c data"><b>diagnostics</b><span>9 of 9: what an error says and where</span></div>
+        <div class="c data"><b>volatile on the C6747</b><span>29 objects watched: the same accesses at -O1 and -O2 as at -O0</span></div>
+        <div class="c data"><b>RTS6x's probes</b><span>32 of 32 with rts6x.lib, 16 of 16 with rts6xd.lib</span></div>
+        <div class="c data"><b>completeness</b><span>242 names of the catalogue link on the C6747</span></div>
+        <div class="c data twin"><b>the suite on Windows</b><span>valid programs give the recorded output; ill-formed ones are refused; compared with <code>baseline.tsv</code></span></div>
+        <div class="c data t6x"><b>the suite on the C6747</b><span>the same programs through asm6x, lnk6x, RTS6x and sim6747; <code>baseline-c6747.tsv</code></span></div>
+        <div class="c data twin"><b>the suite on grt</b><span>the same again, linked with GRIDE's Windows runtime and with Microsoft's, side by side</span></div>
+        <div class="c data"><b>the block's tests</b><span>194 checks of the planner; the census: the three outlooks' builds of every example</span></div>
+      </div></div>
+  </div>
+  <div class="g3" style="margin-top:10px">
+    <div class="lane"><div class="t">The figures at cpp11 1.79, RTS6x 1.6</div>
+      <table>
+        <tr><th></th><th>valid programs</th><th>ill-formed</th></tr>
+        <tr><td class="k">Windows, -O0</td><td>1,139 of 1,139 pass</td><td>895 of 895 refused</td></tr>
+        <tr><td class="k">Windows, -O2</td><td>1,138 pass; 1 not started (the machine's security software took the program)</td><td>895 of 895 refused</td></tr>
+        <tr><td class="k">the C6747</td><td>1,083 of 1,139 pass</td><td>894 of 895 refused</td></tr>
+        <tr><td class="k">on grt</td><td>1,138 of 1,139</td><td></td></tr>
+      </table>
+      <div class="note">Of the 56 that do not pass on the C6747, 42 expect what only Windows prints; the rest are threads (one thread there) and what <code>IMPLEMENTATION-DEFINED.md</code> lists.</div></div>
+    <div class="lane"><div class="t">The other suites</div>
+      <ul class="tight"><li><b>grt</b> (Windows\RT\tests): completeness, threads, math at -O2 and -O0, filing, debug, probes of exceptions, names, printf, signals, sort, strings, wide</li>
+      <li><b>Shalimar</b>: access, with the Debug runtime and without</li>
+      <li><b>masm, link</b>: their own tests; <b>lnk6x</b>: the message that says both numbers</li>
+      <li><b>Setup</b>: 104 Windows Installer checks; an install and an uninstall that leave nothing (<code>test-setup.ps1</code>)</li></ul></div>
+    <div class="lane"><div class="t">The oracles</div>
+      <div class="col"><div class="c ext"><b>cl (Visual Studio 2022)</b><span>the output a valid C++ program gives</span></div><div class="c ext"><b>clang</b><span>whether a program is valid C++11</span></div><div class="c ext"><b>Code Composer Studio 7.4</b><span>the master for the C6747: cl6x 8.2.2 and its library, where installed</span></div></div>
+      <div class="note">An oracle is asked; nothing of it is copied into GRIDE.</div></div>
+  </div>
+  <div class="foot"><span>Sheet 15 · the gate</span><span>docs\Build_Policy.md; tests\conformance\README.md</span></div>
+</div>
+
+</body>
+</html>

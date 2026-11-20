@@ -501,6 +501,7 @@ ExprPtr Parser::staticCast(std::size_t pos) {
                                "reinterpret_cast is the cast that reads the bytes as another type");
             refuseCastingAwayConst(v->type(), to, pos, "static_cast");
         }
+        if (ExprPtr copy = castToOwnClass(v, to, pos)) return copy;
         return convert(std::move(v), to, true);
     }();
     r->setDeclCategory(Expr::Category::Prvalue);
@@ -2489,6 +2490,7 @@ const Type *Parser::decltypeSpecifier() {
     // nothing in it happens, so nothing it registered may outlive the read.
     Discarded held(this);
     Unevaluated unevaluated(this);
+    NotCounted notCounted(this);
     const std::size_t from = at_;
     // Inside `decltype(...)` a `>` is an operator again, as inside parentheses: `Same<decltype(a > b),
     // bool>` read its `>` as the template-id's close (1.27, 2026-10-21, review of 1.25, item 3).
@@ -2690,6 +2692,21 @@ ExprPtr Parser::bindReference(const Type *ref, ExprPtr init, std::size_t pos,
         return addr;
     }
 
+    // [dcl.init.ref]/5: a class that converts to an lvalue the reference binds directly - a conversion function
+    // returning `U &`, U the referent's type and no more qualified than it - is bound to what that function
+    // returns: `int &r = std::ref(n);`, which is what reference_wrapper is for, and make_tuple(std::ref(n)).
+    // (Until 1.75 a reference to non-const refused it, and one to const took a copy.)
+    if (!ref->isRValueReference() && it->unqualified()->isStructOrUnion() && !referent->isArray()) {
+        const Signature *via = referenceConversion(it, referent);
+        if (via != nullptr) {
+            const Type *object = it;
+            const std::string name = via->name;
+            std::vector<ExprPtr> none;
+            ExprPtr got = memberCallWith(std::move(init), object, name, pos, std::move(none));
+            return bindReference(ref, std::move(got), pos, what);
+        }
+    }
+
     // Anything else needs a temporary to bind to, and only a const reference may
     // have one - [dcl.init.ref]/5, a non-volatile one. The refusals are separate: a type
     // that does not match, and a value with no address. An rvalue reference is allowed one.
@@ -2763,6 +2780,13 @@ ExprPtr Parser::bindReference(const Type *ref, ExprPtr init, std::size_t pos,
         both->setType(baseType);
         return both;
     }
+    // [dcl.init.ref]/5 with [conv.array] and [conv.func]: the temporary the reference binds is copy-initialised
+    // from the expression, so an array or a function given for a reference to a pointer decays first -
+    // `void f(const char *const &); f("s");`, and with it `std::tuple<int, const char *> t(1, "s");` (1.79:
+    // "is 'const char * const' and this is 'const char [2]'").
+    if (referent->isPointer() && init->type() != nullptr &&
+        (init->type()->isArray() || init->type()->isFunction()))
+        init = decay(std::move(init));
     checkAssignable(*init, referent, pos, what);
     const Type *store = referent->unqualified();
     const Type *addrType = types_.pointerTo(referent);
@@ -2823,6 +2847,11 @@ bool Parser::classScopeDeclares(const std::string &name) {
             if (c != root && inDependentBase(root, c)) break;
             if (name != localOf(c->tag()) && overloadsOf(c->tag() + "::" + name) != nullptr)
                 return true;
+            // A member function template too: it has no entry among the overloads until one is asked for, and a
+            // global variable of the name took its place - a program's `bool go;` beside a class's `template
+            // <class T> int go(T)` made `go(4)` in a member "not declared", and <future>'s packaged_task has
+            // such a member (1.76).
+            if (name != localOf(c->tag()) && isMemberTemplate(c, name)) return true;
         }
     }
     return findClassEnum(name) != nullptr;
@@ -2945,20 +2974,97 @@ ExprPtr Parser::qualifiedSubobject(ExprPtr object, const Type *obj, const Type *
 // its class, or a base of it - and for a scalar the whole thing is a no-op.
 ExprPtr Parser::explicitDestructorCall(ExprPtr &object, std::size_t pos) {
     const bool arrow = peek().is("->");
+    // One name of the path: an identifier, and its template arguments where a `<` after it closes just before
+    // `next` - `One<int>::~One`, `~One<int>()`, `~Held<>()` ([class.dtor]/14 names the class by any type-name,
+    // and a template-id is one; until 1.74 the path was identifiers only and these were "expected '('").
+    // Answers where the name ends, 0 where none stands at k.
+    auto nameEnd = [&](std::size_t k, const char *next) -> std::size_t {
+        if (peekAt(k).kind != TokenKind::Ident) return 0;
+        if (!peekAt(k + 1).is("<")) return k + 1;
+        int depth = 0;
+        for (std::size_t j = k + 1;; j++) {
+            const Token &t = peekAt(j);
+            if (t.kind == TokenKind::End || t.is(";") || t.is("{") || t.is("}")) return 0;
+            if (t.is("<")) depth++;
+            else if (t.is(">")) depth--;
+            else if (t.is(">>")) depth -= 2;
+            if (depth <= 0) return depth == 0 && peekAt(j + 1).is(next) ? j + 1 : 0;
+        }
+    };
     std::size_t k = 1;
-    while (peekAt(k).kind == TokenKind::Ident && peekAt(k + 1).is("::")) k += 2;
+    bool pathHasArguments = false;
+    for (;;) {
+        const std::size_t e = nameEnd(k, "::");
+        if (e == 0 || !peekAt(e).is("::")) break;
+        pathHasArguments = pathHasArguments || e != k + 1;
+        k = e + 1;
+    }
     if (!peekAt(k).is("~") || peekAt(k + 1).kind != TokenKind::Ident) return nullptr;
+    const bool nameHasArguments = peekAt(k + 2).is("<");
+    if (nameHasArguments && nameEnd(k + 1, "(") == 0) return nullptr;
     if (arrow && object->type()->unqualified()->isStructOrUnion()) return nullptr;
+    const std::size_t tildeAt = at_ + k;
     at_++;
     std::string qualifier;
-    while (peek().kind == TokenKind::Ident && peekAt(1).is("::")) {
-        if (!qualifier.empty()) qualifier += "::";
-        qualifier += peek().text;
-        at_ += 2;
+    const Type *pathType = nullptr;          // the path read as a type, when a name of it has arguments
+    if (pathHasArguments) {
+        const std::size_t pathPos = peek().pos;
+        // the `::` before `~` is the path's end, not a member of the type before it: read up to it
+        const Token colons = tokens_[tildeAt - 1];
+        tokens_[tildeAt - 1].kind = TokenKind::End;
+        StorageClass psc;
+        Qualifiers pquals;
+        pathType = specifiers(&psc, &pquals);
+        const bool whole = at_ == tildeAt - 1;
+        tokens_[tildeAt - 1] = colons;
+        if (pathType == nullptr || !whole)
+            src_.fail(pathPos, "the name before '::~' names no type, so no destructor either");
+        pathType = pathType->unqualified();
+        qualifier = pathType->describe();
+        at_ = tildeAt;
+    } else {
+        while (peek().kind == TokenKind::Ident && peekAt(1).is("::")) {
+            if (!qualifier.empty()) qualifier += "::";
+            qualifier += peek().text;
+            at_ += 2;
+        }
     }
     at_++;
     const std::string name = peek().text;
-    at_++;
+    // a class template's own name stands for the specialization ([temp.local]/1): `p->~Held()`, `One<int>::~One`
+    auto templateNamed = [&](const Type *cls) {
+        const Type *u = cls->unqualified();
+        return u->isStructOrUnion() && !u->templateName().empty() &&
+               (u->templateName() == name || localOf(u->templateName()) == name);
+    };
+    const Type *nameType = nullptr;          // `~Name<arguments>`, read as the type it is
+    if (nameHasArguments) {
+        const std::size_t namePos = peek().pos;
+        // [basic.lookup.classref]/3: the name is also looked up in the class of the object, where the template's
+        // own name is - `a->~Arr<char, 3>()` for an `ns::Arr` that nothing brings into this scope.
+        const Type *in = pathType;
+        if (in == nullptr) {
+            const Type *ot = object->type();
+            if (arrow) ot = ot->isPointer() ? ot->pointee() : nullptr;
+            if (ot != nullptr && ot->unqualified()->isStructOrUnion()) in = ot->unqualified();
+        }
+        std::map<std::string, TemplateDecl>::const_iterator own = templates_.end();
+        if (in != nullptr && templateNamed(in)) own = templates_.find(templateKeyOf(in));
+        if (own != templates_.end() && own->second.isClass) {
+            const TemplateDecl decl = own->second;
+            at_++;
+            nameType = instantiateClass(decl, namePos);
+        } else {
+            StorageClass nsc;
+            Qualifiers nquals;
+            nameType = specifiers(&nsc, &nquals);
+        }
+        if (nameType == nullptr)
+            src_.fail(namePos, "'~" + name + "<...>' names no type this compiler knows, so it is not a destructor");
+        nameType = nameType->unqualified();
+    } else {
+        at_++;
+    }
     expect("(");
     expect(")");
 
@@ -2973,21 +3079,25 @@ ExprPtr Parser::explicitDestructorCall(ExprPtr &object, std::size_t pos) {
     // which must be the object's class or a base; a typedef reaches either.
     const Type *named = nullptr;
     if (!qualifier.empty()) {
-        named = findTypedef(qualifier);
+        named = pathType != nullptr ? pathType : findTypedef(qualifier);
         if (named == nullptr && plain->isStructOrUnion())
             named = FindBase::named(plain, qualifier);
         if (named == nullptr)
             src_.fail(pos, "'" + qualifier + "' names no type, so '" + qualifier +
                            "::~" + name + "' names no destructor");
-        const Type *inner = findTypedef(name);
-        if (name != localOf(named->unqualified()->tag()) &&
+        const Type *inner = nameType != nullptr ? nameType : findTypedef(name);
+        // [basic.lookup.qual]/6: the name after `::~` is looked up where the path's last name was -
+        // `s->std::string::~string()`, with no `string` in this scope.
+        if (inner == nullptr && pathType == nullptr && qualifier.rfind("::") != std::string::npos)
+            inner = findTypedef(qualifier.substr(0, qualifier.rfind("::") + 2) + name);
+        if ((nameType != nullptr || (name != localOf(named->unqualified()->tag()) && !templateNamed(named))) &&
             (inner == nullptr || inner->unqualified() != named->unqualified()))
             src_.fail(pos, "'~" + name + "' is not the destructor of '" +
                            named->describe() + "'");
     } else {
-        named = findTypedef(name);
+        named = nameType != nullptr ? nameType : findTypedef(name);
         if (named == nullptr && plain->isStructOrUnion() &&
-            plain->localName() == name)
+            (plain->localName() == name || templateNamed(plain)))
             named = plain;
         if (named == nullptr)
             src_.fail(pos, "'~" + name + "' names no type this compiler knows, "
@@ -3692,6 +3802,7 @@ ExprPtr Parser::unary() {
             // slot for destruction and no object is ever built in it.
             Discarded held(this);
             Unevaluated unevaluated(this);
+            NotCounted notCounted(this);
             std::size_t first = at_;
             while (tokens_[first].is("(")) first++;
             ExprPtr operand = unary();

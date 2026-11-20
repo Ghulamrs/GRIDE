@@ -1380,6 +1380,10 @@ namespace Gride
             ToolDefinition^ rt = settings->GetTool(target->RuntimeId);
             String^ found = rt != nullptr ? rt->ResolvedPath() : nullptr;
             if (found == nullptr || !IsDebugConfig(config->Name)) return found;
+            // A project read from CCS links the optimized library in both configurations, as CCS links its one rts6740
+            // library in both: its linker command file is a board's memory, sized for that (with rts6xd.lib the Debug
+            // program of ccsSampleExt asked 339 KB of the 256 KB its C6747.cmd gives).
+            if (project->IsCcs) return found;
             LibraryEntry^ l = target->RuntimeLibrary;
             String^ debugName = l == nullptr ? String::Empty : l->FileFor(true);
             if (debugName->Length == 0) return found;

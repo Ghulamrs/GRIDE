@@ -211,6 +211,8 @@ namespace Gride { namespace UI {
         void OnDragEnter(Object^ sender, DragEventArgs^ e);
         void OnDragDrop(Object^ sender, DragEventArgs^ e);
         void CheckFilesChangedOnDisk();
+        void CheckProjectFiles();
+        void OnProjectFilesSaid(String^ line);
         Dictionary<String^, SortedSet<int>^>^ BreakpointMap();
         Command^ FocusCommand(Keys keyData, array<String^>^ ids);
 

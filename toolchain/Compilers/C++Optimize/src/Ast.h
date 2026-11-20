@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -807,6 +808,9 @@ struct Program {
     bool usesDsoHandle = false;
     // Whether it calls atomic_flag's exchange, which no library defines: the backend writes it into this file.
     bool usesFlagExchange = false;
+    // The interlocked operations of <atomic> this file calls - `__cxx1_atomic_cas_4` and the like, fifteen more -
+    // which no library defines either: the backend writes each one named here into the file (1.75).
+    std::set<std::string> atomicHelpers;
     // **The function that initialises this unit's thread_locals in a thread**, `__tls_init`, which
     // Itanium's `_ZTH` aliases name and the Microsoft CRT runs from .CRT$XDU; empty where none needs one.
     std::string tlsInitFunction;

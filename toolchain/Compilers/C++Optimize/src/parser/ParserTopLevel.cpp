@@ -43,9 +43,47 @@ bool Parser::linkageSpecification() {
     return true;
 }
 
+// **A declaration made only for a unit that spells its name** (1.76; this compiler's own attribute, for its own
+// headers). `[[__cxx1::when_spelled(wcout)]] static basic_ostream<wchar_t> &wcout = ...;` is read as it is
+// written when the identifier `wcout` stands anywhere after the declaration in the translation unit, and is
+// passed over whole - its initialiser not read, so nothing in it instantiated - when it does not.
+// It is there for <iostream>: [iostream.objects] has eight streams, and a library that is all headers built the
+// four wide ones, their buffers and their facets into every program that printed with `std::cout` - a quarter
+// of such a program's code on the C6747, where CCS's SampleExt then no longer fitted the 256 KB its own linker
+// command file gives it. A library in object files gets this from the linker, which leaves out what nothing
+// refers to; a header cannot ask whether a name will be used, and the parser, which holds the unit's tokens
+// before it reads the first, can. "Spelled" errs one way only: a name spelled and never used keeps a
+// declaration nobody needed, which is what every program had until now.
+bool Parser::passedOverUnspelled() {
+    if (!(peek().is("[") && peekAt(1).is("[") && peekAt(2).is("__cxx1") && peekAt(3).is("::") &&
+          peekAt(4).is("when_spelled") && peekAt(5).is("(") && peekAt(6).kind == TokenKind::Ident &&
+          peekAt(7).is(")") && peekAt(8).is("]") && peekAt(9).is("]")))
+        return false;
+    const std::string name = peekAt(6).text;
+    // The declaration ends at its ';' outside every bracket.
+    std::size_t end = at_ + 10;
+    int depth = 0;
+    for (; tokens_[end].kind != TokenKind::End; end++) {
+        const Token &t = tokens_[end];
+        if (t.is("(") || t.is("[") || t.is("{")) depth++;
+        else if (t.is(")") || t.is("]") || t.is("}")) depth--;
+        else if (depth == 0 && t.is(";")) break;
+    }
+    if (tokens_[end].kind == TokenKind::End)
+        src_.fail(peek().pos, "the declaration after '[[__cxx1::when_spelled]]' never ends");
+    for (std::size_t k = end + 1; tokens_[k].kind != TokenKind::End; k++)
+        if (tokens_[k].kind == TokenKind::Ident && tokens_[k].text == name) {
+            at_ += 10;                // spelled: the attribute has done its work, and the declaration is read
+            return false;
+        }
+    at_ = end + 1;
+    return true;
+}
+
 void Parser::topLevel(Program &program) {
     const ReadingAt reading(this, &declAt_);
     if (consume(";")) return;     // [dcl.dcl]: an empty-declaration
+    if (passedOverUnspelled()) return;
     noreturnAt_ = 0;
     // `namespace N { ... }` - a scope that qualifies what is declared in it, and nothing else.
     // Everything inside is read by this same function, so a namespace nests, may be reopened,
@@ -374,7 +412,18 @@ void Parser::topLevel(Program &program) {
         inNamespace.leave();
     }
 
-    bool constructionAhead = scalarInitAhead;
+    // And `int &g(x);`: a reference bound by a parenthesised initialiser (1.79: read as a function's
+    // declaration; a reference to function, `void (&f)(int)`, has its parameters in the declarator).
+    bool referenceInitAhead = false;
+    if (peek().is("(") && d.paramsAt == 0 && d.qualifier.empty() && d.type->isReference() &&
+        !d.type->referent()->isFunction() && (sc != StorageExtern || direct) && !constexprFunction &&
+        !inlineFunction) {
+        inNamespace.enter(definedIn);
+        referenceInitAhead = atParenInitialiser();
+        inNamespace.leave();
+    }
+
+    bool constructionAhead = scalarInitAhead || referenceInitAhead;
     if (peek().is("(") && d.paramsAt == 0 && d.type->isStructOrUnion() &&
         !d.type->tag().empty() &&
         hasConstructors(d.type->tag())) {
@@ -1105,6 +1154,11 @@ void Parser::topLevel(Program &program) {
                 functions_.back().isStaticMember = staticTemplate;
                 functions_.back().refThis = refThis;
                 functions_.back().volatileThis = volatileThis;
+                // Its exception-specification, read above with the template's arguments bound (1.77: a member
+                // template's specialization had none, so `noexcept(shared_ptr<B>(d))` said false and every
+                // noexcept function calling one carried a handler for std::terminate).
+                functions_.back().isNoexcept = declaredNoexcept;
+                functions_.back().spec = declaredSpec;
                 // **The defaults its parameter list just read.**
                 requireDefaultsAreASuffix(pendingDefaults_, pendingDefaultsAt_);
                 if (!pendingDefaults_.empty()) {
@@ -1275,6 +1329,7 @@ void Parser::topLevel(Program &program) {
     // The members written `: m()`, and for one with a constructor the index of the one
     // to run; functions_.size() says there is none. Out here with the other two: the
     // declaration-order walk below reads all three from outside that block.
+    const std::size_t noConstructor = static_cast<std::size_t>(-1);
     std::map<std::string, std::size_t> valueInit;
     const bool isCtor = memberOf != nullptr && d.name == localOf(d.qualifier);
     // [class.base.init]/6: `: S(args)` names the class itself - the target constructor
@@ -1550,7 +1605,12 @@ void Parser::topLevel(Program &program) {
                     const Type *mc = mt;
                     while (mc->isArray()) mc = mc->pointee();
                     mc = mc->isStructOrUnion() ? mc->unqualified() : nullptr;
-                    std::size_t ctorIndex = functions_.size();
+                    // No constructor is `noConstructor`, a value no index has. It was functions_.size() until
+                    // 1.74 - "one past the last" as it stood here - and the members built before this one
+                    // add functions: a constructor template instantiated for an earlier member took that very
+                    // index, and `: first(std::forward<A>(a)...), second()` then ran it on an int `second`
+                    // instead of zeroing it (pair's piecewise constructor, with a key that is a pair of a class).
+                    std::size_t ctorIndex = noConstructor;
                     if (mc != nullptr && !mc->tag().empty() &&
                         hasConstructors(mc->tag())) {
                         if (mt->isArray())
@@ -1725,7 +1785,7 @@ void Parser::topLevel(Program &program) {
                 valueInit.find(m->name);
             if (vi != valueInit.end()) {
                 const Type *mt = m->type->unqualified();
-                const bool hasCtor = vi->second != functions_.size();
+                const bool hasCtor = vi->second != noConstructor;
                 // The zeroing first, cloned from the member's own access so
                 // every store lands on the member; then the constructor, on
                 // the member's address, when there is one to run.
@@ -1812,6 +1872,10 @@ void Parser::topLevel(Program &program) {
     // few hundred lines up. [except.spec]/14: a destructor with no specification has the implicit one's.
     inNoexceptFunction_ = declaredNoexcept ||
         (memberOf != nullptr && !d.name.empty() && d.name[0] == '~' && !destructorMayThrow(memberOf));
+    // The count [except.spec]/9 asks is the body's: what reading the declarator counted - a specialization's
+    // signature is deduced through calls of its own - is not a call this function makes (1.77: every
+    // `noexcept` specialization of a function template had a handler calling std::terminate, std::move's too).
+    mayThrow_ = 0;
     dtorEndLabel_ = memberOf != nullptr && !d.name.empty() && d.name[0] == '~'
                         ? "$dtorend" + std::to_string(refTemps_++) : std::string();
     dtorReturned_ = false;
@@ -2517,7 +2581,25 @@ const Type *Parser::readTrailingReturn(std::size_t paramsOpen) {
     const std::size_t arrow = peek().pos;
     expect("->");
     const std::size_t typeAt = at_;
+    if (paramsOpen != 0) declareParametersAt(paramsOpen);
+    at_ = typeAt;
+    StorageClass rsc;
+    const Type *returns = declarator(specifiers(&rsc), true).type;
     if (paramsOpen != 0) {
+        locals_.resize(scopeStarts_.back());
+        scopeStarts_.pop_back();
+    }
+    if (mentionsDeduced(returns))
+        src_.fail(arrow, "a trailing return type cannot itself be deduced - 'auto' there "
+                         "is C++14, and this compiler is C++11");
+    return returns;
+}
+
+// The parameters of the list that opens at token `paramsOpen`, declared in a scope of their own for what is
+// read after the list and may name them - a trailing return type ([basic.scope.block]/2), and since 1.77 the
+// operand of `noexcept(...)` in the exception-specification. The caller puts `at_` back and closes the scope.
+void Parser::declareParametersAt(std::size_t paramsOpen) {
+    {
         enterScope();
         at_ = paramsOpen + 1;
         int index = 0;
@@ -2550,18 +2632,7 @@ const Type *Parser::readTrailingReturn(std::size_t paramsOpen) {
             if (consume("=")) skipDefaultArgument();
             consume(",");
         }
-        at_ = typeAt;
     }
-    StorageClass rsc;
-    const Type *returns = declarator(specifiers(&rsc), true).type;
-    if (paramsOpen != 0) {
-        locals_.resize(scopeStarts_.back());
-        scopeStarts_.pop_back();
-    }
-    if (mentionsDeduced(returns))
-        src_.fail(arrow, "a trailing return type cannot itself be deduced - 'auto' there "
-                         "is C++14, and this compiler is C++11");
-    return returns;
 }
 
 // Past the cv, ref-qualifier and exception specification a function declarator may carry

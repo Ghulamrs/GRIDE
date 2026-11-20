@@ -1,8 +1,8 @@
 {
   "name": "cpp-inventory",
   "groups": {
-    "Sources": ["main.cpp", "inventory.cpp", "item.cpp"],
-    "Headers": ["inventory.h", "item.h"]
+    "Sources": ["*.cpp"],
+    "Headers": ["*.h"]
   },
   "build": {
     "target": "cpp-inventory",

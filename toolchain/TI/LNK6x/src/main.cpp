@@ -104,7 +104,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.2 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.3 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }

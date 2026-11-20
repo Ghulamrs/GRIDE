@@ -260,7 +260,10 @@ public:
     function(nullptr_t) noexcept : p_(nullptr) {}
     function(const function &o) : p_(o.p_ != nullptr ? o.p_->__clone() : nullptr) {}
     function(function &&o) noexcept : p_(o.p_) { o.p_ = nullptr; }
-    template <class F> function(F f) : p_(std::__cxx1_is_null(f) ? nullptr : new __holder<F>(f)) {}
+    // Not for a null pointer constant, which the constructor above takes ([func.wrap.func.con]/1; until 1.75 the
+    // template was made for std::nullptr_t beside it and its holder refused: `function<void()> f(nullptr);`).
+    template <class F, class = typename enable_if<!is_same<F, nullptr_t>::value>::type>
+    function(F f) : p_(std::__cxx1_is_null(f) ? nullptr : new __holder<F>(f)) {}
     ~function() { delete p_; }
 
     function &operator=(const function &o) {
@@ -276,7 +279,7 @@ public:
         p_ = nullptr;
         return *this;
     }
-    template <class F> function &operator=(F f) {
+    template <class F, class = typename enable_if<!is_same<F, nullptr_t>::value>::type> function &operator=(F f) {
         function(f).swap(*this);
         return *this;
     }

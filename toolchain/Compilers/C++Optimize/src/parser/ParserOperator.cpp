@@ -83,7 +83,8 @@ ExprPtr Parser::castExpr() {
             r->setType(ref);
             return r;
         }
-        ExprPtr r = convert(std::move(v), to, true);   // a cast allows explicit
+        ExprPtr r = castToOwnClass(v, to, openPos);
+        if (r == nullptr) r = convert(std::move(v), to, true);   // a cast allows explicit
         if (!to->isReference()) r->setDeclCategory(Expr::Category::Prvalue);
         return r;
     }

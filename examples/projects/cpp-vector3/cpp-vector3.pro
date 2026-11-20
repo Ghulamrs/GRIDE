@@ -1,8 +1,8 @@
 {
   "name": "cpp-vector3",
   "groups": {
-    "Sources": ["main.cpp", "vector3.cpp"],
-    "Headers": ["vector3.h"]
+    "Sources": ["*.cpp"],
+    "Headers": ["*.h"]
   },
   "build": {
     "target": "cpp-vector3",

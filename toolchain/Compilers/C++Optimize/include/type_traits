@@ -95,6 +95,12 @@ template <> struct _is_integral_raw<long>               : integral_constant<bool
 template <> struct _is_integral_raw<unsigned long>      : integral_constant<bool, true> {};
 template <> struct _is_integral_raw<long long>          : integral_constant<bool, true> {};
 template <> struct _is_integral_raw<unsigned long long> : integral_constant<bool, true> {};
+// [basic.fundamental]/7: wchar_t, char16_t and char32_t are integral types too, each a type of its own (1.75: they
+// were left out, so is_integral, is_arithmetic, is_fundamental and is_scalar said false of them, and what chooses
+// by those went wrong - atomic<char16_t> had no fetch_add).
+template <> struct _is_integral_raw<wchar_t>            : integral_constant<bool, true> {};
+template <> struct _is_integral_raw<char16_t>           : integral_constant<bool, true> {};
+template <> struct _is_integral_raw<char32_t>           : integral_constant<bool, true> {};
 template <class T> struct is_integral
     : _is_integral_raw<typename remove_cv<T>::type> {};
 
@@ -121,6 +127,11 @@ template <class T> struct is_arithmetic
 
 template <bool Arith, class T> struct _fund_or : is_void<T> {};
 template <class T> struct _fund_or<true, T> : integral_constant<bool, true> {};
+// [meta.unary.comp]: std::nullptr_t is a fundamental type too ([basic.fundamental]/10; left out until 1.75).
+template <> struct _fund_or<false, decltype(nullptr)> : integral_constant<bool, true> {};
+template <> struct _fund_or<false, const decltype(nullptr)> : integral_constant<bool, true> {};
+template <> struct _fund_or<false, volatile decltype(nullptr)> : integral_constant<bool, true> {};
+template <> struct _fund_or<false, const volatile decltype(nullptr)> : integral_constant<bool, true> {};
 template <class T> struct is_fundamental
     : _fund_or<is_arithmetic<T>::value, T> {};
 
@@ -135,6 +146,9 @@ template <> struct _is_signed_raw<long long>   : integral_constant<bool, true> {
 template <> struct _is_signed_raw<float>       : integral_constant<bool, true> {};
 template <> struct _is_signed_raw<double>      : integral_constant<bool, true> {};
 template <> struct _is_signed_raw<long double> : integral_constant<bool, true> {};
+// plain char and wchar_t, signed or not as the target has them ([meta.unary.prop]: T(-1) < T(0))
+template <> struct _is_signed_raw<char>        : integral_constant<bool, (char)-1 < 0> {};
+template <> struct _is_signed_raw<wchar_t>     : integral_constant<bool, (wchar_t)-1 < 0> {};
 template <class T> struct is_signed : _is_signed_raw<typename remove_cv<T>::type> {};
 
 template <class T> struct _is_unsigned_raw : integral_constant<bool, false> {};
@@ -144,6 +158,10 @@ template <> struct _is_unsigned_raw<unsigned short>     : integral_constant<bool
 template <> struct _is_unsigned_raw<unsigned int>       : integral_constant<bool, true> {};
 template <> struct _is_unsigned_raw<unsigned long>      : integral_constant<bool, true> {};
 template <> struct _is_unsigned_raw<unsigned long long> : integral_constant<bool, true> {};
+template <> struct _is_unsigned_raw<char>               : integral_constant<bool, 0 < (char)-1> {};
+template <> struct _is_unsigned_raw<wchar_t>            : integral_constant<bool, 0 < (wchar_t)-1> {};
+template <> struct _is_unsigned_raw<char16_t>           : integral_constant<bool, true> {};
+template <> struct _is_unsigned_raw<char32_t>           : integral_constant<bool, true> {};
 template <class T> struct is_unsigned : _is_unsigned_raw<typename remove_cv<T>::type> {};
 
 // conditional and enable_if, the two that select rather than answer.

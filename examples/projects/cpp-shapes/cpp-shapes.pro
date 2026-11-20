@@ -1,8 +1,8 @@
 {
   "name": "cpp-shapes",
   "groups": {
-    "Sources": ["main.cpp", "circle.cpp", "rect.cpp"],
-    "Headers": ["shape.h"]
+    "Sources": ["*.cpp"],
+    "Headers": ["*.h"]
   },
   "build": {
     "target": "cpp-shapes",

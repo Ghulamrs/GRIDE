@@ -198,6 +198,9 @@ namespace Gride { namespace UI {
         rightArea->ShowPane(properties);
 
         output = gcnew OutputPane();
+        // what a change of a project's files wrote (a pattern that brought more files, a file put into "exclude",
+        // names written as patterns - the design's 3.4), said where builds are said
+        GrideProject::Said = gcnew Action<String^>(this, &MainForm::OnProjectFilesSaid);
         output->Navigate += gcnew NavigateHandler(this, &MainForm::OnNavigate);
         output->NavigateTo += gcnew NavigateColumnHandler(this, &MainForm::OnNavigateTo);
         output->InputEntered += gcnew TextLineHandler(this, &MainForm::OnOutputInput);
@@ -536,6 +539,21 @@ namespace Gride { namespace UI {
     {
         Form::OnActivated(e);
         CheckFilesChangedOnDisk();
+        CheckProjectFiles();
+    }
+
+    void MainForm::OnProjectFilesSaid(String^ line) { if (output != nullptr) output->Append("Build", line); }
+
+    // The files a project's patterns give are looked up again when the window comes forward (the design's 3.4): a
+    // file another program put into a project's folder, or took out of it, is then in the explorer without the
+    // .pro being touched.
+    void MainForm::CheckProjectFiles()
+    {
+        if (workspace == nullptr || explorer == nullptr) return;
+        bool changed = false;
+        for each (GrideProject^ p in workspace->Projects)
+            if (p->ResolveFiles()) changed = true;
+        if (changed) RefreshProjectViews();
     }
 
     void MainForm::CheckFilesChangedOnDisk()

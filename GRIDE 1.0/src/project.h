@@ -11,9 +11,16 @@
 
 namespace editor {
 
+namespace block { struct Entries; }       // block.h: the groups' entries as they go to the block and come back
+
+// **A group's entries are what the .pro says, its files what that gives** (the design's 3.4, step 5b): an entry is
+// a name or a pattern - "backend/*.cpp" - and the block, compile.dll, works out the files; White expands no
+// pattern itself. Everything that shows or builds a project reads `files`. Only the load, the save and the
+// project's addFile, removeFile, renameFile and moveToGroup touch `entries`. A CCS project has files alone.
 struct Group {
     std::string name;
     std::vector<std::string> files;
+    std::vector<std::string> entries;
 
     ToolchainKind toolchain;
 
@@ -160,6 +167,14 @@ public:
 
     void close();
 
+    // Every group's files from its entries, asked of the block: when the project is read, after each change of its
+    // entries, and when the window comes forward - a file another program put in the folder is then in the project
+    // without the .pro being touched. True when a group's files are no longer what they were.
+    bool resolveFiles();
+    // What the last change of the project's files wrote that is worth a line (a pattern that brought more files
+    // with it, a file put into "exclude", names written as patterns); empty after it is taken.
+    std::string takeNote() { std::string said = note_; note_.clear(); return said; }
+
     void addGroup(const std::string& group);
     bool addFile(const std::string& relative, const std::string& group);
     bool removeFile(const std::string& relative);
@@ -172,6 +187,12 @@ public:
     std::string relative(const std::string& path) const;
 
 private:
+    // the .pro's "exclude": files in no group, whatever a pattern says - what removeFile writes for a file a pattern gives
+    std::vector<std::string> exclude_;
+    std::string note_;
+    block::Entries held() const;
+    void apply(const block::Entries& answer);
+
     bool loaded_;
     std::string root_;
     std::string file_;

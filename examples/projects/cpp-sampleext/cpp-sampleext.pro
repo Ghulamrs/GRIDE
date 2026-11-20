@@ -1,8 +1,8 @@
 {
   "name": "cpp-sampleext",
   "groups": {
-    "Sources": ["Math.cpp"],
-    "Headers": ["Matrix.h", "Quat.h", "Vector.h"]
+    "Sources": ["*.cpp"],
+    "Headers": ["*.h"]
   },
   "build": {
     "target": "cpp-sampleext",

@@ -15,6 +15,15 @@
 //     ... handler body ...
 //     call cppparse_catch_end
 //
+// An object's landing pad whose cleanup is one destructor call ends with one call of the runtime, which destroys the
+// object while the exception stays in flight. Where the pad's own code lies in a region of its function (an object
+// built before this one is alive, or a try block is around it), the exception goes on at that region's landing pad,
+// and the code generator knows which one that is: the pad calls the entry that returns and jumps there itself,
+//     call cppparse_unwind_destroy_next ; jmp <the region's landing pad>
+// so the pads of a frame run one after another without a walk of the stack, and every return goes to the
+// instruction after its call: the runtime writes no return address (row G30). In no region of its function the
+// pad ends with "call cppparse_unwind_destroy", which does not return: the exception leaves the frame.
+//
 // Strict C++98.
 #ifndef CPPPARSE_EHTABLE_HPP
 #define CPPPARSE_EHTABLE_HPP
@@ -58,6 +67,11 @@ public:
     // a handler's first and last instruction
     static void catchBegin(EhEmitter& out, const std::string& type);
     static void catchEnd(EhEmitter& out);
+    // an object's landing pad (see above): whether a call is the one that destroys the pad's object, the entry of the
+    // runtime that returns from it, and the jump to the frame's next landing pad that follows that entry's call
+    static bool        isDestroy(const std::string& callee);
+    static const char* destroyNext();
+    static void        next(EhEmitter& out, const std::string& padLabel);
 };
 
 } // namespace cppparse

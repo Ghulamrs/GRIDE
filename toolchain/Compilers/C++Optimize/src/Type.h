@@ -669,6 +669,9 @@ public:
     const Type *withCvOf(const Type *t, const Type *of);
     const Type *pointerTo(const Type *t);
     const Type *memberPointerTo(const Type *cls, const Type *member);
+    // A pointer to member function made while its class was still being defined took the widest shape the
+    // class could turn out to need; once the class is complete, each is given cl's shape for its model.
+    void settleMemberFunctionPointers(const Type *cls, const Target &t);
     const Type *memberFunctionPointerTo(const Type *cls, const Type *fn,
                                         const Target &t);
     const Type *referenceTo(const Type *t);
@@ -741,7 +744,9 @@ public:
     virtual bool resumeTakesException() const { return true; }
     // **Whether `__cxa_get_exception_ptr` exists** - TI's runtime copies from what `__cxa_begin_catch` returns.
     virtual bool hasGetExceptionPtr() const { return true; }
-    // **Whether `__cxa_bad_typeid` exists** - TI's runtime has none, so `typeid(*p)` does not test p there.
+    // **Whether `__cxa_bad_typeid` exists**, so that `typeid(*p)` tests p. Every target's runtime has it: the C6747
+    // said no until 1.74, when it could be asked - RTS6x has the routine since 1.3, and TI's rts6740 has it too
+    // (CCS 7.4's cl6x 8.2.2 calls it, and the program catches std::bad_typeid).
     virtual bool hasBadTypeid() const { return true; }
     // **What `__cxa_begin_catch` returns for a thrown pointer**: the pointer's value on the hosts, the exception object's address on TI's runtime.
     virtual bool beginCatchReturnsObject() const { return false; }

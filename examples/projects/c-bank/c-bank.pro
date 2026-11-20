@@ -1,8 +1,8 @@
 {
   "name": "c-bank",
   "groups": {
-    "Sources": ["main.c", "account.c"],
-    "Headers": ["account.h"]
+    "Sources": ["*.c"],
+    "Headers": ["*.h"]
   },
   "build": {
     "target": "c-bank",

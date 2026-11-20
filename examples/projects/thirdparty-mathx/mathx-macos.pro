@@ -3,7 +3,7 @@
   "toolchain": "auto",
   "arch": "arm64-darwin",
   "groups": {
-    "Sources": ["main.cpp"],
+    "Sources": ["*.cpp"],
     "Library": []
   },
   "include": ["third_party/mathx/include"],

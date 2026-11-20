@@ -1278,6 +1278,16 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
             // member at all**: `int &get()` is a function and d.type is its return.
             const bool memberIsFunction = peek().is("(") || d.paramsAt != 0 ||
                                           d.type->isFunction();
+            // **`int (*f())(int);` and `int (C::*g())();`**: a member function that returns a pointer to
+            // function or to member function has its parameter list inside the declarator's own parentheses.
+            // The list is read from there, and the declaration goes on after the whole declarator (1.79: such
+            // a member was a data member that then met a body, "expected ';'", or was declared with no
+            // parameters, so its definition outside the class matched nothing).
+            std::size_t memberResumeAt = 0;
+            if (d.paramsAt != 0 && !peek().is("(")) {
+                memberResumeAt = at_;
+                at_ = d.paramsAt;
+            }
 
             // [class.union]/5: what an anonymous union may not hold, each refused at the name clang points at;
             // a member whose class has special members of its own is the unrestricted union, not built.
@@ -1437,6 +1447,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                 const std::size_t paramsOpen = at_;
                 const Type *writtenReturn = d.type;
                 parameterTypes(mparams, mvariadic);
+                if (memberResumeAt != 0) at_ = memberResumeAt;
                 skipAttributes();
                 d.type = types_.functionType(d.type, std::move(mparams), mvariadic);
                 // `f() const`, `f() volatile`, `f() const volatile` in either order: the cv on `this`
@@ -1854,6 +1865,8 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
     if (noData) empties.push_back(Type::EmptyAt{ type, 0 });
     type->setEmptySubobjects(empties);
     type->complete(members, size, align);
+    // `int (C::*f())();` written inside C: its type was made before C's model was known (1.79).
+    types_.settleMemberFunctionPointers(type, target_);
     // Held bodies are read now, the class complete, so one may name a member
     // below it; nested classes' wait for the outermost ([temp.inst]/2,
     // [class.mem]/2), a member template's specialization keeps its own.
@@ -3242,7 +3255,21 @@ Parser::Declared Parser::declarator(const Type *base, bool nameOptional,
                                   " &' is what qualifies what it refers to");
     }
 
-    if (peek().is("(")) {
+    // [dcl.name]: with the name left out, a parenthesis inside a parenthesised declarator may open the parameter
+    // list the name would have stood before - `int (*(double))(double)`, a function taking a double that returns a
+    // pointer to a function - and it does where a parameter can start: at `)`, at `...`, at a type. (Until 1.75 it
+    // was read as one more parenthesised declarator, and such a type-id was "expected )".)
+    bool parametersOfNoName = false;
+    if (peek().is("(") && nameOptional && insideParens && !atParenDeclarator()) {
+        if (peekAt(1).is(")") || peekAt(1).is("...")) parametersOfNoName = true;
+        else {
+            const std::size_t back = at_;
+            at_++;
+            parametersOfNoName = atTypeName();
+            at_ = back;
+        }
+    }
+    if (peek().is("(") && !parametersOfNoName) {
         std::size_t open = at_;
         const Nesting deep(this, peek().pos, "parenthesised declarator");
         at_++;
@@ -3400,7 +3427,12 @@ Parser::Declared Parser::declarator(const Type *base, bool nameOptional,
             at_ += 2;                              // the '::' and the '*'
             // cl sizes a member pointer by the class's inheritance model, and an
             // incomplete class takes the three-field "unspecified" form: refused.
-            if (target_.microsoftNames() && !cls->isComplete())
+            // Not the class being defined: its bases are read, and the pointer's size is asked for when the
+            // class is complete - `int Outer::*pick();` as a member of Outer (1.79: refused with the rest).
+            bool beingDefined = currentClass_ != nullptr && currentClass_->unqualified() == cls->unqualified();
+            for (const Type *open : classStack_)
+                beingDefined = beingDefined || (open != nullptr && open->unqualified() == cls->unqualified());
+            if (target_.microsoftNames() && !cls->isComplete() && !beingDefined)
                 src_.fail(pos, "'" + of + "::*' before '" + of + "' is complete - "
                                "the Microsoft ABI sizes a pointer to a member by "
                                "the class's inheritance model, and an incomplete "
@@ -3494,6 +3526,11 @@ Parser::Declared Parser::declarator(const Type *base, bool nameOptional,
         std::vector<const Type *> ignored;
         bool ignoredVariadic = false;
         parameterTypes(ignored, ignoredVariadic);
+        // A name-less one has no declaration to make its function type from the list: it is made here.
+        if (parametersOfNoName && name.empty()) {
+            t = types_.functionType(t, std::move(ignored), ignoredVariadic);
+            paramsAt = 0;
+        }
     }
 
     return Declared{ name, t, pos, paramsAt, qualifier };

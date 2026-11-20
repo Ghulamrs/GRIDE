@@ -146,6 +146,85 @@ namespace GrideBlock {
         return r;
     }
 
+    // ---- a project's files by pattern (design 3.4) ----
+
+    namespace {
+
+        bc::ProjectEntries Held(BlockEntries^ held)
+        {
+            bc::ProjectEntries e;
+            if (held == nullptr) return e;
+            for (int g = 0; g < held->Groups->Count; ++g)
+            {
+                bc::FileGroup made;
+                made.name = Narrow(held->Groups[g]);
+                if (g < held->Entries->Count && held->Entries[g] != nullptr)
+                    for each (String^ entry in held->Entries[g]) made.entries.push_back(Narrow(entry));
+                e.groups.push_back(made);
+            }
+            for each (String^ x in held->Exclude) e.exclude.push_back(Narrow(x));
+            return e;
+        }
+
+        BlockEntries^ Answer(const bc::EntriesChange &c)
+        {
+            BlockEntries^ r = gcnew BlockEntries();
+            for (size_t g = 0; g < c.entries.groups.size(); ++g) r->Add(Wide(c.entries.groups[g].name), Lines(c.entries.groups[g].entries));
+            r->Exclude = Lines(c.entries.exclude);
+            r->Changed = c.changed;
+            r->Note = Wide(c.note);
+            return r;
+        }
+
+        // the workspace these calls ask: toolchain.json says which languages are compiled as one run
+        bc::Workspace Loaded()
+        {
+            return bc::Workspace::load(bc::defaultPaths(Narrow(AppFolder()), std::string()), bc::systemFileSystem(), bc::systemEnvironment());
+        }
+    }
+
+    List<BlockListed^>^ Block::Files(String^ project, BlockEntries^ held)
+    {
+        if (Problem != nullptr) return nullptr;
+        bc::Workspace w = Loaded();
+        std::vector<bc::Listed> listed = held == nullptr ? w.files(Narrow(project)) : w.files(Narrow(project), Held(held));
+        List<BlockListed^>^ r = gcnew List<BlockListed^>();
+        for (size_t i = 0; i < listed.size(); ++i)
+        {
+            BlockListed^ l = gcnew BlockListed();
+            l->Group = Wide(listed[i].group);
+            l->Entry = Wide(listed[i].entry);
+            l->Pattern = listed[i].pattern;
+            l->Files = Lines(listed[i].files);
+            r->Add(l);
+        }
+        return r;
+    }
+
+    BlockEntries^ Block::WithFile(String^ project, BlockEntries^ held, String^ group, String^ file)
+    {
+        if (Problem != nullptr) return nullptr;
+        return Answer(Loaded().withFile(Narrow(project), Held(held), Narrow(group), Narrow(file)));
+    }
+
+    BlockEntries^ Block::WithoutFile(String^ project, BlockEntries^ held, String^ file)
+    {
+        if (Problem != nullptr) return nullptr;
+        return Answer(Loaded().withoutFile(Narrow(project), Held(held), Narrow(file)));
+    }
+
+    BlockEntries^ Block::Renamed(String^ project, BlockEntries^ held, String^ from, String^ to)
+    {
+        if (Problem != nullptr) return nullptr;
+        return Answer(Loaded().renamed(Narrow(project), Held(held), Narrow(from), Narrow(to)));
+    }
+
+    BlockEntries^ Block::AsPatterns(String^ project, BlockEntries^ held)
+    {
+        if (Problem != nullptr) return nullptr;
+        return Answer(Loaded().asPatterns(Narrow(project), Held(held)));
+    }
+
     BlockPlan::!BlockPlan()
     {
         delete static_cast<bc::Stamps *>(stamps); stamps = nullptr;

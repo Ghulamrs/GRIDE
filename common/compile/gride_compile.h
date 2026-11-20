@@ -23,8 +23,8 @@
 #endif
 
 #define GRIDE_COMPILE_MAJOR 1
-#define GRIDE_COMPILE_MINOR 0
-#define GRIDE_COMPILE_NUMBER "1.0"
+#define GRIDE_COMPILE_MINOR 1
+#define GRIDE_COMPILE_NUMBER "1.1"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -133,6 +133,26 @@ struct Plan {
     }
 };
 
+// ---- a project's files as an outlook holds them (the design's 3.4) ---------------------------------------
+// The groups of a project in order, each with its entries as written - names and patterns - and the project's
+// "exclude". An outlook gives them from its own model, which may be ahead of the .pro on disk, asks the block
+// what they give and what a change makes of them, and keeps the answer; it expands no pattern itself.
+struct FileGroup {
+    std::string name;
+    std::vector<std::string> entries;
+};
+
+struct ProjectEntries {
+    std::vector<FileGroup> groups;
+    std::vector<std::string> exclude;
+};
+
+struct EntriesChange {
+    ProjectEntries entries;           // as they are to be written
+    bool changed;                     // false: they already say it, and `entries` is what was given
+    std::string note;                 // one line for the outlook's Output, or ""
+    EntriesChange() : changed(false) {}
+};
 // ---- the workspace ---------------------------------------------------------------------------------------
 // toolchain.json (shipped, with the user's changes merged in) and the build settings, read once by load().
 // A project is read afresh by every plan(). Only this class and the functions below are exported; the records
@@ -147,7 +167,22 @@ public:
     std::vector<Problem> problems() const;                 // what load() found wrong (an unreadable file ...)
     Plan plan(const Request &) const;
     std::vector<Listed> files(const std::string &project) const;         // every group, entry by entry
-    std::string describe() const;                          // "compile 1.0, toolchain.json as shipped; from <folder>"
+    // The same from the entries an outlook holds; `project` is still the .pro's path - the folder patterns are
+    // read in, and its output and object folders, which no pattern takes from - and need not be written yet.
+    std::vector<Listed> files(const std::string &project, const ProjectEntries &) const;
+    // What an outlook writes (3.4). Add File: nothing where a pattern of the project already gives the file;
+    // the pattern of its folder where no entry names a file of that kind there; else its name.
+    EntriesChange withFile(const std::string &project, const ProjectEntries &, const std::string &group, const std::string &file) const;
+    // Remove from project: a named entry is taken out; a file a pattern gives goes into "exclude".
+    EntriesChange withoutFile(const std::string &project, const ProjectEntries &, const std::string &file) const;
+    // A file renamed on disk: its named entry follows; a file a pattern gives needs nothing written.
+    EntriesChange renamed(const std::string &project, const ProjectEntries &, const std::string &from, const std::string &to) const;
+    // An existing list of names: written as patterns where nothing is lost by it, else as it is.
+    EntriesChange asPatterns(const std::string &project, const ProjectEntries &) const;
+    // The same done to the .pro itself (gride-plan -patterns): its "groups" rewritten, every other key as it was
+    // read. `changed` says whether the file was written; `note` what to say, or why it could not be done.
+    EntriesChange writeAsPatterns(const std::string &project) const;
+    std::string describe() const;                          // "compile 1.1, toolchain.json as shipped; from <folder>"
     // steps 6 to 8 of the design add here: settings(), compilerOptions(), tools(), change()
     Workspace(const Workspace &);
     Workspace &operator=(const Workspace &);

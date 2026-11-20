@@ -25,6 +25,27 @@ StmtPtr Parser::constructObject(const Declared &d, const std::string &symbol,
                                 int offset, std::vector<ExprPtr> args,
                                 bool copyInit, bool valueInit) {
     checkNotAbstract(d.type, d.pos, "'" + d.name + "'");
+    // **[class.copy]/31: built from a temporary of its own class, the object is that temporary** - the
+    // temporary's constructor is given the object's address, and no copy or move constructor is called. A
+    // file-scope object, a static local, an element (1.78; a local takes the temporary's slot instead). The
+    // constructor that would have copied is still the one [class.copy]/31 has checked: chosen, not explicit
+    // in a copy-initialisation, accessible - or the copy is made, and refused where it must be.
+    if (args.size() == 1 && freshTemporarySlot(*args[0], d.type) != 0) {
+        const Type *cls = d.type->unqualified();
+        const Signature *sel = moveConstructorOf(cls);
+        if (sel == nullptr) sel = copyConstructorOf(cls);
+        const bool mayBeChosen = sel != nullptr && !sel->deleted && !(copyInit && sel->isExplicit) &&
+                                 (sel->access == Access::Public || insideAccessOf(cls, sel->access) || isFriendOf(cls));
+        if (mayBeChosen)
+            if (Call *built = temporaryConstruction(*args[0])) {
+                const int slot = freshTemporarySlot(*args[0], d.type);
+                ExprPtr at(new Unary('&', objectAt(d, symbol, offset)));
+                at->setType(types_.pointerTo(cls));
+                built->setArg(0, std::move(at));
+                adoptTemporary(slot);
+                return StmtPtr(new ExprStmt(std::move(args[0])));
+            }
+    }
     const std::string key = constructorKey(d.type->tag());
     Signature ctor;
     {
@@ -3665,7 +3686,14 @@ void Parser::declareImplicitSpecials(const std::string &tag, const Type *type,
     // [class.copy]/20: the implicit move assignment, where none of the five was written - a
     // defaulted move constructor counts, declared below as it is (2026-10-21, fix 4: there
     // was none, and `b = std::move(a)` ran the copy assignment).
-    if (df.moveAssign.is) declareDefaultedMoveAssign(tag, type, pos);
+    // [dcl.fct.def.default]/2 with [except.spec]/14: one written `= default` has the implicit one's
+    // exception-specification (1.77: it had none, and is_nothrow_move_assignable said false of it).
+    if (df.moveAssign.is) {
+        const std::size_t had = functions_.size();
+        declareDefaultedMoveAssign(tag, type, pos);
+        if (functions_.size() > had)
+            functions_.back().isNoexcept = df.moveAssign.quiet || implicitNoexcept(type, kImplicitMoveAssign);
+    }
     else declareImplicitMoveAssign(tag, type, pos, wroteCopyOrDtor || df.moveCtor.is);
     // Before the `wroteConstructor` return below: writing a constructor of
     // your own costs you the implicit *default* one and nothing else.
@@ -3699,6 +3727,7 @@ void Parser::declareImplicitSpecials(const std::string &tag, const Type *type,
     if (!work) return;
     declareImplicitDefaultCtor(tag, type, pos,
                                df.defaultCtor.is ? df.defaultCtor.access : Access::Public);
+    if (df.defaultCtor.is && df.defaultCtor.quiet) functions_.back().isNoexcept = true;
 }
 
 // The implicit default constructor's signature, named for the linker; its body is written on use.
@@ -4114,7 +4143,10 @@ void Parser::declareImplicitCopyAssign(const std::string &tag, const Type *type,
         if (deletedSpecial(copyAssignOf(bs[i].type))) deleted = true;
     for (std::size_t i = 0; i < ms.size(); i++)
         if (deletedSpecial(copyAssignOf(memberClass(ms[i].type)))) deleted = true;
-    bool work = type->polymorphic() || deleted || nonPublicDefault(df.copyAssign);
+    // A defaulted copy assignment beside a defaulted move assignment is declared even where it is trivial, as
+    // the constructors are: the move alone would take every call, and `a = b` of an lvalue was refused (1.77).
+    bool work = type->polymorphic() || deleted || nonPublicDefault(df.copyAssign) ||
+                (df.copyAssign.is && df.moveAssign.is);
     for (std::size_t i = 0; i < bs.size() && !work; i++)
         if (copyAssignOf(bs[i].type) != nullptr) work = true;
     for (std::size_t i = 0; i < ms.size() && !work; i++)
@@ -4246,6 +4278,10 @@ void Parser::declareImplicitCopyCtor(const std::string &tag, const Type *type,
     // written `= default` beside it is user-declared, not deleted.
     bool deleted = (df.moveCtor.is || df.moveAssign.is) && !df.copyCtor.is;
     if (moveConstructorOf(type) != nullptr && !deleted && !df.copyCtor.is) return;
+    // A move assignment the class wrote deletes it as well, and it is declared so - a class with only that
+    // was copied by its bytes, `Q b(a);` (1.79).
+    if (const Signature *written = moveAssignOf(type))
+        if (!written->implicit && !df.copyCtor.is) deleted = true;
 
     // [class.copy]/11: a base or member whose copy is deleted deletes this one.
     const std::vector<Type::BaseSpec> &bs = type->bases();
@@ -6421,6 +6457,25 @@ StmtPtr Parser::constructMember(const std::string &cls, const Type *type,
             store->setType(m.type);
             return StmtPtr(new ExprStmt(std::move(store)));
         }
+    }
+
+    // **[class.copy]/31: `k(K(a))` builds the member where the temporary would have been** - the temporary's
+    // constructor is given the member's address (1.78), where the copy or move it leaves out could be called.
+    if (args.size() == 1 && !m.type->isArray() && freshTemporarySlot(*args[0], mc) != 0) {
+        const Signature *sel = moveConstructorOf(mc);
+        if (sel == nullptr) sel = copyConstructorOf(mc);
+        if (sel != nullptr && !sel->deleted &&
+            (sel->access == Access::Public || insideAccessOf(mc, sel->access) || isFriendOf(mc)))
+            if (Call *built = temporaryConstruction(*args[0])) {
+                const int slot = freshTemporarySlot(*args[0], mc);
+                ExprPtr dst = thisMember(thisSlot, type, m);
+                dst->setType(mc);
+                ExprPtr at(new Unary('&', std::move(dst)));
+                at->setType(types_.pointerTo(mc));
+                built->setArg(0, std::move(at));
+                adoptTemporary(slot);
+                return StmtPtr(new ExprStmt(std::move(args[0])));
+            }
     }
 
     // Held by value: reading a default argument can grow `functions_`.

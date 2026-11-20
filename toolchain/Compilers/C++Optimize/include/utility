@@ -23,17 +23,17 @@ namespace std {
 // to `U &` for an lvalue's T and staying `U &&` for an rvalue's. The second `forward` is
 // [forward]/4's: an rvalue may be forwarded as an rvalue and never as an lvalue.
 template <class T>
-typename remove_reference<T>::type &&move(T &&t) {
+typename remove_reference<T>::type &&move(T &&t) noexcept {
     return static_cast<typename remove_reference<T>::type &&>(t);
 }
 
 template <class T>
-T &&forward(typename remove_reference<T>::type &t) {
+T &&forward(typename remove_reference<T>::type &t) noexcept {
     return static_cast<T &&>(t);
 }
 
 template <class T>
-T &&forward(typename remove_reference<T>::type &&t) {
+T &&forward(typename remove_reference<T>::type &&t) noexcept {
     static_assert(!is_lvalue_reference<T>::value, "an rvalue cannot be forwarded as an lvalue");
     return static_cast<T &&>(t);
 }
@@ -52,7 +52,7 @@ T &&declval() noexcept {
 // program counting its copies and moves counted three copies where cl counts a move and two move
 // assignments, and a move-only type could not be swapped at all. Below `move`, which it uses.
 template <class T>
-void swap(T &a, T &b) {
+void swap(T &a, T &b) noexcept(is_nothrow_move_constructible<T>::value && is_nothrow_move_assignable<T>::value) {
     T held(std::move(a));
     a = std::move(b);
     b = std::move(held);
@@ -62,16 +62,16 @@ void swap(T &a, T &b) {
 // namespace nested in std, so its four templates would join every comparison of a std type.
 
 template <class T, std::size_t N>
-void swap(T (&a)[N], T (&b)[N]);
+void swap(T (&a)[N], T (&b)[N]) noexcept(noexcept(swap(*a, *b)));
 
 // `swap(a, b)` as [swappable.requirements] calls it, from here: a type's own swap if it has one.
 template <class T>
-void __cxx1_swap_adl(T &a, T &b) {
+void __cxx1_swap_adl(T &a, T &b) noexcept(noexcept(swap(a, b))) {
     swap(a, b);
 }
 
 template <class T, std::size_t N>
-void swap(T (&a)[N], T (&b)[N]) {
+void swap(T (&a)[N], T (&b)[N]) noexcept(noexcept(swap(*a, *b))) {
     for (std::size_t i = 0; i != N; ++i) std::__cxx1_swap_adl(a[i], b[i]);
 }
 
@@ -146,7 +146,8 @@ public:
         return *this;
     }
 
-    void swap(pair &p) {
+    void swap(pair &p) noexcept(noexcept(std::__cxx1_swap_adl(std::declval<T1 &>(), std::declval<T1 &>())) &&
+                                noexcept(std::__cxx1_swap_adl(std::declval<T2 &>(), std::declval<T2 &>()))) {
         std::__cxx1_swap_adl(first, p.first);
         std::__cxx1_swap_adl(second, p.second);
     }
@@ -206,7 +207,7 @@ template <class T1, class T2>
 bool operator>=(const pair<T1, T2> &a, const pair<T1, T2> &b) { return !(a < b); }
 
 template <class T1, class T2>
-void swap(pair<T1, T2> &a, pair<T1, T2> &b) {
+void swap(pair<T1, T2> &a, pair<T1, T2> &b) noexcept(noexcept(a.swap(b))) {
     a.swap(b);
 }
 

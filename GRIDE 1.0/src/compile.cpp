@@ -1087,7 +1087,11 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     // the exception-handling build of TI's runtime where there is one (CCS
     // ships the other; the C++ programs need this one), else the shipped one
     // RTS6x comes in two: rts6x.lib built at -O2 for a Release build, rts6xd.lib at -O0 with _DEBUG for a Debug one.
-    const std::string ours6x = config == ConfigDebug ? "rts6xd.lib" : "rts6x.lib";
+    // A project read from CCS (its link settings given, a linker command file of its own) links the optimized one in
+    // both, as CCS links its one rts6740 library in both: that command file is a board's memory, sized for it. With
+    // rts6xd.lib the Debug program of ccsSampleExt asked 339 KB of the 256 KB its C6747.cmd gives.
+    const bool ccsMemory = given.given && !given.cmdFiles.empty();
+    const std::string ours6x = config == ConfigDebug && !ccsMemory ? "rts6xd.lib" : "rts6x.lib";
     std::string rts = rts6x ? ours6x : eh ? "rts6740_elf_eh.lib" : "rts6740_elf.lib";
     std::string out = program;
     if (out.size() > 4 && out.compare(out.size() - 4, 4, ".exe") == 0) out.resize(out.size() - 4);

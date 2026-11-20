@@ -524,6 +524,10 @@ protected:
     virtual void OnActivated(EventArgs^ e) override {
         Form::OnActivated(e);
         if (started_) ReloadIfChanged(Current());
+        // The files the project's patterns give are looked up again when the window comes forward (the design's 3.4):
+        // a file another program put into the project's folder, or took out of it, is then in the tree without
+        // the .pro being touched.
+        if (started_ && project_ != nullptr && gride_project_refresh_files(project_)) FillTree();
     }
 
     virtual void OnResize(EventArgs^ e) override {
@@ -1734,6 +1738,14 @@ private:
         String^ docs = Environment::GetFolderPath(Environment::SpecialFolder::MyDocuments);
         if (docs == nullptr || docs->Length == 0) return MadeUnderApp(leaf);
         String^ d = System::IO::Path::Combine(System::IO::Path::Combine(docs, ProductName()), leaf);
+        // **Setup 1.10.0 installs the examples in Documents\GRIDE\Examples** - projects\ and programs\ there - and no
+        // longer beside GRIDE.exe, so nothing is copied: while the user's own folder holds nothing, the dialogs
+        // start among the examples, which are theirs to build where they lie.
+        try {
+            String^ installed = System::IO::Path::Combine(System::IO::Path::Combine(System::IO::Path::Combine(docs, ProductName()), "Examples"), leaf);
+            bool own = System::IO::Directory::Exists(d) && System::IO::Directory::GetFileSystemEntries(d)->Length != 0;
+            if (!own && System::IO::Directory::Exists(installed)) return installed;
+        } catch (Exception^) { }
         try { System::IO::Directory::CreateDirectory(d); } catch (Exception^) { return MadeUnderApp(leaf); }
         try {
             // GRIDEx3: the three outlooks install one examples folder, examples\projects and examples\programs.

@@ -77,6 +77,30 @@ namespace GrideBlock {
         void *stamps;                           // gride::compile::Stamps
     };
 
+    // one entry of a group and the files it gave (design 3.4)
+    public ref class BlockListed
+    {
+    public:
+        property String^ Group;
+        property String^ Entry;                 // as written: a name, or a pattern
+        property bool Pattern;
+        property List<String^>^ Files;          // relative to the project, '/' between folders, in build order
+    };
+
+    // The groups of a project as an outlook holds them - the names in order, each one's entries as written - and
+    // its "exclude". Given to the block, and the block's answer: Changed says whether there is anything to write,
+    // Note is one line for Output or "".
+    public ref class BlockEntries
+    {
+    public:
+        BlockEntries() { Groups = gcnew List<String^>(); Entries = gcnew List<List<String^>^>(); Exclude = gcnew List<String^>(); Note = String::Empty; }
+        property List<String^>^ Groups;
+        property List<List<String^>^>^ Entries; // one list a group, in the groups' order
+        property List<String^>^ Exclude;
+        property bool Changed;
+        property String^ Note;
+        void Add(String^ group, List<String^>^ entries) { Groups->Add(group); Entries->Add(entries); }
+    };
     public ref class Block abstract sealed
     {
     public:
@@ -89,7 +113,14 @@ namespace GrideBlock {
         // a plan for one project; `outlook` is the head's last word ("Black 1.5.0"), `arch` toolchain.json's
         static BlockPlan^ Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
                                bool native, String^ workspaceFolder, bool showCommands, String^ outlook);
-    private:
+
+        // A project's files by pattern (design 3.4): the outlooks expand no pattern themselves. Each is null when the
+        // block cannot be used. `held` is what the outlook's own model has, which may be ahead of the .pro.
+        static List<BlockListed^>^ Files(String^ project, BlockEntries^ held);
+        static BlockEntries^ WithFile(String^ project, BlockEntries^ held, String^ group, String^ file);      // Add File
+        static BlockEntries^ WithoutFile(String^ project, BlockEntries^ held, String^ file);                  // Remove from project
+        static BlockEntries^ Renamed(String^ project, BlockEntries^ held, String^ from, String^ to);          // a file renamed on disk
+        static BlockEntries^ AsPatterns(String^ project, BlockEntries^ held);                                 // a list of names, on a save    private:
         static String^ problem;
         static bool looked;
     };

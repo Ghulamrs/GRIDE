@@ -190,6 +190,7 @@ void Parser::buildBracedArguments(const std::string &key, std::vector<ExprPtr> &
             int bestKlass = 2;
             Rank bestRank = Rank::None;
             bool tie = false;
+            bool bestFromTemplate = false;
             for (std::size_t k = 0; k < asked.size(); k++) {
                 const Signature &f = functions_[asked[k]];
                 if (i >= f.params.size() || in == nullptr) continue;
@@ -215,10 +216,18 @@ void Parser::buildBracedArguments(const std::string &key, std::vector<ExprPtr> &
                 // An initializer_list beats the rest outright; among the rest the rank decides.
                 if (best == nullptr || klass < bestKlass || (klass == bestKlass && r < bestRank)) {
                     best = f.params[i]; bestKlass = klass; bestRank = r; tie = false;
+                    bestFromTemplate = f.fromTemplate;
                 } else if (klass == bestKlass && r == bestRank &&
                            (f.params[i]->isReference() ? f.params[i]->referent() : f.params[i])->unqualified() !=
                            (best->isReference() ? best->referent() : best)->unqualified()) {
-                    tie = true;
+                    // [over.match.best]/1: a function that is not a template's specialization wins the tie - and a
+                    // specialization made for an earlier call is no candidate for a list its parameter cannot be
+                    // deduced from: `m.insert({ "e", 5 })` after `m.insert(std::make_pair("d", 4))` (1.76).
+                    if (f.fromTemplate != bestFromTemplate) {
+                        if (bestFromTemplate) { best = f.params[i]; bestFromTemplate = false; tie = false; }
+                    } else {
+                        tie = true;
+                    }
                 }
             }
             if (best == nullptr || tie)
@@ -680,9 +689,21 @@ ExprPtr Parser::materialiseCopy(const Type *type, ExprPtr arg, std::size_t pos,
                        ", which copies it, and its copy constructor is " +
                        (cc->access == Access::Private ? "private" : "protected"));
     checkAssignable(*arg, cls, pos, what);
+    // [expr.unary.noexcept]/3: the copy or move that initialises a by-value parameter is a call of the
+    // expression, elided or not ([class.copy]/31 leaves the constructor odr-used) - 1.77.
+    if (!cc->isNoexcept) mayThrow_++;
 
-    const int tmp = allocateFrameSlot(cls);
     const Type *ptr = types_.pointerTo(cls);
+    // **[class.copy]/31: a temporary of the class is the parameter's object**, `take(K(5))`: its address is
+    // what is passed, and no copy or move constructor runs (1.78). Who destroys it stays as the ABI has it for
+    // a copy: the caller at the end of the full expression, or - Microsoft's - the function called.
+    if (freshTemporarySlot(*arg, cls) != 0) {
+        if (target_.microsoftNames()) adoptTemporary(freshTemporarySlot(*arg, cls));
+        ExprPtr at(new Unary('&', std::move(arg)));
+        at->setType(ptr);
+        return at;
+    }
+    const int tmp = allocateFrameSlot(cls);
     int guard = 0;
     if (destructorOf(cls) != nullptr) {
         guard = guardFlag();
@@ -794,6 +815,7 @@ ExprPtr Parser::completeCall(const std::string &name, const std::string &symbol,
         mainUses_.push_back(pos);
     }
     if (callee == nullptr && symbol == "__cxx1_flag_exchange") current_->usesFlagExchange = true;
+    if (callee == nullptr && symbol.compare(0, 14, "__cxx1_atomic_") == 0) current_->atomicHelpers.insert(symbol);
     noteUnsetArguments(args, params);
     // **A member class of a class template returned by the call is instantiated here** - [expr.call]/11 wants a
     // class prvalue complete, and `bits[3] = true` then finds bitset<N>::reference's operator=.
@@ -820,8 +842,10 @@ ExprPtr Parser::completeCall(const std::string &name, const std::string &symbol,
             src_.fail(pos, "a braced list as argument " + std::to_string(i + 1) + " of '" + name +
                            "' is not supported yet on this road - name the type, 'T{...}'");
 
-    // **A call through a pointer promises nothing.**
-    if (callee != nullptr && !callsNoexceptPointer(*callee)) mayThrow_++;
+    // **A call through a pointer promises nothing** - unless it is a virtual function's slot, whose
+    // function is known and noexcept ([except.spec]/5: no override may promise less; 1.77).
+    if (callee != nullptr && !calleeNoexcept_ && !callsNoexceptPointer(*callee)) mayThrow_++;
+    calleeNoexcept_ = false;
 
     // Temporaries this call makes for its by-value class arguments, and which this call therefore has to destroy once it returns.
     std::vector<Temporary> destroy;
@@ -1131,6 +1155,7 @@ ExprPtr Parser::memberCallWith(ExprPtr object, const Type *cls,
     // The object's address went in front of the written arguments a few lines up,
     // which is what makes this an ordinary call from here down - and what the
     // Microsoft ABI has to be told, its hidden return pointer following `this`.
+    calleeNoexcept_ = callee != nullptr && sig.isNoexcept;
     ExprPtr call = completeCall(name, sig.symbol, std::move(callee), sig.returns,
                                 full, sig.variadic, pos, std::move(all), true);
     if (keepAddress == nullptr) return call;

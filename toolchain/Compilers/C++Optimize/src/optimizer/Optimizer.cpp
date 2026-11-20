@@ -285,6 +285,9 @@ void Optimizer::noteHasEh(bool yes) { event([=](Spelling &s) { s.noteHasEh(yes);
 void Optimizer::flagExchange() {
     event([](Spelling &s) { s.flagExchange(); });
 }
+void Optimizer::atomicHelper(const std::string &name) {
+    event([=](Spelling &s) { s.atomicHelper(name); });
+}
 
 void Optimizer::initialiserEntry(const std::string &fn, bool dsoHandle) {
     event([=](Spelling &s) { s.initialiserEntry(fn, dsoHandle); });

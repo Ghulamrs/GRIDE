@@ -69,6 +69,9 @@ namespace Gride
             settings = IdeSettings::Load(warning);
             settingsWarning = warning;
             outQueue = gcnew ConcurrentQueue<String^>();
+            // what a change of the project's files wrote (a pattern that brought more files, a file put into "exclude",
+            // names written as patterns - the design's 3.4), said in Output
+            GrideProject::Said = gcnew Action<String^>(this, &MainForm::EnqueueOutput);
             msgQueue = gcnew ConcurrentQueue<BuildMessage^>();
             breakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
             debugger = nullptr;
@@ -2440,7 +2443,7 @@ namespace Gride
                               : String::Equals(compiler, ToolIds::CompilerShalimar) ? LanguageKind::Shalimar : LanguageKind::C90;
             GrideProject^ p = GrideProject::Create(Path::GetFileNameWithoutExtension(ed->FilePath), Path::GetDirectoryName(ed->FilePath),
                                                    lang, TargetKind::Windows, settings);
-            p->AddFile(ed->FilePath);
+            p->AddNamedFile(ed->FilePath);
             lone = p;
             return lone;
         }
@@ -3110,6 +3113,9 @@ namespace Gride
                     projectDiskTime = File::GetLastWriteTimeUtc(project->FilePath);
                     if (Ui::Confirm(this, "The project file was changed outside GRIDE. Reload it?")) ReloadProjectFromDisk();
                 }
+                // The files the project's patterns give are looked up again (the design's 3.4): a file another program
+                // put into the project's folder, or took out of it, is then in the tree without the .pro being touched.
+                if (project != nullptr && project->ResolveFiles()) RefreshTree();
                 UpdateUi();
             }
             finally { checkingDisk = false; }

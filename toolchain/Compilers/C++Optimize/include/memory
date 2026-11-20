@@ -796,6 +796,38 @@ private:
     X *p_;
 };
 
+// [util.smartptr.hash]: a smart pointer hashes as the pointer it holds (1.75: neither was here). The bytes of the
+// pointer by <functional>s rule for a pointer - FNV-1a, the 64-bit form where size_t is 64 bits - written out
+// here so that <memory> alone will do and the two answers are one.
+template <class T> struct hash;
+inline std::size_t __cxx1_pointer_fnv(const void *p, std::size_t n) noexcept {
+    const unsigned char *b = static_cast<const unsigned char *>(p);
+#if defined(__TMS320C6X__)
+    std::size_t h = 2166136261u;
+    for (std::size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
+#else
+    unsigned long long h = 14695981039346656037ULL;
+    for (std::size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ULL; }
+#endif
+    return (std::size_t)h;
+}
+template <class T, class D> struct hash<unique_ptr<T, D> > {
+    typedef unique_ptr<T, D> argument_type;
+    typedef std::size_t result_type;
+    std::size_t operator()(const unique_ptr<T, D> &p) const noexcept {
+        typename unique_ptr<T, D>::pointer held = p.get();
+        return std::__cxx1_pointer_fnv(&held, sizeof held);
+    }
+};
+template <class T> struct hash<shared_ptr<T> > {
+    typedef shared_ptr<T> argument_type;
+    typedef std::size_t result_type;
+    std::size_t operator()(const shared_ptr<T> &p) const noexcept {
+        T *held = p.get();
+        return std::__cxx1_pointer_fnv(&held, sizeof held);
+    }
+};
+
 }  // namespace std
 
 #endif

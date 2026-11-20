@@ -147,6 +147,44 @@ void GnuSpelling::flagExchange() {
     o_ += "  .text\n__cxx1_flag_exchange:\n  movl %esi, %eax\n  xchgb %al, (%rdi)\n  movzbl %al, %eax\n  retq\n";
 }
 
+// <atomic>'s interlocked operations in AT&T's spelling, for the System V registers (rdi, rsi, rdx) or Win64's
+// (rcx, rdx, r8): what MasmSpelling::atomicHelper writes, instruction for instruction.
+static std::string gnuAtomicHelper(const std::string &name, bool win64) {
+    const Spelling::AtomicHelper h = Spelling::atomicHelperOf(name);
+    if (h.op == Spelling::AtomicHelper::None) return std::string();
+    static const char *const suffix[] = { "b", "w", "l", "q" };
+    static const char *const acc[] = { "%al", "%ax", "%eax", "%rax" };
+    static const char *const desiredSysV[] = { "%dl", "%dx", "%edx", "%rdx" };
+    static const char *const desiredWin[] = { "%r8b", "%r8w", "%r8d", "%r8" };
+    const std::string object = win64 ? "(%rcx)" : "(%rdi)";
+    const std::string expected = win64 ? "(%rdx)" : "(%rsi)";
+    const std::string value = h.k == 3 ? (win64 ? "%rdx" : "%rsi") : (win64 ? "%edx" : "%esi");
+    const char *const desired = (win64 ? desiredWin : desiredSysV)[h.k];
+    const char *const widen = h.k == 0 ? "  movzbl %al, %eax\n" : h.k == 1 ? "  movzwl %ax, %eax\n" : "";
+    const std::string s = suffix[h.k];
+    std::string body;
+    switch (h.op) {
+    case Spelling::AtomicHelper::Load:
+        body = h.k == 0 ? "  movzbl " + object + ", %eax\n" : h.k == 1 ? "  movzwl " + object + ", %eax\n"
+             : "  mov" + s + " " + object + ", " + acc[h.k] + "\n";
+        break;
+    case Spelling::AtomicHelper::Xchg:
+    case Spelling::AtomicHelper::Add:
+        body = (h.k == 3 ? "  movq " : "  movl ") + value + (h.k == 3 ? ", %rax\n" : ", %eax\n");
+        body += (h.op == Spelling::AtomicHelper::Xchg ? "  xchg" : "  lock xadd") + s + " " + acc[h.k] + ", " + object + "\n" + widen;
+        break;
+    case Spelling::AtomicHelper::Cas:
+        body = "  mov" + s + " " + expected + ", " + acc[h.k] + "\n  lock cmpxchg" + s + " " + desired + ", " + object +
+               "\n  mov" + s + " " + acc[h.k] + ", " + expected + "\n  sete %al\n  movzbl %al, %eax\n";
+        break;
+    case Spelling::AtomicHelper::None:
+        break;
+    }
+    return "  .text\n" + name + ":\n" + body + "  retq\n";
+}
+
+void GnuSpelling::atomicHelper(const std::string &name) { o_ += gnuAtomicHelper(name, false); }
+
 void GnuSpelling::textSection()   { o_ += textSection_; }
 void GnuSpelling::rodataSection() { o_ += "  .section .rodata\n"; }
 void GnuSpelling::relroSection() { o_ += "  .section .data.rel.ro,\"aw\"\n"; }
@@ -349,6 +387,8 @@ void CoffSpelling::weakDefinition(const std::string &name) {
 void CoffSpelling::flagExchange() {
     o_ += "  .text\n__cxx1_flag_exchange:\n  movl %edx, %eax\n  xchgb %al, (%rcx)\n  movzbl %al, %eax\n  retq\n";
 }
+
+void CoffSpelling::atomicHelper(const std::string &name) { o_ += gnuAtomicHelper(name, true); }
 
 void CoffSpelling::initialiserEntry(const std::string &fn, bool) {
     o_ += "  .section .CRT$XCU,\"dr\"\n  .p2align 3, 0x0\n  .quad ";

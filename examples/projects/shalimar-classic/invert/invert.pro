@@ -1,7 +1,7 @@
 {
   "name": "invert",
   "groups": {
-    "Sources": ["invert.shl"]
+    "Sources": ["*.shl"]
   },
   "build": {
     "target": "invert",

@@ -18,6 +18,7 @@
 #include "../Common/Json.h"
 #include "../Import/CcsReading.h"
 #include "../Import/VsSolution.h"
+#include "../../../common/compile/clr/Block.h"      // the bridge to compile.dll: a project's files by pattern
 
 namespace Gride
 {
@@ -208,6 +209,91 @@ namespace Gride
         property List<String^>^ BuildGroups;
         property bool HasGroups { bool get() { return Groups != nullptr && Groups->Count > 0; } }
 
+        // ---- files by pattern (the design's 3.4, step 5b; runtime state, written by Save)
+        // **A group's entries are what the .pro says, SourceFiles and GroupOf what that gives**: an entry is a name
+        // or a pattern - "backend/*.cpp" - and the block, compile.dll, works out the files; Grey expands no pattern
+        // itself. Everything that shows or builds the project reads SourceFiles. Only the load, the save and
+        // AddFile, RemoveFile and RenameFile touch the entries. A project read from CCS or Visual Studio has none.
+        property Dictionary<String^, List<String^>^>^ GroupEntries;
+        // the .pro's "exclude": files in no group, whatever a pattern says - what Remove writes for a file a pattern gives
+        property List<String^>^ Exclude;
+        // one line for Output when a change of the project's files wrote something worth saying; the main window sets it
+        static Action<String^>^ Said;
+        property bool ByPattern { bool get() { return !IsImported && String::IsNullOrWhiteSpace(VisualStudio) && !String::IsNullOrEmpty(FilePath); } }
+
+        // The groups a project needs before an entry can be written into one: a project read without groups, or just
+        // made, gets the groups a save would give its files, each file under its name.
+        void EnsureGroups()
+        {
+            bool fresh = GroupEntries == nullptr;
+            if (Groups == nullptr) Groups = gcnew List<String^>();
+            if (GroupOf == nullptr) GroupOf = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+            if (GroupToolchains == nullptr) GroupToolchains = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+            if (GroupEntries == nullptr) GroupEntries = gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
+            if (Exclude == nullptr) Exclude = gcnew List<String^>();
+            if (!fresh || SourceFiles == nullptr) return;
+            for each (String^ rel in SourceFiles)
+            {
+                String^ g;
+                if (!GroupOf->TryGetValue(rel, g)) { g = GroupForNew(rel); GroupOf[rel] = g; }
+                if (!Groups->Contains(g)) Groups->Add(g);
+                if (!GroupEntries->ContainsKey(g)) GroupEntries[g] = gcnew List<String^>();
+                GroupEntries[g]->Add(rel->Replace(L'\\', L'/'));
+            }
+        }
+
+        // the groups and "exclude" as this model holds them, which may be ahead of the .pro on disk
+        GrideBlock::BlockEntries^ Held()
+        {
+            GrideBlock::BlockEntries^ h = gcnew GrideBlock::BlockEntries();
+            if (Groups != nullptr)
+                for each (String^ g in Groups)
+                {
+                    List<String^>^ entries;
+                    h->Add(g, GroupEntries != nullptr && GroupEntries->TryGetValue(g, entries) ? gcnew List<String^>(entries) : gcnew List<String^>());
+                }
+            if (Exclude != nullptr) h->Exclude->AddRange(Exclude);
+            return h;
+        }
+
+        // SourceFiles and GroupOf from the entries, asked of the block: when the project is read, after each change of
+        // its entries, and when the window comes forward - a file another program put in the folder is then in the
+        // project without the .pro being touched. True when the files are no longer what they were.
+        bool ResolveFiles()
+        {
+            if (!ByPattern || GroupEntries == nullptr || Groups == nullptr) return false;
+            List<GrideBlock::BlockListed^>^ listed = nullptr;
+            try { listed = GrideBlock::Block::Files(FilePath, Held()); } catch (Exception^) { }
+            List<String^>^ files = gcnew List<String^>();
+            Dictionary<String^, String^>^ groupOf = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+            if (listed == nullptr)
+            {
+                // without the block the names stand, and a pattern gives nothing
+                for each (String^ g in Groups)
+                {
+                    List<String^>^ entries;
+                    if (!GroupEntries->TryGetValue(g, entries)) continue;
+                    for each (String^ e in entries)
+                        if (!String::IsNullOrWhiteSpace(e) && e->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) < 0 && !groupOf->ContainsKey(e)) { files->Add(e); groupOf[e] = g; }
+                }
+            }
+            else
+                for each (GrideBlock::BlockListed^ l in listed)
+                    for each (String^ f in l->Files)
+                        if (!groupOf->ContainsKey(f)) { files->Add(f); groupOf[f] = l->Group; }
+            bool same = SourceFiles != nullptr && GroupOf != nullptr && files->Count == SourceFiles->Count;
+            for (int i = 0; same && i < files->Count; i++)
+            {
+                String^ g;
+                same = PathUtil::SamePath(ResolvePath(files[i]), ResolvePath(SourceFiles[i])) && GroupOf->TryGetValue(SourceFiles[i], g) &&
+                       String::Equals(g, groupOf[files[i]], StringComparison::OrdinalIgnoreCase);
+            }
+            if (same) return false;
+            SourceFiles = files;
+            GroupOf = groupOf;
+            return true;
+        }
+
         String^ GroupOfFile(String^ rel)
         {
             String^ g;
@@ -332,10 +418,36 @@ namespace Gride
 
         bool ContainsFile(String^ full) { return IndexOfFile(full) >= 0; }
 
+        // A file by its name, whatever else its folder holds: the project made around one file that is built without
+        // a project has that file and no other, where a pattern would take its neighbours with it.
+        void AddNamedFile(String^ full)
+        {
+            if (!ContainsFile(full)) SourceFiles->Add(RelativePath(full));
+        }
+
         bool AddFile(String^ full)
         {
             if (ContainsFile(full)) return false;
             String^ rel = RelativePath(full);
+            if (ByPattern)
+            {
+                // nothing is written where a pattern already gives the file; a folder no entry covers gets its pattern;
+                // else the file's name (the block's rule, the same in the three outlooks)
+                EnsureGroups();
+                String^ g = GroupForNew(rel);
+                if (!Groups->Contains(g))
+                {
+                    Groups->Add(g);
+                    if (BuildGroups != nullptr && IsSourceName(rel)) BuildGroups->Add(g);
+                }
+                if (!GroupEntries->ContainsKey(g)) GroupEntries[g] = gcnew List<String^>();
+                GrideBlock::BlockEntries^ a = nullptr;
+                try { a = GrideBlock::Block::WithFile(FilePath, Held(), g, full); } catch (Exception^) { }
+                if (a == nullptr) { SourceFiles->Add(rel); GroupOf[rel] = g; GroupEntries[g]->Add(rel->Replace(L'\\', L'/')); }
+                else if (a->Changed) Apply(a);
+                else ResolveFiles();
+                return true;
+            }
             SourceFiles->Add(rel);
             if (HasGroups)
             {
@@ -355,15 +467,70 @@ namespace Gride
         {
             int i = IndexOfFile(full);
             if (i < 0) return false;
+            if (ByPattern)
+            {
+                // a named entry is taken out; a file a pattern gives goes into "exclude"
+                EnsureGroups();
+                GrideBlock::BlockEntries^ a = nullptr;
+                try { a = GrideBlock::Block::WithoutFile(FilePath, Held(), full); } catch (Exception^) { }
+                if (a != nullptr)
+                {
+                    if (!a->Changed) return false;
+                    Apply(a);
+                    return true;
+                }
+                TakeEntry(SourceFiles[i], nullptr);
+            }
             if (GroupOf != nullptr) GroupOf->Remove(SourceFiles[i]);
             SourceFiles->RemoveAt(i);
             return true;
         }
 
+    private:
+        // without the block: a file's own name among the entries taken out, or given its new name
+        void TakeEntry(String^ rel, String^ renamed)
+        {
+            if (GroupEntries == nullptr) return;
+            for each (KeyValuePair<String^, List<String^>^> g in GroupEntries)
+                for (int k = 0; k < g.Value->Count; k++)
+                    if (PathUtil::SamePath(ResolvePath(g.Value[k]), ResolvePath(rel)))
+                    {
+                        if (renamed == nullptr) g.Value->RemoveAt(k); else g.Value[k] = renamed->Replace(L'\\', L'/');
+                        return;
+                    }
+        }
+
+        // the block's answer taken: the entries as they are to be written, the files they give, its line said
+        void Apply(GrideBlock::BlockEntries^ answer)
+        {
+            for (int g = 0; g < answer->Groups->Count; g++)
+            {
+                if (!Groups->Contains(answer->Groups[g])) Groups->Add(answer->Groups[g]);
+                GroupEntries[answer->Groups[g]] = answer->Entries[g];
+            }
+            Exclude = answer->Exclude;
+            ResolveFiles();
+            if (!String::IsNullOrEmpty(answer->Note) && Said != nullptr) Said(String::Concat(Name, ": ", answer->Note));
+        }
+    public:
+
         bool RenameFile(String^ oldFull, String^ newFull)
         {
+            if (ByPattern)
+            {
+                // a named entry follows the file; a file a pattern gives needs nothing written, only looking again
+                EnsureGroups();
+                GrideBlock::BlockEntries^ a = nullptr;
+                try { a = GrideBlock::Block::Renamed(FilePath, Held(), oldFull, newFull); } catch (Exception^) { }
+                if (a != nullptr)
+                {
+                    if (a->Changed) { Apply(a); return true; }
+                    return ResolveFiles();
+                }
+            }
             int i = IndexOfFile(oldFull);
             if (i < 0) return false;
+            if (ByPattern) TakeEntry(SourceFiles[i], RelativePath(newFull));
             String^ g;
             if (GroupOf != nullptr && GroupOf->TryGetValue(SourceFiles[i], g)) { GroupOf->Remove(SourceFiles[i]); GroupOf[RelativePath(newFull)] = g; }
             SourceFiles[i] = RelativePath(newFull);
@@ -467,6 +634,7 @@ namespace Gride
             p->raw = j;
             p->FilePath = Path::GetFullPath(path);
             p->IsReadOnly = false;
+            p->ResolveFiles();           // what the entries give - the files - now that the folder is known (3.4)
             p->Normalize();
             return p;
         }
@@ -476,6 +644,15 @@ namespace Gride
             if (IsReadOnly) throw gcnew InvalidOperationException("Imported CCS projects are read-only.");
             Normalize();
             if (!String::IsNullOrWhiteSpace(VisualStudio)) { JsonSave<GrideProject>(FilePath, this); return; }
+            // A list of names is written as patterns when the names are every file of their kind in their folder:
+            // nothing is lost by it at that moment, and the list no longer goes stale (3.4). Output says so.
+            if (ByPattern)
+            {
+                EnsureGroups();
+                GrideBlock::BlockEntries^ a = nullptr;
+                try { a = GrideBlock::Block::AsPatterns(FilePath, Held()); } catch (Exception^) { }
+                if (a != nullptr && a->Changed) Apply(a);
+            }
             JsonValue^ j = ToOneFormat();
             JsonWriter::WriteFile(FilePath, j);
             raw = j;
@@ -492,6 +669,8 @@ namespace Gride
             p->Groups = gcnew List<String^>();
             p->GroupOf = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
             p->GroupToolchains = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+            p->GroupEntries = gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
+            p->Exclude = j->GetStringList("exclude");
             JsonValue^ groups = j->GetObject("groups");
             if (groups != nullptr)
                 for each (String^ g in groups->KeyNames)
@@ -504,9 +683,11 @@ namespace Gride
                         if (!String::IsNullOrWhiteSpace(w) && !String::Equals(w, "auto", StringComparison::OrdinalIgnoreCase)) p->GroupToolchains[g] = w;
                     }
                     p->Groups->Add(g);
+                    p->GroupEntries[g] = files;
                     for each (String^ f in files)
                     {
-                        if (String::IsNullOrWhiteSpace(f) || p->GroupOf->ContainsKey(f)) continue;
+                        // a pattern's files are the block's to give, once the project's folder is known (Load)
+                        if (String::IsNullOrWhiteSpace(f) || f->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) >= 0 || p->GroupOf->ContainsKey(f)) continue;
                         p->SourceFiles->Add(f);
                         p->GroupOf[f] = g;
                     }
@@ -570,7 +751,7 @@ namespace Gride
             }
             p->ActiveConfiguration = j->GetString("activeConfiguration", nullptr);
             // no groups at all: nothing to keep apart, and every file the project is given is built
-            if (p->Groups->Count == 0) { p->Groups = nullptr; p->GroupOf = nullptr; p->BuildGroups = nullptr; }
+            if (p->Groups->Count == 0) { p->Groups = nullptr; p->GroupOf = nullptr; p->BuildGroups = nullptr; p->GroupEntries = nullptr; }
             return p;
         }
 
@@ -610,7 +791,10 @@ namespace Gride
             JsonValue^ groups = JsonValue::MakeObject();
             for each (String^ g in order)
             {
-                List<String^>^ files = members->ContainsKey(g) ? members[g] : gcnew List<String^>();
+                // a group's entries as they are written - names and patterns; the files they give where it has none
+                List<String^>^ files;
+                if (GroupEntries == nullptr || !GroupEntries->TryGetValue(g, files))
+                    files = members->ContainsKey(g) ? members[g] : gcnew List<String^>();
                 String^ w;
                 if (GroupToolchains != nullptr && GroupToolchains->TryGetValue(g, w))
                 {
@@ -622,6 +806,7 @@ namespace Gride
                 else groups->SetList(g, files);
             }
             j->SetValue("groups", groups);
+            if (Exclude != nullptr && Exclude->Count > 0) j->SetList("exclude", Exclude); else j->Remove("exclude");
             if (IncludePaths->Count > 0) j->SetList("include", IncludePaths); else j->Remove("include");
             if (Libraries->Count > 0) j->SetList("libraries", Libraries); else j->Remove("libraries");
             if (EmulateOnly) j->SetBool("emulateOnly", true); else j->Remove("emulateOnly");
