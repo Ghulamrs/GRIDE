@@ -319,11 +319,35 @@ StmtPtr Parser::declarationBody() {
                 continue;
             }
             const bool early = initialiserNames(d.name);
+            // **The named return value** (1.81): every `return` in this object's scope returns it, so it is the
+            // caller's object from the start - its slot holds the caller's address, as a by-value parameter's
+            // does, and `return` builds nothing. cl and clang leave the move out here, and until 1.81 cpp11
+            // built the object in its own frame and moved its bytes to the caller's.
+            const bool named = !early && quals.alignAs == 0 && !quals.isConstexpr && sretSlot_ != 0 &&
+                               !namedReturnInScope() && namedReturnCandidate(d.name, d.type);
             int off = early ? declare(d.name, d.type, d.pos, quals.alignAs) : 0;
             const std::size_t mine = locals_.size() - 1;
             CtorInit ci = readConstructorInitialiser(d);
-            if (!early) off = declare(d.name, d.type, d.pos, quals.alignAs);
+            if (!early) off = declare(d.name, named ? types_.referenceTo(d.type) : d.type, d.pos, quals.alignAs);
             locals_[early ? mine : locals_.size() - 1].guardsJump = true;
+            if (named) {
+                ExprPtr held(Var::local(d.name, off));
+                held->setType(types_.pointerTo(d.type->unqualified()));
+                ExprPtr caller(Var::local(".sret", sretSlot_));
+                caller->setType(types_.pointerTo(d.type->unqualified()));
+                ExprPtr point(new Assign(std::move(held), std::move(caller)));
+                point->setType(types_.pointerTo(d.type->unqualified()));
+                inits.push_back(StmtPtr(new ExprStmt(std::move(point))));
+                nrvoSlot_ = off;
+                nrvoName_ = d.name;
+                for (std::size_t z = 0; z < ci.ilSetup.size(); z++)
+                    inits.push_back(std::move(ci.ilSetup[z]));
+                inits.push_back(constructLocal(d, off, std::move(ci.args), ci.copyInit, ci.valueInit));
+                const Alive whole{ d.name, off, d.type->unqualified(), true };
+                flushOverObject(inits, whole, d.pos);
+                if (destructorOf(d.type) != nullptr) alive_.push_back(whole);
+                continue;  // the comma belongs to the loop condition
+            }
 
             // The backing array and the list object, before the constructor
             // that reads them - a list-init only.
@@ -337,7 +361,7 @@ StmtPtr Parser::declarationBody() {
             Call *made = ci.args.size() == 1 &&
                          (d.type->nonTrivialCopy() ||
                           destructorOf(d.type) != nullptr)
-                       ? dynamic_cast<Call *>(ci.args[0].get()) : nullptr;
+                       ? resultCall(ci.args[0].get()) : nullptr;
 
             // **And where it is a temporary of the class itself**, `K h = K(5);` and `K h(K(5));`: the temporary
             // is the variable - its slot is the variable's, no copy or move constructor is called, and what
@@ -508,9 +532,11 @@ StmtPtr Parser::declarationBody() {
                 init = isInitializerListType(to) ? buildInitializerList(to->unqualified(), in, bpos, inits)
                                                  : listTemporaryFrom(to, in, true, bpos);
                 init->setXvalue();
-            } else if (peek().is("{")) {
+            } else if (peek().is("{") || (peek().is("=") && peekAt(1).is("{"))) {
                 // [dcl.init.list]/3: `const int &r{9};` binds the reference to the list's one element
-                // (1.27, 2026-10-21, review of 1.25, item 3: only `=` was read here).
+                // (1.27, 2026-10-21, review of 1.25, item 3: only `=` was read here) - and `const int &r = {9};`
+                // is the same initialisation with its `=` (1.80: "expected an expression").
+                consume("=");
                 const std::size_t bpos = peek().pos;
                 OverloadTarget hold(*this, d.type);
                 Init in = parseInitialiser();
@@ -846,7 +872,7 @@ const Type *Parser::classRangeEnds(ExprPtr range, std::size_t rpos,
 StmtPtr Parser::initRangeLocal(const std::string &name, const Type *t, int off,
                                ExprPtr init, std::size_t pos) {
     std::vector<StmtPtr> out;
-    Call *made = dynamic_cast<Call *>(init.get());
+    Call *made = resultCall(init.get());
     const bool owns = t->isStructOrUnion() &&
                       (t->nonTrivialCopy() || destructorOf(t) != nullptr);
     if (made != nullptr && owns && made->type()->unqualified() == t &&
@@ -1448,6 +1474,176 @@ StmtPtr Parser::leaveBody() {
     if (dtorEndLabel_.empty()) return StmtPtr(new Return(nullptr));
     dtorReturned_ = true;
     return StmtPtr(new Goto(dtorEndLabel_));
+}
+
+// **A class whose copy is a call is returned where the caller asked for it** (1.81). Until 1.80 the returned
+// object was built in a slot of this frame and its bytes moved to the caller's, its destructor skipped - an
+// elision that kept no constructor's promise: an object that holds its own address (the end node of
+// std::map, std::set and std::list, a `self` pointer) pointed back into the dead frame, and every map returned
+// by value walked on past its end. A temporary of the class is now built at the caller's address
+// ([class.copy]/31); anything else - an automatic object, a parameter, a call's result, a member of a
+// temporary - is moved there, or copied, by its constructor ([class.copy]/32), and destroyed where it is.
+// Whether `name`, declared here with `type`, is the function's named return value: an object of the class the
+// function returns, whose copy is a call, and every `return` between here and the end of its block returns it
+// by that name - with nothing there declaring the name again, which would make a `return` mean another object.
+// The scan is of tokens and keeps to the safe side: what it cannot tell, it takes for a declaration.
+bool Parser::namedReturnCandidate(const std::string &name, const Type *type) const {
+    if (returnType_ == nullptr || returnType_->isReference() || type->isReference() || type->isArray() ||
+        type->isVolatile())
+        return false;
+    const Type *t = type->unqualified();
+    if (!t->isStructOrUnion() || t != returnType_->unqualified() || !t->nonTrivialCopy()) return false;
+    if (moveConstructorOf(t) == nullptr && copyConstructorOf(t) == nullptr) return false;
+    bool returned = false;
+    int depth = 0;
+    for (std::size_t i = at_; i + 2 < tokens_.size() && tokens_[i].kind != TokenKind::End; i++) {
+        const Token &k = tokens_[i];
+        if (k.is("{")) { depth++; continue; }
+        if (k.is("}")) { if (depth-- == 0) break; continue; }
+        if (k.kind == TokenKind::Keyword && k.is("return")) {
+            if (tokens_[i + 1].kind != TokenKind::Ident || tokens_[i + 1].text != name || !tokens_[i + 2].is(";"))
+                return false;
+            returned = true;
+            continue;
+        }
+        if (k.kind != TokenKind::Ident || k.text != name || i == 0) continue;
+        const Token &before = tokens_[i - 1], &after = tokens_[i + 1];
+        const bool typeBefore = before.kind == TokenKind::Ident || before.is(">") || before.is("*") ||
+                                before.is("&") || before.is("&&") ||
+                                (before.kind == TokenKind::Keyword && !before.is("return") && !before.is("throw") &&
+                                 !before.is("case") && !before.is("goto"));
+        const bool declAfter = after.is(";") || after.is("(") || after.is("{") || after.is("=") || after.is(",") ||
+                               after.is("[") || after.is(")");
+        if (typeBefore && declAfter) return false;
+    }
+    return returned;
+}
+
+bool Parser::namedReturnInScope() const {
+    if (nrvoSlot_ == 0) return false;
+    const Local *l = findLocal(nrvoName_);
+    // The same name at the same offset may be another object, once the first's block has ended and given its
+    // slot back.
+    return l != nullptr && l->offset == nrvoSlot_ && l->type->isReference() && returnType_ != nullptr &&
+           l->type->referent()->unqualified() == returnType_->unqualified();
+}
+
+StmtPtr Parser::returnInPlace(ExprPtr returned, std::size_t pos, bool leavesFunclet) {
+    const Type *cls = returnType_->unqualified();
+    // **The named return value is already the caller's object**: nothing is built, and everything else alive
+    // is destroyed. The move or copy constructor an elision leaves out is still the one [class.copy]/32 chooses.
+    if (namedReturnInScope()) {
+        const Unary *u = dynamic_cast<const Unary *>(returned.get());
+        const Var *v = u != nullptr && u->op() == '*' ? dynamic_cast<const Var *>(&u->operand()) : nullptr;
+        if (v == nullptr || !v->isLocal() || v->offset() != nrvoSlot_)
+            src_.fail(pos, "this 'return' is in the scope of '" + nrvoName_ + "', which the function returns by "
+                           "name, and returns something else - not supported yet; return '" + nrvoName_ +
+                           "', or give the other value a block of its own");
+        const Signature *mc = moveConstructorOf(cls);
+        const Signature *sel = mc != nullptr && !mc->deleted ? mc : copyConstructorOf(cls);
+        if (mc != nullptr && mc->deleted)
+            src_.fail(pos, "'" + returnType_->describe() + "' has a deleted move constructor, and returning '" +
+                           nrvoName_ + "' would choose it - [class.copy]/32");
+        if (sel != nullptr && (sel->deleted || sel->isExplicit))
+            src_.fail(pos, "'" + returnType_->describe() + "' cannot be returned by value - its " +
+                           (sel == mc ? "move" : "copy") + " constructor is " + (sel->deleted ? "deleted" : "explicit"));
+        std::vector<StmtPtr> out;
+        out.push_back(StmtPtr(new ExprStmt(endFullExpression(std::move(returned)))));
+        expect(";");
+        ExprPtr result(new Unary('*', [&]() { ExprPtr p(Var::local(".sret", sretSlot_));
+                                              p->setType(types_.pointerTo(cls)); return p; }()));
+        result->setType(returnType_);
+        if (!alive_.empty() || handlerDepth_ > 0) {
+            for (std::size_t i = alive_.size(); i > 0; i--) {
+                const Alive &a = alive_[i - 1];
+                if (a.byAddress && a.offset == nrvoSlot_) continue;
+                destroyObject(out, a, pos);
+            }
+            endCatches(out, handlerDepth_);
+            if (leavesFunclet) {
+                if (msExit_->retSlot == 0) {
+                    msExit_->retSlot = allocateFrameSlot(returnSlotType());
+                    msExit_->retTemp = ".ret" + std::to_string(refTemps_++);
+                }
+                ExprPtr keep(Var::local(msExit_->retTemp, msExit_->retSlot));
+                keep->setType(returnSlotType());
+                ExprPtr save(new Assign(std::move(keep), std::move(result)));
+                save->setType(returnSlotType());
+                out.push_back(StmtPtr(new ExprStmt(std::move(save))));
+                out.push_back(StmtPtr(new FuncletLeave(msExitLabel(msExit_->ret, "ret"))));
+                return StmtPtr(new Block(std::move(out)));
+            }
+        }
+        out.push_back(StmtPtr(new Return(std::move(result))));
+        return StmtPtr(new Block(std::move(out)));
+    }
+    auto caller = [&]() {
+        ExprPtr p(Var::local(".sret", sretSlot_));
+        p->setType(types_.pointerTo(cls));
+        return p;
+    };
+    checkAssignable(*returned, returnType_, pos, "this function's return type");
+    // [class.copy]/31: the constructor an elided copy would have called is checked all the same.
+    if (returned->type() != nullptr && returned->type()->unqualified() == cls) {
+        const Signature *mc = moveConstructorOf(cls);
+        const Signature *sel = mc != nullptr ? mc : copyConstructorOf(cls);
+        if (sel != nullptr && sel->isExplicit)
+            src_.fail(pos, "'" + returnType_->describe() + "' has an 'explicit' " + (sel == mc ? "move" : "copy") +
+                           " constructor, so it cannot be returned by value - 'return' copy-initialises the "
+                           "caller's object, and that may not pick an explicit constructor even where the copy "
+                           "is elided");
+    }
+    std::vector<StmtPtr> out;
+    ExprPtr at = caller();
+    if (constructInPlace(*returned, cls, at)) {
+        out.push_back(StmtPtr(new ExprStmt(endFullExpression(std::move(returned)))));
+    } else {
+        // [class.copy]/32: an automatic object of the returned class, or a parameter, is moved first.
+        bool automatic = false;
+        if (returned->type() != nullptr && returned->type()->unqualified() == cls) {
+            const Expr *named = returned.get();
+            bool viaDeref = false;
+            if (const Unary *u = dynamic_cast<const Unary *>(named))
+                if (u->op() == '*') { named = &u->operand(); viaDeref = true; }
+            if (const Var *v = dynamic_cast<const Var *>(named))
+                if (v->isLocal())
+                    if (const Local *l = findLocal(v->name()))
+                        automatic = viaDeref ? l->isParameter && l->byValueByAddress : !l->type->isReference();
+        }
+        if (automatic && moveConstructorOf(cls) != nullptr) returned->setXvalue();
+        Init clause;
+        clause.value = std::move(returned);
+        clause.pos = pos;
+        ExprPtr made = constructListedElement(cls, clause, std::move(at), pos);
+        out.push_back(StmtPtr(new ExprStmt(endFullExpression(std::move(made)))));
+    }
+    expect(";");
+    auto result = [&]() {
+        ExprPtr r(new Unary('*', caller()));
+        r->setType(returnType_);
+        return r;
+    };
+    if (!alive_.empty() || handlerDepth_ > 0) {
+        emitDestructors(out, 0, pos);
+        endCatches(out, handlerDepth_);
+        // A handler's funclet hands the value to its parent, which returns it: the parent copies the
+        // saved bytes back to the caller's object, where they already are.
+        if (leavesFunclet) {
+            if (msExit_->retSlot == 0) {
+                msExit_->retSlot = allocateFrameSlot(returnSlotType());
+                msExit_->retTemp = ".ret" + std::to_string(refTemps_++);
+            }
+            ExprPtr keep(Var::local(msExit_->retTemp, msExit_->retSlot));
+            keep->setType(returnSlotType());
+            ExprPtr save(new Assign(std::move(keep), result()));
+            save->setType(returnSlotType());
+            out.push_back(StmtPtr(new ExprStmt(std::move(save))));
+            out.push_back(StmtPtr(new FuncletLeave(msExitLabel(msExit_->ret, "ret"))));
+            return StmtPtr(new Block(std::move(out)));
+        }
+    }
+    out.push_back(StmtPtr(new Return(result())));
+    return StmtPtr(new Block(std::move(out)));
 }
 
 void Parser::checkJump(const std::vector<JumpGuard> &from,
@@ -2687,6 +2883,11 @@ StmtPtr Parser::statementBody() {
         if (!returnType_->isReference())
             if (ExprPtr made = userConversion(returnType_, returned, pos))
                 returned = std::move(made);
+        if (!returnType_->isReference() && returnType_->isStructOrUnion() && sretSlot_ != 0 &&
+            returnType_->unqualified()->nonTrivialCopy() &&
+            (copyConstructorOf(returnType_->unqualified()) != nullptr ||
+             moveConstructorOf(returnType_->unqualified()) != nullptr))
+            return returnInPlace(std::move(returned), pos, leavesFunclet);
         bool ownedTemporary = false;
         if (!returnType_->isReference() && returnType_->isStructOrUnion()) {
             // A temporary of the returned class is the returned object whether or not the class has a

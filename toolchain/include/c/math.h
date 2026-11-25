@@ -141,8 +141,15 @@ double fmod(double, double);
    _trunc and _nround); the emulator answers to the same names. */
 double __c6xabi_trunc(double);
 double __c6xabi_nround(double);
+#ifdef __cplusplus
+/* [headers]/6: in C++ what C declares as a function is a function, never a macro - `trunc` as one turned
+   <fstream>'s ios_base::trunc into ios_base::__c6xabi_trunc where <cmath> came first (cpp11 1.83). */
+inline double trunc(double x) { return __c6xabi_trunc(x); }
+inline double round(double x) { return __c6xabi_nround(x); }
+#else
 #define trunc __c6xabi_trunc
 #define round __c6xabi_nround
+#endif
 #else
 double trunc(double);
 double round(double);

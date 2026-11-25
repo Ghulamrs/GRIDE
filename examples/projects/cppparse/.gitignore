@@ -1,0 +1,13 @@
+# Build outputs
+*.exe
+*.obj
+*.pdb
+*.ilk
+
+# cppparse build and test outputs
+sandbox/obj/
+sandbox/out/
+sandbox/vs/
+sandbox/debug/
+.vs/
+*.vcxproj.user

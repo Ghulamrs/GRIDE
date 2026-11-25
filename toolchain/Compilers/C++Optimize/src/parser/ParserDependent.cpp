@@ -140,8 +140,22 @@ const DepExpr *Parser::depUnary(bool angle) {
         }
     if (peek().is("sizeof")) {
         at_++;
-        if (peek().is("...")) depRefuse(pos, "'sizeof...'");
         DepExpr n;
+        // `sizeof...(I)` of a template parameter pack: `Table<int, sizeof...(I)> squares(Seq<I...>)` (1.82: refused).
+        if (peek().is("...")) {
+            at_++;
+            const bool paren = consume("(");
+            const auto pk = peek().kind == TokenKind::Ident ? packs_.find(peek().text) : packs_.end();
+            if (pk == packs_.end() || pk->second.functionParameter || pk->second.types.size() != 1 ||
+                pk->second.types[0] == nullptr || pk->second.types[0]->kind() != Kind::TemplateParam)
+                depRefuse(pos, "'sizeof...' of anything but a template parameter pack");
+            n.op = DepExpr::SizeofPack;
+            n.index = static_cast<int>(pk->second.types[0]->length());
+            n.type = types_.get(target_.sizeType());
+            at_++;
+            if (paren) expect(")");
+            return depNode(n);
+        }
         if (peek().is("(") && parenHoldsTypeId()) {
             at_++;
             StorageClass sc;
@@ -326,8 +340,9 @@ const DepExpr *Parser::depPrimary(bool angle) {
             if (peekAt(k + 1).is("<") && isClassTemplate(written)) {
                 std::size_t j = k + 1;
                 for (int depth = 0; peekAt(j).kind != TokenKind::End; j++) {
-                    if (peekAt(j).is("<") || peekAt(j).is("(")) depth++;
-                    else if (peekAt(j).is(">") || peekAt(j).is(")")) { if (--depth == 0) break; }
+                    if (depth > 0 && (peekAt(j).is("(") || peekAt(j).is("["))) { j = groupCloseAt(at_ + j) - at_; continue; }
+                    if (peekAt(j).is("<")) depth++;
+                    else if (peekAt(j).is(">")) { if (--depth == 0) break; }
                     else if (peekAt(j).is(">>")) { depth -= 2; if (depth <= 0) break; }
                 }
                 if (peekAt(j + 1).is("::") && peekAt(j + 2).kind == TokenKind::Ident && !peekAt(j + 3).is("(") &&

@@ -379,7 +379,11 @@ ExprPtr Parser::memberPointerExpr() {
             addr->setType(types_.pointerTo(of->unqualified()));
             ExprPtr mp = memberPointerExpr();
             refuseMemberPointerCategory(*mp, lvalue, pos);
+            const bool dataMember = mp->type() != nullptr && mp->type()->isMemberPointer();
             n = applyMemberPointer(std::move(addr), std::move(mp), pos, constObject, volatileObject);
+            // [expr.mptr.oper]/6 (CWG 1213): `E1.*E2` of a data member has E1's value category - an xvalue
+            // for an object that is not an lvalue, so `decltype(S().*pm)` is `T &&`.
+            if (!lvalue && dataMember && n->type() != nullptr && !n->type()->isFunction()) n->setXvalue();
             continue;
         }
         if (consume("->*")) {
@@ -767,7 +771,49 @@ ExprPtr Parser::compound(BinOp op, ExprPtr target, ExprPtr value, std::size_t po
     return node;
 }
 
+// **[expr.ass]/1 and [expr.pre.incr]/1: an assignment and a prefix `++` are lvalues that name their left
+// operand**, so `(a = b) = c`, `(a += 1) += 2`, `++ ++a` and `(++a)++` go on with that operand (1.80: each was
+// refused as "not something that can be assigned to"; a reference bound to one has named it again since
+// before). The assignment an lvalue of that kind was made by, or null.
+static const Assign *assignedBy(const Expr &e) {
+    if (e.declCategory() != Expr::Category::Lvalue) return nullptr;
+    if (const Assign *a = dynamic_cast<const Assign *>(&e)) return a;
+    // what afterAssigned leaves: the earlier assignments, then the last one
+    if (const Comma *c = dynamic_cast<const Comma *>(&e)) return dynamic_cast<const Assign *>(&c->right());
+    return nullptr;
+}
+
+// Where `n` is such an lvalue and its operand can be named twice - it has no effects of its own - `n` becomes
+// that operand named again, and what is returned is to be evaluated first. Null, and `n` as it was, otherwise.
+ExprPtr Parser::takeAssigned(ExprPtr &n) {
+    const Assign *as = assignedBy(*n);
+    if (as == nullptr) return nullptr;
+    if (const MemberAccess *m = dynamic_cast<const MemberAccess *>(&as->target()))
+        if (m->isBitField()) return nullptr;
+    ExprPtr again = clonePure(as->target());
+    if (!again) return nullptr;
+    ExprPtr first = std::move(n);
+    n = std::move(again);
+    return first;
+}
+
+// `first`, then `r`: the value, type and category are r's.
+ExprPtr Parser::afterAssigned(ExprPtr first, ExprPtr r) {
+    if (!first) return r;
+    const Type *t = r->type();
+    const Expr::Category category = r->declCategory();
+    ExprPtr both(new Comma(std::move(first), std::move(r)));
+    both->setType(t);
+    both->setDeclCategory(category);
+    return both;
+}
+
 ExprPtr Parser::incDec(ExprPtr target, bool increment, bool prefix, std::size_t pos) {
+    if (ExprPtr first = takeAssigned(target)) {
+        ExprPtr r = incDec(std::move(target), increment, prefix, pos);
+        if (prefix && dynamic_cast<const Assign *>(r.get())) r->setDeclCategory(Expr::Category::Lvalue);
+        return afterAssigned(std::move(first), std::move(r));
+    }
     // **The dummy `int` is how the standard tells the two apart**, and it is a
     // real parameter: [over.inc] gives the postfix form an extra int and passes 0
     // in it, so postfix is the ordinary two-operand resolution and prefix the one.
@@ -944,6 +990,22 @@ ExprPtr Parser::conditional() {
     const Type *tb = b->type();
     const Type *result = nullptr;
 
+    // **What an arm built, only that arm destroys, whatever the `?:` gives** (1.81: only a class result guarded
+    // its arms' temporaries, and `c ? m : atoi(s.substr(k).c_str())` destroyed a string that was never built,
+    // and `c ? make().v : 2` the temporary twice where it was). A guard is set at the end of the arm, and the
+    // full-expression's end destroys under it.
+    auto guardArm = [&](ExprPtr arm, std::size_t from, std::size_t to) -> ExprPtr {
+        if (arm->type() == nullptr || !arm->type()->isVoid()) return markSkippableTemporaries(std::move(arm), from, to);
+        for (std::size_t k = from; k < to && k < pendingTemps_.size(); k++) {
+            if (pendingTemps_[k].flag != 0 || destructorOf(pendingTemps_[k].type) == nullptr) continue;
+            pendingTemps_[k].flag = guardFlag();
+            ExprPtr mark(new Comma(std::move(arm), setGuard(pendingTemps_[k].flag, 1)));
+            mark->setType(types_.get(Kind::Void));
+            arm = std::move(mark);
+        }
+        return arm;
+    };
+
     // **[expr.cond]/2: a throw-expression arm takes the other arm's type**
     // (`b ? 7 : throw 1` is an int); a class-typed other arm would need its
     // temporary built by the arm, not done yet.
@@ -1003,6 +1065,8 @@ ExprPtr Parser::conditional() {
         at->setType(ptr);
         ExprPtr bt(new Unary('&', std::move(b)));
         bt->setType(ptr);
+        at = guardArm(std::move(at), tempsBeforeA, tempsAfterA);
+        bt = guardArm(std::move(bt), tempsAfterA, tempsAfterB);
         ExprPtr which(new Conditional(std::move(cond), std::move(at),
                                       std::move(bt)));
         which->setType(ptr);
@@ -1094,6 +1158,8 @@ ExprPtr Parser::conditional() {
                        ta->describe() + "' and '" + tb->describe() + "'");
     }
 
+    a = guardArm(std::move(a), tempsBeforeA, tempsAfterA);
+    b = guardArm(std::move(b), tempsAfterA, tempsAfterB);
     ExprPtr n(new Conditional(std::move(cond), std::move(a), std::move(b)));
     n->setType(result);
     return n;
@@ -1118,7 +1184,17 @@ ExprPtr Parser::assign() {
     // [expr.ass]/1: a throw-expression is an assignment-expression (1.27).
     if (peek().is("throw")) return throwExpression();
     ExprPtr n = conditional();
+    static const char *const kAssigning[] = { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+    for (const char *op : kAssigning)
+        if (peek().is(op)) {
+            if (ExprPtr first = takeAssigned(n)) return afterAssigned(std::move(first), assignFrom(std::move(n)));
+            break;
+        }
+    return assignFrom(std::move(n));
+}
 
+// The rest of an assignment-expression, its left operand read.
+ExprPtr Parser::assignFrom(ExprPtr n) {
     static const struct { const char *tok; BinOp op; } kCompound[] = {
         { "+=", BinOp::Add }, { "-=", BinOp::Sub }, { "*=", BinOp::Mul },
         { "/=", BinOp::Div }, { "%=", BinOp::Mod }, { "&=", BinOp::BitAnd },

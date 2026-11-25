@@ -83,6 +83,21 @@ const Token &Parser::peekAt(std::size_t n) const {
     return i < tokens_.size() ? tokens_[i] : tokens_.back();
 }
 
+// The index of the `)`, `]` or `}` that closes the group opening at tokens_[i]; the last token where none does.
+// The scans that look for the `>` of a template-argument-list step over a group whole with it:
+// `X<decltype(a < b), bool>` and `X<(n >> 1)>` close at their own `>`, whatever stands between the parentheses
+// (1.80: each scan counted the angles inside, and `f(std::is_same<decltype(1 < 2), bool>::value)` was refused).
+std::size_t Parser::groupCloseAt(std::size_t i) const {
+    int depth = 0;
+    for (; i < tokens_.size(); i++) {
+        const Token &t = tokens_[i];
+        if (t.kind == TokenKind::End) break;
+        if (t.is("(") || t.is("[") || t.is("{")) depth++;
+        else if ((t.is(")") || t.is("]") || t.is("}")) && --depth <= 0) return i;
+    }
+    return tokens_.size() - 1;
+}
+
 bool Parser::consume(const char *s) {
     if (!peek().is(s)) return false;
     at_++;
@@ -679,6 +694,7 @@ std::size_t Parser::qualifiedTypeEndPastArgs() const {
     for (;; after++) {
         const Token &t = peekAt(after);
         if (t.kind == TokenKind::End) return 0;
+        if (depth > 0 && (t.is("(") || t.is("["))) { after = groupCloseAt(at_ + after) - at_; continue; }
         if (t.is("<")) depth++;
         else if (t.is(">")) { if (--depth == 0) return after + 1; }
         else if (t.is(">>")) { depth -= 2; if (depth <= 0) return after + 1; }
@@ -698,6 +714,7 @@ std::size_t Parser::temporaryCallEnd(std::size_t *open) const {
         for (k = 1;; k++) {
             const Token &t = peekAt(k);
             if (t.kind == TokenKind::End || t.is(";")) return 0;
+            if (depth > 0 && (t.is("(") || t.is("["))) { k = groupCloseAt(at_ + k) - at_; continue; }
             if (t.is("<")) depth++;
             else if (t.is(">")) { if (--depth == 0) { k++; break; } }
             else if (t.is(">>")) { depth -= 2; if (depth <= 0) { k++; break; } }
@@ -787,6 +804,7 @@ bool Parser::atDeclarationStart() const {
         for (;; after++) {
             const Token &t = peekAt(after);
             if (t.kind == TokenKind::End) { after = 0; break; }
+            if (depth > 0 && (t.is("(") || t.is("["))) { after = groupCloseAt(at_ + after) - at_; continue; }
             if (t.is("<")) depth++;
             else if (t.is(">")) { if (--depth == 0) { after++; break; } }
             else if (t.is(">>")) { depth -= 2; if (depth <= 0) { after++; break; } }
@@ -902,7 +920,11 @@ Parser::FunctionState Parser::captureFunctionState() const {
     s.localSerial = localSerial_;
     s.thisOffset = thisOffset_;
     s.currentClass = currentClass_;
+    s.friendScope = friendScope_;
     s.returnType = returnType_;
+    s.sretSlot = sretSlot_;
+    s.nrvoSlot = nrvoSlot_;
+    s.nrvoName = nrvoName_;
     s.deducingReturn = deducingReturn_;
     s.unevaluated = unevaluated_;
     s.lambdaCount = lambdaCount_;
@@ -978,7 +1000,11 @@ void Parser::restoreFunctionState(const FunctionState &s) {
     localSerial_ = s.localSerial;
     thisOffset_ = s.thisOffset;
     currentClass_ = s.currentClass;
+    friendScope_ = s.friendScope;
     returnType_ = s.returnType;
+    sretSlot_ = s.sretSlot;
+    nrvoSlot_ = s.nrvoSlot;
+    nrvoName_ = s.nrvoName;
     deducingReturn_ = s.deducingReturn;
     unevaluated_ = s.unevaluated;
     lambdaCount_ = s.lambdaCount;
@@ -1055,7 +1081,11 @@ void Parser::clearFunctionState() {
     localSerial_ = 0;
     thisOffset_ = 0;
     currentClass_ = nullptr;
+    friendScope_ = nullptr;
     returnType_ = nullptr;
+    sretSlot_ = 0;
+    nrvoSlot_ = 0;
+    nrvoName_.clear();
     deducingReturn_ = nullptr;
     lambdaCount_ = 0;
     unevaluated_ = 0;
@@ -1140,12 +1170,19 @@ void Parser::replayInlineBodies(std::vector<PendingBody> mine) {
         pendingDefaults_.clear();
         pendingNoexcept_ = false;
         pendingSpec_ = DynamicSpec();
+        // Each body is a function of its own: nothing the one before left pending is this one's to destroy, at
+        // offsets of this frame (1.81).
+        pendingTemps_.clear();
+        statementTemps_.clear();
+        guardSlots_.clear();
         const bool scoped = mine[i].freeFunction && !mine[i].tag.empty();
         const Type *scope = scoped ? findTypedef(mine[i].tag) : nullptr;
         if (scope != nullptr) classStack_.push_back(scope);
         friendDeclaration_ = mine[i].freeFunction;
         if (mine[i].freeFunction) namespaceStack_ = mine[i].friendNamespace;
+        friendScope_ = scope != nullptr && scope->isStructOrUnion() ? scope->unqualified() : nullptr;
         topLevel(*current_);
+        friendScope_ = nullptr;
         namespaceStack_ = wasNamespace;
         friendDeclaration_ = wasFriend;
         if (scope != nullptr) classStack_.pop_back();

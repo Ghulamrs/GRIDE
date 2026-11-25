@@ -238,9 +238,64 @@ bool Parser::noexceptOperandMayNameParameters(std::size_t from) const {
     return false;
 }
 
+// The function just declared takes the specification that waits for its class, if one does.
+void Parser::keepDeferredSpec() {
+    if (!specDeferred_) return;
+    specDeferred_ = false;
+    if (functions_.empty() || classStack_.empty()) return;
+    DeferredSpec d;
+    d.cls = classStack_.back();
+    d.function = functions_.size() - 1;
+    d.operandAt = specOperandAt_;
+    d.paramsOpen = specParamsOpen_;
+    deferredSpecs_.push_back(d);
+}
+
+// The class is complete: each of its kept specifications is read where it was written, its members in scope.
+// One may ask another's - `noexcept(noexcept(T().touch()))` of a constructor and a member declared below - so
+// they are read again until a whole round changes nothing; what an early reading answered is only a start.
+void Parser::settleDeferredSpecs(const Type *cls) {
+    std::vector<DeferredSpec> mine;
+    for (std::size_t k = 0; k < deferredSpecs_.size(); ) {
+        if (deferredSpecs_[k].cls != cls) { k++; continue; }
+        mine.push_back(deferredSpecs_[k]);
+        deferredSpecs_.erase(deferredSpecs_.begin() + static_cast<std::ptrdiff_t>(k));
+    }
+    if (mine.empty()) return;
+    const std::size_t resume = at_;
+    // (currentClass_ may still name the class of the last member defined outside its class)
+    const Type *wasClass = currentClass_;
+    currentClass_ = cls;
+    for (std::size_t round = 0; round <= mine.size(); round++) {
+        bool changed = false;
+        for (const DeferredSpec &d : mine) {
+            if (d.function >= functions_.size()) continue;
+            at_ = d.operandAt;
+            if (d.paramsOpen != 0) { declareParametersAt(d.paramsOpen); at_ = d.operandAt; }
+            const long long value = constantExpression("a constant in 'noexcept('");
+            if (d.paramsOpen != 0) {
+                locals_.resize(scopeStarts_.back());
+                scopeStarts_.pop_back();
+            }
+            expect(")");
+            if (functions_[d.function].isNoexcept != (value != 0)) changed = true;
+            functions_[d.function].isNoexcept = value != 0;
+            functions_[d.function].spec.allowsAll = value == 0;
+        }
+        if (!changed) break;
+    }
+    at_ = resume;
+    currentClass_ = wasClass;
+    // [except.spec]/5, which the declaration left for here: an overrider promises no less than what it overrides.
+    for (const DeferredSpec &d : mine)
+        if (d.function < functions_.size() && functions_[d.function].isVirtual)
+            checkOverride(cls, functions_[d.function], functions_[d.function].deleted, tokens_[d.operandAt].pos);
+}
+
 bool Parser::exceptionSpecification() {
     skipAttributes();
     pendingSpec_ = DynamicSpec();
+    specDeferred_ = false;
     bool noexc = false;
     if (consume("noexcept")) {
         noexc = true;
@@ -265,11 +320,53 @@ bool Parser::exceptionSpecification() {
                 }
             }
             const std::size_t operandAt = at_;
-            if (open != 0) { declareParametersAt(open); at_ = operandAt; }
-            const long long value = constantExpression("a constant in 'noexcept('");
-            if (open != 0) {
-                locals_.resize(scopeStarts_.back());
-                scopeStarts_.pop_back();
+            // CWG 1330: in a class still being defined the operand may fail for a member declared below it;
+            // then it waits for the class (keepDeferredSpec, settleDeferredSpecs).
+            const bool mayWait = !classStack_.empty() && !classStack_.back()->isComplete() && !patternOnly_ &&
+                                 !src_.inTrial();
+            const std::size_t localsWere = locals_.size(), scopesWere = scopeStarts_.size();
+            long long value = 0;
+            bool waits = false;
+            if (mayWait) {
+                std::size_t after = 0;
+                try {
+                    Trial trial(this);
+                    if (open != 0) { declareParametersAt(open); at_ = operandAt; }
+                    value = constantExpression("a constant in 'noexcept('");
+                    after = at_;
+                } catch (const SubstitutionFailure &f) {
+                    if (f.unsupported) src_.fail(f.pos, f.why);
+                    waits = true;
+                }
+                locals_.resize(localsWere);
+                scopeStarts_.resize(scopesWere);
+                if (waits) {
+                    // to the `)` that closes `noexcept(`
+                    at_ = operandAt;
+                    for (int depth = 1; peek().kind != TokenKind::End; at_++) {
+                        if (peek().is("(") || peek().is("[") || peek().is("{")) depth++;
+                        else if ((peek().is(")") || peek().is("]") || peek().is("}")) && --depth == 0) break;
+                    }
+                    value = 0;
+                } else {
+                    at_ = after;
+                }
+                // An operand that names anything is read again with the class complete, whatever it
+                // answered here: a member declared below may change what a call in it finds.
+                bool names = waits;
+                for (std::size_t i = operandAt; i < at_ && !names; i++) names = tokens_[i].kind == TokenKind::Ident;
+                if (names) {
+                    specDeferred_ = true;
+                    specOperandAt_ = operandAt;
+                    specParamsOpen_ = open;
+                }
+            } else {
+                if (open != 0) { declareParametersAt(open); at_ = operandAt; }
+                value = constantExpression("a constant in 'noexcept('");
+                if (open != 0) {
+                    locals_.resize(scopeStarts_.back());
+                    scopeStarts_.pop_back();
+                }
             }
             expect(")");
             noexc = value != 0;
@@ -389,8 +486,23 @@ const Parser::ConstexprSlot *Parser::constexprSlot(const Var &v) const {
 
 bool Parser::enterConstexprCall(const Call &c, const ConstexprFn **out,
                                 std::size_t pos) const {
-    auto it = constexprFns_.find(c.symbol());
-    if (it == constexprFns_.end() && instantiateForConstant(c.symbol())) it = constexprFns_.find(c.symbol());
+    std::string symbol = c.symbol();
+    // **A call through a pointer that names one function** - `F(x)` with F a template argument `&sq` - is a
+    // call of that function ([expr.const]/2; 1.82: `apply<sq>(3)` did not fold).
+    if (c.callee() != nullptr) {
+        const Expr *e = c.callee();
+        for (;;) {
+            if (const Cast *k = dynamic_cast<const Cast *>(e)) { e = &k->value(); continue; }
+            if (const Unary *u = dynamic_cast<const Unary *>(e))
+                if (u->op() == '&' || u->op() == '*') { e = &u->operand(); continue; }
+            break;
+        }
+        const Var *v = dynamic_cast<const Var *>(e);
+        if (v == nullptr || v->isLocal() || v->type() == nullptr || !v->type()->isFunction()) return false;
+        symbol = v->symbol();
+    }
+    auto it = constexprFns_.find(symbol);
+    if (it == constexprFns_.end() && instantiateForConstant(symbol)) it = constexprFns_.find(symbol);
     if (it == constexprFns_.end()) return false;
     const ConstexprFn &fn = it->second;
     if (fn.value == nullptr || c.args().size() != fn.slots.size())
@@ -1090,7 +1202,12 @@ bool Parser::foldObject(const Expr &e, ConstObject *out, std::size_t pos) const 
     bool ok = false;
     ConstObjectPtr obj;
     int at = 0;
-    if (const Call *c = dynamic_cast<const Call *>(&e)) {
+    const auto made = foldedAggregates_.find(&e);
+    const Var *list = made != foldedAggregates_.end() ? aggregateTemporaryVar(e) : nullptr;
+    if (list != nullptr && list->name() == made->second.first) {
+        *out = made->second.second;
+        ok = true;
+    } else if (const Call *c = dynamic_cast<const Call *>(&e)) {
         const ConstexprFn *fn = nullptr;
         if (enterConstexprCall(*c, &fn, pos)) {
             ok = foldObject(*fn->value, out, pos);
@@ -1110,6 +1227,11 @@ bool Parser::foldObject(const Expr &e, ConstObject *out, std::size_t pos) const 
         ConstObject whole;
         ok = !m->isBitField() && foldObject(m->object(), &whole, pos);
         if (ok) *out = subObject(whole, m->offset(), t->size(target_));
+    } else if (const Conditional *c = dynamic_cast<const Conditional *>(&e)) {
+        // `n == 0 ? P(1) : P(pw(n - 1).r * 2)` - the arm the condition chooses (1.82: a class value through a
+        // recursive constexpr function did not fold).
+        long long chosen = 0;
+        ok = fold(c->cond(), &chosen, pos) && foldObject(chosen ? c->thenArm() : c->elseArm(), out, pos);
     }
     if (scratch) constexprFrames_.pop_back();
     return ok;

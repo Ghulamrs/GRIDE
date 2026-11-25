@@ -102,6 +102,7 @@ const Type *Parser::templateIdQualifier(std::size_t *member) {
             angle = true;
             int depth = 0;
             for (; i < tokens_.size(); i++) {
+                if (depth > 0 && (tokens_[i].is("(") || tokens_[i].is("["))) { i = groupCloseAt(i); continue; }
                 if (tokens_[i].is("<")) depth++;
                 else if (tokens_[i].is(">")) depth--;
                 else if (tokens_[i].is(">>")) depth -= 2;
@@ -197,6 +198,16 @@ ExprPtr Parser::overloadedBinary(BinOp op, ExprPtr &lhs, ExprPtr &rhs,
                                soleNumericConversion(rt)->name, pos,
                                std::move(none));
             moved = true;
+        }
+        const bool compares = op == BinOp::Eq || op == BinOp::Ne || op == BinOp::Lt || op == BinOp::Le ||
+                              op == BinOp::Gt || op == BinOp::Ge;
+        // a comparison goes back to its own rules with what the classes became: two pointers, a pointer and
+        // `nullptr` (1.80: `p == nullptr` of a class that converts to a pointer was "cannot be combined")
+        if (moved && compares && !l->type()->unqualified()->isStructOrUnion() &&
+            !r->type()->unqualified()->isStructOrUnion()) {
+            lhs = std::move(l);
+            rhs = std::move(r);
+            return nullptr;
         }
         if (moved && !l->type()->unqualified()->isStructOrUnion() &&
             !r->type()->unqualified()->isStructOrUnion())
@@ -1288,6 +1299,14 @@ ExprPtr Parser::primary(Program *program) {
         // object's** - [expr.prim.lambda]. The closure's own `this` is not
         // what the reader wrote and is of no use to them.
         if (ExprPtr held = capturedThisPointer()) return held;
+        // [expr.prim.general]/3: `this` may be written in a member function's declarator after its
+        // cv-qualifiers - a trailing return type, an exception-specification - where nothing evaluates it:
+        // `auto g() -> decltype(this->v);` in the class body (1.80).
+        if (unevaluated_ > 0 && !classStack_.empty() && !classStack_.back()->isComplete() && !inStaticMember_) {
+            ExprPtr v(Var::local("this", thisOffset_));
+            v->setType(types_.pointerTo(classStack_.back()->unqualified()));
+            return v;
+        }
         if (currentClass_ == nullptr)
             src_.fail(pos, "'this' is only inside a member function, and this "
                            "is not one");
@@ -1297,6 +1316,10 @@ ExprPtr Parser::primary(Program *program) {
                            "function - it is not called on an object, so there "
                            "is none to point at");
         const Local *slot = findLocal("this");
+        // (a `this` left standing by the last function defined is not this class's - see the bare call below)
+        if (slot != nullptr && (slot->type == nullptr || !slot->type->isPointer() ||
+                                slot->type->pointee()->unqualified() != currentClass_->unqualified()))
+            slot = nullptr;
         ExprPtr v(Var::local("this", slot != nullptr ? slot->offset : thisOffset_));
         v->setType(slot != nullptr ? slot->type
                                    : types_.pointerTo(currentClass_));
@@ -1339,6 +1362,9 @@ ExprPtr Parser::primary(Program *program) {
             ((peekAt(1).is("(") &&
               (findMemberOwner(currentClass_, peek().text) != nullptr ||
                memberTemplateOwner(currentClass_, peek().text) != nullptr)) ||
+             // `get<T>(key)` names the class's member template before std::get (1.82: the namespace's
+             // template was called, and the class's second `get` was never instantiated).
+             (peekAt(1).is("<") && memberTemplateOwner(currentClass_, peek().text) != nullptr) ||
              (!peekAt(1).is("<") && (currentClass_->findMember(peek().text) != nullptr ||
                                      currentClass_->findStaticMember(peek().text) != nullptr)));
         if (!memberFirst) return templateCall(program);
@@ -2123,22 +2149,31 @@ ExprPtr Parser::primary(Program *program) {
         // An unqualified call inside a member function looks for a member of this class first -
         // [class.mfct.non-static] makes `secret()` mean `this->secret()` - before the free-function
         // branch calls it undeclared. **A class's own name inside it is not a member function.**
+        // In a member's declarator inside the class body - a trailing return type, an exception-specification -
+        // the class is the one being defined, and an operand that is not evaluated may call its members.
+        // (There currentClass_ is not this class - it is null, or still the class of the last member function
+        // defined before it - so the class being defined is asked of classStack_.)
+        const bool inClassBody = !classStack_.empty() && !classStack_.back()->isComplete();
+        const Type *memberScope = inClassBody && unevaluated_ > 0 ? classStack_.back()->unqualified() : currentClass_;
         bool inherited = false;
-        for (const Type *c = currentClass_; c != nullptr; c = c->base()) {
+        for (const Type *c = memberScope; c != nullptr; c = c->base()) {
             if (name == localOf(c->tag())) break;
-            if (c != currentClass_ && inDependentBase(currentClass_, c)) break;
+            if (c != memberScope && inDependentBase(memberScope, c)) break;
             if (overloadsOf(c->tag() + "::" + name) != nullptr) { inherited = true; break; }
         }
         // **A static member called by its bare name, from inside the class.**
         // [class.static]/1 makes it `C::f(...)` and not `this->f(...)`: the
         // object is not merely unused, it is absent.
-        if (peekAt(1).is("(") && !callsThroughObject && !blockUsingFunctions_.count(name) && currentClass_ != nullptr &&
+        // A friend's body written in its class looks there too, [basic.lookup.unqual]/9 (1.82: it did not, and
+        // all three users of the trial of Setup 1.10.5 qualified their static helpers by hand).
+        const Type *staticHome = currentClass_ != nullptr ? currentClass_ : friendScope_;
+        if (peekAt(1).is("(") && !callsThroughObject && !blockUsingFunctions_.count(name) && staticHome != nullptr &&
             l == nullptr && g == nullptr) {
             std::string key;
             // Then the classes around it, [basic.lookup.unqual]/7, as the static data members above.
-            std::vector<const Type *> roots(1, currentClass_);
+            std::vector<const Type *> roots(1, staticHome);
             if (!inherited)
-                for (const Type *e = currentClass_->enclosing(); e != nullptr; e = e->enclosing()) roots.push_back(e);
+                for (const Type *e = staticHome->enclosing(); e != nullptr; e = e->enclosing()) roots.push_back(e);
             roots.push_back(lambdaScope());
             for (const Type *root : roots)
                 for (const Type *c = root; c != nullptr && key.empty(); c = c->base())
@@ -2180,15 +2215,25 @@ ExprPtr Parser::primary(Program *program) {
             }
         }
 
-        if (peekAt(1).is("(") && !callsThroughObject && !blockUsingFunctions_.count(name) && currentClass_ != nullptr &&
+        if (peekAt(1).is("(") && !callsThroughObject && !blockUsingFunctions_.count(name) && memberScope != nullptr &&
             l == nullptr && g == nullptr && inherited) {
-            if (const Local *self = findLocal("this")) {
+            const Local *self = inClassBody && unevaluated_ > 0 ? nullptr : findLocal("this");
+            // A held body's declarator is read again before its function begins, and the `this` then standing
+            // is the last function's - another class's, as likely as not. Only this class's own is the object.
+            if (self != nullptr && (self->type == nullptr || !self->type->isPointer() ||
+                                    self->type->pointee()->unqualified() != memberScope->unqualified()))
+                self = nullptr;
+            // [expr.prim.general]/3: in a member function's declarator `this` is there too, for an operand
+            // that is not evaluated - `noexcept(noexcept(helper()))`, `-> decltype(helper())` - as the
+            // `this` expression has it (1.80: the bare call was "not declared" where `this->helper()` was read).
+            if (self != nullptr || (unevaluated_ > 0 && !inStaticMember_)) {
                 at_ += 2;
-                ExprPtr me(Var::local("this", self->offset));
-                me->setType(self->type);
+                const Type *selfType = self != nullptr ? self->type : types_.pointerTo(memberScope);
+                ExprPtr me(Var::local("this", self != nullptr ? self->offset : thisOffset_));
+                me->setType(selfType);
                 ExprPtr obj(new Unary('*', std::move(me)));
-                obj->setType(self->type->pointee());
-                return memberCall(std::move(obj), self->type->pointee(), name, pos);
+                obj->setType(selfType->pointee());
+                return memberCall(std::move(obj), selfType->pointee(), name, pos);
             }
         }
 
@@ -2411,6 +2456,7 @@ bool Parser::atNamePath() const {
             for (;; k++) {
                 const Token &t = peekAt(k);
                 if (t.kind == TokenKind::End || t.is(";")) return false;
+                if (depth > 0 && (t.is("(") || t.is("["))) { k = groupCloseAt(at_ + k) - at_; continue; }
                 if (t.is("<")) depth++;
                 else if (t.is(">")) { if (--depth == 0) { k++; break; } }
                 else if (t.is(">>")) { depth -= 2; if (depth <= 0) { k++; break; } }
@@ -2604,8 +2650,12 @@ ExprPtr Parser::bindReference(const Type *ref, ExprPtr init, std::size_t pos,
 
     // **An assignment and a prefix `++` are lvalues naming their left operand** ([expr.ass]/1): bound
     // as `*(a = b, &a)`, the operand named again - which needs it free of effects to be named twice.
-    if (init->declCategory() == Expr::Category::Lvalue)
-        if (const Assign *as = dynamic_cast<const Assign *>(init.get()))
+    if (init->declCategory() == Expr::Category::Lvalue) {
+        const Assign *as = dynamic_cast<const Assign *>(init.get());
+        // `int &r = (a = b) = c;` - the last of the assignments names the object
+        if (as == nullptr)
+            if (const Comma *c = dynamic_cast<const Comma *>(init.get())) as = dynamic_cast<const Assign *>(&c->right());
+        if (as != nullptr)
             if (ExprPtr again = clonePure(as->target())) {
                 const Type *obj = as->target().type();
                 ExprPtr at(new Unary('&', std::move(again)));
@@ -2616,6 +2666,7 @@ ExprPtr Parser::bindReference(const Type *ref, ExprPtr init, std::size_t pos,
                 init->setType(obj);
                 it = obj;
             }
+    }
 
     // Binding takes an address, so the two things that have none cannot be bound to
     // directly. A const reference still may: it copies them into a temporary below,
@@ -2744,7 +2795,7 @@ ExprPtr Parser::bindReference(const Type *ref, ExprPtr init, std::size_t pos,
     // is what extendTemporary keeps or the full-expression ends (/5).
     if (it->unqualified()->isStructOrUnion() && referent->unqualified()->isStructOrUnion() &&
         (it->unqualified() == referent->unqualified() || accessibleBaseOffset(it, referent) > -1))
-        if (const Call *c = dynamic_cast<const Call *>(init.get()))
+        if (const Call *c = resultCall(init.get()))
             if (c->resultSlot() != 0) {
                 const Type *whole = it->unqualified();
                 ExprPtr held(Var::local("$ret", c->resultSlot()));
@@ -2985,6 +3036,7 @@ ExprPtr Parser::explicitDestructorCall(ExprPtr &object, std::size_t pos) {
         for (std::size_t j = k + 1;; j++) {
             const Token &t = peekAt(j);
             if (t.kind == TokenKind::End || t.is(";") || t.is("{") || t.is("}")) return 0;
+            if (depth > 0 && (t.is("(") || t.is("["))) { j = groupCloseAt(at_ + j) - at_; continue; }
             if (t.is("<")) depth++;
             else if (t.is(">")) depth--;
             else if (t.is(">>")) depth -= 2;
@@ -3272,6 +3324,15 @@ ExprPtr Parser::postfix() {
                     subscripted = n->type()->unqualified();
                 }
             }
+            // [over.built]/13: `T &operator[](T *, std::ptrdiff_t)` - a class with no operator[] and one
+            // conversion to a pointer is subscripted as the pointer it converts to.
+            if (subscripted->isStructOrUnion() && findMemberOwner(subscripted, "operator[]") == nullptr) {
+                const Signature *asPointer = soleNumericConversion(n->type());
+                if (asPointer != nullptr && asPointer->returns->unqualified()->isPointer()) {
+                    n = builtinOperand(std::move(n), pos);
+                    subscripted = n->type()->unqualified();
+                }
+            }
             if (subscripted->isStructOrUnion()) {
                 if (findMemberOwner(subscripted, "operator[]") == nullptr)
                     src_.fail(pos, "'" + subscripted->describe() + "' is "
@@ -3535,7 +3596,7 @@ ExprPtr Parser::unary() {
     if (consume("~")) {
         ExprPtr v = castExpr();
         if (ExprPtr call = overloadedUnary("~", v, pos)) return call;
-        v = decay(std::move(v));
+        v = decay(builtinOperand(std::move(v), pos));
         refuseScopedOperand(v->type(), nullptr, "~", pos);
         if (!v->type()->isInteger())
             src_.fail(pos, "'~' needs an integer, not '" + v->type()->describe() + "'");
@@ -3558,7 +3619,7 @@ ExprPtr Parser::unary() {
     if (consume("-")) {
         ExprPtr v = castExpr();
         if (ExprPtr call = overloadedUnary("-", v, pos)) return call;
-        v = decay(std::move(v));
+        v = decay(builtinOperand(std::move(v), pos));
         refuseScopedOperand(v->type(), nullptr, "-", pos);
         if (!v->type()->isArithmetic())
             src_.fail(pos, "unary '-' needs a number, not '" + v->type()->describe() + "'");
@@ -3658,8 +3719,17 @@ ExprPtr Parser::unary() {
         ExprPtr v = castExpr();
         // `&f` for an overloaded f as an argument is the set itself, still waiting for its parameter.
         if (overloadArgOf(*v) != nullptr) return v;
+        // `&*pf`: the address of the function `*pf` is, which is pf's value (1.80: it was `&pf`).
+        if (v->isFunctionDesignator()) { v->setFunctionDesignator(false); return v; }
         // Only when the class declared one.
         if (ExprPtr call = overloadedUnary("&", v, pos)) return call;
+        // `&(a = b)`, `&++a`: the address of the operand the assignment names ([expr.ass]/1), once it is done.
+        if (ExprPtr first = takeAssigned(v)) {
+            const Type *obj = v->type();
+            ExprPtr at(new Unary('&', std::move(v)));
+            at->setType(types_.pointerTo(obj));
+            return afterAssigned(std::move(first), std::move(at));
+        }
         // **`&f` and `f` are the same thing for a function.** [conv.func] has already
         // turned the designator into a pointer, so taking its address again built a
         // pointer to a pointer. `&p` for a variable is an ordinary address-of.
@@ -3689,11 +3759,11 @@ ExprPtr Parser::unary() {
     if (consume("*")) {
         ExprPtr v = castExpr();
         if (ExprPtr call = overloadedUnary("*", v, pos)) return call;
-        v = decay(std::move(v));
+        v = decay(builtinOperand(std::move(v), pos));
         if (!v->type()->isPointer())
             src_.fail(pos, "'*' needs a pointer, not '" + v->type()->describe() + "'");
 
-        if (v->type()->pointee()->isFunction()) return v;
+        if (v->type()->pointee()->isFunction()) { v->setFunctionDesignator(true); return v; }
         const Type *elem = v->type()->pointee();
         if (elem->isVoid()) src_.fail(pos, "'void *' cannot be dereferenced");
         ExprPtr n(new Unary('*', std::move(v)));

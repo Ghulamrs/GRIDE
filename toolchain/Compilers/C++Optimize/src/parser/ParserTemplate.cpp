@@ -87,6 +87,7 @@ void Parser::templateParameters(std::vector<TemplateParam> &params, bool allowUn
             } unbind{ this, &undo, patternOnly_ };
             if (!earlier.empty() && peek().is("typename")) patternOnly_ = true;
             p.typeAt = at_;
+            p.typeNamespace = namespaceStack_;
             StorageClass sc;
             Qualifiers quals;
             const Type *base = specifiers(&sc, &quals);
@@ -717,6 +718,19 @@ const Type *Parser::readTemplateDeclaration(const TemplateDecl &decl,
     // **The caller's locals are not in the template's scope**: `Mx<4,4> M; M * v` read the operator's
     // `CVector<M>` as that object, and the operator was never a candidate.
     const LocalsHidden hidden(this);
+    // A friend template written in a class template: its class's parameters as that specialization bound them,
+    // and the class around it for the class's own name (1.82).
+    if (!decl.friendOf.empty() && !decl.classParams.empty())
+        bindTemplateParameters(decl.classParams, decl.classBinding, decl.classValues, decl.classPacks, &guard.undo);
+    struct FriendClass {
+        Parser *p; bool pushed;
+        ~FriendClass() { if (pushed) p->classStack_.pop_back(); }
+    } friendClass{ this, false };
+    if (!decl.friendOf.empty())
+        if (const Type *scope = findTypedef(decl.friendOf)) {
+            classStack_.push_back(scope);
+            friendClass.pushed = true;
+        }
     bindTemplateParameters(decl.params, binding, values,
                            packs != nullptr
                                ? *packs
@@ -780,7 +794,34 @@ const Type *Parser::readTemplateDeclaration(const TemplateDecl &decl,
         // takes it off, and `constexpr T sq(T)` was refused for the two disagreeing (R16).
         if (quals.isConstexpr) d.type = types_.withoutConst(d.type);
         const Type *written = d.type;
-        parameterTypes(params, variadic);
+        if (qualifier != nullptr && !d.qualifier.empty()) {
+            // **A member of a class template defined outside it, read for its name**: its parameters may name
+            // the class's nested types, `T A<T>::get(const S &)`, and a pattern is read shallow, with none to
+            // find ([basic.scope.class]/1; 1.82: "this declaration has no type"). The replay reads them.
+            bool read = false;
+            std::size_t after = 0;
+            try {
+                Trial trial(this);
+                parameterTypes(params, variadic);
+                after = at_;
+                read = true;
+            } catch (const SubstitutionFailure &f) {
+                if (f.unsupported) src_.fail(f.pos, f.why);
+            }
+            if (read) {
+                at_ = after;
+            } else {
+                params.clear();
+                variadic = false;
+                at_ = paramsOpen;
+                for (int depth = 0; peek().kind != TokenKind::End; at_++) {
+                    if (peek().is("(")) depth++;
+                    else if (peek().is(")") && --depth == 0) { at_++; break; }
+                }
+            }
+        } else {
+            parameterTypes(params, variadic);
+        }
         d.type = types_.functionType(d.type, std::move(params), variadic);
         // **A bare `noexcept` or `throw()` on the signature is the
         // specialization's too**, read here so the definition's replay finds
@@ -857,12 +898,17 @@ const Type *Parser::readTemplateDeclaration(const TemplateDecl &decl,
 // means. Answers whether a body was there.
 bool Parser::skipTemplatedDefinition(bool *sawInit, bool *sawParen) {
     bool body = false, initialiser = false;
-    int depth = 0, parens = 0;
+    int depth = 0, parens = 0, brackets = 0;
     if (sawInit != nullptr) *sawInit = false;
     if (sawParen != nullptr) *sawParen = false;
     for (;;) {
         if (peek().kind == TokenKind::End)
             src_.fail(peek().pos, "this template's definition is never closed");
+        // An array bound's parentheses are neither, `Tab<F, Seq<I...> >::v[sizeof...(I)];` (1.82: read as a
+        // construction, and the static member was "declared here and not defined").
+        if (depth == 0 && peek().is("[")) brackets++;
+        if (depth == 0 && peek().is("]")) brackets--;
+        if (brackets > 0) { at_++; continue; }
         // **An `=` at depth zero is an initialiser**, so what is being skipped is a definition even
         // though it has no braces - `template <class T> const R C<T>::k = R();` - and a `(` is a
         // parameter list or a construction; neither, and no braces, is `T Tm<T>::st;`, a definition.
@@ -1466,8 +1512,12 @@ bool Parser::explicitInstantiation(std::size_t pos) {
         for (Signature &f : functions_) {
             const std::size_t cut = f.name.rfind("::");
             const std::string leaf = cut == std::string::npos ? f.name : f.name.substr(cut + 2);
-            if (f.owner == cls->tag() && !f.implicit && !f.deleted && (only.empty() || leaf == only))
+            if (f.owner == cls->tag() && !f.implicit && !f.deleted && (only.empty() || leaf == only)) {
                 f.used = true;
+                // Emitted whether this unit calls it or not - another unit's `extern template` relies on it (1.81:
+                // a member of a class template's specialization is inline, and the unused ones were pruned).
+                explicitlyInstantiatedSymbols_.insert(f.symbol);
+            }
         }
     };
     // A class: every member it defines is instantiated, [temp.explicit]/8.
@@ -2036,7 +2086,7 @@ const Type *Parser::realizeMemberClass(const Type *t, bool required) {
     if (!e->isStructOrUnion() || e->isComplete()) return t;
     const auto pending = pendingSpecializations_.find(e->tag());
     if (pending != pendingSpecializations_.end()) {
-        if (classesInstantiating_ > 0 && !required) return t;
+        if ((classesInstantiating_ > 0 || typedefSpecifiers_) && !required) return t;
         const auto d = templates_.find(pending->second.templateName);
         if (d == templates_.end() || !d->second.defined) return t;
         const PendingSpecialization held = pending->second;
@@ -2214,7 +2264,8 @@ bool Parser::spliceArgumentPacks(const TemplateDecl &decl, std::vector<Shadow> *
     std::size_t from = open + 1;
     for (std::size_t k = open + 1; k < close; k++) {
         const Token &t = tokens_[k];
-        if (t.is("(") || t.is("[") || t.is("{")) depth++;
+        // a group is stepped over whole: the `>` of `decltype(a > b)` closes nothing
+        if (t.is("(") || t.is("[") || t.is("{")) { const std::size_t g = groupCloseAt(k); if (g < close) { k = g; continue; } depth++; }
         else if (t.is(")") || t.is("]") || t.is("}")) depth--;
         else if (t.is("<") && tokens_[k - 1].kind == TokenKind::Ident && isTemplateName(tokens_[k - 1].text)) depth++;
         else if (t.is(">")) depth--;
@@ -2699,11 +2750,42 @@ void Parser::templateArguments(const TemplateDecl &decl,
 // **A type as a specialization's key spells it**: describe(), but an enum by
 // its own name, not its underlying type - `k<E>` and `k<int>` were one
 // specialization, and an enum argument called the one for int.
+// Whether an enumeration is written anywhere in a type - the part describe() spells as its underlying type.
+static bool mentionsEnumeration(const Type *t) {
+    const Type *u = t->unqualified();
+    if (u->isEnumeration()) return true;
+    if (u->isFunction()) {
+        if (mentionsEnumeration(u->returns())) return true;
+        for (const Type *p : u->params())
+            if (mentionsEnumeration(p)) return true;
+        return false;
+    }
+    if (u->kind() == Kind::Pointer || u->kind() == Kind::LValueRef || u->kind() == Kind::RValueRef || u->isArray())
+        return mentionsEnumeration(u->pointee());
+    return false;
+}
+
 static std::string keySpelling(const Type *t) {
     const Type *u = t->unqualified();
     std::string s;
     if (u->isEnumeration()) s = u->enumTag();
-    else if (u->kind() == Kind::Pointer && !u->pointee()->isFunction()) s = keySpelling(u->pointee()) + " *";
+    // **A function type that names an enumeration is keyed by it** (1.81): describe() spells it as its
+    // underlying type, and `Name<void(Color)>` was `Name<void(int)>` - a specialization for the one was taken by
+    // the other, and `Signal<void(State, Event)>` and `Signal<void(State, State)>` became one class.
+    else if (u->isFunction() && mentionsEnumeration(u)) {
+        s = keySpelling(u->returns()) + "(";
+        for (std::size_t i = 0; i < u->params().size(); i++) s += (i > 0 ? "," : "") + keySpelling(u->params()[i]);
+        if (u->isVariadicFn()) s += u->params().empty() ? "..." : ",...";
+        s += ")";
+        if (u->cvThis() & Type::kThisConst) s += " const";
+        if (u->cvThis() & Type::kThisVolatile) s += " volatile";
+        if (u->refQualifier() == RefQual::LValue) s += " &";
+        if (u->refQualifier() == RefQual::RValue) s += " &&";
+    }
+    else if (u->isArray() && mentionsEnumeration(u))
+        s = keySpelling(u->pointee()) + "[" + std::to_string(u->length()) + "]";
+    else if (u->kind() == Kind::Pointer && (!u->pointee()->isFunction() || mentionsEnumeration(u)))
+        s = keySpelling(u->pointee()) + " *";
     else if (u->kind() == Kind::LValueRef && !u->pointee()->isArray()) s = keySpelling(u->pointee()) + " &";
     else if (u->kind() == Kind::RValueRef && !u->pointee()->isArray()) s = keySpelling(u->pointee()) + " &&";
     else return t->describe();
@@ -2728,7 +2810,8 @@ std::string Parser::specializationKey(const std::string &name,
                     key += "$P" + std::to_string(args[i].pack[k]->length());
                 else if (args[i].packIsValue) key += std::to_string(args[i].packValues[k]);
                 else if (args[i].pack[k]->kind() == Kind::TemplateParam)
-                    key += "$T" + std::to_string(args[i].pack[k]->length());
+                    key += "$T" + std::to_string(args[i].pack[k]->length()) + (args[i].pack[k]->isConst() ? "$c" : "") +
+                           (args[i].pack[k]->isVolatile() ? "$v" : "");
                 else key += keySpelling(args[i].pack[k]);
             }
             key += "}";
@@ -2743,8 +2826,11 @@ std::string Parser::specializationKey(const std::string &name,
         else if (!args[i].isType) key += std::to_string(args[i].value);
         // A pattern's argument is a template parameter, and describe() would
         // put a space in a tag every table is keyed by.
+        // Its cv too: `pair<const T1, T2>` and `pair<T1, T2>` are two patterns (1.82: they were one key, and
+        // whichever was read first stood for both - `std::map<K, V> &` then deduced K as `const K`'s).
         else if (args[i].type->kind() == Kind::TemplateParam)
-            key += "$T" + std::to_string(args[i].type->length());
+            key += "$T" + std::to_string(args[i].type->length()) + (args[i].type->isConst() ? "$c" : "") +
+                   (args[i].type->isVolatile() ? "$v" : "");
         // A template named as an argument: `Holder<Box,int>`, the name as written.
         else if (args[i].isTemplate)
             key += args[i].type->templateNamespace() + args[i].type->templateName();
@@ -2817,6 +2903,9 @@ Parser::instantiate(const TemplateDecl &decl,
     sp.binding = binding;
     sp.values = values;
     sp.start = decl.afterParams;
+    sp.ns = decl.ns;
+    sp.ownNamespace = true;
+    if (!decl.friendOf.empty()) sp.friendDecl = std::make_shared<TemplateDecl>(decl);
     sp.pos = pos;
     sp.chain = src_.instantiations();
     sp.depth = instantiationDepth_ + 1;
@@ -2962,9 +3051,13 @@ void Parser::instantiatePending() {
             // Copied, not held by reference: replaying may append to the
             // vector and move it.
             const Specialization sp = specializations_[i];
-            TemplateDecl decl = templates_[sp.templateKey];
+            TemplateDecl decl = sp.friendDecl ? *sp.friendDecl : templates_[sp.templateKey];
+            if (sp.ownNamespace) decl.ns = sp.ns;
 
             std::vector<Shadow> undo;
+            // A friend template of a class template: the class's parameters first, its own over them.
+            if (sp.friendDecl && !decl.classParams.empty())
+                bindTemplateParameters(decl.classParams, decl.classBinding, decl.classValues, decl.classPacks, &undo);
             bindTemplateParameters(sp.params, sp.binding, sp.values, sp.packs, &undo);
             const std::string wasKey = instantiationKey_;
             const std::string wasOf = instantiationOf_;
@@ -3008,6 +3101,22 @@ void Parser::instantiatePending() {
                     at_ = templates_[sp.templateKey].outOfLine[outsideNow[k]].start;
                     topLevel(*current_);
                 }
+            } else if (sp.friendDecl) {
+                // Read in its class, as a friend's body written there is (Parser::replayInlineBodies).
+                const Type *scope = findTypedef(decl.friendOf);
+                struct InClass {
+                    Parser *p; bool pushed; const Type *was; bool wasFriend;
+                    ~InClass() {
+                        if (pushed) p->classStack_.pop_back();
+                        p->friendScope_ = was;
+                        p->friendDeclaration_ = wasFriend;
+                    }
+                } inClass{ this, scope != nullptr, friendScope_, friendDeclaration_ };
+                if (scope != nullptr) classStack_.push_back(scope);
+                friendScope_ = scope != nullptr && scope->isStructOrUnion() ? scope->unqualified() : nullptr;
+                friendDeclaration_ = true;
+                at_ = sp.start;
+                topLevel(*current_);
             } else {
                 at_ = sp.start;
                 topLevel(*current_);
@@ -3209,6 +3318,18 @@ bool Parser::deduceOne(const Type *pattern, const Type *arg,
     // ([temp.deduct.type]/8): `It<C, V>` against `It<S, const int>` makes
     // V `const int`; the call rules below (decay, cv dropped) do not apply.
     if (nested) {
+        // The pattern's own cv first: `const K` in `pair<const K, V>` against `const int` makes K `int` (1.82: a
+        // const-qualified parameter is still of its kind, and K was bound `const int` - std::map<K, V> & did not
+        // deduce, its defaulted `allocator<pair<const K, V>>` disagreeing with the `K` written).
+        if (pattern->unqualified() != pattern &&
+            (pattern->unqualified()->kind() == Kind::TemplateParam || pattern->unqualified()->kind() == Kind::Deduced)) {
+            if ((pattern->isConst() && !arg->isConst()) || (pattern->isVolatile() && !arg->isVolatile())) {
+                *why = "'" + arg->describe() + "' is not " + (pattern->isConst() && !arg->isConst() ? "const" : "volatile") +
+                       " where '" + pattern->describe() + "' is";
+                return false;
+            }
+            return deduceOne(pattern->unqualified(), withoutCvOf(arg, pattern), binding, values, why, packs, true);
+        }
         if (pattern->kind() == Kind::TemplateParam || pattern->kind() == Kind::Deduced) {
             const std::size_t i = pattern->kind() == Kind::Deduced
                                       ? 0 : static_cast<std::size_t>(pattern->length());
@@ -3571,6 +3692,10 @@ bool Parser::deduceFromArgument(const Type *param, const Type *arg,
     const Packs beforePacks = packs ? *packs : Packs();
     if (deduceOne(param, arg, binding, values, why, packs)) return true;
     if (packs) *packs = beforePacks;
+    // An lvalue argument comes as a reference to its type; a parameter that is no reference takes the type
+    // ([temp.deduct.call]/2). 1.81: `f(p, p)` for `const E<T> *` and a `D *` variable missed E<D> - only `&x`,
+    // a prvalue, reached the base - and the `(...)` overload was chosen without a word.
+    if (!param->isReference() && arg != nullptr && arg->isReference()) arg = arg->referent();
     const bool viaPointer = param->isPointer() && arg != nullptr && arg->isPointer();
     const Type *p = viaPointer ? param->pointee() : param->isReference() ? param->referent() : param;
     const Type *a = viaPointer ? arg->pointee() : arg != nullptr && arg->isReference() ? arg->referent() : arg;
@@ -3713,6 +3838,11 @@ bool Parser::deduceTemplateArguments(const TemplateDecl &decl,
         bool took = false;
         try {
             Trial trial(this);
+            // A friend template's default may name its class template's parameters: `template <int Q = P>`.
+            Bound classBound(this);
+            if (!decl.friendOf.empty() && !decl.classParams.empty())
+                bindTemplateParameters(decl.classParams, decl.classBinding, decl.classValues, decl.classPacks,
+                                       &classBound.undo);
             took = defaultTemplateArgument(decl, i, binding, values, packs);
         } catch (const SubstitutionFailure &f) {
             if (f.unsupported) src_.fail(f.pos, f.why);
@@ -3751,11 +3881,12 @@ const Type *Parser::resolveParamType(const std::vector<TemplateParam> &params, s
     ev.resize(i, 0);
     std::vector<Shadow> undo;
     struct Back {
-        Parser *p; std::vector<Shadow> *u; std::size_t at; bool pattern;
-        ~Back() { p->unbindTemplateParameters(*u); p->at_ = at; p->patternOnly_ = pattern; }
-    } back{ this, &undo, at_, patternOnly_ };
+        Parser *p; std::vector<Shadow> *u; std::size_t at; bool pattern; std::vector<std::string> ns;
+        ~Back() { p->unbindTemplateParameters(*u); p->at_ = at; p->patternOnly_ = pattern; p->namespaceStack_ = ns; }
+    } back{ this, &undo, at_, patternOnly_, namespaceStack_ };
     bindTemplateParameters(earlier, eb, ev, Packs(i), &undo);
     patternOnly_ = false;
+    namespaceStack_ = p.typeNamespace;
     at_ = p.typeAt;
     StorageClass sc;
     Qualifiers quals;
@@ -3790,18 +3921,23 @@ const Type *Parser::wrapPackMember(const Type *m, int wrap) {
 // how many members the packs it names have, which must agree; 0 where the tokens are not that.
 std::size_t Parser::packPatternEnd(bool angle, std::size_t *members) const {
     std::size_t end = at_;
-    int depth = 0;
+    // Brackets and template argument lists counted apart: `id(sum(c.fetch<D>()...))` - the member template's
+    // `<` was not counted and its `>` closed `sum(`, so the pattern ended inside it (1.82: "expected ','").
+    int depth = 0, angles = 0;
     for (; end < tokens_.size() && tokens_[end].kind != TokenKind::End; end++) {
         const Token &t = tokens_[end];
         if (t.is("(") || t.is("[") || t.is("{")) depth++;
         else if (t.is(")") || t.is("]") || t.is("}")) { if (depth == 0) break; depth--; }
         else if (t.is("<") && end > at_ &&
                  (isTemplateName(tokens_[end - 1].text) || tokens_[end - 1].text.find("_cast") != std::string::npos ||
-                  (packs_.count(tokens_[end - 1].text) != 0 && packs_.at(tokens_[end - 1].text).isTemplate)))
-            depth++;
-        else if ((t.is(">") || t.is(">>")) && depth > 0) depth--;
-        else if ((t.is(">") || t.is(">>")) && angle) break;
-        else if (t.is(",") && depth == 0) break;
+                  (packs_.count(tokens_[end - 1].text) != 0 && packs_.at(tokens_[end - 1].text).isTemplate) ||
+                  // a member template named after `.`, `->` or `template`
+                  (tokens_[end - 1].kind == TokenKind::Ident && end > at_ + 1 &&
+                   (tokens_[end - 2].is(".") || tokens_[end - 2].is("->") || tokens_[end - 2].is("template")))))
+            angles++;
+        else if ((t.is(">") || t.is(">>")) && angles > 0) angles = std::max(0, angles - (t.is(">>") ? 2 : 1));
+        else if ((t.is(">") || t.is(">>")) && angle && depth == 0) break;
+        else if (t.is(",") && depth == 0 && angles == 0) break;
     }
     if (end < at_ + 2 || !tokens_[end - 1].is("...")) return 0;
     *members = 0;
@@ -4605,6 +4741,34 @@ void Parser::partialArguments(TemplateDecl::Partial *ps,
                            Packs(), &undo);
 
     for (std::size_t i = 0; variadic ? !atClosingAngle() : i < count; i++) {
+        // `Tr<Box<T> >` of `Tr<class T, class E = void>`: the arguments left out are the primary's defaults, as in
+        // any template-id ([temp.arg]/4; 1.82: "expected ','"). Read where they were written.
+        if (!variadic && i > 0 && atClosingAngle() && primary[i].defBegin != 0) {
+            const std::size_t resume = at_;
+            for (std::size_t k = i; k < count; k++) {
+                if (primary[k].defBegin == 0)
+                    src_.fail(peek().pos, "this specialization gives fewer arguments than the template has "
+                                          "parameters, and parameter " + std::to_string(k + 1) + " has no default");
+                TemplateDecl::Partial::Arg d;
+                at_ = primary[k].defBegin;
+                if (primary[k].type == nullptr && !primary[k].isTemplate) {
+                    StorageClass sc;
+                    Qualifiers quals;
+                    const Type *base = specifiers(&sc, &quals);
+                    d.isType = true;
+                    d.type = declarator(base, true).type;
+                } else if (primary[k].type != nullptr) {
+                    d.isType = false;
+                    d.value = constantExpression("a template argument");
+                } else {
+                    src_.fail(peek().pos, "a template template parameter's default left out of a partial "
+                                          "specialization is not supported yet - write it");
+                }
+                ps->args.push_back(d);
+            }
+            at_ = resume;
+            break;
+        }
         if (i > 0) expect(",");
         TemplateDecl::Partial::Arg a;
 
@@ -4971,7 +5135,18 @@ const Type *Parser::instantiateClass(const TemplateDecl &decl, std::size_t pos) 
     std::vector<long long> values;
     std::vector<TemplateArg> args;
     Packs packs;
-    templateArguments(decl, &binding, &values, &args, &packs);
+    // A typedef's own template-id may wait (below); what its arguments make - `default_delete<Formula>`, a default
+    // of `unique_ptr<Formula>` - is made as it is read (1.82: deferred too, it stayed incomplete inside the
+    // specialization that needed it, and `__cxx1_is_class` refused it).
+    const bool typedefOuter = typedefDefer_;
+    {
+        struct Back {
+            Parser *p; bool was;
+            ~Back() { p->typedefDefer_ = was; }
+        } back{ this, typedefDefer_ };
+        typedefDefer_ = false;
+        templateArguments(decl, &binding, &values, &args, &packs);
+    }
     // [temp.inst]/1: a pointer or reference to a specialization does not need it complete. Named so inside another
     // specialization being read - `basic_ostream<C, Tr> *tie_` in basic_ios<char>, whose basic_ostream<char> has
     // basic_ios<char> for a base - it is put off until a use needs it, or the outermost class is done.
@@ -4987,6 +5162,35 @@ const Type *Parser::instantiateClass(const TemplateDecl &decl, std::size_t pos) 
             }
             if (!shallow->isComplete()) {
                 pendingSpecializations_[tag] = PendingSpecialization{ tagName(decl), binding, values, args, packs, true };
+                return shallow;
+            }
+        }
+    }
+    // And a typedef's: with a class argument still incomplete, the specialization waits for a use that needs it
+    // complete, by which time the argument may be ([temp.inst]/1; 1.82, `typedef std::pair<std::string, Value>`
+    // before Value's definition).
+    if (typedefOuter && classesInstantiating_ == 0 && decl.defined && !decl.isAlias && decl.ttParam < 0 &&
+        decl.ownerTag.empty() && !dependentArgs(args)) {
+        bool incomplete = false;
+        for (const TemplateArg &a : args) {
+            if (!a.isType || a.isTemplate) continue;
+            std::vector<const Type *> each;
+            if (a.isPack) each = a.pack; else each.push_back(a.type);
+            for (const Type *t : each)
+                if (t != nullptr && t->unqualified()->isStructOrUnion() && !t->unqualified()->isComplete())
+                    incomplete = true;
+        }
+        const std::string tag = specializationKey(tagName(decl), args);
+        if (incomplete && findTypedef(tag) == nullptr) {
+            Type *shallow = types_.structType(Kind::Struct, tag);
+            if (!shallow->isSpecialization()) {
+                shallow->setSpecialization(decl.name, args);
+                shallow->setTemplateNamespace(decl.ns);
+                shallow->noteClassKey(decl.classKey);
+            }
+            if (!shallow->isComplete()) {
+                if (pendingSpecializations_.count(tag) == 0)
+                    pendingSpecializations_[tag] = PendingSpecialization{ tagName(decl), binding, values, args, packs, false };
                 return shallow;
             }
         }
@@ -5321,8 +5525,31 @@ ExprPtr Parser::shiftedFunction(const Type *left, BinOp op, ExprPtr rhs) {
 ExprPtr Parser::templateCall(Program *program, const std::string &scope) {
     const std::string name = peek().text;
     const std::size_t pos = peek().pos;
-    const TemplateDecl decl = templateEntry(scope.empty() ? name : scope + "::" + name)->second;
+    TemplateDecl decl = templateEntry(scope.empty() ? name : scope + "::" + name)->second;
+    // `la::rank(x)` names la's function template, though another namespace's class template `rank` holds the
+    // table's entry for the name (1.82: "'rank' is a class template", std::rank beside a library's own).
+    if (decl.isClass && !scope.empty() && decl.ns != scope + "::") {
+        const auto fns = fnTemplates_.find(name);
+        if (fns != fnTemplates_.end())
+            for (const TemplateDecl &d : fns->second)
+                if (d.ns == scope + "::") { decl = d; break; }
+    }
+    // Unqualified the same: std::rank, which nothing brings here, does not hide a reachable function template
+    // `rank` - the program's own, or one a using-directive opened (1.83).
+    if (decl.isClass && scope.empty() && !templateReachable(decl, name)) {
+        const auto fns = fnTemplates_.find(name);
+        if (fns != fnTemplates_.end())
+            for (const TemplateDecl &d : fns->second)
+                if (templateReachable(d, name)) { decl = d; break; }
+    }
     if (decl.isClass) {
+        // [basic.lookup.unqual]: a namespace's class template named bare where nothing brings it - in an
+        // expression as in a type (1.83: `is_same<int, int>::value` at global scope was std's, and a program's own
+        // function template `rank` met std::rank).
+        if (scope.empty() && peekAt(1).is("<") && !templateReachable(decl, name))
+            src_.fail(pos, "'" + name + "' is a template of the namespace '" + decl.ns.substr(0, decl.ns.size() - 2) +
+                           "', and nothing brings it here - [basic.lookup.unqual]; write '" + decl.ns + name +
+                           "', or a using-declaration");
         // **`vector<int>()` is a temporary, not an instantiation this cannot
         // do.**
         const std::size_t save = at_;
@@ -5351,6 +5578,13 @@ ExprPtr Parser::templateCall(Program *program, const std::string &scope) {
                     at_++;
                     return classTemporary(self, pos);
                 }
+        }
+        // `X{r}` as well, list-initialised ([temp.local]/1; 1.82: "'X' is a class template, and instantiating one
+        // is not supported yet").
+        if (peek().is("{")) {
+            if (const Type *self = findTypedef(name))
+                if (self->isStructOrUnion() && self->isSpecialization() && self->templateName() == name)
+                    return listTemporary(self, pos);
         }
         // **And before `::`**: `Tree::next(n)` inside Tree<T>'s members, its nested and derived
         // classes is the road `Tree<T>::next(n)` takes - [temp.local]/1. At file scope nothing
@@ -5383,7 +5617,23 @@ ExprPtr Parser::templateCall(Program *program, const std::string &scope) {
 
         // **Every function template the name reaches is a candidate** - one namespace's, the nearest.
         std::string named;
-        const std::vector<TemplateDecl> reached = templatesNamed(name, scope, &named);
+        std::vector<TemplateDecl> reached = templatesNamed(name, scope, &named);
+        // A block's `using std::sin;` is what ordinary lookup finds first ([basic.lookup.unqual]/1): its namespace's
+        // functions, not the templates of the namespace around the block (1.82: `sin(x.re())` of a double in
+        // ad::sin<T> was taken for ad::sin and refused). Argument-dependent lookup below adds the rest.
+        {
+            const auto bu = scope.empty() ? blockUsingFunctions_.find(name) : blockUsingFunctions_.end();
+            if (bu != blockUsingFunctions_.end() && bu->second.rfind("::") != std::string::npos) {
+                const std::string tns = bu->second.substr(0, bu->second.rfind("::") + 2);
+                std::vector<TemplateDecl> mine;
+                const auto ft = fnTemplates_.find(name);
+                if (ft != fnTemplates_.end())
+                    for (const TemplateDecl &d : ft->second)
+                        if (d.ns == tns) mine.push_back(d);
+                reached = mine;
+                named = tns;
+            }
+        }
         std::set<std::string> deduced;
         instantiateViableTemplates(reached, argTypes, pos, &deduced);
 
@@ -5786,6 +6036,19 @@ ExprPtr Parser::memberTemplateCall(ExprPtr object, const Type *obj,
         for (std::size_t i : made)
             if (functions_[i].symbol == chosen.symbol) sig = &functions_[i];
     } else {
+        // `&destroyOne<T>`: a static member template's specialization named without a call is a function, its
+        // address an ordinary pointer ([expr.unary.op]/3; 1.82: "naming one without calling it is not supported").
+        if (!peek().is("(") && made.size() == 1 && functions_[made[0]].isStaticMember) {
+            Signature &f = functions_[made[0]];
+            markUsed(&f);
+            for (Signature &g : functions_)
+                if (g.symbol == f.symbol) g.used = true;
+            Var *v = Var::global(f.name);
+            v->setSymbol(f.symbol);
+            ExprPtr designator(v);
+            designator->setType(types_.functionType(f.returns, f.params, f.variadic));
+            return designator;
+        }
         if (!peek().is("("))
             src_.fail(peek().pos, "'" + name + "' is a member function "
                                   "template, and naming one without calling it "
@@ -5968,7 +6231,9 @@ const Parser::Signature *Parser::instantiateMemberTemplate(
         Parser *p; std::vector<std::string> was;
         ~Where() { p->namespaceStack_ = was; }
     } where{ this, namespaceStack_ };
-    if (!mt.ns.empty()) namespaceStack_ = namespacePathStack(mt.ns);
+    // A global one's too: read in the namespace a call came from, `twice` in a global class's member template
+    // asked for inside `ad` was `ad::twice` (1.82).
+    namespaceStack_ = namespacePathStack(mt.ns);
     // **Read once, and perhaps inside a trial or an unevaluated operand**, whose marks of use are put back when
     // it ends: what this body called is kept beside the specialization, and asked for again if the program
     // turns out to use it (carryTrialUses). Only this - what the operand itself named stays unused (1.77).

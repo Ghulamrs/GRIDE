@@ -594,6 +594,12 @@ public:
             return;
         case DepExpr::SizeofType:  out += "st"; type(e->type); return;
         case DepExpr::SizeofExpr:  out += "sz"; expression(e->kids[0]); return;
+        // [mangle] `sZ <template-param>`: `sizeof...(I)` is `sZT_` for the first parameter.
+        case DepExpr::SizeofPack:
+            out += "sZT";
+            if (e->index > 0) out += std::to_string(e->index - 1);
+            out += '_';
+            return;
         case DepExpr::Operator:
             out += e->code;
             for (const DepExpr *k : e->kids) expression(k);

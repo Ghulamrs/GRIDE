@@ -45,7 +45,7 @@
     <SetupDist>$(GrideRoot)\installer\dist</SetupDist>
     <OutDir>$(SetupDist)\</OutDir>
     <IntDir>$(SetupDist)\obj\$(Configuration)\</IntDir>
-    <SetupVersion Condition="'$(SetupVersion)'==''">1.9.1</SetupVersion>
+    <SetupVersion Condition="'$(SetupVersion)'==''">1.10.8</SetupVersion>
     <SetupMsi>$(SetupDist)\GRIDE-Setup-$(SetupVersion).msi</SetupMsi>
     <!-- Visual Studio's own up-to-date check knows nothing of the three builds, so it would skip the package once
          one is made; MakeSetup's Inputs and Outputs decide instead -->
@@ -93,7 +93,10 @@
             p.OutputDataReceived += said;
             p.ErrorDataReceived += said;
             p.Start(); p.StandardInput.Close(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
-            if (p.ExitCode != 0) Log.LogError(Path.GetFileName(Exe) + " exited with " + p.ExitCode + " (" + Arguments + ")");
+            // the task's own answer, not the logged error alone: a fragment answers true unless it says otherwise, and
+            // the project then went on to its next step and was counted as built (seen 2026-11-19: White had not
+            // built, build-setup.ps1 stopped, validate-msi.ps1 ran on a package that was not there, "succeeded")
+            if (p.ExitCode != 0) { Log.LogError(Path.GetFileName(Exe) + " exited with " + p.ExitCode + " (" + Arguments + ")"); return false; }
         }
       ]]></Code>
     </Task>

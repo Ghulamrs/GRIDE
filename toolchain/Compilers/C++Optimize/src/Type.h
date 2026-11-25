@@ -61,6 +61,7 @@ struct DepExpr {
         FunctionParam,      // the `index`th function parameter, `fp_`
         SizeofType,         // `st <type>`
         SizeofExpr,         // `sz <expression>`
+        SizeofPack,         // `sZ <template-param>`, the pack's parameter `index` (1.82)
         Operator,           // `code` and one, two or three operands
         Member,             // `dt <kid> <name>`
         Arrow,              // `pt <kid> <name>`
@@ -366,6 +367,9 @@ public:
     // which converts to nothing implicitly; and whether its body has been read (an opaque one has not).
     bool isScopedEnumeration() const { return isEnumeration() && cls().scoped_; }
     void setScoped() { scoped_ = true; }
+    // `enum E : short`, not scoped: [conv.prom]/4 promotes it to its underlying type as well as to int.
+    bool hasFixedUnderlying() const { return isEnumeration() && cls().fixedUnderlying_; }
+    void setFixedUnderlying() { fixedUnderlying_ = true; }
     bool enumDefined() const { return cls().enumDefined_; }
     void setEnumDefined() { enumDefined_ = true; }
 
@@ -649,6 +653,7 @@ private:
     std::vector<StaticMember> statics_;
     std::vector<std::pair<std::string, long long> > enumerators_;
     bool scoped_ = false;
+    bool fixedUnderlying_ = false;
     bool enumDefined_ = false;
     int size_ = 0;
     int align_ = 1;

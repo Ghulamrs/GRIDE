@@ -541,9 +541,103 @@
 // Left, in EXCLUSIONS.md: `c + 3` where c's class has both `operator+` and a conversion to double is ambiguous
 // and is taken as the member's; an attribute on a declaration it does not apply to is not refused.
 // The suite's p179: rf01, pb01, nv01, mp01, tt01; neg dc01, dc02, dc03.
-#define CXX1_VERSION      "1.79"
-#define CXX1_SEAL_DATE    "20-11-2026"
-#define CXX1_SEAL_FILE    "cxx1-1.79.dat"
+//
+// 1.80 (2026-11-20): the three gaps 1.79 listed, and what four more sweeps beside cl and clang found - expressions,
+// conversions and overload resolution; declarations and initialisation; exceptions and lifetimes; the library.
+// Refused where valid: a template-argument list with an operator in parentheses inside it, as an argument of a
+// call - `f(std::is_same<decltype(a < b), bool>::value)`, `X<(n >> 1)>` (fifteen scans counted the angles
+// inside the parentheses; groupCloseAt); an assignment or a prefix `++` assigned to again - `(a = b) = c`,
+// `(a += 1) += 2`, `++ ++a`, `(++a)++` - and `&(a = b)`, which the code generator refused ([expr.ass]/1); unary
+// `-`, `~`, `*` and a subscript on a class with a conversion function to a number or a pointer, `p == nullptr` for
+// such a class, and of two conversion functions the one the object chooses ([over.built], [over.match.conv]/1);
+// `&*pf` and `(&*pf)(2)` for a pointer to a function, which was `&pf`; `enum E : bool` ([dcl.enum]/2);
+// `const int &r = {9};` in a block, and with or without `=` at namespace scope and as a static
+// ([dcl.init.list]/3); a braced element of an initializer_list whose class has an initializer-list constructor
+// the items do not fit, `std::vector<S> v{{"x", "y"}, {'a'}}` ([over.match.list]/1); a function type written
+// after a pointer operator, `const char *()`, `int *(int)` ([dcl.name]); a conversion to a member class of a
+// class template's specialization through its constructor, where being a parameter's type had not defined the
+// class ([temp.inst]/1); a member's `noexcept(e)` that names a member declared below it (CWG 1330 - read again
+// when the class is complete, round by round until nothing changes), and there and in a trailing return type a
+// non-static member function called by its bare name or through `this` ([expr.prim.general]/3).
+// In <string>: `s.erase(0)`, `s.erase(0, 0)`, `s.replace(0, 0, t)`, `s.insert(0, 0, c)` were ambiguous - the
+// iterators are pointers and 0 is a null pointer constant; the iterator overloads that have a position overload
+// beside them take a `__where`, which a pointer converts to.
+// Answered wrong: `f(e)` for `enum E : short` chose f(int) over f(short), and f(short) beside f(long) was
+// ambiguous ([conv.prom]/4, CWG 1601); `static_cast<D>(s)` and `(D)s` called s's conversion function where D
+// has a constructor from it - a cast from another class is `D t(s);`; `P(v)` for a class P with no constructor
+// and a v whose class converts to P copied v's bytes as if they were a P; `decltype(S().*pm)` was `int` and is
+// `int &&` (CWG 1213); a member's `noexcept(e)` that calls a member declared below it answered its early
+// reading. Permitted and now as cl: `new T[n]{T(1), T(2)}` builds each element in place.
+// Accepted where ill-formed: `c + 3` where the class's own operator and the built-in one through its
+// conversion function are each the better for one operand ([over.match.oper]/3); `D d = s;`, `const D &r = s;`,
+// an array's or an aggregate's element from s, where D's constructor from S and S's conversion function to D
+// are equally good ([over.match.copy]/1 - an argument and a returned value were refused already);
+// `[[noreturn]]` and `[[carries_dependency]]` on a class or an enumeration.
+// Left, in EXCLUSIONS.md: a member's noexcept asked inside its class before the class is complete; `this->m`
+// of a data member in a trailing return type in the class body; on Windows, a local aligned beyond 16 bytes in
+// a function with a try or a destructor.
+// The suite's p180: ta01, as01, bo01, fd01, ep01, dc01, rb01, nl01, sz01, na01, ne01, op01; neg am01-am04,
+// at01, at02.
+//
+// 1.81 (2026-11-24): the wrong code the user trial of Setup 1.10.5 found - three users, 73 programs of their own,
+// every fault reduced and judged by clang. Answered wrong, silently: an object of a class whose copy is a call,
+// returned by value, was built in the callee's frame and its bytes moved to the caller's - an object holding its
+// own address pointed back into the dead frame, and every std::map, std::set and std::list returned by value
+// walked on past its end ([class.copy]/31-32: a temporary of the class is now built at the caller's address, the
+// named return value is the caller's object where every `return` of its scope names it, and anything else is
+// moved or copied there by its constructor - returnInPlace); a virtual call's class result was copied by its
+// bytes into another temporary and destroyed under the copy (`(.vc = &obj, call)` was not seen as a call -
+// resultCall); `return make(x).b;` destroyed the temporary before copying its member; a temporary in an arm of
+// `?:` whose result is not a class was destroyed whichever arm ran ([expr.cond]/1); the temporaries of a member's
+// default construction in a constructor - `allocator_type()` for an unordered_map - were left pending and
+// destroyed in the next inline member function, on its frame; `const B<T> *` was not deduced from a pointer
+// variable to a derived class, only from `&x` ([temp.deduct.call]/2), and an overload taking `...` was chosen;
+// an enumeration inside a function type was keyed as its underlying type, so `Name<void(Color)>` was
+// `Name<void(int)>` ([temp.type]/1). Missing code: an explicit instantiation definition of a class or a member
+// emitted nothing nobody called in the unit ([temp.explicit]/8); a constexpr function was not inline
+// ([dcl.constexpr]/2), and one in a header two units include was "already defined".
+// Listed in EXCLUSIONS.md: the 29 shapes of valid C++11 the trial found refused, a crash, three of the library.
+// The suite's p181: rv01, nr01, vc01, co01, mt01, um01, dp01, ef01, ei01 (two units), ci01 (two units).
+//
+// 1.82 (2026-11-25): the 29 shapes of valid C++11 the user trial of Setup 1.10.5 found refused, and its crash.
+// The crash: a typedef gave an unnamed class its name for linkage wherever one named it, not only where its
+// declaration defines the class ([dcl.typedef]/9) - `typedef T type;` in a template over an unnamed union, and the
+// union's name held a specialization over itself: std::swap of one recursed until the stack ran out. Lookup: a
+// friend's body written in its class finds the class's statics ([class.friend]/7, friendScope_); a lambda's `[&]`
+// keeps a const object const, its operator() in a member template is no member template's, its parameters may
+// expand a pack; `name<...>` in a class's body is its member template before a namespace's; a member template of a
+// global class reads in the global namespace wherever asked for, and argument-dependent lookup reaches a namespace's
+// function template beside an ordinary function found first; a function template's specialization keeps its own
+// namespace; `la::rank(x)` beside another namespace's class template rank; a using-directive's names join the
+// global namespace's ([namespace.udir]/2); `ns::S::S()`'s mem-initializers read in ns; a static member's default
+// argument sees the class template's parameters. Templates: a member template's declarator in parentheses
+// (`(*f())(void *)`); `&C::f<T>` of a static member template; a nested type in an out-of-line member's parameters;
+// `Hook T::*M` read in its template's namespace; a partial specialization leaving defaults out; an array bound's
+// parentheses in an out-of-line static member; `X{r}` for the injected-class-name; a typedef of a specialization
+// over an incomplete class waits for a use ([temp.inst]/1); `const K` and `K` were one key spelling, and
+// `std::map<K, V> &` deduced K twice; a pack pattern's end counted a member template's `>` against parentheses;
+// `sizeof...` in a signature (`sZ`); zero-initialising an enum class. constexpr: a list temporary folds; a
+// constexpr friend or operator returning its class keeps no const; a call through a function-pointer argument.
+// Special members: a defaulted copy assignment beside a written move assignment. A friend function template
+// defined in its class ([temp.friend]). Found when the trial's projects were built again: a call named by a
+// block's `using std::cos;` is unqualified for argument-dependent lookup, which makes the associated namespaces'
+// function templates (ad::cos<T> from ad::sin<T>), and such a using-declaration hides the namespace's own
+// templates of the name; a typedef puts off its own template-id alone, not what its arguments make.
+// The suite's p182: fr01, un01, la01, mt01, nl01, tp01, cx01.
+//
+// 1.83 (2026-11-25): the library faults the user trial of Setup 1.10.5 found, and one its case found beside
+// them. A namespace's class template named bare in an expression where nothing brings it is refused as in a
+// type ([basic.lookup.unqual]; `is_same<int, int>::value` at global scope was std's), and a function template a
+// call can reach is not hidden by such a class template (a program's own `rank` beside std::rank). On the C6747,
+// math.h's `trunc` and `round` are inline functions in C++ and macros for RTS6x's names in C alone ([headers]/6:
+// <sstream>, <cmath>, <iostream> in that order failed in <fstream>, ios_base::trunc taken by the macro), and
+// numeric_limits says what CCS 7.4's <limits> says - denorm_absent, denorm_min() the least normal value, not IEC
+// 559 - the C674x flushing subnormals as sim6747 does. And fpclassify and isnormal of a float judge it as a
+// float, not widened to a double, where every subnormal float was normal. The suite's p183: tt01, ho01, dn01; neg
+// tn01.
+#define CXX1_VERSION      "1.83"
+#define CXX1_SEAL_DATE    "25-11-2026"
+#define CXX1_SEAL_FILE    "cxx1-1.83.dat"
 
 // The line every run prints first; what it claims is docs/EXCLUSIONS.md's to measure (review of 2026-10-08).
 #define CXX1_BANNER "©2026 G. R. Akhtar - C++03 with C++11 extensions"

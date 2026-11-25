@@ -280,6 +280,7 @@ void Parser::initConstruct(const std::string &name, std::vector<InitStep> &path,
         return;
     }
     checkNotAbstract(cls, pos, "'" + name + "'");
+    if (!valueInit) copyFromOtherClass(cls, args, pos);
     const Signature &ctor = resolveOverload(constructorKey(cls->tag()), args, pos);
     applyDefaults(ctor, args, pos);
     if (ctor.isExplicit && !valueInit)
@@ -1293,6 +1294,7 @@ Parser::CtorInit Parser::readConstructorInitialiser(const Declared &d) {
     // for `T t(v)` an explicit one too, [over.match.copy]/1.
     if (!ci.listInit && !ci.valueInit)
         convertThroughConversionFunction(args, d.type, !ci.copyInit, d.pos);
+    if (ci.copyInit && !ci.listInit && !ci.valueInit) copyFromOtherClass(d.type, args, d.pos);
 
     // **A derived object copied into a base whose copy is trivial is sliced**: `V v = q;` copies
     // q's V subobject, and with no copy constructor function to choose the bytes are the copy.
@@ -1497,6 +1499,14 @@ ExprPtr Parser::functionAddress(const std::string &symbol, const Type *fnType) {
 
 // The object as an expression: a global named by its symbol, or a frame slot.
 ExprPtr Parser::objectAt(const Declared &d, const std::string &symbol, int offset) {
+    // The named return value: its slot holds the caller's address, and the object is what that points at.
+    if (symbol.empty() && offset != 0 && offset == nrvoSlot_ && d.name == nrvoName_) {
+        ExprPtr held(Var::local(d.name, offset));
+        held->setType(types_.pointerTo(d.type->unqualified()));
+        ExprPtr at(new Unary('*', std::move(held)));
+        at->setType(d.type);
+        return at;
+    }
     Var *v = symbol.empty() ? Var::local(d.name, offset) : Var::global(d.name);
     if (!symbol.empty()) v->setSymbol(symbol);
     if (!symbol.empty() && tlsObject_) tlsVar(v, false, false);
@@ -2081,13 +2091,29 @@ void Parser::bindStaticReference(const Declared &d, const std::string &symbol,
                                  std::vector<StmtPtr> *into) {
     // `int &g(x);`, [dcl.init]/16's other spelling (1.79).
     const bool paren = peek().is("(") && atParenInitialiser();
-    if (!peek().is("=") && !paren)
+    // `const int &g = {3};`, `int &&g{4};` - [dcl.init.list]/3: the list's one element, for a referent that is
+    // no class and no array (1.80: at namespace scope and for a static, where a block's had been read).
+    const bool braced = (peek().is("{") || (peek().is("=") && peekAt(1).is("{"))) &&
+                        !d.type->referent()->unqualified()->isStructOrUnion() && !d.type->referent()->isArray();
+    if (!peek().is("=") && !paren && !braced)
         src_.fail(d.pos, "'" + d.name + "' is a reference and has to be "
                          "initialised here - there is no later assignment "
                          "that would bind it, only one that writes through it");
-    at_++;
     ExprPtr init;
-    { OverloadTarget hold(*this, d.type); init = assign(); }
+    if (braced) {
+        consume("=");
+        const std::size_t bpos = peek().pos;
+        OverloadTarget hold(*this, d.type);
+        Init in = parseInitialiser();
+        if (in.items.size() != 1 || in.items[0].isList)
+            src_.fail(bpos, "'" + d.name + "' is a reference, and a braced initialiser binds it "
+                            "to one value - this list has " + std::to_string(in.items.size()));
+        init = std::move(in.items[0].value);
+    } else {
+        at_++;
+        OverloadTarget hold(*this, d.type);
+        init = assign();
+    }
     if (paren) expect(")");
     // [class.temporary]/5: a static reference's temporary is a static object
     // of its own (clang's `_ZGR`, cl's `?$S`): a scalar laid down or stored

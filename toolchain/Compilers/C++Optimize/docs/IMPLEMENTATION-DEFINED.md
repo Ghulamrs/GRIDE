@@ -14,7 +14,7 @@ ABI it is that ABI's choice.
 | `long` | 4 | 8 | 8 | 4 |
 | `long long` | 8 | 8 | 8 | 8 |
 | `wchar_t` | 2, unsigned | 4, signed | 4, signed | 2, unsigned |
-| `float`, `double` | IEEE binary32, binary64 | the same | the same | the same |
+| `float`, `double` | IEEE binary32, binary64 | the same | the same | the formats, without subnormals: the C674x flushes them to zero, and `numeric_limits` says `denorm_absent` and `is_iec559` false, as CCS 7.4's does (1.83) |
 | `long double` | 8 (binary64) | 16 (x87 extended) | 8 (binary64) | 8 (binary64) |
 | pointers, `size_t` | 8 | 8 | 8 | 4 |
 | byte order | little | little | little | little |

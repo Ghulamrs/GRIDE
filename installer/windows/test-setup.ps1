@@ -63,6 +63,8 @@ function Msiexec([string[]]$a, [string]$log) {
 $base = Join-Path $env:LOCALAPPDATA "Programs\GRIDE"
 $menu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\GRIDE"
 $folders = @{ Black = "Black"; Grey = "Grey"; White = "White" }
+# the examples: the user's Documents\GRIDE\Examples since Setup 1.10.0, whichever outlook is installed
+$ex = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "GRIDE\Examples"
 $links = @{ Black = "GRIDE.lnk"; Grey = "GRIDE.lnk"; White = "GRIDE.lnk" }
 "Setup: $Msi ($($prop.ProductName), $($prop.Manufacturer), $($prop.ProductCode))"
 foreach ($c in $Choices) {
@@ -74,6 +76,7 @@ foreach ($c in $Choices) {
   Check (Test-Path "$dir\GRIDE.exe") "$dir\GRIDE.exe"
   $missing = @("c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "sim6747", "vm6747", "gride-dbg" | Where-Object { -not (Test-Path "$dir\$_.exe") })
   Check ($missing.Count -eq 0) "the ten programs and gride-dbg beside it$(if ($missing) { ' - missing: ' + ($missing -join ', ') })"
+  Check ((Test-Path "$ex\projects") -and -not (Test-Path "$dir\examples")) "the examples in $ex, and none beside GRIDE.exe"
   # Black and Grey read toolchain.json, White the settings.json it ships beside it; all three install the one
   # examples folder - cppparse's .pro (the one GRIDE format) and its Visual Studio solution, the projects, the programs
   if ($c -eq "White") { Check (Test-Path "$dir\settings.json") "settings.json" }
@@ -85,20 +88,25 @@ foreach ($c in $Choices) {
     Check ((Test-Path "$dir\compile.dll") -and (Test-Path "$dir\gride-plan.exe")) "compile.dll and gride-plan.exe beside it"
     $said = @(& "$dir\gride-plan.exe" --version 2>&1)
     Check ($said.Count -ge 3 -and $said[0] -match '^gride-plan \d+\.\d+ - ' -and $said[2] -match '^compile \d+\.\d+ - ') "gride-plan --version names itself and the block -> $($said[0]) / $($said[2])"
-    $dry = @(& "$dir\gride-plan.exe" "$dir\examples\projects\c-bank\c-bank.pro" -no-settings -dry 2>&1)
+    $dry = @(& "$dir\gride-plan.exe" "$ex\projects\c-bank\c-bank.pro" -no-settings -dry 2>&1)
     $commands = @($dry | Where-Object { $_ -match '^\s+"?[^"]*\\(c90|masm|link)\.exe"? ' })
     Check ($LASTEXITCODE -eq 0 -and "$($dry[0])" -match '^DRY RUN ONLY' -and $commands.Count -eq 5) "a dry run of c-bank: DRY RUN ONLY, two compiles, two assembles and a link -> $($commands.Count) commands"
-    Check (-not (Test-Path "$dir\examples\projects\c-bank\obj")) "and the dry run wrote nothing"
+    Check (-not (Test-Path "$ex\projects\c-bank\obj")) "and the dry run wrote nothing"
   }
-  $cp = "$dir\examples\projects\cppparse"
+  $cp = "$ex\projects\cppparse"
   Check ((Test-Path "$cp\cppparse.pro") -and (Test-Path "$cp\cppparse.sln") -and (Test-Path "$cp\cppparse\cppparse.vcxproj")) "examples\projects\cppparse (its .pro, solution and project)"
+  # the whole of cppparse 6.0 since Setup 1.10.4: its own library headers, platform declarations, library and runtime
+  # sources, its README, and its sandbox's scripts - with nothing a build left in sandbox\
+  $whole = @("README.md", "include\vector", "include\__config", "platform\windows.h", "platform\sys\stat.h", "libcpp\iostream.cpp", "runtime\cppparse_rt.cpp", "sandbox\build-cppparse.ps1", "sandbox\scripts\selfhost.ps1", "sample.cpp")
+  $gone = @($whole | Where-Object { -not (Test-Path "$cp\$_") })
+  Check ($gone.Count -eq 0 -and -not (Test-Path "$cp\sandbox\vs")) "examples\projects\cppparse: the whole project - include, platform, libcpp, runtime, sandbox's scripts$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
   # 29 .pro projects - the 14 of RIDE's set and cppparse's line, cpp-sampleext (2026-10-27), the showcase's 3, the
   # classic Shalimar 11 - and the 3 CCS projects; the 11 single-file programs; the one toolchain demo
-  Check ((Get-ChildItem "$dir\examples\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 29) "examples\projects: 29 .pro projects"
-  Check ((Get-ChildItem "$dir\examples\projects\ccs" -Recurse -Filter .project -Force -ErrorAction SilentlyContinue).Count -eq 3) "examples\projects\ccs: the 3 CCS projects"
-  Check ((Test-Path "$dir\examples\projects\showcase\solve3-cpp11\solve3-cpp11.pro") -and (Test-Path "$dir\examples\projects\shalimar-classic\factorial\factorial.pro")) "the showcase and the classic Shalimar set"
-  Check ((Get-ChildItem "$dir\examples\programs" -File -ErrorAction SilentlyContinue).Count -eq 11) "examples\programs: 11 programs"
-  Check ((Test-Path "$dir\examples\toolchain-demo\demo.ps1") -and -not (Test-Path "$dir\examples\toolchain-demo\out")) "examples\toolchain-demo, without a run's output"
+  Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 29) "examples\projects: 29 .pro projects"
+  Check ((Get-ChildItem "$ex\projects\ccs" -Recurse -Filter .project -Force -ErrorAction SilentlyContinue).Count -eq 3) "examples\projects\ccs: the 3 CCS projects"
+  Check ((Test-Path "$ex\projects\showcase\solve3-cpp11\solve3-cpp11.pro") -and (Test-Path "$ex\projects\shalimar-classic\factorial\factorial.pro")) "the showcase and the classic Shalimar set"
+  Check ((Get-ChildItem "$ex\programs" -File -ErrorAction SilentlyContinue).Count -eq 11) "examples\programs: 11 programs"
+  Check ((Test-Path "$ex\toolchain-demo\demo.ps1") -and -not (Test-Path "$ex\toolchain-demo\out")) "examples\toolchain-demo, without a run's output"
   # GRIDE adds its runtime for Windows to the 8: five layered libraries, their kernel32.lib and the Shalimar
   # runtime over them - in the three outlooks since 2026-10-26 (Black's alone before) - and since 2026-10-30
   # the five layers' Debug variants a Debug link takes (grtstartd ... grtwind)
@@ -192,14 +200,19 @@ foreach ($c in $Choices) {
   Check ($rc -eq 0 -and (Test-Path "$dir\c2s.exe")) "repair (/fa) puts a deleted c2s.exe back -> $rc"
   # **an uninstall leaves nothing behind** (2026-11-11): what an IDE and a user's build leave in the outlook's folder,
   # the settings folder, White's former one and GRIDE's files in %TEMP% all go; another program's file in %TEMP% stays
-  New-Item -ItemType Directory -Force "$dir\examples\projects\cpp-sampleext\build\Windows\Debug\obj", (Join-Path $env:USERPROFILE "GRIDE 1.0"), (Join-Path $env:USERPROFILE ".gride"), (Join-Path $env:TEMP "gride-parts-4242"), (Join-Path $env:APPDATA "GRIDE") | Out-Null
-  foreach ($left in "$dir\settings.json", "$dir\examples\projects\cpp-sampleext\build\Windows\Debug\obj\Math.obj", "$dir\examples\projects\cpp-sampleext\cpp-sampleext.exe",
+  New-Item -ItemType Directory -Force "$ex\projects\cpp-sampleext\obj\Debug\Win", "$ex\projects\cpp-sampleext\out\Debug\Win", "$ex\projects\my-own", (Join-Path $env:USERPROFILE "GRIDE 1.0"), (Join-Path $env:USERPROFILE ".gride"), (Join-Path $env:TEMP "gride-parts-4242"), (Join-Path $env:APPDATA "GRIDE") | Out-Null
+  foreach ($left in "$dir\settings.json", "$ex\projects\cpp-sampleext\obj\Debug\Win\Math.obj", "$ex\projects\cpp-sampleext\out\Debug\Win\cpp-sampleext.exe", "$ex\projects\my-own\mine.c",
                     (Join-Path $env:APPDATA "GRIDE\toolchain.json"), (Join-Path $env:USERPROFILE "GRIDE 1.0\settings.json"), (Join-Path $env:USERPROFILE ".gride\state.json"), (Join-Path $env:TEMP "GRIDE.log"),
                     (Join-Path $env:TEMP "gride-parts-4242\Math.o"), (Join-Path $env:TEMP "gride-not-the-ide-test-setup.log")) { Set-Content -LiteralPath $left "left by test-setup" }
   $rc = Msiexec @("/x", "`"$Msi`"", "/qn") "uninstall-$c.log"
   Check ($rc -eq 0) "msiexec /x -> $rc"
   Check (-not (Test-Path $dir)) "$dir removed, with what was written in it after the install"
   Check (-not (Test-Path $base)) "$base removed"
+  # the examples go, with what building them left (obj\, out\); what the user put beside them stays, and is the test's to take away
+  Check (-not (Test-Path "$ex\projects\cpp-sampleext") -and -not (Test-Path "$ex\programs")) "the examples removed from $ex, with a build's obj\ and out\"
+  Check (Test-Path "$ex\projects\my-own\mine.c") "a file of the user's own among the examples kept"
+  Remove-Item -LiteralPath "$ex\projects\my-own" -Recurse -Force -ErrorAction SilentlyContinue
+  foreach ($d in "$ex\projects", $ex, (Split-Path $ex)) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force } }
   Check (-not (Test-Path (Join-Path $env:APPDATA "GRIDE"))) "%APPDATA%\GRIDE removed"
   Check (-not (Test-Path (Join-Path $env:USERPROFILE "GRIDE 1.0"))) "%USERPROFILE%\GRIDE 1.0 removed"
   Check (-not (Test-Path (Join-Path $env:USERPROFILE ".gride"))) "%USERPROFILE%\.gride (White's state.json) removed"

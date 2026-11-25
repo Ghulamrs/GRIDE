@@ -42,6 +42,10 @@ one cpp11 is measured against; CWG 1591 (deduction from a braced list to an arra
   original. The Microsoft runtime hands over the object itself.
 - **On the C6747 a `thread_local` object has static storage** (IMPLEMENTATION-DEFINED.md), so its address is
   taken as a template argument there, which [temp.arg.nontype]/1 does not allow (r1n10 of the suite).
+- **`vm6747` keeps subnormal values where the C674x and `sim6747` flush them to zero**: a program run on the
+  emulator sees gradual underflow that `numeric_limits` says the C6747 does not have (`denorm_absent` since 1.83,
+  as CCS 7.4's `<limits>` says). Run a program that depends on it on `sim6747`. Found by the user trial of Setup
+  1.10.5; the trial's three faults of the library itself are mended in 1.83.
 
 ## Language
 
@@ -56,25 +60,45 @@ one cpp11 is measured against; CWG 1591 (deduction from a braced list to an arra
   since 1.74 (the suite's dt01).
 - **Itanium's `Tn` mangling prefix** for a function template whose parameter type depends on another is not
   produced (clang 17's mangling; [temp.over.link] is met, the names differ from clang's).
-- **An ambiguity between a class's operator and a built-in one reached through its conversion function is not
-  seen** ([over.match.oper], [over.built]): with `Conv(int)`, `operator double() const` and
-  `Conv operator+(const Conv &) const`, `c + 3` is ambiguous - the member through `Conv(3)`, the built-in
-  `double + int` through the conversion - and cl and clang refuse it; cpp11 takes the member. Found by 1.79's
-  sweep of classes.
-- **An attribute on a declaration it does not apply to is not refused** ([dcl.attr.noreturn]/1):
-  `struct [[noreturn]] S;` is accepted; the attribute is read and passed over.
-- **A member declared after it cannot be named in a member function's exception-specification**
-  (CWG 1330, which clang applies to C++11: the specification is read when the class is complete):
-  `void swap(pair &p) noexcept(noexcept(swap(first, p.first)));` with `first` declared below answers "'first'
-  was not declared". The function's own parameters are in scope there since 1.77, and `<utility>` writes pair's
-  with `std::declval<T1 &>()`.
+- **A member's `noexcept(e)` asked while its class is still being defined answers what an early reading
+  gave** (CWG 1330). Since 1.80 the specification is read again when the class is complete, so it may name a
+  member declared below it; but a constant expression inside the class body that asks it before then - a
+  static member's initialiser `= noexcept(T().f())`, an array bound - sees the first reading, which is "may
+  throw" where that reading failed.
+- **`this->m` for a data member, in a trailing return type inside the class body, is "no member m"**
+  ([expr.prim.general]/3): `auto g() -> decltype(this->m);` with the class not yet complete. `decltype(m)`,
+  a member function called there by its bare name or through `this`, and all of these in a definition
+  outside the class, are read (the functions since 1.80).
+- **On x86_64-windows, a local aligned beyond 16 bytes in a function that has a try block or a local with a
+  destructor is refused** by the code generator ("not supported yet"): `alignas(32) char buf[4];` beside a
+  `std::string`. The frame is realigned for such a local, and a handler's funclet reaches the frame through
+  the establisher, which does not know the realigned base. Put the aligned object in a function of its own.
+  Found by 1.80's sweep of declarations.
 
+**Found by the user trial of Setup 1.10.5** (2026-11-20: three users wrote 73 programs of their own, and each
+shape was reduced from one of them and checked against clang - the trial's report is
+`docs/reviews/GRIDE user trials - cpp11 1.80 - three Opus 5.5 users.html`). The 29 shapes of valid C++11 it found
+refused, and its crash (`std::swap` of an unnamed union), are accepted since 1.82 - the suite's p182 holds them.
+What is left of them:
+
+- **A `?:` whose arms are class values does not fold in a constant expression** ([expr.const]/2):
+  `constexpr P pw(int n) { return n == 0 ? P(1) : P(pw(n - 1).r * 2); }` compiles and runs, but
+  `static_assert(pw(5).r == 32, "")` is refused as not a constant. A class value made any other way folds,
+  through a recursive constexpr function too.
+- **A using-directive naming a nested namespace** (`using namespace a::c;` written in `a::b`) still hides the names
+  of the namespaces around the call that [namespace.udir]/2 would join with it; a directive naming a namespace of
+  the global namespace joins its names with the global ones, wherever it is written.
+- **A typedef of a specialization over a class still incomplete waits for a use** at namespace and block scope
+  only ([temp.inst]/1); a member typedef inside a class body makes the specialization at once.
 ## Permitted, and not what cl and clang do
 
 - **Where a copy [class.copy]/31 lets an implementation leave out is still made, and where cpp11 leaves out one
   cl makes.** Since 1.78 a temporary of a class is the object it initialises - a local, a by-value argument, the
   returned object, a file-scope or static object, an array's element, a member, the object of a new-expression -
   as cl and clang have it. Still copied: the temporary an arm of `?:` makes (`K v = c ? K(1) : K(2);` copies
-  once, as cl; clang copies none) and a temporary of a derived class into a base. Left out by cpp11 and not by
-  cl's unoptimized build: `return local;` of a named local. A program that counts its copies there prints other
-  numbers; none is wrong.
+  once, as cl; clang copies none) and a temporary of a derived class into a base. **A named local returned** is
+  the caller's object since 1.81 where every `return` of its scope names it, as clang and cl have it; where the
+  scan of the tokens cannot tell (a `return (x);`, the name written again as what looks like a declaration, a
+  `return` of something else in its scope), it is built in the frame and moved to the caller's by its move
+  constructor, as [class.copy]/32 has it. Until 1.81 it was moved by its bytes, which no constructor permits.
+  A program that counts its copies and moves prints other numbers in those shapes; none is wrong.

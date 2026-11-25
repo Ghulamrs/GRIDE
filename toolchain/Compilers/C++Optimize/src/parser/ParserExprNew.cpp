@@ -73,7 +73,10 @@ void Parser::zeroLeaves(const Expr &root, const Type *type,
         src_.fail(0, "internal: value-initialisation was asked to zero an "
                      "object it cannot name twice");
     ExprPtr target = pathAccess(std::move(again), path);
-    ExprPtr store(new Assign(std::move(target), convert(std::move(z), type)));
+    // [dcl.init]/6: zero converted to the type, a scoped enumeration's too, which no implicit conversion reaches
+    // (1.82: `Agg()` and `: a()` of an aggregate holding an `enum class` were refused).
+    const bool scoped = type->unqualified()->isScopedEnumeration();
+    ExprPtr store(new Assign(std::move(target), convert(std::move(z), type, scoped)));
     store->setType(type);
     out.push_back(std::move(store));
 }
@@ -134,7 +137,21 @@ ExprPtr Parser::castToOwnClass(ExprPtr &v, const Type *to, std::size_t pos) {
     const Type *from = v->type()->unqualified();
     if (!plain->isStructOrUnion() || !from->isStructOrUnion()) return nullptr;
     const bool same = from == plain;
-    if (same ? !isGlvalue(*v) : accessibleBaseOffset(from, plain) < 0) return nullptr;
+    if (same && !isGlvalue(*v)) return nullptr;
+    // A base that is there and cannot be reached is refused where it was.
+    struct Base {
+        static bool of(const Type *derived, const Type *base, int depth) {
+            if (depth > 64) return false;
+            for (const Type::BaseSpec &b : derived->unqualified()->bases())
+                if (b.type->unqualified() == base || of(b.type, base, depth + 1)) return true;
+            return false;
+        }
+    };
+    if (!same && accessibleBaseOffset(from, plain) < 0 && Base::of(from, plain, 0)) return nullptr;
+    // **A cast from another class is `T t(e);` too** - T's constructors are the candidates, its copy
+    // constructor through e's conversion function among them, and a constructor that takes e as it is wins
+    // (1.80: the conversion function was asked first, so with `Dst(const Src &)` and `Src::operator Dst()`
+    // `static_cast<Dst>(s)` and `(Dst)s` called the function where `Dst(s)` called the constructor).
     std::vector<ExprPtr> one;
     one.push_back(std::move(v));
     return classTemporaryFrom(plain, std::move(one), pos);
@@ -184,14 +201,25 @@ void Parser::adoptTemporary(int slot) {
 
 ExprPtr Parser::classTemporaryFrom(const Type *cls, std::vector<ExprPtr> args, std::size_t pos) {
     const Type *plain = cls->unqualified();
+    // a member class of a specialization, named here for the first time: defined now, its constructors with it
+    if (!plain->isComplete()) realizeMemberClass(plain);
     // `K(K(5))`: the temporary a temporary of the class would be copied into is that temporary ([class.copy]/31).
     if (args.size() == 1 && freshTemporarySlot(*args[0], plain) != 0 &&
         (copyConstructorOf(plain) != nullptr || moveConstructorOf(plain) != nullptr))
         return std::move(args[0]);
     const std::string key = constructorKey(plain->tag());
     buildBracedArguments(key, args, pos);
-    if (hasConstructors(plain->tag()))
-        convertThroughConversionFunction(args, plain, true, pos);
+    // A class that declares no constructor has its implicit copy constructor all the same, and `P(v)` reaches
+    // it through v's conversion function to P ([over.match.copy]/1). Until 1.80 only a class with constructors
+    // asked, and `P(v)` for one without copied v's bytes as if v were a P - a wrong object, silently.
+    convertThroughConversionFunction(args, plain, true, pos);
+    if (!hasConstructors(plain->tag()) && args.size() == 1 && args[0]->type() != nullptr) {
+        const Type *from = args[0]->type()->unqualified();
+        if (from != plain && !(from->isStructOrUnion() && accessibleBaseOffset(from, plain) >= 0))
+            src_.fail(pos, "'" + plain->describe() + "' declares no constructor, so '" + plain->tag() +
+                           "(...)' can only copy another one - and '" + from->describe() +
+                           "' is not one and has no conversion function to it");
+    }
     const bool trivialCopyable = copyConstructorOf(plain) == nullptr && moveConstructorOf(plain) == nullptr;
     // From an object of a class derived from it, `CVector<4>(quat)`, the copy is of the base subobject.
     if (args.size() == 1 && args[0]->type() != nullptr && trivialCopyable && isGlvalue(*args[0]) &&
@@ -432,6 +460,11 @@ ExprPtr Parser::scalarFromList(const Type *to, Init &in, std::size_t pos) {
 ExprPtr Parser::aggregateTemporary(const Type *plain, Init &in, std::size_t pos) {
     const std::string name = "$list" + std::to_string(listTemps_++);
     const int off = declare(name, plain, pos);
+    // Its value, where the list is constant - for a constant expression to read (foldObject). Asked before
+    // emitInit, which takes the list's expressions for its stores.
+    ConstObject constant;
+    const bool folded = plain->kind() != Kind::Union && destructorOf(plain) == nullptr &&
+                        constObjectFromInit(plain, in, 0, &constant);
     std::vector<StmtPtr> stmts;
     std::vector<InitStep> path;
     emitInit(name, path, plain, in, stmts);
@@ -464,6 +497,7 @@ ExprPtr Parser::aggregateTemporary(const Type *plain, Init &in, std::size_t pos)
     if (chain == nullptr) {
         obj->setXvalue();
         obj->setDeclCategory(Expr::Category::Prvalue);
+        if (folded) foldedAggregates_[obj.get()] = std::make_pair(name, constant);
         return obj;
     }
     ExprPtr at(new Unary('&', std::move(obj)));
@@ -474,7 +508,17 @@ ExprPtr Parser::aggregateTemporary(const Type *plain, Init &in, std::size_t pos)
     made->setType(plain);
     made->setXvalue();
     made->setDeclCategory(Expr::Category::Prvalue);
+    if (folded) foldedAggregates_[made.get()] = std::make_pair(name, constant);
     return made;
+}
+
+// The `$list` temporary an aggregateTemporary expression names: the Var itself, or `*(stores, &$list)`.
+const Var *Parser::aggregateTemporaryVar(const Expr &e) {
+    if (const Var *v = dynamic_cast<const Var *>(&e)) return v;
+    const Unary *u = dynamic_cast<const Unary *>(&e);
+    const Comma *c = u != nullptr && u->op() == '*' ? dynamic_cast<const Comma *>(&u->operand()) : nullptr;
+    const Unary *at = c != nullptr ? dynamic_cast<const Unary *>(&c->right()) : nullptr;
+    return at != nullptr && at->op() == '&' ? dynamic_cast<const Var *>(&at->operand()) : nullptr;
 }
 
 // [dcl.init.list]/3 in order: an initializer_list constructor, then the other
@@ -580,6 +624,10 @@ ExprPtr Parser::constructListedElement(const Type *made, Init &clause, ExprPtr a
         src_.fail(where, "'" + made->describe() + "' has no public constructor taking these "
                          "arguments - the one that matches is " +
                          (ctor.access == Access::Private ? "private" : "protected"));
+    // [class.copy]/31: a temporary of the class itself is the element, built where the element lives - as an
+    // array's listed element has been since 1.78 (1.80: `new T[2]{T('x'), T('y')}` copied each and destroyed
+    // the temporaries). The copy or move constructor is the one chosen and checked above.
+    if (!clause.isList && args.size() == 1 && constructInPlace(*args[0], made, at)) return std::move(args[0]);
     std::vector<ExprPtr> all;
     all.push_back(std::move(at));
     for (std::size_t i = 0; i < args.size(); i++) all.push_back(std::move(args[i]));
@@ -667,9 +715,9 @@ const Parser::Signature *Parser::conversionFunction(const Type *from,
                 }
                 if (boolFound) continue;
                 if (best != nullptr) {
-                    const Type *had = best->returns->isReference() ? best->returns->referent() : best->returns;
-                    const int which = had->unqualified() == gives->unqualified()
-                        ? betterForObject(best->constThis, best->volatileThis, f.constThis, f.volatileThis, from) : 0;
+                    // the object chooses between two, whatever each gives ([over.match.conv]/1)
+                    const int which =
+                        betterForObject(best->constThis, best->volatileThis, f.constThis, f.volatileThis, from);
                     if (which > 0) best = &f;
                     else if (which == 0) inexactTwice = true;
                 }
@@ -755,8 +803,11 @@ const Parser::Signature *Parser::soleNumericConversion(const Type *from) {
             if (!isConversionName(f.name) || !f.params.empty() || f.isExplicit) continue;
             if (!f.returns->unqualified()->isScalar()) continue;
             if (only != nullptr) {
-                const int which = only->returns->unqualified() == f.returns->unqualified()
-                    ? betterForObject(only->constThis, only->volatileThis, f.constThis, f.volatileThis, from) : 0;
+                // [over.match.conv]/1: the conversion functions compete as candidates, the object their one
+                // argument - so of `operator int *()` and `operator const int *() const` an object that is not
+                // const takes the first, whatever each gives (1.80: two that gave different types were none,
+                // and `*p`, `p[0]` and `p + 1` of such a class were refused).
+                const int which = betterForObject(only->constThis, only->volatileThis, f.constThis, f.volatileThis, from);
                 if (which == 0) return nullptr;
                 if (which > 0) only = &f;
                 continue;
@@ -764,6 +815,19 @@ const Parser::Signature *Parser::soleNumericConversion(const Type *from) {
             only = &f;
         }
     return only;
+}
+
+// **[over.built]: the operand of a built-in unary operator or subscript that is a class** is converted by
+// its one conversion function to a number or a pointer - `-n`, `~n`, `*p`, `p[i]` (1.80: each was refused
+// with "needs a number, not 'struct N'", where the binary operators had converted since 1.2x). The operand
+// as it is where the class has none, for the caller to say what it wanted.
+ExprPtr Parser::builtinOperand(ExprPtr v, std::size_t pos) {
+    if (v->type() == nullptr || !v->type()->unqualified()->isStructOrUnion()) return v;
+    const Signature *how = soleNumericConversion(v->type());
+    if (how == nullptr) return v;
+    if ((v->type()->isConst() && !how->constThis) || (v->type()->isVolatile() && !how->volatileThis)) return v;
+    const Type *object = v->type();
+    return memberCallWith(std::move(v), object, how->name, pos, std::vector<ExprPtr>());
 }
 
 // **A class where a number or a pointer is wanted**, converted by its own
@@ -843,34 +907,7 @@ ExprPtr Parser::userConversion(const Type *param, ExprPtr &arg, std::size_t pos)
         return nullptr;
 
     const Signature *ctor = convertingConstructor(plain, *arg, pos);
-    // [over.match.copy]/1: A's constructor from a B and B's own conversion function to A are both candidates, the
-    // reference to B each binds deciding between them ([over.ics.rank]/3.2.6) - or, the same, neither.
-    if (ctor != nullptr && !ctor->fromTemplate && !ctor->params.empty() &&
-        arg->type()->unqualified()->isStructOrUnion()) {
-        const Type *source = arg->type()->unqualified();
-        // B's one conversion function to A by value, declared in B itself and no template.
-        const Signature *how = nullptr;
-        int found = 0;
-        for (const Signature &f : functions_)
-            if (f.owner == source->tag() && isConversionName(f.name) && f.params.empty() && !f.isExplicit &&
-                !f.returns->isReference() && f.returns->unqualified() == plain) {
-                how = &f;
-                found++;
-            }
-        const Type *taken = ctor->params[0]->isReference() ? ctor->params[0]->referent() : ctor->params[0];
-        const unsigned given = (arg->type()->isConst() ? 1u : 0u) | (arg->type()->isVolatile() ? 2u : 0u);
-        const unsigned byConversion = found == 1 ? (how->constThis ? 1u : 0u) | (how->volatileThis ? 2u : 0u) : 0u;
-        if (found == 1 && !how->fromTemplate && how->refThis == RefQual::None && taken->unqualified() == source &&
-            (given & ~byConversion) == 0) {
-            const unsigned byCtor = (taken->isConst() ? 1u : 0u) | (taken->isVolatile() ? 2u : 0u);
-            if (!ctor->params[0]->isReference() || byCtor == byConversion ||
-                ((byCtor & ~byConversion) != 0 && (byConversion & ~byCtor) != 0))
-                src_.fail(pos, "converting '" + source->describe() + "' to '" + plain->describe() + "' is ambiguous: "
-                               "the constructor " + describeSignature(*ctor) + " and the conversion function " +
-                               describeSignature(*how) + " are equally good - [over.match.best]");
-            if ((byConversion & ~byCtor) == 0) ctor = nullptr;
-        }
-    }
+    if (ctor != nullptr && conversionOverConstructor(plain, *arg, *ctor, pos) != nullptr) ctor = nullptr;
     // **The other half of [over.ics.user]: a conversion function on the
     // argument's own class.** `take(const B &)` given an A with `operator B()`
     // was refused as no viable function. Copy-initialisation, so never explicit.
@@ -889,6 +926,64 @@ ExprPtr Parser::userConversion(const Type *param, ExprPtr &arg, std::size_t pos)
     one.push_back(std::move(arg));
     applyDefaults(*ctor, one, pos);
     return constructTemporary(plain, *ctor, std::move(one), false, pos);
+}
+
+// `A a = b;` for a b of another class - a variable's initialiser, an element's: b's conversion function to A is
+// a candidate beside A's constructors. Where it is the better one the argument becomes what it gives.
+void Parser::copyFromOtherClass(const Type *cls, std::vector<ExprPtr> &args, std::size_t pos) {
+    if (args.size() != 1 || args[0]->type() == nullptr) return;
+    const Type *plain = cls->unqualified();
+    const Type *from = args[0]->type();
+    if (!from->unqualified()->isStructOrUnion() || from->unqualified() == plain ||
+        accessibleBaseOffset(from->unqualified(), plain) >= 0)
+        return;
+    const Signature *ctor = convertingConstructor(plain, *args[0], pos);
+    if (ctor == nullptr) return;
+    if (const Signature *how = conversionOverConstructor(plain, *args[0], *ctor, pos)) {
+        const std::string conv = how->name;
+        args[0] = memberCallWith(std::move(args[0]), from, conv, pos, std::vector<ExprPtr>());
+    }
+}
+
+// [over.match.copy]/1: copy-initialising an A from a B, A's constructor from a B and B's own conversion function
+// to A are both candidates, the reference to B each binds deciding between them ([over.ics.rank]/3.2.6) - or, the
+// same, neither, and the initialisation is ambiguous. The conversion function where it is the better one, null
+// where the constructor `ctor` stays; refused where nothing tells them apart. Asked of an argument, a returned
+// value and an assigned one since 1.6x, and since 1.80 of a variable's initialiser too: `A a = b;` took the
+// constructor without asking.
+const Parser::Signature *Parser::conversionOverConstructor(const Type *plain, const Expr &given_, const Signature &chosen,
+                                                           std::size_t pos, bool *compared) {
+    if (compared != nullptr) *compared = false;
+    const Expr *arg = &given_;
+    const Signature *ctor = &chosen;
+    if (ctor != nullptr && !ctor->fromTemplate && !ctor->params.empty() &&
+        arg->type()->unqualified()->isStructOrUnion()) {
+        const Type *source = arg->type()->unqualified();
+        // B's one conversion function to A by value, declared in B itself and no template.
+        const Signature *how = nullptr;
+        int found = 0;
+        for (const Signature &f : functions_)
+            if (f.owner == source->tag() && isConversionName(f.name) && f.params.empty() && !f.isExplicit &&
+                !f.returns->isReference() && f.returns->unqualified() == plain) {
+                how = &f;
+                found++;
+            }
+        const Type *taken = ctor->params[0]->isReference() ? ctor->params[0]->referent() : ctor->params[0];
+        const unsigned given = (arg->type()->isConst() ? 1u : 0u) | (arg->type()->isVolatile() ? 2u : 0u);
+        const unsigned byConversion = found == 1 ? (how->constThis ? 1u : 0u) | (how->volatileThis ? 2u : 0u) : 0u;
+        if (found == 1 && !how->fromTemplate && how->refThis == RefQual::None && taken->unqualified() == source &&
+            (given & ~byConversion) == 0) {
+            if (compared != nullptr) *compared = true;
+            const unsigned byCtor = (taken->isConst() ? 1u : 0u) | (taken->isVolatile() ? 2u : 0u);
+            if (!ctor->params[0]->isReference() || byCtor == byConversion ||
+                ((byCtor & ~byConversion) != 0 && (byConversion & ~byCtor) != 0))
+                src_.fail(pos, "converting '" + source->describe() + "' to '" + plain->describe() + "' is ambiguous: "
+                               "the constructor " + describeSignature(*ctor) + " and the conversion function " +
+                               describeSignature(*how) + " are equally good - [over.match.best]");
+            if ((byConversion & ~byCtor) == 0) return how;
+        }
+    }
+    return nullptr;
 }
 
 // Whether any constructor of `cls` takes these arguments as they stand - the

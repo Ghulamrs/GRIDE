@@ -3,7 +3,7 @@
 # outlook's feature, and the RemoveLeftovers custom action runs it on a full removal (REMOVE="ALL", which a
 # major upgrade's removal of the version before is too), just before Windows Installer removes its own files:
 #
-#   cleanup.ps1 "[INSTALLDIR]." "[AppDataFolder]." "[TempFolder]."
+#   cleanup.ps1 "[INSTALLDIR]." "[AppDataFolder]." "[TempFolder]." "[EXAMPLESDIR]."
 #
 # (each folder ends in "\." - a folder ending in "\" before the closing quote would escape the quote). It removes
 #   - the three outlook folders, Black, Grey and White, whole: what the IDE and the user's builds wrote in them
@@ -15,13 +15,21 @@
 #     configuration opened last - and the folder with it when nothing else is in it (1.6.2);
 #   - GRIDE's own files in %TEMP%, by their exact names: GRIDE.log and GRIDE-fault.log (and their .old),
 #     gride-parts-<pid>, gride-ccs-<project> and ride-ccs-<project> - no other log there, whatever its name;
-#   - the install folder itself, when nothing else is left in it (a folder the user chose that holds other things stays).
+#   - the install folder itself, when nothing else is left in it (a folder the user chose that holds other things stays);
+#   - in the examples, Documents\GRIDE\Examples (Setup 1.10.0), what building them left: each obj\ and out\ folder and
+#     the .gride\ of an outlook's state. The examples' own files are the package's and go with it; a file the
+#     user added or a project they made there stays, and the folders around it.
 # The user's own projects elsewhere (Documents\GRIDE Projects, any folder they opened) are never touched.
 # Anything that cannot be removed is passed over: an uninstall never fails here.
-param([string]$InstallDir = "", [string]$AppData = "", [string]$Temp = "")
+param([string]$InstallDir = "", [string]$AppData = "", [string]$Temp = "", [string]$Examples = "")
 $ErrorActionPreference = "SilentlyContinue"
 function Full([string]$p) { if ($p) { [IO.Path]::GetFullPath($p).TrimEnd('\') } else { "" } }
-$InstallDir = Full $InstallDir; $AppData = Full $AppData; $Temp = Full $Temp
+$InstallDir = Full $InstallDir; $AppData = Full $AppData; $Temp = Full $Temp; $Examples = Full $Examples
+# only a folder that is the examples': named Examples, under a GRIDE folder
+if ($Examples -and (Split-Path $Examples -Leaf) -eq "Examples" -and (Split-Path (Split-Path $Examples) -Leaf) -eq "GRIDE" -and (Test-Path -LiteralPath $Examples)) {
+    Get-ChildItem -LiteralPath $Examples -Recurse -Directory -Force | Where-Object { $_.Name -in "obj", "out", ".gride" } |
+        Sort-Object { $_.FullName.Length } -Descending | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+}
 if ($InstallDir) {
     foreach ($outlook in "Black", "Grey", "White") { Remove-Item -LiteralPath (Join-Path $InstallDir $outlook) -Recurse -Force }
 }

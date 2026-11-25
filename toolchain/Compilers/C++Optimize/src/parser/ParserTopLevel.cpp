@@ -283,6 +283,7 @@ void Parser::topLevel(Program &program) {
                          "file scope - every object here has static duration");
 
     if (sc == StorageTypedef) {
+        const bool definesClass = typedefDefinesClass(specStart, at_);
         do {
             Declared td = declarator(base);
             refuseThreadLocalHere(quals.isThreadLocal || quals.threadLocalAsStatic, td.pos);
@@ -299,7 +300,7 @@ void Parser::topLevel(Program &program) {
                                       td.type->describe() + "'");
             typedefIndex_[key] = typedefs_.size();
             typedefs_.push_back(TypedefName{ key, td.type });
-            if (td.type->tag().empty()) td.type->nameForLinkage(key, td.name, nullptr, key != td.name);
+            if (definesClass && td.type->tag().empty()) td.type->nameForLinkage(key, td.name, nullptr, key != td.name);
         } while (consume(","));
         expect(";");
         return;
@@ -327,9 +328,12 @@ void Parser::topLevel(Program &program) {
     // **A `constexpr` function was refused by name until 7.5b**: accepting it as an
     // ordinary function would compile and then quietly fail to be constant where the
     // keyword was written for. The '(' still ahead tells a function from an object.
+    // An operator is always a function: `constexpr Q operator+(Q b) const` in a class template's replay, where
+    // `(Q b)` was taken for an initialiser and the return type kept its const (1.82).
     const bool constexprFunction =
         quals.isConstexpr &&
-        ((peek().is("(") && !atParenInitialiser()) || d.paramsAt != 0 || d.type->isFunction());
+        ((peek().is("(") && (!atParenInitialiser() || d.name.compare(0, 8, "operator") == 0)) || d.paramsAt != 0 ||
+         d.type->isFunction());
 
     // **`inline` is a function specifier here.** It marks the definition
     // mergeable across translation units - a weak/COMDAT symbol - which is the
@@ -341,12 +345,21 @@ void Parser::topLevel(Program &program) {
         src_.fail(d.pos, "'inline' on a variable is a C++17 feature, and this "
                          "compiler is C++11 - 'inline' marks a function's "
                          "definition mergeable across translation units");
+    // [dcl.constexpr]/2: a constexpr function is implicitly inline. 1.81: it was an ordinary definition, and a
+    // header's constexpr function included by two files was "already defined" at the link.
+    const bool inlineDefinition = inlineFunction || constexprFunction;
 
     // **`constexpr` does not make the return type const**, and it is measured rather
     // than reasoned: cl and clang both spell `constexpr int sq(int)` as ?sq@@YAHH@Z.
     // The keyword sets isConst because on an *object* that is exactly what it means.
     if (constexprFunction && !d.type->isFunction())
         d.type = types_.withoutConst(d.type);
+    // And where the declarator has read the parameters already - `constexpr Q operator+(Q b) const`, an operator,
+    // in a class template's replay - from the function type's return (1.82: "declared to return 'struct Q<1>' and
+    // this says 'const struct Q<1>'").
+    else if (constexprFunction && d.type->isFunction() && d.type->returns() != nullptr && d.type->returns()->isConst())
+        d.type = types_.functionType(types_.withoutConst(d.type->returns()), d.type->params(), d.type->isVariadicFn(),
+                                     d.type->refQualifier(), d.type->cvThis());
 
     // [dcl.align]/1: an alignment-specifier appertains to a variable, a data member or a class.
     if (quals.alignAs != 0 && (peek().is("(") || d.paramsAt != 0 || d.type->isFunction()))
@@ -1289,7 +1302,7 @@ void Parser::topLevel(Program &program) {
     // **An inline function's static local is one object for the program**
     // ([basic.def.odr]/6, [dcl.inline]/4): ABI-named, in a COMDAT, for an
     // inline, in-class or template function, not an internal one.
-    currentFunctionInline_ = (replayingInline_ || inlineFunction) &&
+    currentFunctionInline_ = (replayingInline_ || inlineDefinition) &&
                              !(memberOf != nullptr ? inUnnamedNamespace_ : internalLinkage(sc));
     tssSeq_ = 0;
     // A local class's held bodies are replayed inside the function that defines it, and they name
@@ -1361,6 +1374,9 @@ void Parser::topLevel(Program &program) {
             src_.fail(peek().pos, "an initialiser list belongs to a "
                                   "constructor, and '" + d.name + "' is not one");
         at_++;
+        // [basic.lookup.unqual]/8: the mem-initializers of `ns::S::S()` look in ns as its body does (1.82: they
+        // were read where the definition is written, and `Kind::B` of ns was "not declared").
+        inNamespace.enter(definedIn);
         // `: Bs()...`, `: Bs(std::forward<A>(a))...` - [temp.variadic]/4: one mem-initializer per member of
         // the pack, each read from a copy of the pattern with the pack bound to that member; nextEntry steps
         // to the next copy, and past the `...` after the last.
@@ -1394,9 +1410,9 @@ void Parser::topLevel(Program &program) {
                 for (; e < tokens_.size() && tokens_[e].kind != TokenKind::End; e++) {
                     const Token &t = tokens_[e];
                     if (angle == 0 && paren == 0 && (t.is("(") || t.is("{"))) break;
-                    if (t.is("<")) angle++;
-                    else if (t.is(">")) angle--;
-                    else if (t.is(">>")) angle -= 2;
+                    if (paren == 0 && t.is("<")) angle++;
+                    else if (paren == 0 && t.is(">")) angle--;
+                    else if (paren == 0 && t.is(">>")) angle -= 2;
                     else if (t.is("(")) paren++;
                     else if (t.is(")")) paren--;
                 }
@@ -1653,7 +1669,7 @@ void Parser::topLevel(Program &program) {
             }
             if (!nextEntry()) break;
         }
-
+        inNamespace.leave();
     }
 
     StmtPtr delegateCall;
@@ -1710,6 +1726,17 @@ void Parser::topLevel(Program &program) {
                 memberExprs.find(m->name);
             if (found == memberExprs.end()) {
                 if (m->anonUnion != nullptr && namedUnions.count(m->anonUnion) != 0) continue;
+                // **A member the list leaves out is a full-expression of its own too**: its default
+                // member initialiser, or its constructor's default arguments - `allocator_type()` for an
+                // unordered_map member - make temporaries that die once it is built (1.81: left pending,
+                // they were destroyed at the end of the next inline member's first statement, on that
+                // function's frame - a guard on its `this`, a destructor on its stack).
+                std::vector<Temporary> beside;
+                beside.swap(pendingTemps_);
+                struct Back {
+                    std::vector<Temporary> &pending, &beside;
+                    ~Back() { pending.swap(beside); }
+                } back{ pendingTemps_, beside };
                 StmtPtr one = memberInitialiser(d.qualifier, memberOf, *m,
                                                 thisOffset_, d.pos);
                 std::vector<ExprPtr> none;
@@ -1727,6 +1754,7 @@ void Parser::topLevel(Program &program) {
                                      " member '" + m->name + "', and nothing after "
                                      "it can - name it in the initialiser list");
                 if (one != nullptr) memberInits.push_back(std::move(one));
+                flushTemporaries(memberInits);
                 continue;
             }
             std::size_t epos = where[m->name];
@@ -1852,6 +1880,10 @@ void Parser::topLevel(Program &program) {
         frameSize_ = alignTo(frameSize_, 8);
         sretSlot = frameSize_;
     }
+    // A constexpr function's body stays the one `return` its value is worked out from.
+    sretSlot_ = constexprFunction ? 0 : sretSlot;
+    nrvoSlot_ = 0;
+    nrvoName_.clear();
 
     int regSaveSlot = 0;
     if (variadic) {
@@ -2370,12 +2402,12 @@ void Parser::topLevel(Program &program) {
     // Everything replayed from inside a class body - and every member of a
     // template specialization, which is replayed the same way - is implicitly
     // inline, so its definition may appear in several translation units.
-    program.functions.back().setInline((replayingInline_ || inlineFunction) &&
+    program.functions.back().setInline((replayingInline_ || inlineDefinition) &&
                                         !internal);
     // **[basic.def.odr]/3: an inline function need be defined only where it is odr-used**; a template's
     // members have a gate of their own, so only what the program wrote out is held for pruning.
     const std::size_t definedAt = program.functions.size() - 1;
-    const bool discardable = (replayingInline_ || inlineFunction) &&
+    const bool discardable = (replayingInline_ || inlineDefinition) &&
         (memberOf == nullptr || !memberOf->unqualified()->isSpecialization());
     functionHasPads_ = false;
     functionTypes_.clear();
@@ -2661,6 +2693,7 @@ bool Parser::autoBeforeQualifiedName() const {
         i++;
         if (tokens_[i].is("<")) {
             for (int depth = 0; i + 1 < tokens_.size(); i++) {
+                if (depth > 0 && (tokens_[i].is("(") || tokens_[i].is("["))) { i = groupCloseAt(i); continue; }
                 if (tokens_[i].is("<")) depth++;
                 else if (tokens_[i].is(">") && --depth == 0) { i++; break; }
                 else if (tokens_[i].is(">>") && (depth -= 2) <= 0) { i++; break; }

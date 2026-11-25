@@ -144,10 +144,23 @@ ExprPtr Parser::convert(ExprPtr e, const Type *to, bool allowExplicit) const {
         e->type()->unqualified() != to->unqualified() &&
         anyBaseOffset(e->type()->unqualified(), to->unqualified()) < 0) {
         Parser *self = const_cast<Parser *>(this);
-        if (const Signature *how = self->conversionFunction(e->type(), to, allowExplicit)) {
+        const Signature *found = self->conversionFunction(e->type(), to, allowExplicit);
+        std::string how = found != nullptr ? found->name : std::string();
+        // [over.match.copy]/1: in a copy-initialisation the target's constructor from this class is a
+        // candidate beside the conversion function - `const A &r = b;`, an aggregate's member from a b. Where
+        // the two were compared and the constructor stays, it is the one below (1.80: the function was taken
+        // unasked, and two equally good were not refused here as they are for an argument).
+        if (found != nullptr && !allowExplicit)
+            if (const Signature *ctor = self->convertingConstructor(to, *e, 0, false)) {
+                bool compared = false;
+                if (self->conversionOverConstructor(to->unqualified(), *e, *ctor, peek().pos, &compared) == nullptr &&
+                    compared)
+                    how.clear();
+            }
+        if (!how.empty()) {
             const Type *object = e->type();
             std::vector<ExprPtr> none;
-            return self->memberCallWith(std::move(e), object, how->name,
+            return self->memberCallWith(std::move(e), object, how,
                                         0, std::move(none));
         }
     }
@@ -707,6 +720,9 @@ static bool isPromotion(const Type *from, const Type *to) {
         const Kind k = from->kind();
         const bool small = k == Kind::Bool || k == Kind::Char || k == Kind::SChar ||
                            k == Kind::UChar || k == Kind::Short || k == Kind::UShort;
+        // [conv.prom]/4: one whose underlying type is fixed promotes to that type too - `enum E : short` to
+        // short (1.80: that was a conversion, so `f(short)` and `f(long)` were ambiguous for it).
+        if (from->hasFixedUnderlying() && to->kind() == k) return true;
         return to->kind() == (small ? Kind::Int : k);
     }
     if (to->kind() == Kind::Int) {
@@ -732,6 +748,17 @@ const Type *Parser::functionDesignated(const Expr &e) const {
 
 Parser::Rank Parser::rankArgument(const Expr &arg, const Type *param) {
     const Type *given = arg.type();
+    // [temp.inst]/1: a conversion to or from a class needs the class defined. A member class of a class
+    // template's specialization is defined when first reached, and until 1.80 being a parameter's type did not
+    // reach it: `int f(Where at);` in `Str<char>` took no `const char *` for its `Where(const char *)`.
+    {
+        const Type *to = param->isReference() ? param->pointee() : param;
+        if (to->unqualified()->isStructOrUnion() && !to->unqualified()->isComplete()) realizeMemberClass(to);
+        if (given != nullptr) {
+            const Type *from = given->isReference() ? given->pointee() : given;
+            if (from->unqualified()->isStructOrUnion() && !from->unqualified()->isComplete()) realizeMemberClass(from);
+        }
+    }
 
     // A reference parameter binds or it does not; there is no conversion to
     // rank.
@@ -923,8 +950,11 @@ Parser::Rank Parser::userDefinedRank(const Type *from, const Type *to) {
     if (via == nullptr) return Rank::UserDefined;
     const Type *gives = via->returns->unqualified();
     if (gives == want) return Rank::UserDefined;
+    // [over.ics.rank]/3: through the one conversion function, the second standard conversion tells two
+    // parameters apart - `f(int *)` before `f(const int *)` for a class that gives an `int *`. A pointer never
+    // promotes, so the rank between is free for the qualification.
     if (gives->isPointer() && want->isPointer() && qualificationConvertible(gives, want))
-        return Rank::UserDefined;
+        return Rank::UserDefinedPromotion;
     if (gives->isArithmetic() && want->isArithmetic() && isPromotion(gives, want))
         return Rank::UserDefinedPromotion;
     return Rank::UserDefinedConversion;
@@ -986,6 +1016,15 @@ bool Parser::sameMatchEitherWay(const Type *pa, const Type *pb) {
 // a class over void * (/4.4, needs the argument); user-defined ranks are not.
 int Parser::closerTarget(const Type *pa, const Type *pb, const Type *given) const {
     if (pa == nullptr || pb == nullptr || given == nullptr) return 0;
+    // [over.ics.rank]/4 as CWG 1601 has it: an enumeration whose underlying type is fixed promotes better to
+    // that type than to what the type promotes to - `f(short)` before `f(int)` for `enum E : short`.
+    if (given->unqualified()->hasFixedUnderlying() && !pa->isReference() && !pb->isReference() &&
+        pa->unqualified()->isArithmetic() && pb->unqualified()->isArithmetic() &&
+        !pa->unqualified()->isEnumeration() && !pb->unqualified()->isEnumeration()) {
+        const Kind k = given->unqualified()->kind();
+        const bool a = pa->unqualified()->kind() == k, b = pb->unqualified()->kind() == k;
+        if (a != b) return a ? 1 : -1;
+    }
     struct Nearer {
         static int derived(const Parser &p, const Type *a, const Type *b, const Type *from) {
             if (from == nullptr || !from->isStructOrUnion()) return 0;
@@ -1383,6 +1422,57 @@ Parser::OperatorChoice Parser::resolveOperator(const std::string &name,
             src_.fail(pos, why);
         }
     }
+    // **[over.match.oper]/3: the built-in operator is a candidate too** ([over.built]/12, for every pair of
+    // promoted arithmetic types), and it is viable where each class operand has a conversion function to a
+    // number. It takes a number as it stands, where the class's own operator may need a conversion for it:
+    // with `Conv(int)`, `operator double() const` and `Conv operator+(const Conv &) const`, `c + 3` is the
+    // member through `Conv(3)` or `double + int` through the conversion function - each the better for one
+    // operand, so the call is ambiguous, as cl and clang have it (1.80: the member was taken).
+    if (right != nullptr) {
+        static const char *const kIntegerOnly[] = { "operator%", "operator&", "operator|", "operator^",
+                                                    "operator<<", "operator>>" };
+        static const char *const kAnyNumber[] = { "operator+", "operator-", "operator*", "operator/", "operator<",
+                                                  "operator>", "operator<=", "operator>=", "operator==",
+                                                  "operator!=" };
+        bool integerOnly = false, arithmetic = false;
+        for (const char *n : kIntegerOnly) if (name == n) integerOnly = arithmetic = true;
+        for (const char *n : kAnyNumber) if (name == n) arithmetic = true;
+        const Type *given[2] = { lt, right->type() };
+        bool viable = arithmetic, worse = false, better = false;
+        for (int i = 0; i < 2 && viable; i++) {
+            const Type *g = given[i]->unqualified();
+            auto number = [&](const Type *t) {
+                return (t->isEnumeration() && !t->isScopedEnumeration()) ||
+                       (integerOnly ? t->isInteger() : t->isArithmetic());
+            };
+            if (g->isStructOrUnion() && !g->isMemberFunctionPointer()) {
+                bool converts = false;
+                for (const Type *c = g; c != nullptr && !converts; c = c->base())
+                    for (std::size_t k = 0; k < functions_.size() && !converts; k++) {
+                        const Signature &f = functions_[k];
+                        if (f.owner != c->tag() || !isConversionName(f.name) || !f.params.empty() || f.isExplicit)
+                            continue;
+                        if ((given[i]->isConst() && !f.constThis) || (given[i]->isVolatile() && !f.volatileThis))
+                            continue;
+                        const Type *gives = f.returns->isReference() ? f.returns->referent() : f.returns;
+                        converts = number(gives->unqualified());
+                    }
+                if (!converts) viable = false;
+                else if (static_cast<int>(ranks[best][i]) < static_cast<int>(Rank::UserDefined)) better = true;
+            } else if (!number(g)) {
+                viable = false;
+            } else {
+                const Rank builtIn = g->isEnumeration() || promote(g) != g ? Rank::Promotion : Rank::Identity;
+                if (static_cast<int>(ranks[best][i]) > static_cast<int>(builtIn)) worse = true;
+            }
+        }
+        if (viable && worse && better)
+            src_.fail(pos, "this use of '" + name + "' is ambiguous\n    candidate: " +
+                           (member[best] ? "member " : "") + describeSignature(functions_[which[best]]) +
+                           "\n    candidate: the built-in operator, each class operand through its conversion "
+                           "function to a number");
+        if (viable && worse) return OperatorChoice::None;
+    }
     if (!member[best]) operatorChosen_ = which[best];
     return member[best] ? OperatorChoice::Member : OperatorChoice::NonMember;
 }
@@ -1479,6 +1569,23 @@ void Parser::refuseFailedBody(const Signature &chosen) const {
     if (f != failedBodies_.end()) src_.fail(f->second.first, f->second.second);
 }
 
+// [basic.lookup.argdep]/4: the function templates of the associated namespaces are candidates too, made where they
+// deduce from these arguments (1.82).
+void Parser::instantiateAdlTemplates(const std::string &written, const std::vector<std::string> &spaces,
+                                     const std::vector<ExprPtr> &args, std::size_t pos) {
+    if (written.compare(0, 1, "$") == 0) return;
+    const auto tpl = fnTemplates_.find(written);
+    if (tpl == fnTemplates_.end()) return;
+    std::vector<TemplateDecl> more;
+    for (const std::string &ns : spaces)
+        for (const TemplateDecl &d : tpl->second)
+            if (!ns.empty() && d.ns == ns + "::") more.push_back(d);
+    if (more.empty()) return;
+    std::vector<const Type *> argTypes;
+    for (const ExprPtr &a : args) argTypes.push_back(deductionArgType(*a));
+    instantiateViableTemplates(more, argTypes, pos, nullptr);
+}
+
 Parser::Signature Parser::resolveOverload(const std::string &written,
                                           const std::vector<ExprPtr> &args,
                                           std::size_t pos,
@@ -1544,6 +1651,9 @@ Parser::Signature Parser::resolveOverload(const std::string &written,
                 if (visibleBefore(functions_[i], pos)) visible.push_back(i);
         std::vector<std::string> spaces;
         for (const ExprPtr &a : args) associatedNamespaces(a->type(), &spaces, 0);
+        // The associated namespaces' function templates from anywhere, as below: `using std::cos; cos(x.re())`
+        // in ad::sin<T> reaches ad::cos<T>, declared after it, for an ad::Dual (1.82).
+        instantiateAdlTemplates(written, spaces, args, pos);
         for (const std::string &ns : spaces)
             if (const std::vector<std::size_t> *s = overloadsOf(ns.empty() ? written : ns + "::" + written))
                 for (std::size_t i : *s)
@@ -1565,6 +1675,33 @@ Parser::Signature Parser::resolveOverload(const std::string &written,
     }
     const std::vector<std::size_t> *set = later ? &visible : overloadsOf(name);
 
+    // **[namespace.udir]/2: a using-directive's names join the global namespace's, they do not hide them** -
+    // `using namespace s;` at file scope and `twice(3.0)` sees `::twice(double)` beside `s::twice(const E &)`
+    // (1.82: only s's were candidates). Where lookup reached the name through a directive.
+    // A directive written in a namespace and naming a namespace of the global one puts its names in the global
+    // namespace too, the nearest that encloses both: there they meet the global function (no namespace around the
+    // call declared the name, or lookup would have stopped there).
+    std::vector<std::size_t> withGlobal;
+    if (unqualified && !later && set != nullptr && name != written) {
+        bool viaDirective = false;
+        for (const std::string &u : usingNamespaces_)
+            viaDirective = viaDirective || (u.find("::") == std::string::npos &&
+                                            followUsingDeclaration(u + "::" + written) == name);
+        if (viaDirective) {
+            withGlobal = *set;
+            const std::size_t before = withGlobal.size();
+            if (const std::vector<std::size_t> *g = overloadsOf(written))
+                for (std::size_t i : *g)
+                    if (!functions_[i].fromTemplate && functions_[i].owner.empty() &&
+                        std::find(withGlobal.begin(), withGlobal.end(), i) == withGlobal.end())
+                        withGlobal.push_back(i);
+            if (const std::vector<std::size_t> *g = overloadsOf("::" + written))
+                for (std::size_t i : *g)
+                    if (std::find(withGlobal.begin(), withGlobal.end(), i) == withGlobal.end()) withGlobal.push_back(i);
+            if (withGlobal.size() > before) set = &withGlobal;
+        }
+    }
+
     // **[basic.lookup.argdep]/2: the associated namespaces join ordinary lookup's set** - every argument's
     // class, its bases and its template arguments' classes - so `who(w)` for a `B::W<A::X>` finds A's `who`.
     // Not where ordinary lookup found a class member (/3). The global namespace is ordinary lookup's own
@@ -1572,19 +1709,35 @@ Parser::Signature Parser::resolveOverload(const std::string &written,
     // and a global class's own function is then found here (1.77: it was not, and `swp(c, c)` written in a
     // namespace that has a `swp` of its own never reached `::swp(C &, C &)`).
     std::vector<std::size_t> withAdl;
-    if (unqualified && !later && !args.empty()) {
+    // `using std::cos; cos(x)` in a block arrives spelled as the using-declaration's key, `ad::cos`: still an
+    // unqualified call, whose arguments' namespaces are searched by its bare name (1.82: ad::cos<T> for an
+    // ad::Dual was never reached from ad::sin<T>).
+    std::string adlWritten = written;
+    bool viaBlockUsing = false;
+    if (object == nullptr && !unqualified && written.find("::") != std::string::npos) {
+        const std::string bare = written.substr(written.rfind("::") + 2);
+        if (blockUsingFunctions_.count(bare) != 0 && written == namespacePrefix() + bare) {
+            viaBlockUsing = true;
+            adlWritten = bare;
+        }
+    }
+    if ((unqualified || viaBlockUsing) && !later && !args.empty()) {
         bool member = false;
         if (set != nullptr)
             for (std::size_t i : *set) member = member || !functions_[i].owner.empty();
         if (!member) {
             std::vector<std::string> spaces;
             for (const ExprPtr &a : args) associatedNamespaces(a->type(), &spaces, 0);
+            // **Their function templates too** ([basic.lookup.argdep]/4), where ordinary lookup found an ordinary
+            // function: `using lib::twice; twice(d)` reaches `ad::twice<T>` for an `ad::D<double>` (1.82: only
+            // the specializations some other call had made were seen, and none had).
+            if (set != nullptr) instantiateAdlTemplates(adlWritten, spaces, args, pos);
             if (set != nullptr) withAdl = *set;
             const std::size_t before = withAdl.size();
             for (const std::string &ns : spaces) {
                 if (ns.empty()) {
-                    if (name == written || name.compare(0, 1, "$") == 0) continue;
-                    if (const std::vector<std::size_t> *s = overloadsOf(written))
+                    if (name == adlWritten || name.compare(0, 1, "$") == 0) continue;
+                    if (const std::vector<std::size_t> *s = overloadsOf(adlWritten))
                         for (std::size_t i : *s)
                             if (!functions_[i].fromTemplate && functions_[i].owner.empty() &&
                                 visibleBefore(functions_[i], pos) &&
@@ -1592,9 +1745,9 @@ Parser::Signature Parser::resolveOverload(const std::string &written,
                                 withAdl.push_back(i);
                     continue;
                 }
-                std::vector<std::string> keys(1, ns + "::" + written);
+                std::vector<std::string> keys(1, ns + "::" + adlWritten);
                 const std::vector<std::string> alts = inlineAliasPrefixes(ns + "::");
-                for (const std::string &a : alts) keys.push_back(a + written);
+                for (const std::string &a : alts) keys.push_back(a + adlWritten);
                 for (const std::string &k : keys)
                     if (k != name)
                         if (const std::vector<std::size_t> *s = overloadsOf(k))

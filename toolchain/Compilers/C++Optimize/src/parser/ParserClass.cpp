@@ -285,6 +285,7 @@ void Parser::registerDestructor(const std::string &cls, std::size_t pos,
     functions_.back().implicit = implicit;
     if (!implicit) {
         functions_.back().isNoexcept = pendingNoexcept_;
+        keepDeferredSpec();
         functions_.back().spec = pendingSpec_;
     }
 
@@ -2650,6 +2651,7 @@ void Parser::declareConstructor(const std::string &cls, std::size_t pos,
                                     false, false, pos, false, cls, false, access });
     functions_.back().isExplicit = isExplicit;
     functions_.back().isNoexcept = pendingNoexcept_;
+    keepDeferredSpec();
     functions_.back().spec = pendingSpec_;
     functions_.back().deleted = special == SpecialDef::Deleted;
     pendingNoexcept_ = false;
@@ -2913,6 +2915,11 @@ ExprPtr Parser::buildInitializerList(const Type *ilType, Init &in,
     for (std::size_t i = 0; i < in.items.size(); i++) everyBraced = everyBraced && in.items[i].isList;
     const Signature *innerCtor = plainElem->isStructOrUnion() && everyBraced
         ? initializerListConstructor(plainElem, &innerIl) : nullptr;
+    // [over.match.list]/1: an element whose items its initializer_list cannot hold is built by the class's other
+    // constructors, as it is outside a list - `{"x", "y"}` for a class with (initializer_list<char>) and
+    // (const char *, const char *) (1.80: the list constructor was called with it and refused its items).
+    for (std::size_t i = 0; innerCtor != nullptr && i < in.items.size(); i++)
+        if (!initializerListFits(innerIl, in.items[i])) innerCtor = nullptr;
     if (innerCtor != nullptr) {
         markUsed(innerCtor);
         const std::string sym = innerCtor->symbol;
@@ -2986,6 +2993,28 @@ ExprPtr Parser::buildInitializerList(const Type *ilType, Init &in,
             }
             if (in.items[i].isList) {
                 checkNotAbstract(plainElem, in.items[i].pos, "an element of this initializer_list would make");
+                // one of several elements, and this one its class's initializer_list holds: that constructor's
+                const Type *itemIl = nullptr;
+                const Signature *itemCtor = in.items[i].items.empty() ? nullptr
+                                                                      : initializerListConstructor(plainElem, &itemIl);
+                if (itemCtor != nullptr && initializerListFits(itemIl, in.items[i])) {
+                    markUsed(itemCtor);
+                    const std::string sym = itemCtor->symbol;
+                    const Type *itemParam = itemCtor->params[0];
+                    ExprPtr list = buildInitializerList(itemIl, in.items[i], pos, into, fullExpression);
+                    ExprPtr arr = backing();
+                    ExprPtr idx(new Num(static_cast<long long>(i)));
+                    idx->setType(types_.get(Kind::Int));
+                    std::vector<ExprPtr> all;
+                    all.push_back(arithmetic(BinOp::Add, decay(std::move(arr)), std::move(idx), pos));
+                    all.push_back(std::move(list));
+                    std::vector<const Type *> ps{ elemPtr, itemParam };
+                    into.push_back(StmtPtr(new ExprStmt(
+                        completeCall(plainElem->tag(), sym, nullptr, types_.get(Kind::Void), ps, false, pos,
+                                     std::move(all)))));
+                    built(i);
+                    continue;
+                }
                 std::vector<ExprPtr> args;
                 Signature ctor = listConstructor(plainElem, in.items[i], args, true, in.items[i].pos);
                 applyDefaults(ctor, args, in.items[i].pos);
@@ -3283,6 +3312,7 @@ StmtPtr Parser::constructLocalArrayFromList(Declared &d, int offset,
             all.push_back(StmtPtr(new ExprStmt(std::move(store))));
         } else {
             const bool copyInit = !e.direct && (!e.braced || !empty);
+            if (copyInit && !e.braced) copyFromOtherClass(plain, e.args, d.pos);
             if (copyInit) {
                 const Signature chosen = resolveOverload(constructorKey(plain->tag()), e.args, d.pos);
                 if (chosen.isExplicit)
@@ -4122,8 +4152,12 @@ void Parser::synthesizeDestructor(std::size_t which) {
 // non-trivial even though the body leaves the vptr alone: it writes into its own.
 void Parser::declareImplicitCopyAssign(const std::string &tag, const Type *type,
                                        std::size_t pos) {
-    if (copyAssignOf(type) != nullptr) return;
     const Defaulted df = defaultedFor(tag);
+    // copyAssignOf answers a move where no copy is written: only a copy written here ends this - a copy
+    // defaulted beside a written move assignment is declared (1.82: it was not, and `a = b` of an lvalue was
+    // refused as binding to the move's `V &&`).
+    if (const Signature *had = copyAssignOf(type))
+        if (!(df.copyAssign.is && had->params.size() == 1 && had->params[0]->isRValueReference())) return;
     // [class.copy]/18: a move written `= default` deletes the copy - declared, so a use is refused by
     // name. **Not one the class wrote `= default` itself** (2026-10-21, review of 1.25, fix 4): /18
     // deletes the *implicitly-declared* one, and a defaulted one is user-declared.
@@ -4146,7 +4180,7 @@ void Parser::declareImplicitCopyAssign(const std::string &tag, const Type *type,
     // A defaulted copy assignment beside a defaulted move assignment is declared even where it is trivial, as
     // the constructors are: the move alone would take every call, and `a = b` of an lvalue was refused (1.77).
     bool work = type->polymorphic() || deleted || nonPublicDefault(df.copyAssign) ||
-                (df.copyAssign.is && df.moveAssign.is);
+                (df.copyAssign.is && (df.moveAssign.is || moveAssignOf(type) != nullptr));
     for (std::size_t i = 0; i < bs.size() && !work; i++)
         if (copyAssignOf(bs[i].type) != nullptr) work = true;
     for (std::size_t i = 0; i < ms.size() && !work; i++)
@@ -4331,6 +4365,7 @@ void Parser::classUsingDeclaration(const std::string &tag, const Type *type, Acc
     std::size_t end = at_, cut = 0;
     for (int depth = 0; end < tokens_.size() && !(depth == 0 && tokens_[end].is(";")); end++) {
         if (tokens_[end].kind == TokenKind::End) src_.fail(pos, "this using-declaration never ends");
+        if (depth > 0 && (tokens_[end].is("(") || tokens_[end].is("["))) { end = groupCloseAt(end); continue; }
         if (tokens_[end].is("<")) depth++;
         else if (tokens_[end].is(">")) depth--;
         else if (tokens_[end].is(">>")) depth -= 2;
@@ -4411,7 +4446,12 @@ void Parser::checkOverride(const Type *type, const Signature &f, bool deleted, s
                 src_.fail(pos, std::string(deleted ? "deleted function '" : "non-deleted function '") + f.name +
                                "' cannot override a " + (deleted ? "non-deleted" : "deleted") + " function - "
                                "[class.virtual]/14");
-            // [except.spec]/5: the overrider allows no exception the function it overrides does not.
+            // [except.spec]/5: the overrider allows no exception the function it overrides does not. One whose
+            // `noexcept(e)` waits for its class (CWG 1330) is asked when that is read - settleDeferredSpecs.
+            bool waits = false;
+            for (const DeferredSpec &d : deferredSpecs_)
+                waits = waits || (d.function < functions_.size() && &functions_[d.function] == &f);
+            if (waits) continue;
             if (f.name[0] == '~' || allowsAll(g) || allowsNone(f)) continue;
             bool looser = allowsAll(f) || allowsNone(g);
             for (std::size_t k = 0; k < f.spec.types.size() && !looser; k++) {
@@ -5239,6 +5279,8 @@ void Parser::pruneUnusedInline(Program &program) {
     std::set<std::string> held = discardableInline_;
     for (const Function &f : program.functions)
         if (f.isInline() && fromTemplate.count(f.symbol()) == 0) held.insert(f.symbol());
+    // [temp.explicit]/8: `template struct Box<double>;` defines every member here, called or not.
+    for (const std::string &s : explicitlyInstantiatedSymbols_) held.erase(s);
     // A class whose key function is defined here owns its group in this unit, built or not.
     std::vector<std::string> keyed;
     if (!target_.microsoftNames())
@@ -5736,6 +5778,10 @@ void Parser::declareMember(const std::string &cls, const Declared &d,
         if (!pendingDefaults_.empty()) {
             defaultArgs_[sym] = pendingDefaults_;
             defaultArgNamespace_[sym] = namespaceStack_;
+            // A class template's, read with its arguments as a non-static member's are (1.82: `n = P - 1` of a
+            // static member, called from outside, found no P).
+            if (!instantiatingParams_.empty())
+                defaultArgBindings_[sym] = DefaultBinding{ instantiatingParams_, instantiatingBinding_, instantiatingValues_, Packs() };
         }
         pendingDefaults_.clear();
         set.push_back(functions_.size());
@@ -5745,6 +5791,7 @@ void Parser::declareMember(const std::string &cls, const Declared &d,
             cls, false, access, false });
         functions_.back().isStaticMember = true;
         functions_.back().isNoexcept = pendingNoexcept_;
+        keepDeferredSpec();
         functions_.back().spec = pendingSpec_;
         pendingNoexcept_ = false;
         return;
@@ -5842,6 +5889,7 @@ void Parser::declareMember(const std::string &cls, const Declared &d,
         fn->returns(), params, fn->isVariadicFn(), false, d.pos, false,
         cls, constThis, access, isVirtual });
     functions_.back().isNoexcept = pendingNoexcept_;
+    keepDeferredSpec();
     functions_.back().spec = pendingSpec_;
     functions_.back().refThis = refThis;
     functions_.back().volatileThis = volatileThis;
@@ -6079,6 +6127,7 @@ void Parser::declareFunction(const std::string &name, const Type *returns,
                                     cName, std::string(), false,
                                     Access::Public });
     functions_.back().isNoexcept = pendingNoexcept_;
+    keepDeferredSpec();
     functions_.back().spec = pendingSpec_;
     functions_.back().deleted = special == SpecialDef::Deleted;
     pendingNoexcept_ = false;

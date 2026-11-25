@@ -473,6 +473,8 @@ private:
         std::vector<std::string> defNames;
         // Where a non-type parameter's type is written, read again where it depends on earlier parameters.
         std::size_t typeAt = 0;
+        // And the namespace it is read in: `Hook T::*M` of ctr's template, from main, found no `Hook` (1.82).
+        std::vector<std::string> typeNamespace;
     };
     // A non-type parameter's type under a binding: T's binding for `T v`, `T *` with T's binding for `T *P`,
     // the written type otherwise.
@@ -600,6 +602,10 @@ private:
         std::vector<const Type *> classBinding;
         std::vector<long long> classValues;
         Packs classPacks;
+        // **A friend function template defined in its class** ([temp.friend], [class.friend]/6-7; 1.82): a
+        // namespace's template, read in the class it was written in - its name, its statics, and a class
+        // template's parameters bound as that specialization has them (classParams above).
+        std::string friendOf;
         // **A constructor template**: named by its class's own name, keyed under constructorKey(ownerTag).
         bool isConstructor = false;
         // The class's name as the source spells it - `CMatrix` for `CMatrix<3,3>` - which inlineOwnerName_ wants.
@@ -742,6 +748,12 @@ private:
         std::vector<long long> values;      // non-type arguments, same index
         Packs packs;   // same index again
         std::size_t start = 0;              // the template's own tokens
+        // A function template's namespace: `templates_` holds one entry per name, the first namespace's, and
+        // `A::twice<8>` was read in `Z`, where the `twice` declared first was (1.82).
+        std::string ns;
+        bool ownNamespace = false;
+        // A friend template's own declaration: each specialization of its class wrote one (1.82).
+        std::shared_ptr<const TemplateDecl> friendDecl;
         std::size_t pos = 0;                // where it was first asked for
         std::vector<Source::Context> chain; // and the instantiations that asked
         // How many replayed bodies deep the request came from: one more than the specialization whose
@@ -1074,6 +1086,8 @@ private:
     bool outOfLineMemberTemplate(const std::vector<TemplateParam> &outer);
     void applyOutOfLineMemberTemplate(TemplateDecl *mt);
     std::set<std::string> explicitlyInstantiated_;
+    // The members an explicit instantiation definition names, kept though nothing in this unit calls them.
+    std::set<std::string> explicitlyInstantiatedSymbols_;
     // `template <> int twice<int>(int)` - F31.
     bool functionExplicitSpecialization(std::size_t pos);
     // `template <> int S<int>::f()` - R7.
@@ -1437,6 +1451,19 @@ private:
     std::vector<FreeSlot> freeSlots_;    // slots closed scopes gave back - see leaveScope
     int localSerial_ = 0;
     const Type *returnType_ = nullptr;
+    // The frame slot that holds the caller's address for the returned object, where the function returns
+    // through a hidden pointer; 0 where it does not.
+    int sretSlot_ = 0;
+    // **A class whose copy is a call is returned where the caller asked for it** ([class.copy]/31-32): built
+    // there by its constructor, or moved or copied there, and never moved by its bytes (1.81).
+    StmtPtr returnInPlace(ExprPtr returned, std::size_t pos, bool leavesFunclet);
+    // **The local a function returns by name is the caller's object** ([class.copy]/31, the named return value):
+    // its slot holds the caller's address, as a by-value parameter's slot does, and it is built, used and
+    // destroyed through it. The slot and the name while one is in scope; 0 and empty otherwise.
+    int nrvoSlot_ = 0;
+    std::string nrvoName_;
+    bool namedReturnCandidate(const std::string &name, const Type *type) const;
+    bool namedReturnInScope() const;
     // What a `return` keeps in a slot while destructors run: the address a reference return gives back.
     const Type *returnSlotType() { return returnType_->isReference() ? types_.pointerTo(returnType_->referent()) : returnType_; }
     // Set while a lambda's body is read to find its return type: a `return`
@@ -1558,6 +1585,7 @@ private:
 
     const Token &peek() const { return tokens_[at_]; }
     const Token &peekAt(std::size_t n) const;
+    std::size_t groupCloseAt(std::size_t i) const;
     bool endsInEmptyCall() const;
     bool consume(const char *s);
     void expect(const char *s);
@@ -1825,8 +1853,10 @@ private:
         int frameSize = 0, thisOffset = 0, frameAlign = 16;
         std::vector<FreeSlot> freeSlots;
         int localSerial = 0;
-        const Type *currentClass = nullptr;
+        const Type *currentClass = nullptr, *friendScope = nullptr;
         const Type *returnType = nullptr;
+        int sretSlot = 0, nrvoSlot = 0;
+        std::string nrvoName;
         const Type **deducingReturn = nullptr;
         int unevaluated = 0;
         int lambdaCount = 0;
@@ -2185,9 +2215,21 @@ private:
     // name and the name IS a type, so the specifier list has to decline them.
     bool atUntypedMemberDefinition() const;
     const Type *currentClass_ = nullptr;
+    // Set while a namespace- or block-scope typedef's decl-specifiers are read (1.82): a specialization put off
+    // is left so until the typedef is read. typedefDefer_ is the typedef's own template-id alone, cleared for
+    // what its arguments make.
+    bool typedefSpecifiers_ = false;
+    bool typedefDefer_ = false;
+    // **The class a friend's body was written in** ([class.friend]/7, [basic.lookup.unqual]/9): its static
+    // members are found by their bare names there, as in a member's body, but there is no `this` (1.82).
+    const Type *friendScope_ = nullptr;
     int thisOffset_ = 0;
     const Type *enumSpecifier();
     bool atDeclarationStart() const;
+    // [dcl.typedef]/9: whether the decl-specifiers in [from, to) define an unnamed class, the one case a typedef
+    // gives a class its name for linkage. `typedef T type;` in a template over an unnamed union does not: 1.82,
+    // it did, the union's name came to hold a specialization over itself, and std::swap of one never ended.
+    bool typedefDefinesClass(std::size_t from, std::size_t to) const;
     // Where a written qualified type name ends, **past a template argument list**.
     std::size_t qualifiedTypeEndPastArgs() const;
     bool sawVolatile();
@@ -2490,6 +2532,8 @@ private:
     // `object` is the type the call is made on for a member function and null for a free
     // one: **the implicit object parameter is ranked like any other**, which is what
     // tells `get()` from `get() const`. **By value** - `functions_` can move under you.
+    void instantiateAdlTemplates(const std::string &written, const std::vector<std::string> &spaces,
+                                 const std::vector<ExprPtr> &args, std::size_t pos);
     Signature resolveOverload(const std::string &name,
                                      const std::vector<ExprPtr> &args,
                                      std::size_t pos,
@@ -2626,6 +2670,9 @@ private:
     std::vector<const Type *> rankingGiven_;
     // The conversion itself, or null when none is needed or possible.
     ExprPtr userConversion(const Type *param, ExprPtr &arg, std::size_t pos);
+    const Signature *conversionOverConstructor(const Type *plain, const Expr &arg, const Signature &ctor,
+                                               std::size_t pos, bool *compared = nullptr);
+    void copyFromOtherClass(const Type *cls, std::vector<ExprPtr> &args, std::size_t pos);
     // **[over.ics.user] through a conversion *function***: one argument of
     // another class that converts to `cls`. An explicit one counts only in
     // direct-initialisation, [over.match.copy]/1.
@@ -2731,6 +2778,8 @@ private:
     ExprPtr setGuard(int flag, int value);
     // **Taking over a call's result slot takes over its destruction too.**
     void claimCallResult(Call &c, int slot);
+    // The call an expression of a class is, past the commas before it - a virtual call's shape - or null.
+    static Call *resultCall(const Expr *e);
     ExprPtr endFullExpression(ExprPtr e);
     // Drop the temporary this expression yields from the pending list, because its ownership is leaving the frame.
     bool releaseTemporary(const Expr &value);
@@ -2839,6 +2888,21 @@ private:
     void refuseTrailingBase(const Type *declared, std::size_t pos);
     const Type *readTrailingReturn(std::size_t paramsOpen);
     void declareParametersAt(std::size_t paramsOpen);
+    // **CWG 1330: a member function's exception-specification is read with the class complete**, so its
+    // `noexcept(e)` may name a member declared below it - `void swap(P &p) noexcept(noexcept(swap(first,
+    // p.first)));` with `first` after. It is tried where it is written; one that fails there is kept - where its
+    // operand starts and where the parameter list opens - and read again when the class closes (1.80).
+    struct DeferredSpec {
+        const Type *cls = nullptr;
+        std::size_t function = 0;      // index into functions_
+        std::size_t operandAt = 0;
+        std::size_t paramsOpen = 0;
+    };
+    std::vector<DeferredSpec> deferredSpecs_;
+    bool specDeferred_ = false;
+    std::size_t specOperandAt_ = 0, specParamsOpen_ = 0;
+    void keepDeferredSpec();
+    void settleDeferredSpecs(const Type *cls);
     bool noexceptOperandMayNameParameters(std::size_t from) const;
     std::size_t skipFunctionQualifiers(std::size_t i) const;
     bool autoBeforeQualifiedName() const;
@@ -3171,6 +3235,11 @@ private:
     const Expr *singleReturnValue(const Stmt &body) const;
     bool foldArgument(const Expr &a, ConstexprSlot *slot, std::size_t pos) const;
     bool foldObject(const Expr &e, ConstObject *out, std::size_t pos) const;
+    // **An aggregate temporary `T{...}` whose list is constant**, folded where it was made and kept by the
+    // expression and its temporary's name: `constexpr T3 make() { return T3{ { 1, 4, 9 } }; }` (1.82: a class value
+    // made by a list did not fold).
+    std::map<const Expr *, std::pair<std::string, ConstObject> > foldedAggregates_;
+    static const Var *aggregateTemporaryVar(const Expr &e);
     bool foldObjectPointer(const Expr &e, ConstObjectPtr *obj, int *at, std::size_t pos) const;
     const Expr *chosenLvalue(const Expr &e, std::size_t pos) const;
     bool objectAddress(const Expr &lvalue, ConstObjectPtr *obj, int *at, std::size_t pos) const;
@@ -3294,6 +3363,7 @@ private:
     }
     // ---- WS-C2 (review 2026-10-08): attributes read and ignored, [dcl.attr.grammar]/5 ----
     bool skipAttributes();
+    void skipTypeAttributes(const char *what);
     void skipBalanced();
     bool attributedDeclarationAhead();
     // Where the declaration being read wrote `[[noreturn]]`, 0 if it did not - [dcl.attr.noreturn]/1
@@ -3373,6 +3443,10 @@ private:
 
     ExprPtr expr();
     ExprPtr assign();
+    ExprPtr assignFrom(ExprPtr n);
+    ExprPtr takeAssigned(ExprPtr &n);
+    ExprPtr builtinOperand(ExprPtr v, std::size_t pos);
+    ExprPtr afterAssigned(ExprPtr first, ExprPtr r);
     ExprPtr conditional();
     ExprPtr bitOr();
     ExprPtr bitXor();

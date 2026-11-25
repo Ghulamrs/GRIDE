@@ -25,6 +25,8 @@ const Type *Parser::deduceLambdaReturn(std::size_t paramsFrom,
 
     // **This is a nested parse of a different function and was saving three fields of it.**
     const FunctionState outer = captureFunctionState();
+    // A parameter pack the lambda declares is its own, and goes with this reading.
+    const std::map<std::string, PackBinding> outerPacks = packs_;
     // **`this` is the exception**: a member is reached through it, and the body
     // may name one, so it is carried across the clear.
     const Local *hadThis = findLocal("this");
@@ -99,6 +101,19 @@ const Type *Parser::deduceLambdaReturn(std::size_t paramsFrom,
                 k++;
             }
             at_ = from;
+            // `[](A... a)` over a pack of the template around it: each member a parameter of its own (1.82: the
+            // pack's name was read as a type, "expected a type").
+            std::vector<const Type *> packTypes;
+            std::vector<std::string> packNames;
+            if (packParameter(&packTypes, &packNames)) {
+                for (std::size_t m = 0; m < packTypes.size() && m < packNames.size(); m++) {
+                    inParams_ = true;
+                    declare(packNames[m], packTypes[m], tokens_[from].pos);
+                    inParams_ = false;
+                }
+                if (k < paramsTo) k++;
+                continue;
+            }
             StorageClass psc;
             Qualifiers pq;
             const Type *pt = specifiers(&psc, &pq);
@@ -139,6 +154,7 @@ const Type *Parser::deduceLambdaReturn(std::size_t paramsFrom,
     leaveScope();                                       // parameters and body
     leaveScope();                                       // the captures
     restoreFunctionState(outer);
+    packs_ = outerPacks;
     return found;
 }
 
@@ -296,7 +312,9 @@ ExprPtr Parser::lambdaExpression() {
             const Type *raw = have != nullptr ? have->type : fromOuter;
             const Type *base = raw->isReference()
                              ? raw->referent()->unqualified() : raw->unqualified();
-            capTypes.push_back(byRef ? types_.referenceTo(base) : base);
+            // By reference the entity is reached as it is, const and all ([expr.prim.lambda]/16; 1.82: a
+            // const object came out as a `T &` that no const object binds to).
+            capTypes.push_back(byRef ? types_.referenceTo(raw->isReference() ? raw->referent() : raw) : base);
         }
         if (!peek().is("]")) expect(",");
     }
@@ -366,7 +384,7 @@ ExprPtr Parser::lambdaExpression() {
             const Type *base = raw->isReference()
                              ? raw->referent()->unqualified()
                              : raw->unqualified();
-            capTypes.push_back(captureAllByRef ? types_.referenceTo(base) : base);
+            capTypes.push_back(captureAllByRef ? types_.referenceTo(raw->isReference() ? raw->referent() : raw) : base);
         }
     }
 
@@ -481,7 +499,18 @@ ExprPtr Parser::lambdaExpression() {
     mine.push_back(PendingBody{ tag, start, local, tag + "::operator()",
                                 PendingBody::npos() });
     if (capNames.empty()) captureFreeConversion(tag, local, returns, params, pos, mine);
-    replayInlineBodies(std::move(mine));
+    {
+        // **The closure's operator() is no member template's specialization**, though a lambda may be written in
+        // one's body: read as one, it matched no declaration (1.82: "'put::$_0' declares no member
+        // 'operator()'", any lambda in a member function template).
+        struct NotMemberTemplate {
+            Parser *p; bool inst, body;
+            ~NotMemberTemplate() { p->memberTemplateInst_ = inst; p->memberTemplateBody_ = body; }
+        } notMember{ this, memberTemplateInst_, memberTemplateBody_ };
+        memberTemplateInst_ = false;
+        memberTemplateBody_ = false;
+        replayInlineBodies(std::move(mine));
+    }
 
     // The object itself: a slot in this frame, and the expression is its name.
     MadeLambda record;

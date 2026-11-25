@@ -483,14 +483,21 @@ inline bool signbit(long double v) { return __signbitl(v) != 0; }
 inline bool signbit(long double v) { return signbit(static_cast<double>(v)); }
 #endif
 template <class T> inline bool signbit(T v, typename __cxx1_int_arg<T>::type * = 0) { return signbit(static_cast<double>(v)); }
-inline bool isnormal(float v) { return isnormal(static_cast<double>(v)); }
+// A float is judged as a float: widened, a subnormal float is a normal double (1.83: fpclassify of
+// numeric_limits<float>::denorm_min() said FP_NORMAL, and isnormal true).
+inline int fpclassify(float v) {
+    if (v != v) return FP_NAN;
+    if (v == 0) return FP_ZERO;
+    if (isinf(static_cast<double>(v))) return FP_INFINITE;
+    return (v < 0 ? -v : v) < FLT_MIN ? FP_SUBNORMAL : FP_NORMAL;
+}
+inline bool isnormal(float v) { return fpclassify(v) == FP_NORMAL; }
 #if defined(__linux__)
 inline bool isnormal(long double v) { return __fpclassifyl(v) == FP_NORMAL; }
 #else
 inline bool isnormal(long double v) { return isnormal(static_cast<double>(v)); }
 #endif
 template <class T> inline bool isnormal(T v, typename __cxx1_int_arg<T>::type * = 0) { return isnormal(static_cast<double>(v)); }
-inline int fpclassify(float v) { return fpclassify(static_cast<double>(v)); }
 #if defined(__linux__)
 inline int fpclassify(long double v) { return __fpclassifyl(v); }
 #else

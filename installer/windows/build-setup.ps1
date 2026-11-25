@@ -22,8 +22,15 @@
 # Input: GRIDE3.sln's Release build, as Visual Studio's Build Solution leaves it - GRIDEd\x64\Release,
 # GRIDE 2.0\x64\Release and GRIDE 1.0\x64\Release (GRIDE.exe, the ten programs, docs\, include\, lib\, and
 # toolchain.json for Black and Grey, settings.json for White) - and GRIDEx3\examples, the one examples folder
-# all three install as <outlook>\examples: projects\ (cppparse, built with cpp11; the C, C++ and Shalimar
-# projects; the CCS samples) and programs\ (single files).
+# of the three: projects\ (cppparse, the whole of that project, built with cpp11; the C, C++ and Shalimar projects; the CCS samples) and
+# programs\ (single files).
+# **The examples go to the user's Documents\GRIDE\Examples** (Setup 1.10.0, the user's rule of 2026-11-19: a folder
+# under Program Files "is normally not a user path"). Until then each outlook had them as <outlook>\examples beside
+# GRIDE.exe, where a build of one wrote its obj\ and out\ under Program Files - which a user who is not an
+# administrator cannot. They are a user's files, so Windows Installer's rules for a profile folder apply (ICE38,
+# ICE64): one component a folder, each keyed by a value under HKCU, and every folder named for removal. Whichever
+# outlook is installed brings them; they are the installing user's, as the Start menu entry of a per-user
+# installation is.
 # Build the three first (one at a time: they share the toolchain's build folders). Left out: .pdb, .ilk,
 # .metagen. Added: Visual Studio 2022's VC++ runtime DLLs beside GRIDE.exe (app-local, as Microsoft
 # allows for Microsoft.VC143.CRT), so a machine without the VC++ Redistributable runs it - GRIDE.exe is
@@ -44,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.9.1",
+    [string]$Version = "1.10.8",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -150,15 +157,6 @@ foreach ($ide in $ides) {
         Copy-Item -LiteralPath $_.FullName -Destination $to
     }
     foreach ($dll in Get-ChildItem -LiteralPath $CrtFolder -Filter *.dll) { Copy-Item -LiteralPath $dll.FullName -Destination $dest }
-    # One examples folder for the three, GRIDEx3\examples; anything a build or an IDE left in it stays out.
-    $ex = Join-Path $root "examples"
-    # (the toolchain demo's out\ is what a run of demo.ps1 left: its linker command file and .shl too)
-    $exSkip = [regex]'([\\/](\.gride|\.vs|sandbox|x64|bin|obj|build)[\\/])|([\\/]toolchain-demo[\\/]out[\\/])|\.(s|obj|o|exe|out|map|pdb|ilk|user)$'
-    Get-ChildItem -LiteralPath $ex -Recurse -File | Where-Object { -not $exSkip.IsMatch($_.FullName.Substring($ex.Length)) } | ForEach-Object {
-        $to = Join-Path $dest ("examples\" + $_.FullName.Substring($ex.Length + 1))
-        New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
-        Copy-Item -LiteralPath $_.FullName -Destination $to
-    }
     # GRIDE's runtime's sources, where gride-dbg finds what the runtime's PDB names on the build machine (a step into
     # it, docs\Runtime_Design.md 9.3): src\runtime\RT and src\runtime\RTS6x, without tests, benchmarks or build output
     $srcSkip = [regex]'[\\/](tests|bench|build|tools|x64|obj)[\\/]'
@@ -178,6 +176,22 @@ foreach ($ide in $ides) {
     Say ("  {0,-10} {1,-10} {2,4} files, {3:N1} MB" -f $ide.Feature, $ide.Folder, $n, ((Get-ChildItem -LiteralPath $dest -Recurse -File | Measure-Object Length -Sum).Sum / 1MB))
 }
 Say "  VC++ runtime from $CrtFolder"
+# One examples folder for the three, GRIDEx3\examples, staged once as <stage>\Examples and installed to the user's
+# Documents\GRIDE\Examples; anything a build or an IDE left in it stays out.
+# (the toolchain demo's out\ is what a run of demo.ps1 left: its linker command file and .shl too)
+$examplesTop = "Examples"
+$ex = Join-Path $root "examples"
+$exSkip = [regex]'([\\/](\.gride|\.vs|sandbox|x64|bin|obj|out|build)[\\/])|([\\/]toolchain-demo[\\/]out[\\/])|\.(s|obj|o|exe|out|map|pdb|ilk|user)$'
+# The cppparse example is a whole project, and its sandbox\ holds that project's own build and test scripts: they
+# go with it; what the scripts and its Visual Studio solution build there (sandbox\vs, out, obj) does not.
+$exKeep = [regex]'^[\\/]projects[\\/]cppparse[\\/]sandbox[\\/]([^\\/]+\.ps1|scripts[\\/][^\\/]+\.(ps1|py))$'
+Get-ChildItem -LiteralPath $ex -Recurse -File | Where-Object { $p = $_.FullName.Substring($ex.Length); $exKeep.IsMatch($p) -or -not $exSkip.IsMatch($p) } | ForEach-Object {
+    $to = Join-Path $stage ("$examplesTop\" + $_.FullName.Substring($ex.Length + 1))
+    New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+    Copy-Item -LiteralPath $_.FullName -Destination $to
+}
+Say ("  {0,-10} {1,-10} {2,4} files, {3:N1} MB, for Documents\{4}\{0}" -f $examplesTop, "", (Get-ChildItem -LiteralPath (Join-Path $stage $examplesTop) -Recurse -File).Count,
+     ((Get-ChildItem -LiteralPath (Join-Path $stage $examplesTop) -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $product)
 # the uninstall's cleanup, at the top of the install folder: one file every outlook's feature installs
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "cleanup.ps1") -Destination (Join-Path $stage "cleanup.ps1")
 if ($sign) {
@@ -212,7 +226,8 @@ $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object { $_.F
     $top = if ($rel.Contains('/')) { $rel.Substring(0, $rel.IndexOf('/')) } else { "" }
     [pscustomobject]@{ Rel = $rel; Dir = $dir; Name = $_.Name; Full = $_.FullName; Size = [int]$_.Length; Top = $top }
 })
-$dirKeys = @{ "" = "INSTALLDIR" }
+# <stage>\Examples is no folder under INSTALLDIR: it is EXAMPLESDIR, Documents\GRIDE\Examples (its rows below)
+$dirKeys = @{ "" = "INSTALLDIR"; $examplesTop = "EXAMPLESDIR" }
 function Get-DirKey([string]$rel) {
     if ($dirKeys.ContainsKey($rel)) { return $dirKeys[$rel] }
     $k = "D_" + (Get-HashHex "dir|$($rel.ToLowerInvariant())")
@@ -220,7 +235,7 @@ function Get-DirKey([string]$rel) {
     $k
 }
 $dirRows = New-Object System.Collections.Generic.List[object]
-$seenDirs = @{}
+$seenDirs = @{ $examplesTop = $true }
 foreach ($f in $files) {
     $path = ""
     foreach ($p in @($f.Dir -split '/' | Where-Object { $_ -ne "" })) {
@@ -238,13 +253,24 @@ $hashRows = New-Object System.Collections.Generic.List[object]
 $inst = New-MsiInstaller
 $seq = 0
 $fileKeyOf = @{}
+$exampleFolders = [ordered]@{}        # an examples folder with files in it -> its component
 foreach ($f in $files) {
     $seq++
     $h = Get-HashHex "file|$($f.Rel.ToLowerInvariant())"
     $fileKey = "F_$h"; $compKey = "C_$h"
     $fileKeyOf[$f.Rel] = $fileKey
-    $features = if ($f.Top) { @($featureOf[$f.Top]) } else { @($ides | ForEach-Object { $_.Feature }) }
-    $components.Add([pscustomobject]@{ Row = @($compKey, (Get-HashGuid "component|$codeName|$($f.Rel.ToLowerInvariant())"), (Get-DirKey $f.Dir), 256, $null, $fileKey); Features = $features })
+    $features = if ($f.Top -and $f.Top -ne $examplesTop) { @($featureOf[$f.Top]) } else { @($ides | ForEach-Object { $_.Feature }) }
+    if ($f.Top -eq $examplesTop) {
+        # A file in the user's profile: its component is its folder's, keyed by a registry value under HKCU (260 =
+        # 64-bit + the key path is a registry row), every outlook's feature installing it.
+        $dh = Get-HashHex "examples|$($f.Dir.ToLowerInvariant())"
+        $compKey = "CX_$dh"
+        if (-not $exampleFolders.Contains($f.Dir)) {
+            $exampleFolders[$f.Dir] = $compKey
+            $components.Add([pscustomobject]@{ Row = @($compKey, (Get-HashGuid "component|$codeName|examples|$($f.Dir.ToLowerInvariant())"), (Get-DirKey $f.Dir), 260, $null, "RX_$dh"); Features = $features })
+        }
+    }
+    else { $components.Add([pscustomobject]@{ Row = @($compKey, (Get-HashGuid "component|$codeName|$($f.Rel.ToLowerInvariant())"), (Get-DirKey $f.Dir), 256, $null, $fileKey); Features = $features }) }
     $fileVer = $null; $language = $null
     try { $fileVer = [string](Invoke-Msi $inst "FileVersion" @($f.Full, $false)) } catch { $fileVer = "" }
     if ($fileVer) {
@@ -297,6 +323,10 @@ Row "Directory" @("ProgramFiles64Folder", "TARGETDIR", "PFiles64")
 Row "Directory" @("INSTALLDIR", "ProgramFiles64Folder", (Get-ShortName "ProgramFiles64Folder" $product))
 Row "Directory" @("ProgramMenuFolder", "TARGETDIR", "PMenu")
 Row "Directory" @("MENUDIR", "ProgramMenuFolder", (Get-ShortName "ProgramMenuFolder" $product))
+# the user's Documents (PersonalFolder, which Windows Installer sets - a Documents moved to OneDrive included)
+Row "Directory" @("PersonalFolder", "TARGETDIR", "Personal")
+Row "Directory" @("DOCSDIR", "PersonalFolder", (Get-ShortName "PersonalFolder" $product))
+Row "Directory" @("EXAMPLESDIR", "DOCSDIR", (Get-ShortName "DOCSDIR" $examplesTop))
 foreach ($r in $dirRows) { Row "Directory" $r }
 
 # Features: Black installs by default; Grey and White are level 3 (above INSTALLLEVEL 1), so only when
@@ -327,6 +357,22 @@ foreach ($ide in $ides) {
     Row "Shortcut" @("S_$f", "MENUDIR", (Get-ShortName "MENUDIR" $ide.Shortcut), "C_Shortcut_$f", "[#$($fileKeyOf[$exe])]", $null, "GRIDE, the IDE for RIDE's toolchain", $null, $null, $null, 1, (Get-DirKey $ide.Folder))
 }
 
+# The examples' folders, Documents\GRIDE\Examples and below. Each one with files has its component's key path: a value
+# under HKCU named by the folder. Every folder - those that hold only folders, and Documents\GRIDE itself - is
+# named for removal on an uninstall, which takes a folder away only when nothing is left in it: what the user
+# put there stays, and so does the folder around it.
+$examplesKey = "$regKey\Examples"
+foreach ($folder in $exampleFolders.Keys) {
+    $compKey = $exampleFolders[$folder]
+    Row "Registry" @(("RX_" + $compKey.Substring(3)), 1, $examplesKey, $(if ($folder -eq $examplesTop) { "." } else { $folder.Substring($examplesTop.Length + 1) }), "[$(Get-DirKey $folder)]", $compKey)
+}
+$anchor = $exampleFolders[@($exampleFolders.Keys)[0]]
+$n = 0
+foreach ($key in @("DOCSDIR") + @($dirKeys.Keys | Where-Object { $_ -eq $examplesTop -or $_.StartsWith("$examplesTop/") } | Sort-Object | ForEach-Object { $dirKeys[$_] })) {
+    $n++
+    Row "RemoveFile" @("RFX_$n", $anchor, $null, $key, 2)
+}
+
 Row "Upgrade" @($upgradeCode, $null, $Version, $null, 0, $null, "PREVIOUSVERSIONSINSTALLED")
 Row "Upgrade" @($upgradeCode, $Version, $null, $null, 258, $null, "NEWERPRODUCTFOUND")
 Row "AppSearch" @("NETFRAMEWORK48", "NetFx48Release")
@@ -340,7 +386,7 @@ Row "CustomAction" @("SetArpInstallLocation", 51, "ARPINSTALLLOCATION", "[INSTAL
 # per-machine folder under Program Files can go too). Each folder ends in "\.", as a "\" before a quote escapes it.
 if (-not $fileKeyOf.ContainsKey("cleanup.ps1")) { throw "the stage has no cleanup.ps1" }
 Row "CustomAction" @("RemoveLeftovers", 3170, "TARGETDIR",
-    "`"[System64Folder]WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"[INSTALLDIR]cleanup.ps1`" `"[INSTALLDIR].`" `"[AppDataFolder].`" `"[TempFolder].`"")
+    "`"[System64Folder]WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"[INSTALLDIR]cleanup.ps1`" `"[INSTALLDIR].`" `"[AppDataFolder].`" `"[TempFolder].`" `"[EXAMPLESDIR].`"")
 
 $execute = @(
     @("FindRelatedProducts", $null, 25), @("AppSearch", $null, 50), @("LaunchConditions", $null, 100), @("ValidateProductID", $null, 700),

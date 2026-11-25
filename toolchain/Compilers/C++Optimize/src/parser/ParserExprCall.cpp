@@ -713,7 +713,7 @@ ExprPtr Parser::materialiseCopy(const Type *type, ExprPtr arg, std::size_t pos,
     // **Elision, where the argument is already one of these coming back through a
     // hidden pointer.** The call builds its result straight into the temporary this
     // argument needs, so no copy constructor runs - as clang does at -O0.
-    if (Call *made = dynamic_cast<Call *>(arg.get())) {
+    if (Call *made = resultCall(arg.get())) {
         if (made->type() == cls && returnsIndirectly(cls, made->hasThis())) {
             claimCallResult(*made, tmp);
             ExprPtr built(Var::local("$copy", tmp));
@@ -897,6 +897,15 @@ ExprPtr Parser::completeCall(const std::string &name, const std::string &symbol,
     ExprPtr made = useReference(std::move(n));
     if (xvalue) made->setXvalue();
     return made;
+}
+
+// **The call a class prvalue is, seen through the commas in front of it.** A virtual call is `(.vc = &obj,
+// call)` - the object's address saved for the vtable's read and for `this` - and until 1.81 only a bare call
+// was seen: `H q = n.make();` for a virtual make() copied the result's bytes into another temporary, moved q
+// from that, and destroyed the result, which the copy still shared.
+Call *Parser::resultCall(const Expr *e) {
+    while (const Comma *c = dynamic_cast<const Comma *>(e)) e = &c->right();
+    return const_cast<Call *>(dynamic_cast<const Call *>(e));
 }
 
 void Parser::claimCallResult(Call &c, int slot) {

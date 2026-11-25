@@ -94,8 +94,14 @@ public:
     enum class Category { Natural, Lvalue, Prvalue };
     Category declCategory() const { return category_; }
     void setDeclCategory(Category c) { category_ = c; }
+    // **`*pf` for a pointer to a function is the function, and the parser keeps the pointer for it** - a
+    // function is called through its address either way. The mark says the node stands for the function
+    // itself, so `&*pf` is the pointer again and not a pointer to it ([expr.unary.op]/1,3). Only `&` reads it.
+    bool isFunctionDesignator() const { return designator_; }
+    void setFunctionDesignator(bool d) { designator_ = d; }
 private:
     const Type *type_ = nullptr;
+    bool designator_ = false;
     bool xvalue_ = false;
     Category category_ = Category::Natural;
 };

@@ -166,6 +166,16 @@ public:
     // An iterator is a pointer into the units, which is all [string.iterators] asks of one.
     typedef C *iterator;
     typedef const C *const_iterator;
+    // **A place in the string given as an iterator, where the same call may give it as a position.** The
+    // iterators are pointers, and the literal 0 is a null pointer constant as much as it is a size_type: with
+    // `const_iterator` for the parameter, `s.erase(0)`, `s.erase(0, 0)`, `s.replace(0, 0, t)` and
+    // `s.insert(0, 0, c)` were ambiguous ([over.ics.rank] ranks the two conversions alike), where every
+    // library whose iterators are classes takes them as positions. A pointer converts to this through its
+    // constructor, which [over.ics.rank]/2 puts after any standard conversion - so 0 is a position (1.80).
+    struct __where {
+        const C *__p;
+        __where(const C *__q) : __p(__q) { }
+    };
     typedef std::reverse_iterator<iterator> reverse_iterator;
     typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
     // -1 as a size: "to the end", or "not found". Every function that takes a
@@ -363,8 +373,8 @@ public:
         replaceUnits(pos, 0, &c, 1);
         return p() + pos;
     }
-    iterator insert(const_iterator at, size_type n, C c) {
-        const size_type pos = (size_type)(at - p());
+    iterator insert(__where at, size_type n, C c) {
+        const size_type pos = (size_type)(at.__p - p());
         insert(pos, n, c);
         return p() + pos;
     }
@@ -384,14 +394,14 @@ public:
         if (pos > len_) std::__throw_out_of_range("basic_string::erase");
         return replaceUnits(pos, clamp(n, len_ - pos), 0, 0);
     }
-    iterator erase(const_iterator at) {
-        const size_type pos = (size_type)(at - p());
+    iterator erase(__where at) {
+        const size_type pos = (size_type)(at.__p - p());
         replaceUnits(pos, 1, 0, 0);
         return p() + pos;
     }
-    iterator erase(const_iterator first, const_iterator last) {
-        const size_type pos = (size_type)(first - p());
-        replaceUnits(pos, (size_type)(last - first), 0, 0);
+    iterator erase(__where first, __where last) {
+        const size_type pos = (size_type)(first.__p - p());
+        replaceUnits(pos, (size_type)(last.__p - first.__p), 0, 0);
         return p() + pos;
     }
     void pop_back() { if (len_ != 0) { len_--; Tr::assign(p()[len_], C()); } }
@@ -411,25 +421,25 @@ public:
         basic_string t(n2, c, alloc_);
         return replaceUnits(pos, clamp(n, len_ - pos), t.p(), n2);
     }
-    basic_string &replace(const_iterator i1, const_iterator i2, const basic_string &s) {
-        return replaceUnits((size_type)(i1 - p()), (size_type)(i2 - i1), s.p(), s.len_);
+    basic_string &replace(__where i1, __where i2, const basic_string &s) {
+        return replaceUnits((size_type)(i1.__p - p()), (size_type)(i2.__p - i1.__p), s.p(), s.len_);
     }
-    basic_string &replace(const_iterator i1, const_iterator i2, const C *s, size_type n) {
-        return replaceUnits((size_type)(i1 - p()), (size_type)(i2 - i1), s, n);
+    basic_string &replace(__where i1, __where i2, const C *s, size_type n) {
+        return replaceUnits((size_type)(i1.__p - p()), (size_type)(i2.__p - i1.__p), s, n);
     }
-    basic_string &replace(const_iterator i1, const_iterator i2, const C *s) {
-        return replaceUnits((size_type)(i1 - p()), (size_type)(i2 - i1), s, Tr::length(s));
+    basic_string &replace(__where i1, __where i2, const C *s) {
+        return replaceUnits((size_type)(i1.__p - p()), (size_type)(i2.__p - i1.__p), s, Tr::length(s));
     }
-    basic_string &replace(const_iterator i1, const_iterator i2, size_type n, C c) {
+    basic_string &replace(__where i1, __where i2, size_type n, C c) {
         basic_string t(n, c, alloc_);
-        return replaceUnits((size_type)(i1 - p()), (size_type)(i2 - i1), t.p(), n);
+        return replaceUnits((size_type)(i1.__p - p()), (size_type)(i2.__p - i1.__p), t.p(), n);
     }
-    template <class It> basic_string &replace(const_iterator i1, const_iterator i2, It first, It last) {
+    template <class It> basic_string &replace(__where i1, __where i2, It first, It last) {
         basic_string t(first, last, alloc_);
-        return replaceUnits((size_type)(i1 - p()), (size_type)(i2 - i1), t.p(), t.len_);
+        return replaceUnits((size_type)(i1.__p - p()), (size_type)(i2.__p - i1.__p), t.p(), t.len_);
     }
-    basic_string &replace(const_iterator i1, const_iterator i2, initializer_list<C> il) {
-        return replaceUnits((size_type)(i1 - p()), (size_type)(i2 - i1), il.begin(), il.size());
+    basic_string &replace(__where i1, __where i2, initializer_list<C> il) {
+        return replaceUnits((size_type)(i1.__p - p()), (size_type)(i2.__p - i1.__p), il.begin(), il.size());
     }
 
     size_type copy(C *s, size_type n, size_type pos = 0) const {

@@ -173,6 +173,19 @@ struct __cxx1_x87_bits { unsigned long long significand; unsigned short exponent
 
 // A floating type: IEEE 754 binary, denormals present, and min() the smallest *positive* normal
 // value, which is why lowest() exists at all - it is the most negative, and the two differ.
+// **Not on the C6747** (1.83): the C674x flushes a subnormal operand or result to zero, as sim6747 does, and
+// CCS 7.4's own <limits> says `denorm_absent` for all three types - so denorm_min() is min()
+// ([numeric.limits.members]: "if has_denorm is denorm_absent, the minimum positive normalized value"), and
+// is_iec559 is false, IEC 559 having gradual underflow.
+#if defined(__TMS320C6X__)
+#define _CXX1_FLT_DENORM denorm_absent
+#define _CXX1_FLT_IEC559 false
+#define _CXX1_DENORM_MIN(MIN, SUBNORMAL) MIN
+#else
+#define _CXX1_FLT_DENORM denorm_present
+#define _CXX1_FLT_IEC559 true
+#define _CXX1_DENORM_MIN(MIN, SUBNORMAL) SUBNORMAL
+#endif
 #define _CXX1_FLT_LIMITS(T, MIN, MAX, DENORM_MIN, EPS, SNAN, DIGITS, DIGITS10, MAX_DIGITS10,  \
                          MIN_EXP, MIN_10_EXP, MAX_EXP, MAX_10_EXP, CONSTEXPR)                   \
 template <> class numeric_limits<T> {                                         \
@@ -197,13 +210,13 @@ public:                                                                       \
     static constexpr bool has_infinity = true;                                \
     static constexpr bool has_quiet_NaN = true;                               \
     static constexpr bool has_signaling_NaN = true;                           \
-    static constexpr float_denorm_style has_denorm = denorm_present;          \
+    static constexpr float_denorm_style has_denorm = _CXX1_FLT_DENORM;        \
     static constexpr bool has_denorm_loss = false;                            \
     static constexpr T infinity() noexcept { return (T)1e400; }               \
     static constexpr T quiet_NaN() noexcept { return -((T)1e400 * 0); }       \
     static T signaling_NaN() noexcept { return SNAN; }                        \
     static CONSTEXPR T denorm_min() noexcept { return DENORM_MIN; }           \
-    static constexpr bool is_iec559 = true;                                   \
+    static constexpr bool is_iec559 = _CXX1_FLT_IEC559;                       \
     static constexpr bool is_bounded = true;                                  \
     static constexpr bool is_modulo = false;                                  \
     static constexpr bool traps = false;                                      \
@@ -211,14 +224,14 @@ public:                                                                       \
     static constexpr float_round_style round_style = round_to_nearest;        \
 };
 
-_CXX1_FLT_LIMITS(float, FLT_MIN, FLT_MAX, 1.40129846432481707092e-45F, FLT_EPSILON,
+_CXX1_FLT_LIMITS(float, FLT_MIN, FLT_MAX, _CXX1_DENORM_MIN(FLT_MIN, 1.40129846432481707092e-45F), FLT_EPSILON,
                  (__cxx1_from_bits<float, unsigned int>(0x7f800001u)),
                  24, 6, 9, -125, -37, 128, 38, constexpr)
-_CXX1_FLT_LIMITS(double, DBL_MIN, DBL_MAX, 4.94065645841246544177e-324, DBL_EPSILON,
+_CXX1_FLT_LIMITS(double, DBL_MIN, DBL_MAX, _CXX1_DENORM_MIN(DBL_MIN, 4.94065645841246544177e-324), DBL_EPSILON,
                  (__cxx1_from_bits<double, unsigned long long>(0x7ff0000000000001ull)),
                  53, 15, 17, -1021, -307, 1024, 308, constexpr)
 #if defined(_WIN32) || defined(__APPLE__) || defined(__TMS320C6X__)
-_CXX1_FLT_LIMITS(long double, LDBL_MIN, LDBL_MAX, 4.94065645841246544177e-324L, LDBL_EPSILON,
+_CXX1_FLT_LIMITS(long double, LDBL_MIN, LDBL_MAX, _CXX1_DENORM_MIN(LDBL_MIN, 4.94065645841246544177e-324L), LDBL_EPSILON,
                  (__cxx1_from_bits<long double, unsigned long long>(0x7ff0000000000001ull)),
                  53, 15, 17, -1021, -307, 1024, 308, constexpr)
 #else
@@ -233,6 +246,9 @@ _CXX1_FLT_LIMITS(long double, _CXX1_X87(0x8000000000000000ull, 0x0001),
 #endif
 
 #undef _CXX1_FLT_LIMITS
+#undef _CXX1_FLT_DENORM
+#undef _CXX1_FLT_IEC559
+#undef _CXX1_DENORM_MIN
 
 }  // namespace std
 

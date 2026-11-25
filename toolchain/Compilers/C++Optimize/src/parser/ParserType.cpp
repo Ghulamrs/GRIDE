@@ -89,10 +89,26 @@ Parser::Packs Parser::instantiatingPacks() const {
     return out;
 }
 
+// The attributes of a class or an enumeration, after its key: `struct [[x]] S`. C++11's own two appertain to a
+// function or a parameter and to nothing else ([dcl.attr.noreturn]/1, [dcl.attr.depend]/1), so here they are
+// refused (1.80: `struct [[noreturn]] S;` was read and passed over); one this compiler does not know is ignored.
+void Parser::skipTypeAttributes(const char *what) {
+    const std::size_t from = at_;
+    const std::size_t noreturnWas = noreturnAt_;
+    if (!skipAttributes()) return;
+    for (std::size_t i = from + 2; i < at_; i++)
+        if ((tokens_[i].is("noreturn") || tokens_[i].is("carries_dependency")) &&
+            (tokens_[i - 1].is("[") || tokens_[i - 1].is(",")) && !tokens_[i + 1].is("::"))
+            src_.fail(tokens_[i].pos, "the attribute '" + tokens_[i].text + "' cannot be applied to " + what +
+                                      " - [dcl.attr.noreturn]/1 and [dcl.attr.depend]/1 give it to a function "
+                                      "or a parameter");
+    noreturnAt_ = noreturnWas;
+}
+
 const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
     const char *what = isClass ? "class" : (kind == Kind::Struct ? "struct" : "union");
     const std::size_t headAt = at_;
-    skipAttributes();
+    skipTypeAttributes(isClass ? "a class" : (kind == Kind::Struct ? "a struct" : "a union"));
     std::size_t pos = peek().pos;
     // `#pragma pack(n)` in force here caps every alignment the layout reads.
     const int pack = src_.packAt(pos);
@@ -121,6 +137,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
         int depth = 0;
         for (; i < tokens_.size() && tokens_[i].kind != TokenKind::End; i++) {
             const Token &t = tokens_[i];
+            if (depth > 0 && (t.is("(") || t.is("["))) { i = groupCloseAt(i); continue; }
             if (t.is("<")) depth++;
             else if (t.is(">")) depth--;
             else if (t.is(">>")) depth -= 2;
@@ -669,23 +686,51 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                     continue;
                 }
                 std::string fname;
+                const std::size_t friendFrom = at_;
                 int fdepth = 0;
                 for (std::size_t i = at_; i < tokens_.size() && tokens_[i].kind != TokenKind::End; i++) {
+                    // `operator/`, `operator()`: an operator's name is the keyword and what follows it.
+                    if (fdepth == 0 && tokens_[i].is("operator")) {
+                        fname = "operator";
+                        if (tokens_[i + 1].is("(") && tokens_[i + 2].is(")")) fname += "()";
+                        else if (tokens_[i + 1].is("[") && tokens_[i + 2].is("]")) fname += "[]";
+                        else fname += tokens_[i + 1].text;
+                        break;
+                    }
                     if (fdepth == 0 && tokens_[i].is("(")) break;
                     if (tokens_[i].is("<")) fdepth++;
                     else if (tokens_[i].is(">")) fdepth--;
                     else if (fdepth == 0 && tokens_[i].kind == TokenKind::Ident) fname = tokens_[i].text;
                 }
                 if (fname.empty()) src_.fail(mt.pos, "this friend template names nothing to befriend");
+                bool friendBody = false;
                 for (int depth = 0; peek().kind != TokenKind::End && !(depth == 0 && peek().is(";")); at_++) {
-                    if (depth == 0 && peek().is("{"))
-                        src_.fail(peek().pos, "a friend function template defined inside its class is not "
-                                              "supported yet - declare it there and define it outside");
+                    if (depth == 0 && peek().is("{")) { friendBody = true; break; }
                     if (peek().is("(")) depth++;
                     else if (peek().is(")")) depth--;
                 }
-                expect(";");
                 friends_[tag].push_back("template " + fname);
+                if (!friendBody) { expect(";"); continue; }
+                // **Defined here**: a function template of the class's namespace, found by argument-dependent
+                // lookup ([namespace.memdef]/3), read in this class with a class template's parameters bound as
+                // this specialization has them ([temp.friend], [class.friend]/6-7; 1.82: "not supported yet").
+                TemplateDecl fd;
+                fd.params = mt.params;
+                fd.start = mt.start;
+                fd.afterParams = friendFrom;
+                fd.pos = mt.pos;
+                fd.name = fname;
+                fd.ns = namespacePrefix();
+                fd.isClass = false;
+                fd.defined = true;
+                fd.friendOf = tag;
+                fd.classParams = instantiatingParams_;
+                fd.classBinding = instantiatingBinding_;
+                fd.classValues = instantiatingValues_;
+                fd.classPacks = instantiatingPacks();
+                fnTemplates_[fname].push_back(fd);
+                if (templates_.find(fname) == templates_.end()) templates_[fname] = fd;
+                skipBracedBlock();
                 continue;
             }
             // **A member alias template** - [temp.alias] inside a class (R12), named through it: `S::M<int>`.
@@ -782,7 +827,22 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                         mname = "operator" + tokens_[i + 1].text;
                     break;
                 }
-                if (depth == 0 && t.is("(")) break;
+                if (depth == 0 && t.is("(")) {
+                    // `static void (*f())(void *)`: a declarator in parentheses, whose name is the identifier
+                    // its own parameter list follows (1.82: "a member function template needs a name").
+                    if (tokens_[i + 1].is("*") || tokens_[i + 1].is("&") || tokens_[i + 1].is("&&")) {
+                        int inner = 0;
+                        for (std::size_t j = i; j + 1 < tokens_.size(); j++) {
+                            if (tokens_[j].is("(")) inner++;
+                            else if (tokens_[j].is(")")) { if (--inner == 0) break; }
+                            else if (tokens_[j].kind == TokenKind::Ident && tokens_[j + 1].is("(")) {
+                                mname = tokens_[j].text;
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
                 if (depth == 0 && t.is(";")) break;
                 if (t.is("<") || t.is("(") || t.is("[")) depth++;
                 else if (t.is(">") || t.is(")") || t.is("]")) depth--;
@@ -1031,6 +1091,9 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                 continue;
             }
             Declared fd = declarator(fbase);
+            // `constexpr` makes no return type const, as the definition's replay reads it (1.82: a constexpr
+            // hidden friend returning its class was "declared to return 'const struct P'").
+            if (fquals.isConstexpr && fd.type != nullptr && !fd.type->isFunction()) fd.type = types_.withoutConst(fd.type);
             // `friend int B::peek(const A &) const;` - [class.friend]/4: a member of a class declared
             // before, found by its parameters and cv as a definition outside B would find it.
             if (!fd.qualifier.empty()) {
@@ -1116,6 +1179,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
         // nothing outside a class body may write it.
         const bool isMutable = consume("mutable");
         const std::size_t enumsBefore = enums_.size();
+        const std::size_t specFrom = at_;
         const Type *base = specifiers(&msc, &mquals);
         if (wasEnum)
             for (std::size_t e = enumsBefore; e < enums_.size(); e++) enums_[e].access = access;
@@ -1131,6 +1195,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
             if (tag.empty())
                 src_.fail(peek().pos, "a typedef needs a class with a name - "
                                       "this one is anonymous");
+            const bool definesClass = typedefDefinesClass(specFrom, at_);
             do {
                 Declared td = declarator(base);
                 typedefFunctionSuffix(td);
@@ -1138,7 +1203,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                     src_.fail(td.pos, "this typedef names nothing");
                 declareTypeName(tag + "::" + td.name, td.type);
                 memberTypeAccess_[tag + "::" + td.name] = access;
-                if (td.type->tag().empty()) td.type->nameForLinkage(tag + "::" + td.name, td.name, type, false);
+                if (definesClass && td.type->tag().empty()) td.type->nameForLinkage(tag + "::" + td.name, td.name, type, false);
             } while (consume(","));
             expect(";");
             continue;
@@ -1867,6 +1932,8 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
     type->complete(members, size, align);
     // `int (C::*f())();` written inside C: its type was made before C's model was known (1.79).
     types_.settleMemberFunctionPointers(type, target_);
+    // and a member's `noexcept(e)` that named a member below it is read now (CWG 1330, 1.80)
+    settleDeferredSpecs(type);
     // Held bodies are read now, the class complete, so one may name a member
     // below it; nested classes' wait for the outermost ([temp.inst]/2,
     // [class.mem]/2), a member template's specialization keeps its own.
@@ -1985,6 +2052,35 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
     return type;
 }
 
+bool Parser::typedefDefinesClass(std::size_t from, std::size_t to) const {
+    for (std::size_t i = from; i < to && i < tokens_.size(); i++) {
+        if (!tokens_[i].is("struct") && !tokens_[i].is("class") && !tokens_[i].is("union")) continue;
+        std::size_t k = i + 1;
+        // Attributes and `alignas(...)` may stand between the class-key and the body.
+        for (;;) {
+            if (k + 1 < to && tokens_[k].is("[") && tokens_[k + 1].is("[")) {
+                int depth = 0;
+                for (; k < to; k++) {
+                    if (tokens_[k].is("[")) depth++;
+                    else if (tokens_[k].is("]") && --depth == 0) { k++; break; }
+                }
+                continue;
+            }
+            if (k < to && tokens_[k].is("alignas")) {
+                int depth = 0;
+                for (k++; k < to; k++) {
+                    if (tokens_[k].is("(")) depth++;
+                    else if (tokens_[k].is(")") && --depth == 0) { k++; break; }
+                }
+                continue;
+            }
+            break;
+        }
+        if (k < to && (tokens_[k].is("{") || tokens_[k].is(":"))) return true;
+    }
+    return false;
+}
+
 // [dcl.align]/5: an alignment weaker than the type's own is ill-formed, not
 // ignored - clang refuses it, and a program that asks is mistaken.
 void Parser::refuseWeakAlignas(int asked, const Type *t, std::size_t pos) {
@@ -2036,7 +2132,7 @@ const Type *Parser::enumSpecifier() {
     // it converts to nothing without a cast (refuseScopedConversion, refuseScopedOperand).
     const bool scoped = peek().is("class") || peek().is("struct");
     if (scoped) at_++;
-    skipAttributes();
+    skipTypeAttributes("an enumeration");
 
     std::string tag;
     if (peek().kind == TokenKind::Ident) { tag = peek().text; at_++; }
@@ -2046,16 +2142,14 @@ const Type *Parser::enumSpecifier() {
 
     // **An enum-base fixes the underlying type** - `enum E : unsigned char` -
     // and with it the enumeration's size, signedness and the type of each
-    // enumerator; [dcl.enum]/5 wants an integral type that is not bool.
+    // enumerator; [dcl.enum]/2 wants an integral type, and bool is one (1.80: `enum E : bool` was refused).
     const Type *underlying = nullptr;
     if (consume(":")) {
         std::size_t upos = peek().pos;
         StorageClass usc;
         underlying = specifiers(&usc)->unqualified();
-        if (!underlying->isInteger() || underlying->kind() == Kind::Bool ||
-            underlying->isEnumeration())
-            src_.fail(upos, "an enum-base must be an integral type other than "
-                            "bool, and '" + underlying->describe() + "' is not");
+        if (!underlying->isInteger() || underlying->isEnumeration())
+            src_.fail(upos, "an enum-base must be an integral type, and '" + underlying->describe() + "' is not");
     }
     // [dcl.enum]/5: a scoped enumeration without one is fixed at int.
     if (scoped && underlying == nullptr) underlying = types_.intType();
@@ -2081,6 +2175,7 @@ const Type *Parser::enumSpecifier() {
             src_.fail(pos, "'" + tag + "' was declared before as a different enumeration - a "
                            "redeclaration repeats 'class' and the enum-base exactly");
         if (scoped) self->setScoped();
+        else if (underlying != nullptr) self->setFixedUnderlying();
         // -g: shown under the class's whole name, `geo::Box<int>::Kind` - the tag has the class's tag alone (1.29).
         if (within != nullptr) self->setDisplayTag(within->displayTag() + "::" + tag);
         // and mangled through the class, a specialization's `?$Box@H@` included (1.29)
@@ -2282,6 +2377,14 @@ const Type *Parser::specifiers(StorageClass *storage, Qualifiers *quals) {
     // A constructor template replayed from its class, `template <class Y> explicit P(Y *)`: the keyword was
     // read there, and instantiateMemberTemplate gives the specialization it.
     if (memberTemplateInst_ && !inlineOwner_.empty() && peek().is("explicit")) at_++;
+    // [temp.inst]/1: a typedef at namespace or block scope names a specialization without needing it complete -
+    // `struct Value; typedef std::pair<std::string, Value> Member;` (1.82: "'second' has an incomplete type").
+    struct TypedefSpecifiers {
+        Parser *p; bool was, defer;
+        ~TypedefSpecifiers() { p->typedefSpecifiers_ = was; p->typedefDefer_ = defer; }
+    } typedefSpecifiers{ this, typedefSpecifiers_, typedefDefer_ };
+    if (peek().is("typedef") && classStack_.empty() && classesInstantiating_ == 0)
+        typedefSpecifiers_ = typedefDefer_ = true;
     const Type *t = unqualifiedSpecifiers(storage, quals);
     // **A cv-qualifier after a type's name is the same cv-qualifier** ([dcl.type]/1: the decl-specifiers come
     // in any order): `T const &`, `std::size_t const n`, `S volatile s`. unqualifiedSpecifiers reads them after a
@@ -2342,6 +2445,7 @@ const Type *Parser::unqualifiedSpecifiers(StorageClass *storage, Qualifiers *qua
                 int depth = 0;
                 for (;;) {
                     if (peekAt(j).kind == TokenKind::End) break;
+                    if (depth > 0 && (peekAt(j).is("(") || peekAt(j).is("["))) { j = groupCloseAt(at_ + j) - at_ + 1; continue; }
                     if (peekAt(j).is("<")) depth++;
                     else if (peekAt(j).is(">>")) depth -= 2;
                     else if (peekAt(j).is(">")) depth--;
@@ -3258,9 +3362,11 @@ Parser::Declared Parser::declarator(const Type *base, bool nameOptional,
     // [dcl.name]: with the name left out, a parenthesis inside a parenthesised declarator may open the parameter
     // list the name would have stood before - `int (*(double))(double)`, a function taking a double that returns a
     // pointer to a function - and it does where a parameter can start: at `)`, at `...`, at a type. (Until 1.75 it
-    // was read as one more parenthesised declarator, and such a type-id was "expected )".)
+    // was read as one more parenthesised declarator, and such a type-id was "expected )".) The same after a
+    // pointer operator outside any parenthesis: `int *(int)` and `const char *()` are functions returning a
+    // pointer (1.80: `std::is_same<decltype(f), const char *()>` read its second argument as a pointer).
     bool parametersOfNoName = false;
-    if (peek().is("(") && nameOptional && insideParens && !atParenDeclarator()) {
+    if (peek().is("(") && nameOptional && (insideParens || base->isPointer()) && !atParenDeclarator()) {
         if (peekAt(1).is(")") || peekAt(1).is("...")) parametersOfNoName = true;
         else {
             const std::size_t back = at_;
@@ -3284,6 +3390,7 @@ Parser::Declared Parser::declarator(const Type *base, bool nameOptional,
                 int angle = 0;
                 for (; at_ + r < tokens_.size(); r++) {
                     const Token &t = peekAt(r);
+                    if (angle > 0 && (t.is("(") || t.is("["))) { r = groupCloseAt(at_ + r) - at_; continue; }
                     if (t.is("<")) angle++;
                     else if (t.is(">")) angle--;
                     else if (t.is(">>")) angle -= 2;
@@ -3521,7 +3628,7 @@ Parser::Declared Parser::declarator(const Type *base, bool nameOptional,
     skipAttributes();
 
     std::size_t paramsAt = 0;
-    if (insideParens && peek().is("(")) {
+    if ((insideParens || (parametersOfNoName && name.empty())) && peek().is("(")) {
         paramsAt = at_;
         std::vector<const Type *> ignored;
         bool ignoredVariadic = false;
@@ -3567,6 +3674,7 @@ bool Parser::ownArgsThenParen() const {
     for (std::size_t i = 1;; i++) {
         const Token &t = peekAt(i);
         if (t.kind == TokenKind::End || t.is(";") || t.is("{")) return false;
+        if (depth > 0 && (t.is("(") || t.is("["))) { i = groupCloseAt(at_ + i) - at_; continue; }
         if (t.is("<")) depth++;
         else if (t.is(">")) depth--;
         else if (t.is(">>")) depth -= 2;
