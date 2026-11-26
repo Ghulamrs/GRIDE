@@ -639,13 +639,13 @@ bool copyText(const std::string& from, const std::string& to) {
 std::string tiLinkCmd() {
     return
     std::string("/* one flat memory for the C6747 and every section in it - written by ") + product::kName + " */\n" +
-    "--rom_model\n--stack_size=0x4000\n--heap_size=0x100000\n"
+    "--rom_model\n--stack_size=0x4000\n--heap_size=0x100000\n--args=0x1000\n"
     "MEMORY\n{\n    RAM : origin = 0xC0000000, length = 0x04000000\n}\n"
     "SECTIONS\n{\n"
     "    .text        > RAM\n    .const       > RAM\n    .data        > RAM\n    .bss         > RAM\n"
     "    .far         > RAM\n    .fardata     > RAM\n    .neardata    > RAM\n    .rodata      > RAM\n"
     "    .cinit       > RAM\n    .init_array  > RAM\n    .switch      > RAM\n    .cio         > RAM\n"
-    "    .stack       > RAM\n    .sysmem      > RAM\n    .vm6747.eh   > RAM\n}\n";
+    "    .stack       > RAM\n    .sysmem      > RAM\n    .args        > RAM\n    .vm6747.eh   > RAM\n}\n";
 }
 
 std::vector<std::string> assemblyIn(const std::string& dir) {
@@ -1113,9 +1113,9 @@ std::string simulationMissing(const std::string& program) {
     return std::string();
 }
 
-bool startSimulated(Process& process, const std::string& program) {
+bool startSimulated(Process& process, const std::string& program, const std::vector<std::string>& args) {
     if (!simulationMissing(program).empty()) return false;
-    return process.startInteractive(simulateCommand(tiProgramOf(program)));
+    return process.startInteractive(simulateCommand(tiProgramOf(program), args));
 }
 
 namespace {
@@ -1144,11 +1144,10 @@ Ran verifyBuilt(const std::string& program, bool shalimar, const std::vector<std
     auto say = [&](const std::string& line) { result.output += line + "\n"; if (sink) sink(context, line); };
     const std::string missing = simulationMissing(program);
     if (!missing.empty()) { say("[verify] " + missing); result.status = 2; return result; }
-    if (!args.empty()) say("[verify] the simulator takes no command line - both run without one");
 
     std::string emulated, simulated;
-    const int emuStatus = runCaptured(launchCommand(program, shalimar), emulated);
-    const int simStatus = runCaptured(simulateCommand(tiProgramOf(program)), simulated);
+    const int emuStatus = runCaptured(launchCommand(program, shalimar, args), emulated);
+    const int simStatus = runCaptured(simulateCommand(tiProgramOf(program), args), simulated);
     result.ran = true;
     const std::vector<std::string> a = outputLines(emulated, false), b = outputLines(simulated, true);
     std::string cycles;

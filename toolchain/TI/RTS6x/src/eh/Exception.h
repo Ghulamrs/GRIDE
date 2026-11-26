@@ -59,6 +59,9 @@ public:
     static Exception *caught_;
     static Exception *cleaning_;
     static int uncaught_;
+    // The exception thrown or rethrown last: the one in flight while uncaught_ is above 0, which the default
+    // terminate handler names (Handlers.cpp).
+    static Exception *raised_;
 
 private:
     // Phase one: the handler for this exception from (pc, context), or false.

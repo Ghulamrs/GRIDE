@@ -408,6 +408,27 @@ Plan Planner::run() {
     plan_.outputFolder = outDir_;
     plan_.objectFolder = objDir_;
     std::string programName = c_.outputName.empty() ? p_.programName() : c_.outputName;
+    // G1 of the user trial: a settings file's compiler options were taken for a build's, and nothing said otherwise.
+    if (cx_.settings.newProjectOptions)
+        note("the settings' \"compilerOptions\" are what an outlook gives a project it makes; this build takes " +
+             leaf(p_.file) + "'s own options");
+    for (size_t i = 0; i < p_.unknownKeys.size(); ++i)
+        warn(leaf(p_.file) + "'s \"" + p_.unknownKeys[i] + "\" is not a key GRIDE reads - it is left out of this build");
+    // **A project builds a program** (the manual's chapter 11): `"target": "x.lib"` was planned as x.lib.exe without a
+    // word (the user trial of Setup 1.10.5, G3), and is refused by name.
+    {
+        const std::string low = lower(programName);
+        const char *const libs[] = { ".lib", ".a", ".dll", ".so", ".dylib" };
+        for (const char *ext : libs) {
+            const std::string e = ext;
+            if (low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0) {
+                error("\"target\": \"" + programName + "\" names a library, and a project builds a program - GRIDE does "
+                      "not make libraries yet; name the program, and give the library's sources to the projects that "
+                      "use it", p_.file);
+                return plan_;
+            }
+        }
+    }
     plan_.program = combine(outDir_, programName + t_->programExtension);
     makeNames();
 

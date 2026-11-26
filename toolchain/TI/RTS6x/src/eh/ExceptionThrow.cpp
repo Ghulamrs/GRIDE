@@ -14,6 +14,7 @@ namespace rts6x {
 Exception *Exception::caught_;
 Exception *Exception::cleaning_;
 int Exception::uncaught_;
+Exception *Exception::raised_;
 
 bool Exception::search(unsigned pc, const UnwindContext &context)
 {
@@ -114,6 +115,7 @@ extern "C" void __rts6x_throw(void *object, const void *type, void (*destroy)(vo
     e->references = 1;          // the throw's own hold, let go when the last handler ends
     e->primary = 0;
     rts6x::Exception::uncaught_++;
+    rts6x::Exception::raised_ = e;
     e->raise(*context);
 }
 
@@ -123,6 +125,7 @@ extern "C" void __rts6x_rethrow(rts6x::UnwindContext *context)
     if (!e) rts6x::Handlers::terminate();
     e->rethrown = true;
     rts6x::Exception::uncaught_++;
+    rts6x::Exception::raised_ = e;
     e->raise(*context);
 }
 

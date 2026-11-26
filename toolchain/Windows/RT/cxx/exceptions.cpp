@@ -22,9 +22,12 @@
 //   leaves it to the block.
 // - noexcept: an exception leaving a function so marked, not from inside one of its catches, calls terminate.
 // - An exception nothing catches reaches the unhandled-exception filter set at start, which calls terminate:
-//   abort, the fast fail 0xC0000409, as a Release program on the Microsoft runtime ends.
+//   abort, the fast fail 0xC0000409, as a Release program on the Microsoft runtime ends - but first, where no
+//   terminate handler of the program's is set, the buffered output is written and stderr says what was thrown and
+//   its what(), as libstdc++ says it (the user trial's G8; the Microsoft runtime says nothing and loses the output).
 // Per-thread state (the exception being handled, the catches running, the handlers) is __grt_thread's.
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "grt.h"
@@ -571,10 +574,97 @@ extern "C" void _CxxThrowException(void *object, const ThrowInfo *info)
 
 typedef void (*Handler0)();
 
+namespace {
+
+void sayError(const char *s) { __grt_write(2, s, static_cast<unsigned>(strlen(s))); }
+
+// A thrown type's name from its TypeDescriptor's decorated one, as a program spells it: ".?AVruntime_error@std@@"
+// is std::runtime_error, ".H" int, ".PEBD" char const *; a name this does not read (a template's) as decorated
+void typeNameOf(const char *d, char *to, size_t room)
+{
+    static const struct { const char *code, *name; } simple[] = {
+        { ".H", "int" }, { ".I", "unsigned int" }, { ".J", "long" }, { ".K", "unsigned long" }, { ".F", "short" },
+        { ".G", "unsigned short" }, { ".D", "char" }, { ".C", "signed char" }, { ".E", "unsigned char" },
+        { ".M", "float" }, { ".N", "double" }, { ".O", "long double" }, { "._J", "long long" },
+        { "._K", "unsigned long long" }, { "._N", "bool" }, { "._W", "wchar_t" }, { ".PEAD", "char *" },
+        { ".PEBD", "char const *" }, { ".PEA_W", "wchar_t *" }, { ".PEB_W", "wchar_t const *" }, { ".PEAX", "void *" },
+        { ".$$T", "std::nullptr_t" } };
+    for (size_t i = 0; i < sizeof simple / sizeof simple[0]; i++)
+        if (strcmp(d, simple[i].code) == 0) { strncpy(to, simple[i].name, room - 1); to[room - 1] = 0; return; }
+    strncpy(to, d, room - 1);
+    to[room - 1] = 0;
+    if (strncmp(d, ".?AV", 4) != 0 && strncmp(d, ".?AU", 4) != 0) return;
+    // the parts between the @s, innermost first; std::runtime_error is "runtime_error@std@@"
+    const char *parts[8];
+    size_t lengths[8], n = 0;
+    for (const char *p = d + 4; *p && *p != '@' && n < 8;) {
+        if (*p >= '0' && *p <= '9') return;                         // a back reference: as decorated
+        if (*p == '?') {                                            // a template, or a function's local scope
+            if (n == 0) return;                                     // ("Mine@?1??main@@9@"): the name it has
+            break;
+        }
+        const char *at = strchr(p, '@');
+        if (!at) return;
+        parts[n] = p; lengths[n] = static_cast<size_t>(at - p); n++;
+        p = at + 1;
+    }
+    size_t used = 0;
+    for (size_t i = n; i-- > 0;) {
+        if (used + lengths[i] + 3 >= room) return;
+        memcpy(to + used, parts[i], lengths[i]);
+        used += lengths[i];
+        if (i) { to[used++] = ':'; to[used++] = ':'; }
+    }
+    to[used] = 0;
+}
+
+// What a program that ends in terminate is told on stderr, as libstdc++'s terminate handler tells it, after the
+// output it buffered is written (the user trial's G8: "abort() has been called" alone, and the output lost):
+//   terminate called after throwing an instance of 'std::runtime_error'
+//     what():  cannot open beta
+void sayTerminating(const Record *r)
+{
+    fflush(0);
+    if (!isCxx(r) || !throwOf(r) || !throwImage(r)) { sayError("terminate called without an active exception\n"); return; }
+    const char *image = throwImage(r);
+    const CatchableArray *types = reinterpret_cast<const CatchableArray *>(image + throwOf(r)->catchables);
+    if (types->count < 1) return;
+    const CatchableType *exact = reinterpret_cast<const CatchableType *>(image + types->types[0]);
+    char name[256], line[400];
+    typeNameOf(reinterpret_cast<const TypeDescriptor *>(image + exact->type)->name, name, sizeof name);
+    // a pointer to const: the ThrowInfo says the const, the type's name does not (a string literal is ".PEAD")
+    size_t length = strlen(name);
+    if ((throwOf(r)->attributes & TiConst) && length > 2 && strcmp(name + length - 2, " *") == 0 && length + 7 < sizeof name &&
+        (length < 8 || strcmp(name + length - 8, " const *") != 0))
+        memcpy(name + length - 2, " const *", 9);
+    snprintf(line, sizeof line, "terminate called after throwing an instance of '%s'\n", name);
+    sayError(line);
+    void *object = objectOf(r);
+    if (strcmp(name, "char const *") == 0 || strcmp(name, "char *") == 0) {
+        const char *text = *static_cast<const char *const *>(object);
+        if (text) { snprintf(line, sizeof line, "  the text:  %s\n", text); sayError(line); }
+        return;
+    }
+    // a std::exception among its public bases: what() is the second entry of its vftable, after the destructor
+    for (int i = 0; i < types->count; i++) {
+        const CatchableType *c = reinterpret_cast<const CatchableType *>(image + types->types[i]);
+        if (strcmp(reinterpret_cast<const TypeDescriptor *>(image + c->type)->name, ".?AVexception@std@@") != 0) continue;
+        const void *base = adjust(object, c->thisDisp);
+        typedef const char *(*What)(const void *);
+        const char *said = (*reinterpret_cast<What const *const *>(base))[1](base);
+        snprintf(line, sizeof line, "  what():  %s\n", said ? said : "");
+        sayError(line);
+        return;
+    }
+}
+
+}  // namespace
+
 extern "C" void terminate()
 {
     struct __grt_thread *t = __grt_thread();
-    if (t->terminateHandler) __grt_call_or_abort(reinterpret_cast<void *>(t->terminateHandler), 0, 0, 0);
+    if (t->terminateHandler) { fflush(0); __grt_call_or_abort(reinterpret_cast<void *>(t->terminateHandler), 0, 0, 0); }
+    else sayTerminating(static_cast<const Record *>(t->exception));
     abort();
 }
 

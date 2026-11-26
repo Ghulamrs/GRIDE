@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <!--
   Setup.vcxproj - GRIDE's Windows Setup, GRIDE-Setup-<version>.msi, the last project of GRIDE3.sln. A Utility
   project, so Visual Studio loads it with the C++ workload alone: no Installer Projects extension, no WiX, no Inno
@@ -45,7 +45,7 @@
     <SetupDist>$(GrideRoot)\installer\dist</SetupDist>
     <OutDir>$(SetupDist)\</OutDir>
     <IntDir>$(SetupDist)\obj\$(Configuration)\</IntDir>
-    <SetupVersion Condition="'$(SetupVersion)'==''">1.10.8</SetupVersion>
+    <SetupVersion Condition="'$(SetupVersion)'==''">1.10.10</SetupVersion>
     <SetupMsi>$(SetupDist)\GRIDE-Setup-$(SetupVersion).msi</SetupMsi>
     <!-- Visual Studio's own up-to-date check knows nothing of the three builds, so it would skip the package once
          one is made; MakeSetup's Inputs and Outputs decide instead -->

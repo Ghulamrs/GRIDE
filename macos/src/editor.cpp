@@ -2785,10 +2785,9 @@ Ran Editor::runChosen(int runner, const std::string& program, bool shalimar, con
         result.built = true;
         const std::string why = simulationMissing(program);
         if (!why.empty()) { console_.push_back(why); result.status = 2; return result; }
-        if (!args.empty()) console_.push_back("[run] the simulator takes no command line - Emulate on vm6747 hands them over");
         console_.push_back(runnerLine(runner, program));
         result.ran = true;
-        result.status = runCaptured(simulateCommand(tiProgramOf(program)), result.output, consoleSink, this);
+        result.status = runCaptured(simulateCommand(tiProgramOf(program), args), result.output, consoleSink, this);
         return result;
     }
     return runBuilt(program, consoleSink, this, shalimar, args);

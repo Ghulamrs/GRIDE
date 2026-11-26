@@ -19,5 +19,6 @@
       "libs": [],
       "optimise": "O0"
     }
-  }
+  },
+  "open": "Math.cpp"
 }

@@ -147,9 +147,10 @@ them, so it links no `.out` (`[no .out: Emulate on vm6747 runs the assembly]`).
 **Build ▸ Verify** does both and compares the two outputs line for line. All
 three work on a single file as well as on a project: with no project, or the
 file in front of you outside it, Run and Verify build that file and link a
-`.out` beside its `.s`. The simulator takes no command line: a project with
-**Build ▸ Command-line arguments** is told `[run] the simulator takes no
-command line - Emulate on vm6747 hands them over` and runs without them.
+`.out` beside its `.s`. A project's **Build ▸ Command-line arguments** reach the
+program on all three: the simulator writes them into the `.out`'s room for
+arguments (`--args=0x1000` in the linker command file) - a CCS project's own
+memory map without that room runs without them, and sim6747 says so.
 
 **When the `.out` is not made, the build fails.** A tms6747 build is a TI
 program, and a build that makes no `.out` says why and fails: asm6x refusing

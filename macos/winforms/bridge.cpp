@@ -2010,10 +2010,8 @@ void runTheProgram(RIDERunning* running) {
         } else if (running->built && running->runner == RIDE_RUN_SIMULATOR) {
             if (!running->stopWanted && !editor::buildCancelled() && editor::isEmulatedProgram(program)
                 && editor::simulationMissing(program).empty()) {
-                if (!running->args.empty())
-                    runningSay(running, "[run] the simulator takes no command line - Emulate on vm6747 hands them over");
                 if (running->fromSource) runningSay(running, editor::runnerLine(editor::RunSimulator, program));
-                running->ran = editor::startSimulated(running->process, program);
+                running->ran = editor::startSimulated(running->process, program, running->args);
             }
         } else if (running->built && (running->runner == RIDE_RUN_PROGRAM || running->runner == RIDE_RUN_EMULATOR)
                    && !running->stopWanted && !editor::buildCancelled()) {

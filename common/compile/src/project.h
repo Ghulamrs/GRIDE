@@ -38,6 +38,7 @@ struct Project {
     Json options;                     // { "debug": { id: value }, "release": {...} }
     Json configurations;              // Black's: an object keyed "Debug|Windows"
     Json buildConfigurations;         // Grey's: a list of { name, defines, flags, linkFlags, outputDir }
+    Words unknownKeys;                // keys no reader of a .pro knows, "build.linkOptions" for one under "build"
     Project() : namesBuildGroups(false), emulateOnly(false) {}
 
     std::string programName() const { return target.empty() ? name : target; }
@@ -90,7 +91,9 @@ struct BuildSettings {
     Words includes, libraries;
     bool askNative;
     Named paths;
-    BuildSettings() : compiler("auto"), windowsRuntime("auto"), askNative(true) {}
+    // The settings file has compiler options: what an outlook gives a project it makes, never a build's (G1).
+    bool newProjectOptions;
+    BuildSettings() : compiler("auto"), windowsRuntime("auto"), askNative(true), newProjectOptions(false) {}
 };
 
 // "build.<key>" where it is there; else the old key of the outlook named, then of the other two

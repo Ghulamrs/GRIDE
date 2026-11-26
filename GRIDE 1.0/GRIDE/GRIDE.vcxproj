@@ -187,7 +187,7 @@
   <Target Name="GrideInstallation" AfterTargets="Build">
     <ItemGroup>
       <GrideCcs Include="$(ProjectDir)..\lib\ccs\*.tsv" />
-      <GrideDocs Include="$(ProjectDir)..\..\docs\*.html;$(ProjectDir)..\..\docs\*.md" />
+      <GrideDocs Include="$(ProjectDir)..\..\docs\*.html;$(ProjectDir)..\..\docs\*.md" Exclude="$(ProjectDir)..\..\docs\Build_Policy.md;$(ProjectDir)..\..\docs\Fault_Database_Design.md" />
     </ItemGroup>
     <Copy SourceFiles="$(ProjectDir)..\settings.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)..\..\common\toolchain.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />

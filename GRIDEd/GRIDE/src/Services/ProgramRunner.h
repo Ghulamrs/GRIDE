@@ -127,10 +127,9 @@ namespace Gride { namespace Services {
         // compared line for line with the simulator's "CYCLES " line aside; the lines go to `say`;
         // 0 when they agree, 1 when they differ, 2 when the simulation is missing
         static int Verify(String^ emulateCommand, String^ simulateCommand, String^ workDir, int codePage, String^ outName, String^ missing,
-                          bool hasArguments, Action<String^>^ say)
+                          Action<String^>^ say)
         {
             if (!String::IsNullOrEmpty(missing)) { say("[verify] " + missing); return 2; }
-            if (hasArguments) say("[verify] the simulator takes no command line - both run without one");
             List<String^>^ emulated = gcnew List<String^>();
             List<String^>^ simulated = gcnew List<String^>();
             int emuStatus = Capture(emulateCommand, workDir, codePage, emulated);

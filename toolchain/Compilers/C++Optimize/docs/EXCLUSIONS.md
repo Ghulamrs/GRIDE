@@ -42,10 +42,6 @@ one cpp11 is measured against; CWG 1591 (deduction from a braced list to an arra
   original. The Microsoft runtime hands over the object itself.
 - **On the C6747 a `thread_local` object has static storage** (IMPLEMENTATION-DEFINED.md), so its address is
   taken as a template argument there, which [temp.arg.nontype]/1 does not allow (r1n10 of the suite).
-- **`vm6747` keeps subnormal values where the C674x and `sim6747` flush them to zero**: a program run on the
-  emulator sees gradual underflow that `numeric_limits` says the C6747 does not have (`denorm_absent` since 1.83,
-  as CCS 7.4's `<limits>` says). Run a program that depends on it on `sim6747`. Found by the user trial of Setup
-  1.10.5; the trial's three faults of the library itself are mended in 1.83.
 
 ## Language
 

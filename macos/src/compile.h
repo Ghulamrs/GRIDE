@@ -129,7 +129,7 @@ std::string runnerLine(int runner, const std::string& program);
 // that TI program as TI's simulator does. Why a simulated run cannot happen, or empty when it can.
 std::string simulationMissing(const std::string& program);
 // The .out run on the simulator with a real input, as startProgram runs the emulator.
-bool startSimulated(Process& process, const std::string& program);
+bool startSimulated(Process& process, const std::string& program, const std::vector<std::string>& args = std::vector<std::string>());
 // Both runs, captured: the emulator on the assembly and the simulator on the .out, their outputs
 // compared line for line - the simulator's cycle line aside. Status 0 when they agree, 1 when they
 // differ, 2 when one of them could not run; the report goes to the sink line by line.

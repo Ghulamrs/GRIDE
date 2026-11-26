@@ -369,8 +369,13 @@ std::string tiProgramOf(const std::string& program) {
     return stem + ".out";
 }
 
-std::string simulateCommand(const std::string& out) {
-    return quote(simulatorProgram()) + " --run -c " + quote(out);
+// The program's arguments after --, so that one which looks like sim6747's own option is the program's; sim6747
+// writes them into the program's .args (the link's --args=0x1000), or says why it cannot and runs without them.
+std::string simulateCommand(const std::string& out, const std::vector<std::string>& args) {
+    std::string command = quote(simulatorProgram()) + " --run -c " + quote(out);
+    if (!args.empty()) command += " --";
+    for (size_t i = 0; i < args.size(); ++i) command += " " + quote(args[i]);
+    return command;
 }
 
 std::string sessionCommand(const std::string& program) {

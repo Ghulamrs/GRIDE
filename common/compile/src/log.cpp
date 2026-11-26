@@ -102,6 +102,7 @@ struct BuildLogData {
             add(into, command(s), true);
             Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
             while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+            const int errorsBefore = errors;
             for (size_t k = 0; k < lines.size(); ++k) {
                 errors += counts(lines[k], "error");
                 warnings += counts(lines[k], "warning");
@@ -109,9 +110,26 @@ struct BuildLogData {
             }
             seconds += st.seconds;
             if (st.exitCode != 0) {
-                char b[64];
-                std::snprintf(b, sizeof b, "      exit code %d", st.exitCode);
+                char b[160];
+                // A program that crashed ends with a Windows status, not a code of its own: said as one.
+                const unsigned status = static_cast<unsigned>(st.exitCode);
+                const char *crash = status == 0xC00000FDu ? "a stack overflow"
+                                  : status == 0xC0000005u ? "an access violation"
+                                  : status == 0xC0000409u ? "a stack buffer overrun"
+                                  : status == 0xC000001Du ? "an illegal instruction"
+                                  : status == 0xC0000094u ? "an integer division by zero"
+                                  : status == 0xC000013Au ? "Ctrl+C"
+                                  : (status & 0xF0000000u) == 0xC0000000u ? "a Windows exception" : 0;
+                if (crash != 0)
+                    std::snprintf(b, sizeof b, "      exit code %d (0x%08X: %s stopped the program - it crashed)", st.exitCode,
+                                  status, crash);
+                else
+                    std::snprintf(b, sizeof b, "      exit code %d", st.exitCode);
                 add(into, b);
+                // **A step that failed is an error, whether or not it said so**: a linker's "unresolved external
+                // symbol", a compiler that crashed - the build ended "failed 0 errors" (the user trial of Setup
+                // 1.10.5, G2). Its own lines that say "error" are counted instead where it wrote any.
+                if (errors == errorsBefore) ++errors;
                 if (!screenCommands) into.push_back(command(s));      // a step that failed shows its command after all
                 failed = true;
             }

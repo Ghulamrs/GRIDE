@@ -5,7 +5,8 @@
 //             read, write, lseek, unlink, rename, getenv, time, clock - and waits for the reply in the same buffer
 //   C$$EXIT   exit and abort end there: the run stops, A4 is the status
 //
-//   sim6747 --run FILE [--bin ADDR] [--entry ADDR] [-c] [--trace FILE] [--steps N] [--max-cycles N]
+//   sim6747 --run FILE [ARGS...] [--bin ADDR] [--entry ADDR] [-c] [--trace FILE] [--steps N] [--max-cycles N] [-- ARGS...]
+//   ARGS        the program's arguments, written into its .args (lnk6x --args=N) as CCS's loader writes them
 //   -c          on exit, a line on stderr: the CPU cycles and packets from main (or --count-from ADDR), as TI's
 //               simulator counts once its load has run to main, and the cycles from the entry point
 //   --trace F   after every execute packet, the PC, A0-B31, the control registers and the cycle count - the
@@ -255,10 +256,64 @@ void traceLine(FILE *t, uint64_t k, const Cpu6x &cpu, bool landed) {
     std::fprintf(t, " %llu\n", static_cast<unsigned long long>(cpu.cycles()));
 }
 
+// The program's arguments, laid out in its .args as CCS's loader lays them (the cl6x guide's "Passing arguments to
+// main", lnk6x --args=N): argc, argv[0..argc-1], a null, then the strings; argv[0] is the program's own path. Both
+// rts6740's args_main and RTS6x's boot read argc and argv from __c_args__. Without --args __c_args__ is the absolute
+// -1 and the boot gives main no arguments. Arguments that cannot be given are said on stderr, and the program runs
+// without them: a CCS project's own memory map, linked without --args, still runs from an outlook that hands over
+// the project's arguments, as it ran before sim6747 1.6.
+bool placeArguments(const Image &img, Memory &mem, const std::string &path, const std::vector<std::string> &progArgs, std::string &why) {
+    uint32_t at = 0;
+    const bool linked = findSymbol(img, { "__c_args__", "___c_args__" }, at) && at != 0xFFFFFFFFu;
+    const Section *args = nullptr;
+    for (const Section &s : img.sections) if (s.name == ".args") args = &s;
+    if (!linked || !args || at < args->addr || at >= args->addr + args->size) {
+        if (progArgs.empty()) return true;
+        why = path + " has no room for its arguments (no .args section; link it with --args=N): it runs without them";
+        return false;
+    }
+    std::vector<std::string> all(1, path);
+    all.insert(all.end(), progArgs.begin(), progArgs.end());
+    const uint32_t vectorBytes = 4 + 4 * uint32_t(all.size() + 1);
+    uint32_t need = vectorBytes;
+    for (const std::string &s : all) need += uint32_t(s.size()) + 1;
+    const uint32_t room = args->addr + args->size - at;
+    if (need > room) {
+        why = "the arguments need " + std::to_string(need) + " bytes and " + path + "'s .args holds " + std::to_string(room) +
+              " (link it with a larger --args): it runs without them";
+        mem.write32(at, 0);              // argc 0 and argv's null: the boot's "no arguments" from a .args
+        mem.write32(at + 4, 0);
+        return false;
+    }
+    mem.write32(at, uint32_t(all.size()));
+    uint32_t text = at + vectorBytes;
+    for (size_t i = 0; i < all.size(); i++) {
+        mem.write32(at + 4 + 4 * uint32_t(i), text);
+        mem.writeBytes(text, reinterpret_cast<const uint8_t *>(all[i].c_str()), all[i].size() + 1);
+        text += uint32_t(all[i].size()) + 1;
+    }
+    mem.write32(at + 4 + 4 * uint32_t(all.size()), 0);
+    return true;
+}
+
 } // namespace
+
+const char *runUsage() {
+    return "usage: sim6747 --run [options] FILE [ARGS...] [-- ARGS...]\n"
+           "  runs a C6000 program as TI's tools built it (a cl6x/lnk6x .out, a hex6x image, a raw binary)\n"
+           "  ARGS    the program's arguments, after FILE: argv[0] is FILE; after --, even those that look like options\n"
+           "          (a program has room for them when it was linked with --args=N; without, it runs without them)\n"
+           "  -c      on exit, a line on stderr: the cycles and packets from main, and from the entry point\n"
+           "  --main-status       the exit status is main's return (TI's boot calls exit(1) after main)\n"
+           "  --bin ADDR, --entry ADDR, --count-from ADDR   a raw image's load address, the entry point, where -c counts from\n"
+           "  --watch NAME[:BYTES]  the loads and stores of a symbol    --trace FILE [--trace-view=issue]  every packet\n"
+           "  --steps N, --max-cycles N   stop after so many packets or cycles    --debug   the debugger's session\n";
+}
 
 int runMain(int argc, char **argv) {
     std::string path, tracePath;
+    std::vector<std::string> progArgs;
+    bool rest = false;
     bool bin = false, counts = false, haveEntry = false, landedView = true, haveCountFrom = false, mainStatus = false, debug = false;
     uint32_t countFrom = 0;
     uint32_t base = 0, entry = 0;
@@ -266,6 +321,9 @@ int runMain(int argc, char **argv) {
     std::vector<std::string> watchNames;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
+        if (rest) { progArgs.push_back(a); continue; }
+        if (a == "--") { rest = true; continue; }
+        if (a == "-h" || a == "--help") { std::printf("%s", runUsage()); return 0; }
         if (a == "--watch" && i + 1 < argc) { watchNames.push_back(argv[++i]); continue; }
         if (a == "--bin" && i + 1 < argc) { bin = true; base = uint32_t(std::strtoul(argv[++i], nullptr, 16)); }
         else if (a == "--entry" && i + 1 < argc) { haveEntry = true; entry = uint32_t(std::strtoul(argv[++i], nullptr, 16)); }
@@ -277,9 +335,10 @@ int runMain(int argc, char **argv) {
         else if (a == "--debug") { debug = true; mainStatus = true; }   // a debugger reports main's return, as gdb does
         else if (a == "--count-from" && i + 1 < argc) { haveCountFrom = true; countFrom = uint32_t(std::strtoul(argv[++i], nullptr, 16)); }
         else if (a.compare(0, 13, "--trace-view=") == 0) landedView = a.substr(13) != "issue";
-        else path = a;
+        else if (path.empty()) path = a;
+        else progArgs.push_back(a);      // after the program, what is not sim6747's own is the program's
     }
-    if (path.empty()) { std::fprintf(stderr, "usage: sim6747 --run FILE [--bin ADDR] [--entry ADDR] [-c] [--main-status] [--count-from ADDR] [--watch NAME[:BYTES]] [--trace FILE] [--trace-view=issue] [--steps N] [--max-cycles N] [--debug]\n"); return 2; }
+    if (path.empty()) { std::fprintf(stderr, "%s", runUsage()); return 2; }
     Image img;
     std::string why;
     if (!loadImage(path, img, why, bin, base)) { std::fprintf(stderr, "sim6747: %s\n", why.c_str()); return 1; }
@@ -292,6 +351,7 @@ int runMain(int argc, char **argv) {
         }
         mem.writeBytes(s.addr, s.bytes.data(), s.bytes.size());
     }
+    if (!placeArguments(img, mem, path, progArgs, why)) { std::fprintf(stderr, "sim6747: %s\n", why.c_str()); std::fflush(stderr); }
     Cpu6x cpu(mem);
     cpu.whereFn = whereIn;
     // --watch NAME[:BYTES]: a symbol of the image, four bytes of it unless it says how many.

@@ -853,13 +853,20 @@ namespace Gride { namespace Services {
                    (td->AssemblyExtension->Length > 0 && leaf->EndsWith(td->AssemblyExtension, StringComparison::OrdinalIgnoreCase));
         }
 
-        // sim6747 --run -c prog.out (simulateCommand)
-        static String^ SimulateCommand(String^ simulator, String^ out)
+        // sim6747 --run -c prog.out -- arg... (simulateCommand): the program's arguments after --, so one that looks
+        // like the simulator's own option is the program's; sim6747 1.6 writes them into the .out's .args (the link's
+        // --args). A toolchain file whose operation does not place $(Arguments) has them appended.
+        static String^ SimulateCommand(String^ simulator, String^ out, IEnumerable<String^>^ programArgs)
         {
             TargetDefinition^ td = EmulatedTarget();
             ToolDefinition^ sim = td == nullptr ? nullptr : Defs()->Tool(td->ToolIdFor("simulator"));
-            String^ args = sim == nullptr ? "\"$(Program)\"" : sim->OperationArgs("simulate");
-            return Tidy(Quote(simulator) + " " + args->Replace("$(Program)", out));
+            String^ templ = sim == nullptr ? "\"$(Program)\"" : sim->OperationArgs("simulate");
+            StringBuilder^ quoted = gcnew StringBuilder();
+            if (programArgs != nullptr) for each (String^ a in programArgs) Append(quoted, Quote(a));
+            String^ line = templ->Replace("$(Program)", out);
+            if (line->Contains("$(Arguments)")) line = line->Replace("$(Arguments)", quoted->ToString());
+            else if (quoted->Length > 0) line = line + " -- " + quoted->ToString();
+            return Tidy(Quote(simulator) + " " + line);
         }
 
         // the .out a tms6747 build linked beside <program>.vm / .s / .exe (tiProgramOf)

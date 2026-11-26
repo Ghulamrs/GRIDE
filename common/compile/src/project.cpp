@@ -142,6 +142,25 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
     p.target = trim(build.get("target").text());
     p.arguments = list(build.get("args"));
     if (build.has("groups")) { p.namesBuildGroups = true; p.buildGroups = list(build.get("groups")); }
+
+    // **A key nothing reads is said, not dropped in silence** (the user trial of Setup 1.10.5, G3: a "linkOptions"
+    // a user wrote did nothing and nothing said so). The outlooks' own keys - "open", the file an outlook shows
+    // first - are known too.
+    static const char *const known[] = { "name", "toolchain", "arch", "language", "template", "targets", "emulateOnly",
+                                         "include", "libraries", "exclude", "excludeFromBuild", "dependsOn", "paths",
+                                         "options", "configurations", "buildConfigurations", "groups", "build", "open",
+                                         "version", "description", "comment", "defines" };
+    for (size_t i = 0; i < root.size(); ++i) {
+        const std::string k = root.keyAt(i);
+        bool seen = false;
+        for (const char *const *n = known; n != known + sizeof known / sizeof *known && !seen; ++n) seen = k == *n;
+        if (!seen) p.unknownKeys.push_back(k);
+    }
+    if (build.is(Json::Object))
+        for (size_t i = 0; i < build.size(); ++i) {
+            const std::string k = build.keyAt(i);
+            if (k != "target" && k != "args" && k != "groups") p.unknownKeys.push_back("build." + k);
+        }
     return true;
 }
 
@@ -309,6 +328,8 @@ BuildSettings readBuildSettings(const Json &settings, const std::string &outlook
     const Json &build = settings.get("build");
     s.paths = named(build.has("paths") ? build.get("paths") : settings.get("paths"));
     if (s.compiler.empty()) s.compiler = "auto";
+    s.newProjectOptions = settings.has("compilerOptions") || settings.has("CompilerOptions") ||
+                          settings.get("environment").has("compilerOptions") || build.has("compilerOptions");
     return s;
 }
 

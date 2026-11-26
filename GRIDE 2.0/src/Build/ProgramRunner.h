@@ -176,7 +176,6 @@ namespace Gride
         static int Verify(RunPlan^ plan, Action<String^>^ say, CancellationToken token)
         {
             if (plan->Missing->Length > 0) { say->Invoke(String::Concat("[verify] ", plan->Missing)); return 2; }
-            if (plan->HasArguments) say->Invoke("[verify] the simulator takes no command line - both run without one");
             List<String^>^ emulated = gcnew List<String^>();
             List<String^>^ simulated = gcnew List<String^>();
             int emuStatus = Capture(plan->EmulateExe, plan->EmulateArgs, plan->WorkDir, plan->EmulatorTool, emulated, token);
@@ -315,7 +314,7 @@ namespace Gride
                 String^ shmrt = HasShalimar(p, s) ? IdeSettingsPaths::FindShalimarRuntimeAsm(ToolchainFile::Current->LibraryByKind(t->Arch, "shalimarRuntime"), debug) : nullptr;
                 Dictionary<String^, String^>^ v = Vars(p, asmDir);
                 v["ShalimarRuntimeDir"] = shmrt == nullptr ? String::Empty : PathUtil::Quote(shmrt);
-                v["Arguments"] = how == RunHow::Verify ? String::Empty : PathUtil::QuoteArguments(args);
+                v["Arguments"] = PathUtil::QuoteArguments(args);
                 v["args"] = v["Arguments"];
                 plan->EmulateExe = vmPath == nullptr ? String::Empty : vmPath;
                 plan->EmulateArgs = ToolRunner::Expand(vm->Arguments, v);
@@ -323,7 +322,16 @@ namespace Gride
             if (sim != nullptr)
             {
                 plan->SimulateExe = simPath == nullptr ? String::Empty : simPath;
-                plan->SimulateArgs = ToolRunner::Expand(sim->Arguments, Vars(p, program));
+                // the program's arguments after --, so one that looks like the simulator's option is the program's
+                // (sim6747 1.6 writes them into the .out's .args); appended unless the user's template places them
+                String^ quoted = PathUtil::QuoteArguments(args);
+                Dictionary<String^, String^>^ sv = Vars(p, program);
+                sv["Arguments"] = quoted;
+                sv["args"] = quoted;
+                String^ templ = sim->Arguments == nullptr ? String::Empty : sim->Arguments;
+                plan->SimulateArgs = ToolRunner::Expand(templ, sv);
+                if (args->Count > 0 && templ->IndexOf("{args}") < 0 && templ->IndexOf("$(Arguments)") < 0)
+                    plan->SimulateArgs = String::Concat(plan->SimulateArgs, " -- ", quoted);
             }
             if (how == RunHow::Verify)
             {
@@ -339,7 +347,6 @@ namespace Gride
             else
             {
                 if (plan->Missing->Length > 0) { plan->Error = plan->Missing; return plan; }
-                if (args->Count > 0) plan->Notes->Add(String::Format("[run] the simulator takes no command line - Emulate on {0} hands them over", plan->EmulatorName));
                 plan->Exe = simPath; plan->Args = plan->SimulateArgs; plan->Tool = sim;
                 plan->Shown = RunnerLine(sim, plan->SimulatorName, Path::GetFileName(program));
             }

@@ -134,6 +134,10 @@ int usage() {
     out("  -patterns  rewrites the .pro: a list of file names becomes a pattern (*.cpp, backend/*.cpp) where the");
     out("             names are every file of their kind in their folder, so the same files are given; else it stays");
     out("  -tools     where toolchain.json and the tools are; default: the folder of this program");
+    out("  -settings  another settings.json in place of yours: its folders, shared includes and libraries, its");
+    out("             compiler and runtime choices. Its \"compilerOptions\" are what an outlook gives a project it");
+    out("             makes; a build takes the .pro's own options, and the log says so");
+    out("  -no-settings  none: GRIDE's defaults");
     return 2;
 }
 

@@ -154,7 +154,7 @@
   <tr><td><code>tools.sim6747.lookup</code></td><td>$SIM6747, the tool folder, beside GRIDE.exe, the installation&#x27;s bin, PATH</td></tr>
   <tr><td><code>tools.sim6747.version</code></td><td>prints the banner line with the version</td></tr>
   <tr><td><code>tools.sim6747.session</code></td><td>sim6747 --run --debug speaks gdb&#x27;s words and answers in gdb&#x27;s shapes (VM6747 src/Debug.h); run takes no redirection</td></tr>
-  <tr><td><code>tools.sim6747.operations.simulate</code></td><td>run a .out to the end; the simulator takes no command line for the program</td></tr>
+  <tr><td><code>tools.sim6747.operations.simulate</code></td><td>run a .out to the end; the program's arguments follow <code>--</code>, written into its <code>.args</code> (the link's <code>--args</code>)</td></tr>
   <tr><td><code>tools.sim6747.operations.debug</code></td><td>run a .out under the debugger protocol</td></tr>
   <tr><td><code>tools.sim6747.operations.session</code></td><td>run a Debug Shalimar program&#x27;s .out for the program&#x27;s own session (White&#x27;s sessionCommand): the simulator carries SHM_DEBUG=1 to the program through getenv and its standard streams through to the program&#x27;s, so the protocol lines come out on the simulator&#x27;s standard error</td></tr>
   <tr><td><code>tools.vm6747</code></td><td>GRIDE&#x27;s C6000 emulator: runs the compilers&#x27; assembly straight (Emulate: a .s, or a .vm directory of them, with the Shalimar runtime&#x27;s assembly directory for a Shalimar program), and debugs it (--debug). Takes the program&#x27;s command line after the runtime directory.</td></tr>

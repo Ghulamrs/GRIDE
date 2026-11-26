@@ -6,5 +6,7 @@
 // library is RTS6x's sources, but its start-up, its Windows layer and its C++ support are its own, so it is
 // numbered on its own and not with RTS6x.
 //
+// 1.1 (2026-11-25): an uncaught exception's type and what() on stderr, the buffered output written first.
+//
 // C++ and not C: c90 refuses a file that defines no function, and this one defines none.
-extern "C" const char __grt_version[] = "grt 1.0 - GRIDE's Windows x64 run-time";
+extern "C" const char __grt_version[] = "grt 1.1 - GRIDE's Windows x64 run-time";

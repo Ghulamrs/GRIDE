@@ -224,7 +224,7 @@
        the Shalimar reference and the toolchain file's format - in docs beside the exe, where Help looks -->
   <Target Name="CopyHelpFiles" AfterTargets="Build">
     <ItemGroup>
-      <HelpFiles Include="$(ProjectDir)..\docs\*.html;$(ProjectDir)..\docs\*.md" />
+      <HelpFiles Include="$(ProjectDir)..\docs\*.html;$(ProjectDir)..\docs\*.md" Exclude="$(ProjectDir)..\docs\Build_Policy.md;$(ProjectDir)..\docs\Fault_Database_Design.md" />
     </ItemGroup>
     <Copy SourceFiles="@(HelpFiles)" DestinationFolder="$(OutDir)docs" SkipUnchangedFiles="true" />
   </Target>

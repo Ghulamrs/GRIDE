@@ -744,6 +744,7 @@
             "--abi=eabi": "the ELF ABI",
             "-i": "a library search directory (the runtime's first)",
             "--heap_size= / --stack_size=": "the sizes a CCS project asks for",
+            "--args=": "room for the program's arguments, which sim6747 --run writes there (GRIDE's command file gives 4 KB)",
             "--rom_model / --ram_model": "the initialisation model (GRIDE's command file says --rom_model)",
             "-l": "a library: shmrt6x[d].lib for a Shalimar program, then rts6x.lib / rts6xd.lib",
             "-o": "the .out to write"
@@ -801,7 +802,7 @@
       "configFlagsByTarget": {},
       "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "" },
       "operations": {
-        "simulate": { "description": "run a .out to the end", "args": "--run -c \"$(Program)\"", "output": "", "shown": "--run $(Program)", "arguments": { "--run": "run the program", "-c": "the console: the program's output on the simulator's stdout" } },
+        "simulate": { "description": "run a .out to the end", "args": "--run -c \"$(Program)\" -- $(Arguments)", "output": "", "shown": "--run $(Program)", "arguments": { "--run": "run the program", "-c": "on exit, the cycles from main on stderr (a CYCLES line)", "--": "the program's own arguments after it, written into its .args (lnk6x --args)" } },
         "debug": { "description": "run a .out under the debugger protocol", "args": "--run --debug \"$(Program)\"", "output": "", "shown": "--run --debug $(Program)", "arguments": { "--debug": "the gdb-shaped debugging session on stdin/stdout" } },
         "session": { "description": "run a Debug Shalimar program's .out for its own session", "args": "--run \"$(Program)\"", "output": "", "shown": "--run $(Program)", "arguments": { "--run": "run the program" } }
       }
@@ -1151,6 +1152,7 @@
         "--rom_model",
         "--stack_size=0x100000",
         "--heap_size=0x1000000",
+        "--args=0x1000",
         "MEMORY",
         "{",
         "    RAM : origin = 0xC0000000, length = 0x04000000",
@@ -1171,6 +1173,7 @@
         "    .cio         > RAM",
         "    .stack       > RAM",
         "    .sysmem      > RAM",
+        "    .args        > RAM",
         "    .vm6747.eh   > RAM",
         "}"
       ]

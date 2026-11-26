@@ -164,7 +164,7 @@ bool isEmulatedProgram(const std::string& program);
 // The .out a tms6747 build linked beside <program>.vm, or the name it would have: <program>.out.
 std::string tiProgramOf(const std::string& program);
 // The command that runs it: the simulator, --run, and -c for the cycle count on stderr.
-std::string simulateCommand(const std::string& out);
+std::string simulateCommand(const std::string& out, const std::vector<std::string>& args = std::vector<std::string>());
 // The line a Shalimar debug session runs: empty for a host program, which is run as it is; for a
 // C6000 build, sim6747 running its .out, where the program's session talks over CIO's stdin and stderr.
 std::string sessionCommand(const std::string& program);

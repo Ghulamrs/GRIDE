@@ -14,7 +14,7 @@ ABI it is that ABI's choice.
 | `long` | 4 | 8 | 8 | 4 |
 | `long long` | 8 | 8 | 8 | 8 |
 | `wchar_t` | 2, unsigned | 4, signed | 4, signed | 2, unsigned |
-| `float`, `double` | IEEE binary32, binary64 | the same | the same | the formats, without subnormals: the C674x flushes them to zero, and `numeric_limits` says `denorm_absent` and `is_iec559` false, as CCS 7.4's does (1.83) |
+| `float`, `double` | IEEE binary32, binary64 | the same | the same | the formats, without subnormals: the C674x flushes them to zero, as sim6747 and (since 1.3) vm6747 do, and `numeric_limits` says `denorm_absent` and `is_iec559` false, as CCS 7.4's does (1.83) |
 | `long double` | 8 (binary64) | 16 (x87 extended) | 8 (binary64) | 8 (binary64) |
 | pointers, `size_t` | 8 | 8 | 8 | 4 |
 | byte order | little | little | little | little |
@@ -61,6 +61,9 @@ before the first one set, and `get_terminate` one until then - the default handl
   [dcl.align]/5 asks.
 - **`thread_local`** on tms6747, which runs one thread and has no thread storage, gives the one static copy
   ([basic.stc.thread]).
+- **What `std::terminate`'s default handler says** (grt 1.1, RTS6x 1.7): the program's buffered output is written,
+  then stderr names what was thrown and its `what()` - `terminate called after throwing an instance of
+  'std::runtime_error'`, `  what():  ...` - as libstdc++'s default handler does; Microsoft's says nothing.
 - **`std::terminate` and `abort`** end the program with status 3 on Windows and 134 on the C6747, and by
   SIGABRT on Linux and Darwin; whether open streams are flushed first is the C library's choice - Windows'
   does not, RTS6x's does ([except.terminate]).

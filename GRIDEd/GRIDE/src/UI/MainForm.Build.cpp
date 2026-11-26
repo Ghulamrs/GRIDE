@@ -617,19 +617,19 @@ namespace Gride { namespace UI {
     ref class VerifyJob
     {
     public:
-        VerifyJob(MainForm^ form, String^ emulate, String^ simulate, String^ workDir, String^ outName, String^ missing, bool hasArgs)
+        VerifyJob(MainForm^ form, String^ emulate, String^ simulate, String^ workDir, String^ outName, String^ missing)
         {
             this->form = form; this->emulate = emulate; this->simulate = simulate; this->workDir = workDir;
-            this->outName = outName; this->missing = missing; this->hasArgs = hasArgs;
+            this->outName = outName; this->missing = missing;
         }
         void Run()
         {
-            int status = ProgramRunner::Verify(emulate, simulate, workDir, 65001, outName, missing, hasArgs, gcnew Action<String^>(this, &VerifyJob::Say));
+            int status = ProgramRunner::Verify(emulate, simulate, workDir, 65001, outName, missing, gcnew Action<String^>(this, &VerifyJob::Say));
             form->OnRunExited(status, false);
         }
     private:
         MainForm^ form;
-        String^ emulate; String^ simulate; String^ workDir; String^ outName; String^ missing; bool hasArgs;
+        String^ emulate; String^ simulate; String^ workDir; String^ outName; String^ missing;
         void Say(String^ line) { form->OnRunOutput(line); }
     };
 
@@ -667,8 +667,8 @@ namespace Gride { namespace UI {
             if (codePage == 0) codePage = 65001;             // RIDE's runners write UTF-8
             if (how == AfterBuild::Verify)
             {
-                VerifyJob^ job = gcnew VerifyJob(this, RideToolchain::EmulateCommand(vm, asmDir, shalimar, nullptr, shmrt),
-                                                 RideToolchain::SimulateCommand(sim, out), p->ProjectDir, Path::GetFileName(out), missing, args->Count > 0);
+                VerifyJob^ job = gcnew VerifyJob(this, RideToolchain::EmulateCommand(vm, asmDir, shalimar, args, shmrt),
+                                                 RideToolchain::SimulateCommand(sim, out, args), p->ProjectDir, Path::GetFileName(out), missing);
                 SetStatus("Verifying " + Path::GetFileName(out) + " on vm6747 and sim6747...");
                 System::Threading::Thread^ th = gcnew System::Threading::Thread(gcnew System::Threading::ThreadStart(job, &VerifyJob::Run));
                 th->IsBackground = true;
@@ -688,8 +688,7 @@ namespace Gride { namespace UI {
             else
             {
                 if (missing->Length > 0) { output->Append("Build", missing); SetStatus(missing); return; }
-                if (args->Count > 0) output->Append("Build", "[run] the simulator takes no command line - Emulate on vm6747 hands them over");
-                cmd = RideToolchain::SimulateCommand(sim, out);
+                cmd = RideToolchain::SimulateCommand(sim, out, args);
                 shown = RideToolchain::RunnerLine(true, program);
             }
         }

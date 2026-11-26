@@ -23,8 +23,11 @@
 #endif
 
 #define GRIDE_COMPILE_MAJOR 1
-#define GRIDE_COMPILE_MINOR 1
-#define GRIDE_COMPILE_NUMBER "1.1"
+// 1.2 (2026-11-25): what the user trial of Setup 1.10.5 found of the build - a step that failed without saying
+// "error" is one (G2) and a crash is named; a .pro's key nothing reads and a settings file's compiler options are
+// said in the log (G1, G3); a library target is refused by name (G3).
+#define GRIDE_COMPILE_MINOR 2
+#define GRIDE_COMPILE_NUMBER "1.2"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and

@@ -117,6 +117,64 @@ void Runtime::release(Cpu &cpu, uint32_t at) {
 }
 
 // ---- printf ----------------------------------------------------------------------
+// %a as RTS6x writes it on the C6000 (src\stdio\FormatFloat.cpp, hexadecimal): one hexadecimal digit before the
+// point - 1, or 0 for zero, a subnormal shifted until it has a 1 - then the fraction's digits, the trailing zeros
+// dropped when no precision is given, else rounded to it (half to even); the exponent with no leading zeros. The
+// host's printf is not asked: Windows' keeps all thirteen digits (vm6747 1.3 wrote 0x1.8000000000000p+0 for 1.5,
+// sim6747 0x1.8p+0) and writes a subnormal as it is.
+static std::string hexFloat(double v, const std::string &spec, bool upper) {
+    bool minus = false, plus = false, space = false, alternate = false, zero = false;
+    size_t k = 1;
+    for (; k < spec.size() && std::strchr("-+ #0", spec[k]); k++) {
+        minus |= spec[k] == '-'; plus |= spec[k] == '+'; space |= spec[k] == ' '; alternate |= spec[k] == '#'; zero |= spec[k] == '0';
+    }
+    size_t width = 0;
+    for (; k < spec.size() && std::isdigit(static_cast<unsigned char>(spec[k])); k++) width = width * 10 + static_cast<size_t>(spec[k] - '0');
+    int n = -1;
+    if (k < spec.size() && spec[k] == '.') { n = 0; for (k++; k < spec.size() && std::isdigit(static_cast<unsigned char>(spec[k])); k++) n = n * 10 + (spec[k] - '0'); }
+    uint64_t bits;
+    std::memcpy(&bits, &v, 8);
+    const bool negative = (bits >> 63) != 0;
+    uint32_t top = static_cast<uint32_t>(bits >> 32) & 0xFFFFFu, lo = static_cast<uint32_t>(bits);
+    const int biased = static_cast<int>((bits >> 52) & 0x7FF);
+    unsigned lead = 1;
+    int exponent = biased - 1023;
+    if (biased == 0 && top == 0 && lo == 0) { lead = 0; exponent = 0; }
+    else if (biased == 0) {
+        exponent = -1022;
+        while ((top & 0x100000u) == 0) { top = (top << 1) | (lo >> 31); lo <<= 1; exponent--; }
+        top &= 0xFFFFFu;
+    }
+    unsigned nibble[13];
+    for (int i = 0; i < 5; i++) nibble[i] = (top >> (16 - 4 * i)) & 15u;
+    for (int i = 0; i < 8; i++) nibble[5 + i] = (lo >> (28 - 4 * i)) & 15u;
+    if (n < 0) { n = 13; while (n > 0 && nibble[n - 1] == 0) n--; }
+    else if (n < 13) {
+        bool rest = false;
+        for (int j = n + 1; j < 13; j++) rest = rest || nibble[j] != 0;
+        const unsigned before = n > 0 ? nibble[n - 1] : lead;
+        if (nibble[n] > 8 || (nibble[n] == 8 && (rest || (before & 1) != 0))) {
+            int j = n - 1;
+            while (j >= 0 && nibble[j] == 15) nibble[j--] = 0;
+            if (j >= 0) nibble[j]++; else lead++;
+        }
+    }
+    const char *glyphs = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    std::string head = negative ? "-" : plus ? "+" : space ? " " : "";
+    head += upper ? "0X" : "0x";
+    std::string body(1, glyphs[lead]);
+    if (n > 0 || alternate) body += '.';
+    for (int i = 0; i < n; i++) body += i < 13 ? glyphs[nibble[i]] : '0';
+    body += upper ? 'P' : 'p';
+    body += exponent < 0 ? '-' : '+';
+    body += std::to_string(exponent < 0 ? -exponent : exponent);
+    const size_t length = head.size() + body.size();
+    if (width <= length) return head + body;
+    if (minus) return head + body + std::string(width - length, ' ');
+    if (zero) return head + std::string(width - length, '0') + body;
+    return std::string(width - length, ' ') + head + body;
+}
+
 std::string Runtime::format(Cpu &cpu, const std::string &fmt, Args &args) {
     std::string out;
     for (size_t i = 0; i < fmt.size(); i++) {
@@ -177,7 +235,9 @@ std::string Runtime::format(Cpu &cpu, const std::string &fmt, Args &args) {
             if (v != v || std::isinf(v)) {
                 std::string word = v != v ? "nan" : "inf";
                 if (std::isupper(static_cast<unsigned char>(conv))) for (char &ch : word) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-                if (std::signbit(v)) word = "-" + word;
+                // a NaN's sign is not written, as RTS6x writes it on the C6000 (FormatFloat.cpp: signPrefix with
+                // negative && !nan); an infinity's is (vm6747 1.3 wrote -nan)
+                if (std::signbit(v) && v == v) word = "-" + word;
                 else if (spec.find('+') != std::string::npos) word = "+" + word;
                 else if (spec.find(' ') != std::string::npos) word = " " + word;
                 std::string w = spec;                        // keep the width, drop 0 and the precision
@@ -188,6 +248,7 @@ std::string Runtime::format(Cpu &cpu, const std::string &fmt, Args &args) {
                 std::snprintf(buf, sizeof buf, ("%" + flags + width + "s").c_str(), word.c_str());
                 break;
             }
+            if (conv == 'a' || conv == 'A') { out += hexFloat(v, spec, conv == 'A'); continue; }
             std::snprintf(buf, sizeof buf, (spec + conv).c_str(), v);
             break;
         }
@@ -685,7 +746,7 @@ std::vector<std::string> Runtime::names() {
         "exp", "log", "log10", "pow", "fabs", "floor", "ceil", "fmod", "ldexp", "frexp", "modf", "trunc", "round", "__c6xabi_trunc", "__c6xabi_nround",
         "log2", "cbrt", "hypot", "exp2", "log1p", "expm1", "_gride_shortest_double",
         "acosh", "asinh", "atanh", "erf", "erfc", "lgamma", "tgamma", "logb", "ilogb", "scalbn", "scalbln", "rint", "nearbyint",
-        "lrint", "llrint", "lround", "llround", "copysign", "nan", "nextafter", "fdim", "fmax", "fmin", "fma", "remainder", "remquo",
+        "lrint", "llrint", "lround", "llround", "copysign", "nan", "nextafter", "nexttoward", "fdim", "fmax", "fmin", "fma", "remainder", "remquo",
         "sqrtf", "fabsf", "floorf", "ceilf",
         "setjmp", "_setjmp", "longjmp", "time", "clock",
         "signal", "raise", "mktime", "localtime", "gmtime", "strftime", "difftime",
@@ -1215,7 +1276,8 @@ bool Runtime::call(const std::string &n, Cpu &c) {
             { "asinh", std::asinh }, { "atanh", std::atanh }, { "erf", std::erf }, { "erfc", std::erfc }, { "lgamma", std::lgamma },
             { "tgamma", std::tgamma }, { "logb", std::logb }, { "rint", std::rint }, { "nearbyint", std::nearbyint } };
         for (const M1 &m : c1) if (n == m.name) { errno = 0; const double r = m.f(argDouble(c, 0)); hostErrno(); retDouble(c, r); return true; }
-        static const M2 c2[] = { { "copysign", std::copysign }, { "nextafter", std::nextafter }, { "fdim", std::fdim }, { "fmax", std::fmax },
+        // nexttoward's second argument is a long double, which is a double on the C6000 (SPRAB89B 2.1): nextafter's
+        static const M2 c2[] = { { "copysign", std::copysign }, { "nextafter", std::nextafter }, { "nexttoward", std::nextafter }, { "fdim", std::fdim }, { "fmax", std::fmax },
             { "fmin", std::fmin }, { "remainder", std::remainder } };
         for (const M2 &m : c2) if (n == m.name) { errno = 0; const double r = m.f(argDouble(c, 0), argDouble(c, 1)); hostErrno(); retDouble(c, r); return true; }
         if (n == "fma") { retDouble(c, std::fma(argDouble(c, 0), argDouble(c, 1), argDouble(c, 2))); return true; }

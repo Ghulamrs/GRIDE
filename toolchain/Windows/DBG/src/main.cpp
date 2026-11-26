@@ -1,7 +1,7 @@
 // =============================================================================
 //  gride-dbg - GRIDE's own console debugger for x86_64-windows programs
 //
-//    gride-dbg [-y <symbol dir>] <program> [arguments...]
+//    gride-dbg [-y <symbol dir>] [--] <program> [arguments...]      (--help: the commands)
 //
 //  The program runs under the Win32 debug API; its PDB (GRIDE's link /DEBUG, or
 //  link.exe's) is read through dbghelp. Commands come one per line on stdin and
@@ -44,7 +44,7 @@
 #include <vector>
 #pragma comment(lib, "dbghelp.lib")
 
-#define GRIDE_DBG_VERSION "1.1"
+#define GRIDE_DBG_VERSION "1.2"
 
 // the mark before the rest of a line whose start was told unfinished: GRIDE joins it to that start
 #define CONTINUED "<<more>>"
@@ -217,14 +217,55 @@ static void feedProgram(const std::string& text)
 
 // GRIDE's lines as they come: ".input text" goes to the program at once, even while it runs (a program
 // waiting on its input is not stopped to be given it); every other line waits for the loop (readLine)
+// The commands' text as it comes: UTF-8 or the console's code page; a byte-order mark at the start is the text's
+// encoding, not a command (the user trial: a command file written by PowerShell gave "Syntax error" on its first
+// line) - UTF-8's is dropped, and text in UTF-16 (PowerShell 5.1's ">" and Out-File) is read as UTF-16
+enum class Coding { Unknown, Bytes, Utf16le, Utf16be };
+
+// the whole UTF-16 units of `raw` as UTF-8; an odd byte waits in `raw` for the next read
+static std::string fromUtf16(std::string& raw, bool bigEndian)
+{
+    size_t whole = raw.size() & ~static_cast<size_t>(1);
+    std::wstring w;
+    for (size_t i = 0; i < whole; i += 2) {
+        unsigned a = static_cast<unsigned char>(raw[i]), b = static_cast<unsigned char>(raw[i + 1]);
+        w += static_cast<wchar_t>(bigEndian ? (a << 8) | b : (b << 8) | a);
+    }
+    raw.erase(0, whole);
+    return utf8(w);
+}
+
+// whether the bytes so far can still be the start of a byte-order mark (then the next read decides)
+static bool maybeMark(const std::string& raw)
+{
+    static const unsigned char marks[3][3] = { { 0xEF, 0xBB, 0xBF }, { 0xFF, 0xFE, 0 }, { 0xFE, 0xFF, 0 } };
+    static const size_t lengths[3] = { 3, 2, 2 };
+    for (int m = 0; m < 3; m++) {
+        bool prefix = raw.size() < lengths[m];
+        for (size_t i = 0; prefix && i < raw.size(); i++) prefix = static_cast<unsigned char>(raw[i]) == marks[m][i];
+        if (prefix) return true;
+    }
+    return false;
+}
+
 static DWORD WINAPI hearGride(LPVOID)
 {
-    std::string pending;
+    std::string pending, raw;
+    Coding coding = Coding::Unknown;
     for (;;) {
         char buffer[4096];
         DWORD got = 0;
         bool more = ReadFile(in, buffer, sizeof buffer, &got, NULL) && got > 0;
-        if (more) pending.append(buffer, got);
+        if (more) raw.append(buffer, got);
+        if (coding == Coding::Unknown && (!more || !maybeMark(raw))) {
+            const unsigned char* u = reinterpret_cast<const unsigned char*>(raw.data());
+            if (raw.size() >= 3 && u[0] == 0xEF && u[1] == 0xBB && u[2] == 0xBF) { raw.erase(0, 3); coding = Coding::Bytes; }
+            else if (raw.size() >= 2 && u[0] == 0xFF && u[1] == 0xFE) { raw.erase(0, 2); coding = Coding::Utf16le; }
+            else if (raw.size() >= 2 && u[0] == 0xFE && u[1] == 0xFF) { raw.erase(0, 2); coding = Coding::Utf16be; }
+            else coding = Coding::Bytes;
+        }
+        if (coding == Coding::Bytes) { pending += raw; raw.clear(); }
+        else if (coding != Coding::Unknown) pending += fromUtf16(raw, coding == Coding::Utf16be);
         for (;;) {
             size_t nl = pending.find('\n');
             if (nl == std::string::npos && (more || pending.empty())) break;
@@ -290,8 +331,8 @@ struct Line { std::string file; DWORD number = 0; DWORD disp = 0; DWORD64 addres
 static bool fileThere(const std::string& f) { return !f.empty() && GetFileAttributesA(f.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 // The source-path map (docs\Runtime_Design.md 9.3): GRIDE's runtime's PDB names the build machine's sources, under
-// ...\toolchain\Windows\RT\ and ...\toolchain\TI\RTS6x\src\. Where that file is not here, the copy Setup installs
-// under src\runtime\RT\ or src\runtime\RTS6x\ beside gride-dbg is taken, when it is there.
+// ...\toolchain\Windows\RT\ and ...\toolchain\TI\RTS6x\src\. The copy Setup installs under src\runtime\RT\ or
+// src\runtime\RTS6x\ beside gride-dbg is taken, when it is there (since 1.2 even where the build's file is here too).
 static std::string installedSource(const std::string& file)
 {
     static const char* const built[] = { "\\toolchain\\Windows\\RT\\", "\\toolchain\\TI\\RTS6x\\src\\" };
@@ -322,8 +363,11 @@ static Line lineAt(DWORD64 a)
     memset(&line, 0, sizeof line);
     line.SizeOfStruct = sizeof line;
     if (!SymGetLineFromAddr64(process, a, &l.disp, &line)) return l;
-    l.file = line.FileName;
-    if (!fileThere(l.file)) l.file = installedSource(l.file);
+    // the runtime's sources installed beside gride-dbg first, wherever its build's own are: they are the sources of the
+    // runtime that was installed with it, and a stack never names the maker's folders (the user trial, run on the machine
+    // that built GRIDE, saw D:\...\GRIDE3\toolchain\Windows\RT\start\main.c); a gride-dbg with none beside it (a build
+    // tree's) keeps the build's own paths
+    l.file = installedSource(line.FileName);
     l.number = line.LineNumber;
     l.address = line.Address;
     l.ok = l.number != 0 && l.number < 0xf00000;      // 0xfeefee and friends: hidden lines
@@ -1644,6 +1688,11 @@ static void quit()
 {
     if (!exited) TerminateProcess(process, 0);
     resume();
+    // off the program's console first: closing a pseudo-console sends CTRL_CLOSE_EVENT to every process attached to
+    // it, and the default handler would end this one with STATUS_CONTROL_C_EXIT (0xC000013A) before ExitProcess(0)
+    // (the user trial's "a session ended with 0xC000013A after q")
+    if (attached) { FreeConsole(); attached = false; }
+    SetConsoleCtrlHandler(NULL, TRUE);
     if (pcon) ClosePseudoConsole(pcon);
     ExitProcess(0);
 }
@@ -1701,6 +1750,32 @@ static bool start(const std::string& program, const std::string& commandLine, co
     return true;
 }
 
+static const char* const usage =
+    "usage: gride-dbg [-y <symbol dir>] [--] <program> [arguments...]\n"
+    "  GRIDE's console debugger for x86_64-windows programs (GRIDE's link /DEBUG, or link.exe's): the outlooks\n"
+    "  drive it as they drive cdb. It starts the program stopped and reads commands, one a line, on stdin -\n"
+    "  typed, or a file (gride-dbg prog.exe < commands.txt; UTF-8, or UTF-16 as PowerShell writes it).\n"
+    "  -y <dir>     where the program's .pdb is, when it is not beside the program\n"
+    "  --version    the version;  --help  this text\n"
+    "commands:\n"
+    "  bp [/1] `file:line`   a breakpoint at the line (/1: once)     bl  the breakpoints   bc *  clear them\n"
+    "  g                     run to a breakpoint or the end\n"
+    "  p  t  gu              step over a line, into a call, out of the function\n"
+    "  k  .frame N           the call stack; a frame for dv and ??\n"
+    "  dv [/t /V]            the frame's locals and parameters, with types and values\n"
+    "  ?? expr   ?? a = v    a value (names, . -> [] * &); an assignment\n"
+    "  r   db <addr> L<n>    the registers; memory\n"
+    "  .lastevent  ln        what stopped the program, and where\n"
+    "  .step_filter \"pat;..\" functions (module!name, *) or source paths a step into does not stop in\n"
+    "  .input text           a line for the program's own input\n"
+    "  .echo text  .printf   text on the output\n"
+    "  q                     end the program and the session\n"
+    "example:\n"
+    "  bp `main.cpp:12`\n"
+    "  g\n"
+    "  dv /t\n"
+    "  q\n";
+
 int main(int argc, char** argv)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -1710,10 +1785,13 @@ int main(int argc, char** argv)
     for (; a < argc; a++) {
         std::string w = argv[a];
         if (w == "--version" || w == "-version") { say("gride-dbg %s - GRIDE's Windows x64 debugger\n\xc2\xa9" "2026 G. R. Akhtar\n", GRIDE_DBG_VERSION); return 0; }
+        if (w == "--help" || w == "-h" || w == "-?" || w == "/?") { say("%s", usage); return 0; }
         if (w == "-y" && a + 1 < argc) { symbols = argv[++a]; continue; }
+        if (w == "--") { a++; break; }                      // a program whose name begins with -
+        if (w.size() > 1 && w[0] == '-') { say("gride-dbg: unknown option %s (gride-dbg --help lists them)\n", w.c_str()); return 2; }
         break;
     }
-    if (a >= argc) { say("usage: gride-dbg [-y <symbol dir>] <program> [arguments...]\n"); return 2; }
+    if (a >= argc) { say("%s", usage); return 2; }
     char full[MAX_PATH];
     program = GetFullPathNameA(argv[a], MAX_PATH, full, NULL) ? full : argv[a];
     programPath = program;
