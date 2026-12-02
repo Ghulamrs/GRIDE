@@ -59,13 +59,16 @@ namespace Gride
                 // TI:   "main.c", line 12: error #20: identifier "x" is undefined
                 gcnew Regex(R"RX(^\s*"(?<file>[^"]+)",\s*line\s+(?<line>\d+)(?:\s*\(col\.\s*(?<col>\d+)\))?\s*:\s*(?<sev>fatal error|error|warning|remark)\s*(?:#(?<code>[\w-]+))?\s*:?\s*(?<msg>.*)$)RX", o),
                 // MSVC / MASM:   C:\src\a.asm(12) : error A2008: syntax error
-                gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:(]+?)\((?<line>\d+)(?:,(?<col>\d+))?\)\s*:\s*(?<sev>fatal error|error|warning)\s*(?<code>[A-Za-z]+\d+)?\s*:\s*(?<msg>.*)$)RX", o),
+                // The file may hold a bracket of its own ("C:\Program Files (x86)\...\stdio.h(12): warning"): it runs to the
+                // bracketed number the severity follows, where it stopped at the first bracket and LINK's shape took the
+                // line with no line number.
+                gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+?)\((?<line>\d+)(?:,(?<col>\d+))?\)\s*:\s*(?<sev>fatal error|error|warning|note)\s*(?<code>[A-Za-z]+\d+)?\s*:\s*(?<msg>.*)$)RX", o),
                 // GCC / Clang style:   src/a.c:12:5: error: expected ';'
                 gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+):(?<line>\d+):(?:(?<col>\d+):)?\s*(?<sev>fatal error|error|warning|note)\s*:\s*(?<msg>.*)$)RX", o),
                 // LINK : fatal error LNK1104: cannot open file 'x.lib'   (the blanks before the colon go to the file, trimmed after)
                 gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]*):\s*(?<sev>fatal error|error|warning)\s+(?<code>[A-Za-z]+\d+)\s*:\s*(?<msg>.*)$)RX", o),
-                // RIDE's masm:   bad.s: line 3: unknown instruction 'BOGUS'
-                gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+\.(?:s|asm|S)):\s+line\s+(?<line>\d+):\s*(?<msg>.*)$)RX", RegexOptions::CultureInvariant),
+                // RIDE's masm:   bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's   a.s: line 4: warning: the constant ...
+                gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+\.(?:s|asm|S)):\s+line\s+(?<line>\d+):\s*(?:(?<sev>warning|error):\s*)?(?<msg>.*)$)RX", RegexOptions::CultureInvariant),
                 // error: something / warning #10247-D: something
                 gcnew Regex(R"RX(^(?>\s*>*\s*)(?<sev>fatal error|error|warning)\s*(?<code>#?[\w-]*)\s*:\s*(?<msg>.*)$)RX", o)
             };
@@ -109,15 +112,26 @@ namespace Gride
             for (int i = 0; i < caret; i++) if (line[i] != L' ' && line[i] != L'\t') return nullptr;
             String^ message = line->Substring(caret + 1)->Trim();
             if (message->Length == 0) return nullptr;
-            int after = previous->LastIndexOf(": ");
+            // the line is the first ":digits: " of the text - the last ": " may be the directive's own
+            // ("#error stop: here"), and the diagnostic was lost
+            int after = -1;
+            for (int i = previous->IndexOf(L':'); i >= 0 && after < 0; i = previous->IndexOf(L':', i + 1))
+            {
+                int q = i + 1;
+                while (q < previous->Length && previous[q] >= L'0' && previous[q] <= L'9') q++;
+                if (q > i + 1 && q + 1 < previous->Length && previous[q] == L':' && previous[q + 1] == L' ') after = q;
+            }
             if (after <= 0) return nullptr;
             String^ where = previous->Substring(0, after);
             int lineAt = where->LastIndexOf(L':');
             if (lineAt <= 0 || lineAt + 1 >= where->Length) return nullptr;
             int lineNo;
             if (!Int32::TryParse(where->Substring(lineAt + 1), lineNo) || lineNo <= 0) return nullptr;
+            // "^ warning: '#pragma DATA_SECTION' is TI's ..." is a warning: listed as an error it stood in the errors' count
+            bool warns = message->StartsWith("warning: ");
+            if (warns) message = message->Substring(9)->Trim();
             BuildMessage^ b = gcnew BuildMessage();
-            b->Severity = "error";
+            b->Severity = warns ? "warning" : "error";
             b->FilePath = Absolute(where->Substring(0, lineAt), baseDir);
             b->Line = lineNo;
             int prefix = after + 2;
@@ -232,8 +246,9 @@ namespace Gride
             if (m->Groups["file"]->Success)
             {
                 String^ f = m->Groups["file"]->Value->Trim();
-                // "LINK : fatal error ..." - a tool name, not a file
-                if (f->Length > 0 && !Path::HasExtension(f) && f->IndexOfAny(gcnew array<wchar_t>{ L'\\', L'/' }) < 0) f = String::Empty;
+                // "LINK : fatal error ..." - a tool name, not a file. Text a path cannot hold (the log's "<tools>\...")
+                // is kept as written - Path::HasExtension throws on it - and the window finds the file.
+                if (f->Length > 0 && f->IndexOfAny(Path::GetInvalidPathChars()) < 0 && !Path::HasExtension(f) && f->IndexOfAny(gcnew array<wchar_t>{ L'\\', L'/' }) < 0) f = String::Empty;
                 if (f->Length > 0)
                 {
                     try
@@ -659,7 +674,7 @@ namespace Gride
                 String^ line = raw->TrimEnd(L'\r');
                 if (line->Length == 0) continue;
                 BuildMessage^ m = parser->ParseIn(line, currentRegex, currentDir, previousLine, currentSource, currentToolName);
-                previousLine = line;
+                if (!parser->IsBanner(line)) previousLine = line;     // a banner, from the other stream, is not the line before a message
                 if (m == nullptr) continue;
                 m->Tool = currentTool;
                 Count(m);
@@ -936,7 +951,7 @@ namespace Gride
             try
             {
                 m = parser->ParseIn(line, currentRegex, currentDir, previousLine, currentSource, currentToolName);
-                previousLine = line;
+                if (!parser->IsBanner(line)) previousLine = line;     // a banner, from the other stream, is not the line before a message
             }
             finally { System::Threading::Monitor::Exit(parser); }
             if (m == nullptr) return;
@@ -1243,7 +1258,7 @@ namespace Gride
                 String^ src = project->ResolvePath(rel);
                 if (!project->IsBuilt(rel) || config->Excludes(src)) continue;
                 String^ why;
-                String^ id = TargetInfo::CompilerFor(Path::GetExtension(src), settings, project->ToolchainFor(src), why);
+                String^ id = TargetInfo::CompilerFor(project->TakesCAsCpp(src, settings->TreatCAsCpp) ? Str(".cpp") : Path::GetExtension(src), settings, project->ToolchainFor(src), why);
                 ToolDefinition^ c = id == nullptr ? nullptr : settings->GetTool(id);
                 if (c == nullptr || WritesObject(c)) continue;
                 if (!OwnCodeView(c)) return true;
@@ -1626,6 +1641,7 @@ namespace Gride
             for each (String^ src in files)
             {
                 String^ ext = Path::GetExtension(src);
+                if (project->TakesCAsCpp(src, settings->TreatCAsCpp)) ext = ".cpp";      // Treat .c as .cpp: the C++ compiler's
                 String^ why;
                 String^ compilerId = TargetInfo::CompilerFor(ext, settings, project->ToolchainFor(src), why);
                 if (compilerId == nullptr && why->Length > 0) { refusal = why; refusedFile = src; return nullptr; }   // RIDE's refusal
@@ -1753,7 +1769,10 @@ namespace Gride
                 v["Source"] = first; v["Sources"] = quoted->ToString()->Trim(); v["SourceDir"] = Path::GetDirectoryName(first);
                 v["AsmFile"] = u->AsmFile; v["ObjFile"] = u->ObjFile; v["Name"] = u->Stem;
                 v["AsmSyntaxFlag"] = AsmSyntaxFlag(compiler, codeView);
-                v["LangFlags"] = LanguageFlagsFor(compiler, first);
+                bool cAsCpp = project->TakesCAsCpp(first, settings->TreatCAsCpp);
+                v["LangFlags"] = LanguageFlagsFor(compiler, cAsCpp ? Path::ChangeExtension(first, ".cpp") : first);
+                // cpp11 goes by the name unless told: -xc++ with its configuration flags
+                if (cAsCpp && String::Equals(compiler->Id, ToolIds::CompilerCpp11) && v->ContainsKey("ConfigFlags")) v["ConfigFlags"] = String::Concat(v["ConfigFlags"], " -xc++")->Trim();
                 if (IsHostCompiler(compiler))
                 {
                     // a Visual Studio project's own settings go to cl after the configuration's flags (/W4 /permissive- /EHsc /MT ...)

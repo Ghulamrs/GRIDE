@@ -42,7 +42,8 @@ struct Source {
     const LanguageDef *language;
     const ToolDef *compiler;          // null for assembly
     std::string why, name;            // which rule chose the compiler; the object's name
-    Source() : language(0), compiler(0) {}
+    bool asCpp;                       // a .c taken as C++: "Treat .c as .cpp" in a C++ project
+    Source() : language(0), compiler(0), asCpp(false) {}
 };
 
 // object and assembly names: the base name of the source when it is the only one of that name in the build,
@@ -134,6 +135,7 @@ private:
 
     bool optionApplies(const OptionDef &o, const ToolDef &tool) const;
     Words configFlags(const ToolDef &tool, bool lineTable);
+    bool asCpp(const std::string &path) const { return !p_.cAsCpp.empty() && same(extension(path), ".c") && d_.language("C++") != 0; }
     void optionEnvironment(const ToolDef &tool, Step &step);
     void machineEnvironment(const ToolDef &tool, Step &step);
     Words includeFlags(const ToolDef &tool);
@@ -334,7 +336,8 @@ const ToolDef *Planner::choose(Source &s) {
         }
         s.why = "by extension (" + ext + " is " + lang.name + "; " + named->name + ", which " + from.substr(0, from.find(" names ")) + " names, does not take it)";
     } else {
-        s.why = "by extension (" + ext + " is " + lang.name + "; " +
+        s.why = s.asCpp ? "Treat .c as .cpp is set, and this is a C++ project: " + ext + " is " + lang.name
+              : "by extension (" + ext + " is " + lang.name + "; " +
                 (p_.toolchain.empty() ? "the project names no compiler" : "the project says " + p_.toolchain) + ")";
     }
     if (!own) error("toolchain.json names no " + lang.role + " for " + t_->arch + ": nothing compiles " + s.file.relative, s.file.path);
@@ -383,6 +386,7 @@ Plan Planner::run() {
     if (!t_) { error("toolchain.json knows no target \"" + r_.target + "\""); return plan_; }
     std::string why;
     if (!readProject(r_.project, cx_.fs, p_, why)) { error(why, r_.project); return plan_; }
+    treatCAsCpp(p_, cx_.settings, d_);
     // A configuration has a name and a kind. The kind is Debug unless the name says Release (Grey's rule, which
     // lets a project name its own - "Release-small"); the Compiler Options, the libraries and the linker's flags
     // go by the kind, the folders and the project's stored configuration by the name.
@@ -465,6 +469,8 @@ Plan Planner::run() {
         if (f.missing) { error("the build names " + f.relative + ", and it is not there: put it back, or take it out of the group " + f.group, f.path); continue; }
         Source s;
         s.file = f;
+        s.asCpp = asCpp(f.path);
+        if (s.asCpp) lang = d_.language("C++");
         s.language = lang;
         sources.push_back(s);
     }
@@ -478,7 +484,8 @@ Plan Planner::run() {
             Source s;
             s.file.path = single;
             s.file.relative = forward(relative(p_.folder, single));
-            s.language = lang;
+            s.asCpp = asCpp(single);
+            s.language = s.asCpp ? d_.language("C++") : lang;
             sources.push_back(s);
         }
     }
@@ -564,6 +571,8 @@ Plan Planner::run() {
 
             table_["ArchFlag"] = cutWords(replaceAll(compiler->archFlag, "$(Arch)", t_->arch));
             table_["ConfigFlags"] = configFlags(*compiler, lineTable);
+            // a file whose name is another language's: the compiler is told what it is where it goes by the name (cpp11's -xc++)
+            if (s.asCpp) { Words told = cutWords(get(compiler->asLanguageFlags, s.language->name)); for (size_t k = 0; k < told.size(); ++k) table_["ConfigFlags"].push_back(told[k]); }
             table_["AsmSyntaxFlag"] = cutWords(syntax);
             table_["LangFlags"] = cutWords(get(compiler->languageFlags, s.language->name));
             table_["IncludeFlags"] = includeFlags(*compiler);

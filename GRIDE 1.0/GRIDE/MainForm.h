@@ -234,6 +234,163 @@ private:
     }
 };
 
+public ref class NewProjectDialog : public Form {
+public:
+    TextBox^ name;
+    TextBox^ folder;
+    ComboBox^ language;
+    ComboBox^ target;
+    ComboBox^ layout;
+    CheckBox^ makeMain;
+    CheckBox^ makeHeader;
+    CheckBox^ makeFolder;
+
+    // Project > New Project: its name and home, its language and target, and where its files go - beside the .pro,
+    // or sources in src\ and headers in inc\ with inc an include folder - as Black and Grey ask it. `arch` is the
+    // target chosen in the window, which the new project starts with.
+    NewProjectDialog(String^ where, String^ arch) {
+        Text = "New Project";
+        FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition::CenterParent;
+        ClientSize = System::Drawing::Size(520, 300);
+        Font = gcnew System::Drawing::Font("Segoe UI", 9.0f);
+
+        name = Field("Name:", 16, "Project");
+        folder = Field("Location:", 50, where);
+        folder->Width = 300;
+        Button^ browse = gcnew Button();
+        browse->Text = "Browse...";
+        browse->SetBounds(418, 48, 86, 25);
+        browse->Click += gcnew EventHandler(this, &NewProjectDialog::OnBrowse);
+        Controls->Add(browse);
+
+        Caption("Language:", 16, 87);
+        language = Choice(104, 84, 150);
+        language->Items->AddRange(gcnew array<Object^>{ "C90", "C++11", "Shalimar" });
+        language->SelectedIndex = 0;
+        language->SelectedIndexChanged += gcnew EventHandler(this, &NewProjectDialog::OnLanguage);
+        Caption("Target:", 276, 87);
+        target = Choice(340, 84, 164);
+        for (int i = 0; i < gride_arch_count(); ++i) target->Items->Add(gcnew String(gride_arch(i)));
+        int at = arch == nullptr ? -1 : target->Items->IndexOf(arch);
+        target->SelectedIndex = at < 0 ? 0 : at;
+
+        Caption("Layout:", 16, 121);
+        layout = Choice(104, 118, 400);
+        layout->Items->Add("Every file in the project folder");
+        layout->Items->Add("Sources in src\\, headers in inc\\ (inc is an include folder)");
+        layout->SelectedIndex = 0;
+
+        makeMain = Box("Create a main source file", 104, 154, true);
+        makeHeader = Box("Create a header file (.h) and include it from main", 104, 180, false);
+        makeFolder = Box("Create a folder for the project", 104, 206, true);
+
+        Button^ ok = gcnew Button();
+        ok->Text = "Create";
+        ok->SetBounds(332, 256, 84, 28);
+        ok->Click += gcnew EventHandler(this, &NewProjectDialog::OnCreate);
+        Controls->Add(ok);
+        Button^ cancel = gcnew Button();
+        cancel->Text = "Cancel";
+        cancel->DialogResult = System::Windows::Forms::DialogResult::Cancel;
+        cancel->SetBounds(420, 256, 84, 28);
+        Controls->Add(cancel);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+
+    property String^ ProjectName { String^ get() { return name->Text->Trim(); } }
+    // the folder the .pro goes into: the location, or a folder of the project's name in it
+    property String^ Home {
+        String^ get() {
+            String^ at = folder->Text->Trim();
+            return makeFolder->Checked ? System::IO::Path::Combine(at, ProjectName) : at;
+        }
+    }
+    property bool Cpp { bool get() { return language->SelectedIndex == 1; } }
+    property bool Shalimar { bool get() { return language->SelectedIndex == 2; } }
+    property String^ Arch { String^ get() { return safe_cast<String^>(target->SelectedItem); } }
+    // sources in src\ and headers in inc\, inc in the .pro's "include"; else every file beside the .pro
+    property bool Split { bool get() { return layout->SelectedIndex == 1; } }
+    property bool MakeHeader { bool get() { return makeHeader->Enabled && makeHeader->Checked; } }
+
+private:
+    void Caption(String^ text, int x, int y) {
+        Label^ l = gcnew Label();
+        l->Text = text;
+        l->SetBounds(x, y, 80, 20);
+        Controls->Add(l);
+    }
+
+    ComboBox^ Choice(int x, int y, int width) {
+        ComboBox^ c = gcnew ComboBox();
+        c->DropDownStyle = ComboBoxStyle::DropDownList;
+        c->SetBounds(x, y, width, 23);
+        Controls->Add(c);
+        return c;
+    }
+
+    TextBox^ Field(String^ label, int y, String^ value) {
+        Caption(label, 16, y + 3);
+        TextBox^ box = gcnew TextBox();
+        box->SetBounds(104, y, 400, 23);
+        box->Text = value != nullptr ? value : "";
+        Controls->Add(box);
+        return box;
+    }
+
+    CheckBox^ Box(String^ label, int x, int y, bool on) {
+        CheckBox^ box = gcnew CheckBox();
+        box->Text = label;
+        box->AutoSize = true;
+        box->Location = System::Drawing::Point(x, y);
+        box->Checked = on;
+        Controls->Add(box);
+        return box;
+    }
+
+    // Shalimar has no headers
+    void OnLanguage(Object^, EventArgs^) { makeHeader->Enabled = !Shalimar; }
+
+    void OnBrowse(Object^, EventArgs^) {
+        FolderBrowserDialog^ pick = gcnew FolderBrowserDialog();
+        pick->Description = "Where to put the project";
+        pick->ShowNewFolderButton = true;
+        pick->SelectedPath = folder->Text;
+        if (pick->ShowDialog(this) == System::Windows::Forms::DialogResult::OK) folder->Text = pick->SelectedPath;
+    }
+
+    void OnCreate(Object^, EventArgs^) {
+        String^ n = ProjectName;
+        if (n->Length == 0 || n->IndexOfAny(System::IO::Path::GetInvalidFileNameChars()) >= 0) {
+            MessageBox::Show(this, "Please enter a project name that can be a file name.", Text);
+            return;
+        }
+        String^ at = folder->Text->Trim();
+        if (at->Length == 0 || !System::IO::Path::IsPathRooted(at)) {
+            MessageBox::Show(this, "Please choose the folder the project goes in.", Text);
+            return;
+        }
+        if (System::IO::File::Exists(System::IO::Path::Combine(Home, n + FromUtf8Static(gride_project_suffix())))) {
+            MessageBox::Show(this, "A project of that name is already there.", Text);
+            return;
+        }
+        DialogResult = System::Windows::Forms::DialogResult::OK;
+        Close();
+    }
+
+    static String^ FromUtf8Static(const char* text) {
+        if (text == nullptr) return String::Empty;
+        int n = static_cast<int>(std::strlen(text));
+        array<Byte>^ bytes = gcnew array<Byte>(n);
+        for (int i = 0; i < n; ++i) bytes[i] = static_cast<Byte>(text[i]);
+        return System::Text::Encoding::UTF8->GetString(bytes);
+    }
+};
+
 public ref class OptionsDialog : public Form {
 public:
     OptionsDialog(GRIDEProject* project, int config, String^ arch, int tab)
@@ -845,6 +1002,7 @@ private:
     // Tools > Parts compiled at once: each count's item, the count in Tag; the last one shows a count written by hand.
     System::Collections::Generic::List<ToolStripMenuItem^>^ jobsItems_;
     ToolStripMenuItem^ jobsOther_;
+    ToolStripMenuItem^ cAsCppItem_;
     bool finding_;
     TextBox^ debug_;
     DebugView^ debugView_;
@@ -1375,6 +1533,10 @@ private:
         jobs->DropDownItems->Add(jobsOther_);
         jobs->DropDownOpening += gcnew EventHandler(this, &MainForm::OnWindowsChoicesOpening);
         tools->DropDownItems->Add(jobs);
+        // A C++ project's .c file as C++, as settings.json's cAsCpp says it; a click is written there.
+        cAsCppItem_ = gcnew ToolStripMenuItem("Treat .c as .cpp in a C++ project", nullptr, gcnew EventHandler(this, &MainForm::OnCAsCpp));
+        tools->DropDownItems->Add(cAsCppItem_);
+        tools->DropDownOpening += gcnew EventHandler(this, &MainForm::OnToolsOpening);
         tools->DropDownItems->Add("TI compiler for tms6747...", nullptr,
                                   gcnew EventHandler(this, &MainForm::OnLocateTi));
         tools->DropDownItems->Add("Linker for tms6747...", nullptr,
@@ -3657,6 +3819,17 @@ private:
     // **Tools > Parts compiled at once**: settings.json's buildJobs - one per processor (0), or one part after another
     // (1), as before 2026-10-26. The parts are said in the project's order either way, and the first part to fail
     // stops the rest. From the next build.
+    void OnToolsOpening(Object^, EventArgs^) { cAsCppItem_->Checked = gride_c_as_cpp() != 0; }
+
+    // **Tools > Treat .c as .cpp in a C++ project**: with it, a .c file of a C++ project is a C++ source - cpp11
+    // compiles it and a *.cpp pattern takes it; without it a .c file is C, for c90, and is in a project by its own name.
+    void OnCAsCpp(Object^, EventArgs^) {
+        String^ file = FromUtf8(gride_install_file());
+        bool on = gride_c_as_cpp() == 0;
+        if (gride_remember_c_as_cpp(on ? 1 : 0) == 0) { what_->Text = "cannot write " + file; return; }
+        what_->Text = (on ? "A C++ project's .c files are C++" : "A .c file is C") + " - written to " + file + ", from the next build";
+    }
+
     void OnBuildJobs(Object^ sender, EventArgs^) {
         String^ file = FromUtf8(gride_install_file());
         ToolStripMenuItem^ item = safe_cast<ToolStripMenuItem^>(sender);
@@ -3913,39 +4086,102 @@ private:
         LoadProject(where);
     }
 
+    // Project > New Project asks what Black and Grey ask - name, home, language, target, where the files go - and
+    // makes the project so: the .pro, then sources in src\ and headers in inc\ with inc in the .pro's "include" (a
+    // source says #include "name.h", never "inc/name.h"), or every file beside the .pro; a main file and a .h header
+    // when asked; the target chosen. Without a main file, the file open in the window is the project's first, as
+    // before.
     void OnNewProject(Object^, EventArgs^) {
-        msclr::auto_handle<FolderBrowserDialog> pick(gcnew FolderBrowserDialog());
-        pick->Description = "Where to put the project";
-        pick->ShowNewFolderButton = true;
-        pick->SelectedPath = ProjectsDir();
-        if (pick->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) {
+        msclr::auto_handle<NewProjectDialog> ask(gcnew NewProjectDialog(ProjectsDir(), arch_));
+        if (ask->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) {
             what_->Text = "no project made";
             return;
         }
+        String^ name = ask->ProjectName;
+        String^ home = ask->Home;
+        bool shalimar = ask->Shalimar;
+        bool makeMain = ask->makeMain->Checked;
 
-        String^ name = Ask("Project name", "It will be made in " + pick->SelectedPath,
-                           "Project");
-        if (name == nullptr || name->Length == 0) {
-            what_->Text = "no project made";
-            return;
-        }
+        Utf8 where(home);
+        Utf8 called(name);
+        Utf8 first(makeMain || path_ == nullptr ? String::Empty : path_);
+        if (!Did(gride_begin_project(project_, where.c(), called.c(), first.c()))) return;
 
-        array<Byte>^ where = Utf8Of(pick->SelectedPath);
-        pin_ptr<Byte> wherePin = &where[0];
-        array<Byte>^ called = Utf8Of(name);
-        pin_ptr<Byte> calledPin = &called[0];
-        array<Byte>^ first = Utf8Of(path_ == nullptr ? "" : path_);
-        pin_ptr<Byte> firstPin = &first[0];
-
-        if (Did(gride_begin_project(project_, reinterpret_cast<const char*>(wherePin),
-                                  reinterpret_cast<const char*>(calledPin),
-                                  reinterpret_cast<const char*>(firstPin)))) {
-            projectDirectory_ = pick->SelectedPath;
+        projectDirectory_ = home;
+        String^ said = what_->Text;
+        try {
+            String^ srcDir = home;
+            String^ incDir = home;
+            if (ask->Split) {
+                srcDir = System::IO::Path::Combine(home, "src");
+                System::IO::Directory::CreateDirectory(srcDir);
+                if (!shalimar) {
+                    incDir = System::IO::Path::Combine(home, "inc");
+                    System::IO::Directory::CreateDirectory(incDir);
+                    Utf8 inc("inc");
+                    gride_project_set_includes(project_, inc.c());
+                }
+            }
+            String^ header = nullptr;
+            if (ask->MakeHeader && !shalimar) {
+                header = name->ToLowerInvariant() + ".h";
+                String^ file = System::IO::Path::Combine(incDir, header);
+                if (!System::IO::File::Exists(file)) WriteNew(file, HeaderStarter(name, header));
+                AddToNewProject(file);
+            }
+            String^ mainFile = nullptr;
+            if (makeMain) {
+                String^ leaf = shalimar ? "main.shl" : (ask->Cpp ? "main.cpp" : "main.c");
+                mainFile = System::IO::Path::Combine(srcDir, leaf);
+                if (!System::IO::File::Exists(mainFile)) WriteNew(mainFile, MainStarter(leaf, ask->Cpp, shalimar, header));
+                AddToNewProject(mainFile);
+            }
+            Utf8 arch(ask->Arch);
+            gride_project_set_arch(project_, arch.c());
             FillTree();
             TakeProjectSettings();
             SayWhere();
             RefreshTitle();
+            if (mainFile != nullptr) OpenPath(mainFile);
+            what_->Text = said;
+        } catch (Exception^ problem) {
+            FillTree();
+            TakeProjectSettings();
+            SayWhere();
+            RefreshTitle();
+            what_->Text = "the project is made, but not all of it: " + problem->Message;
         }
+    }
+
+    // a new project's file, into the group its name gives (Sources, Headers)
+    void AddToNewProject(String^ file) {
+        Utf8 leaf(System::IO::Path::GetFileName(file));
+        String^ group = FromUtf8(gride_group_for_file(leaf.c()));
+        if (group->Length == 0) group = "Sources";
+        Utf8 whole(file);
+        Utf8 into(group);
+        gride_add_existing(project_, whole.c(), into.c());
+    }
+
+    static void WriteNew(String^ file, String^ text) {
+        System::IO::File::WriteAllText(file, text, gcnew System::Text::UTF8Encoding(false));
+    }
+
+    static String^ HeaderStarter(String^ project, String^ leaf) {
+        String^ guard = System::Text::RegularExpressions::Regex::Replace(
+            System::IO::Path::GetFileNameWithoutExtension(leaf)->ToUpperInvariant(), "[^A-Z0-9]", "_") + "_H";
+        return "/* " + leaf + " - " + project + "'s header */\r\n#ifndef " + guard + "\r\n#define " + guard +
+               "\r\n\r\n\r\n#endif /* " + guard + " */\r\n";
+    }
+
+    static String^ MainStarter(String^ leaf, bool cpp, bool shalimar, String^ header) {
+        if (shalimar) return "// " + leaf + "\r\n// Write your Shalimar program here.\r\n";
+        String^ include = header == nullptr ? "" : "#include \"" + header + "\"\r\n";
+        if (cpp)
+            return "// " + leaf + "\r\n" + include + "#include <iostream>\r\n\r\nint main()\r\n{\r\n"
+                   "    std::cout << \"Hello from GRIDE\" << std::endl;\r\n    return 0;\r\n}\r\n";
+        return "/* " + leaf + " */\r\n" + include + "#include <stdio.h>\r\n\r\nint main(void)\r\n{\r\n"
+               "    printf(\"Hello from GRIDE\\n\");\r\n    return 0;\r\n}\r\n";
     }
 
     void OnOpenProjectFile(Object^, EventArgs^) {
@@ -4052,12 +4288,15 @@ private:
         TakeInstallationSettings();
 
         AfterSheetsGone();
-        // All three panes were the project's: the Console alone was cleared, and the Debug and
-        // Assembly tabs kept the closed project's build. Assembly first - the Debug tab is
-        // rebuilt from it.
+        // Every lower pane was the project's: the Console alone was cleared, the Debug and Assembly
+        // tabs kept the closed project's build, and the Errors tab its errors. Assembly first - the
+        // Debug tab is rebuilt from it. The input line goes too, unless a program still runs.
         assembly_->Text = "";
         debugView_->Clear();
         console_->Text = "";
+        errors_->Rows->Clear();
+        errorsPage_->Text = "Errors";
+        if (running_ == nullptr) { input_->Clear(); input_->Enabled = false; }
         what_->Text = was + " closed" + (closed > 0 ? String::Format(", and its {0} file(s) with it", closed) : "");
     }
 
@@ -5871,7 +6110,10 @@ private:
 
     // A row of the Errors tab: its file brought to the front and the caret put on the place.
     void OnIssueChosen(String^ file, int line, int column) {
+        if (file != nullptr) file = file->Trim();
         if (String::IsNullOrEmpty(file)) file = errorFile_ != nullptr ? errorFile_ : path_;
+        // a name a path cannot hold is not looked for: the status line says there is no such file
+        if (file != nullptr && file->IndexOfAny(System::IO::Path::GetInvalidPathChars()) >= 0) { what_->Text = "no file " + file + " to go to"; return; }
         if (file != nullptr && !System::IO::Path::IsPathRooted(file)) {
             String^ nearby = errorFile_ != nullptr ? errorFile_ : path_;
             String^ beside = nearby == nullptr ? nullptr

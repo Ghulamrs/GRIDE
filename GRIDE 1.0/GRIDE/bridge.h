@@ -211,6 +211,8 @@ int gride_remember_windows_runtime(const char* choice);
 const char* gride_windows_debugger(void);
 int gride_remember_windows_debugger(const char* choice);
 // How many of a program's parts compile at once - 0 one per processor, 1 one after another - and the choice written back.
+int gride_c_as_cpp(void);                 /* settings.json's "cAsCpp": a C++ project's .c is C++ */
+int gride_remember_c_as_cpp(int on);      /* 1 when written */
 int gride_build_jobs(void);
 int gride_remember_build_jobs(int jobs);
 const char* gride_ti(void);

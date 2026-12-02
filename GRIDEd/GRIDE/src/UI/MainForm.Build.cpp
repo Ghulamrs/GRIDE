@@ -578,7 +578,7 @@ namespace Gride { namespace UI {
             BuildConfiguration^ cfg = p->GetConfiguration(CurrentConfig(), t);
             ToolchainSettings^ tc = settings->Toolchain(t);
             bool shalimar = false;
-            for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang) == Language::Shalimar) shalimar = true;
+            for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang, p->CAsCpp) == Language::Shalimar) shalimar = true;
             String^ shmrt = shalimar ? RideToolchain::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::RideRoot, cfg->IsDebug) : nullptr;
             DebugLaunch^ launch = DebuggerChoice::For(p, cfg, tc, settings, program, AssemblyProgramFor(p, cfg, tc), shalimar, shmrt);
             if (!launch->Possible) output->Append("Debug", launch->WhyNot + " - the placeholder stands in");
@@ -652,7 +652,7 @@ namespace Gride { namespace UI {
         bottomArea->ShowPane(output);
         List<String^>^ args = p->ProgramArgs;
         bool shalimar = false;
-        for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang) == Language::Shalimar) shalimar = true;
+        for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang, p->CAsCpp) == Language::Shalimar) shalimar = true;
         String^ cmd; String^ shown;
         int codePage = tc->OutputCodePage;
         if (emulated)

@@ -89,7 +89,8 @@ std::string mappingText(const Reading& reading, Configuration which);
 
 // ${ProjName}, ${PROJECT_ROOT}, ${PROJECT_LOC}, ${CG_TOOL_ROOT}, ${workspace_loc:/P/x}, a build
 // variable - resolved against the reading; a macro nobody knows is left as written.
-std::string resolveMacros(const std::string& text, const Reading& reading);
+// configName, where the text is a configuration's option, gives ${ConfigName} and the folder CCS builds in.
+std::string resolveMacros(const std::string& text, const Reading& reading, const std::string& configName = std::string());
 
 // Where ${CG_TOOL_ROOT} is: under the CCS root settings.json names, the compiler directory of
 // that version; else the TI compiler directory RIDE's tms6747 builds already link against.

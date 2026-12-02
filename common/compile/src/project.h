@@ -39,6 +39,7 @@ struct Project {
     Json configurations;              // Black's: an object keyed "Debug|Windows"
     Json buildConfigurations;         // Grey's: a list of { name, defines, flags, linkFlags, outputDir }
     Words unknownKeys;                // keys no reader of a .pro knows, "build.linkOptions" for one under "build"
+    Words cAsCpp;                     // the C++ extensions where "Treat .c as .cpp" holds for this project, else none
     Project() : namesBuildGroups(false), emulateOnly(false) {}
 
     std::string programName() const { return target.empty() ? name : target; }
@@ -90,14 +91,20 @@ struct BuildSettings {
     std::string root, include, lib, compiler, windowsRuntime, vcvars, ti, tilib;
     Words includes, libraries;
     bool askNative;
+    bool cAsCpp;                      // Options' "Treat .c as .cpp in a C++ project" (1.3)
     Named paths;
     // The settings file has compiler options: what an outlook gives a project it makes, never a build's (G1).
     bool newProjectOptions;
-    BuildSettings() : compiler("auto"), windowsRuntime("auto"), askNative(true), newProjectOptions(false) {}
+    BuildSettings() : compiler("auto"), windowsRuntime("auto"), askNative(true), cAsCpp(false), newProjectOptions(false) {}
 };
 
 // "build.<key>" where it is there; else the old key of the outlook named, then of the other two
 BuildSettings readBuildSettings(const Json &settings, const std::string &outlook);
+
+// "Treat .c as .cpp" (1.3): where the settings say so and the project is a C++ project - its "language" where the
+// .pro says one, else a project that names a C++ source - a .c file is a C++ source of it: a pattern of a C++
+// extension takes it ("*.cpp" gives util.c too), and the C++ compiler compiles it. Done once, after a project is read.
+void treatCAsCpp(Project &p, const BuildSettings &s, const Definitions &d);
 
 }}
 

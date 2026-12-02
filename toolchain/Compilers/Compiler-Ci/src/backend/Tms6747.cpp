@@ -54,7 +54,9 @@ const Abi &Tms6747Backend::abi() const {
 const char *const *Tms6747Backend::identityMacros() const {
     static const char *const kMacros[] = {
         "__tms320c6x__=1", "__TMS320C6X__=1", "__TMS320C6700__=1",
-        "__TMS320C6740__=1", "__C6X__=1", "__LITTLE_ENDIAN__=1", nullptr
+        "__TMS320C6740__=1", "__C6X__=1", "__LITTLE_ENDIAN__=1",
+        // TI's cl6x spellings, which its headers and its users' code test (the electrical engineer's trial)
+        "_TMS320C6X=1", "_TMS320C6740=1", "__TI_EABI__=1", "__little_endian__=1", nullptr
     };
     return kMacros;
 }

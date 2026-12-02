@@ -27,7 +27,7 @@ namespace Gride { namespace UI {
             this->path = path; this->project = project;
             Gride::Core::Language pl = Gride::Core::Language::C90;
             if (project != nullptr) pl = project->Lang;
-            lang = s->DetectLanguage(path, pl);
+            lang = s->DetectLanguage(path, pl, project != nullptr && project->CAsCpp);
         }
 
         GR_CAT("File") GR_RO GR_DESC("File name.")

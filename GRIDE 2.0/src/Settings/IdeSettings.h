@@ -724,6 +724,8 @@ namespace Gride
         [DataMember(Order = 7)]  property bool JumpToFirstError;
         // RIDE's askNative: offer Visual Studio's (or TI's) assembler and linker when the project's own fail
         [DataMember(Order = 8)]  property bool AskNativeTools;
+        // in a C++ project a .c file is a C++ source: cpp11 compiles it, and *.cpp takes it (the user, 2026-12-02)
+        [DataMember(Order = 77)] property bool TreatCAsCpp;
         // a program runs inside the IDE, in the Output pane with an input line (RIDE's window); off: in a console window of its own
         [DataMember(Order = 9)]  property bool RunInIde;
         // how many of a project's files compile and assemble at once: 0 one per processor, 1 one at a time

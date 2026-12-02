@@ -181,7 +181,7 @@ namespace Gride { namespace Services {
             for each (String^ f in p->AllFiles())
             {
                 if (p->IsExcludedIn(f, configName) || IsHeader(f) || !p->IsBuilt(f)) continue;
-                Language l = settings->DetectLanguage(f, p->Lang);
+                Language l = settings->DetectLanguage(f, p->Lang, p->CAsCpp);
                 if ((LanguageInfo::IsCompiled(l) || l == Language::Assembly) && seen->Add(f)) r->Add(f);
             }
             return r;
@@ -238,7 +238,7 @@ namespace Gride { namespace Services {
             List<String^>^ files = BuildableFiles(p);
             if (!files->Contains(full)) files->Add(full);
             String^ stem;
-            if (settings->DetectLanguage(full, p->Lang) == Language::Shalimar && ShalimarUnit(p, files)->Count > 1) stem = ProgramStem(p, cfg);
+            if (settings->DetectLanguage(full, p->Lang, p->CAsCpp) == Language::Shalimar && ShalimarUnit(p, files)->Count > 1) stem = ProgramStem(p, cfg);
             else if (!StemMap(p, files)->TryGetValue(full, stem)) stem = Path::GetFileNameWithoutExtension(full);
             return Path::Combine(p->ToAbsolute(cfg->ObjDir), stem + settings->Toolchain(cfg->TargetKind)->AsmExt);
         }
@@ -247,7 +247,7 @@ namespace Gride { namespace Services {
         List<String^>^ ShalimarUnit(GrideProject^ p, List<String^>^ sources)
         {
             List<String^>^ r = gcnew List<String^>();
-            for each (String^ s in sources) if (settings->DetectLanguage(s, p->Lang) == Language::Shalimar) r->Add(s);
+            for each (String^ s in sources) if (settings->DetectLanguage(s, p->Lang, p->CAsCpp) == Language::Shalimar) r->Add(s);
             return r;
         }
 
@@ -296,7 +296,7 @@ namespace Gride { namespace Services {
         {
             for each (String^ src in BuildableFiles(p, cfg->Config))
             {
-                Language lang = settings->DetectLanguage(src, p->Lang);
+                Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
                 if (lang == Language::Assembly) continue;
                 RideTool tool = RideToolchain::Resolve(RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang);
                 if (RideToolchain::DebugsWithCodeView(tool, t, true) && !RideToolchain::OwnCodeView(tool, t, true)) return true;
@@ -553,6 +553,10 @@ namespace Gride { namespace Services {
             }
             if (rc == ToolRunner::ExitStartFailed)
                 Report(Severity::Error, source, toolName + " could not be run - name it under Tools > Options > Toolchains > " + targetName + ", or put it on PATH");
+            // A tool that failed and said nothing the list could read ("cannot open ...", a crash): the build failed with
+            // "0 error(s)" and an empty Error List. It gets a row, under the file it was given.
+            else if (rc != 0 && rc != ToolRunner::ExitCancelled && reader != nullptr && reader->First == nullptr)
+                Report(Severity::Error, source, String::Format("{0} stopped with code {1} and no message the list could place - the Output pane has what it said", toolName, rc));
         }
 
         // one tool run of a compile step: decided before any tool runs, run on a worker, read back in project order
@@ -920,7 +924,7 @@ namespace Gride { namespace Services {
             cl = false; other = false;
             for each (String^ src in sources)
             {
-                Language lang = settings->DetectLanguage(src, p->Lang);
+                Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
                 if (lang != Language::Assembly && RideToolchain::Resolve(RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang) == RideTool::Cl) cl = true;
                 else other = true;
             }
@@ -1149,7 +1153,7 @@ namespace Gride { namespace Services {
         }
 
         // a step's own lines through the diagnostics reader, for the Error List and the counts
-        void ReadDiagnostics(BlockStep^ step, String^ text)
+        bool ReadDiagnostics(BlockStep^ step, String^ text)
         {
             String^ source = step->Kind == "link" || String::IsNullOrEmpty(step->Source) ? nullptr : step->Source;
             DiagnosticReader^ r = gcnew DiagnosticReader(currentWorkDir, currentPattern, source, step->Tool);
@@ -1164,6 +1168,7 @@ namespace Gride { namespace Services {
                 summary->Count(m);
                 Message(m);
             }
+            return r->First != nullptr;
         }
 
         // returns 1 = built, 0 = up to date, -1 = failed, -2 = skipped - as BuildProject
@@ -1240,7 +1245,11 @@ namespace Gride { namespace Services {
                             anyRan = true;
                             BlockStep^ step = plan->Steps[read];
                             String^ text = w->Text;
-                            ReadDiagnostics(step, text);
+                            bool placed = ReadDiagnostics(step, text);
+                            // as EndTool: a step that failed with nothing the list could read still gets its row
+                            if (w->Code != 0 && w->Code != ToolRunner::ExitCancelled && w->Code != ToolRunner::ExitStartFailed && !placed)
+                                Report(Severity::Error, String::IsNullOrEmpty(step->Source) ? nullptr : step->Source,
+                                       String::Format("{0} stopped with code {1} and no message the list could place - the Output pane has what it said", step->Tool, w->Code));
                             if (w->Code == ToolRunner::ExitStartFailed) text += step->Tool + " could not be run: " + step->Program + "\r\n";
                             plan->Ran(read, w->Code == 0);
                             SayLog(plan->Finished(read, w->Code, text, w->Seconds));
@@ -1472,7 +1481,7 @@ namespace Gride { namespace Services {
                 for each (String^ src in sources)
                 {
                     if (runner->Cancelled) return -1;
-                    Language lang = settings->DetectLanguage(src, p->Lang);
+                    Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
                     String^ name = stems[src];
                     List<String^>^ group = nullptr;
                     if (lang == Language::Shalimar && unit->Count > 1)
@@ -1938,6 +1947,8 @@ namespace Gride { namespace Services {
                 flags = String::Join(" ", kept);
             }
             mx->Set("ArchFlag", RideToolchain::ArchFlag(tool, cfg->TargetKind));
+            // a .c that is C++ here (Treat .c as .cpp, or the project's --cpp_default): cpp11 goes by the name unless told
+            if (tool == RideTool::Cpp11 && lang == Language::Cpp11 && PathUtil::HasExtension(mx->Get("Source"), ".c")) flags = (flags + " -xc++")->Trim();
             mx->Set("ConfigFlags", flags);
             mx->Set("AsmSyntaxFlag", RideToolchain::AssemblerFlag(tool, cfg->TargetKind, debug && !noLineTable, !String::IsNullOrWhiteSpace(tc->Assembler)));
             mx->Set("LangFlags", RideToolchain::LanguageFlags(tool, lang));

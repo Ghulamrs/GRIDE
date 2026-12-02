@@ -61,6 +61,9 @@ public:
         array<String^>^ all = (output == nullptr ? "" : output)->Replace("\r\n", "\n")->Split('\n');
         String^ previous = "";
         for each (String^ line in all) {
+            // A compiler's banner is not the line before a message: it comes on the other stream, and landing between
+            // "file:line: #include ..." and its caret line it lost that message - sometimes.
+            if (line->Contains("G. R. Akhtar - ")) continue;
             if (!Read(line, sourceBytes) && previous->Length > 0) Read(previous + "\n" + line, sourceBytes);
             previous = line;
         }
@@ -71,8 +74,12 @@ public:
     void Reported(String^ file, int line, int column, String^ message) {
         for (int i = 0; i < Rows->Count; ++i)
             if (String::Equals(safe_cast<String^>(Rows[i]->Cells[3]->Value), message) &&
-                safe_cast<String^>(Rows[i]->Cells[1]->Value) == line.ToString())
+                safe_cast<String^>(Rows[i]->Cells[1]->Value) == line.ToString()) {
+                // The row is there already: it takes the build's own file where what the output named cannot be found,
+                // so that a click has somewhere to go.
+                if (i < files_->Count && !Exists(files_[i]) && Exists(file)) { files_[i] = file; Rows[i]->Cells[0]->Value = Leaf(file); }
                 return;
+            }
         Rows->Insert(0, gcnew array<Object^>{Leaf(file), line.ToString(), column.ToString(), message});
         files_->Insert(0, file);
         ++errors_;
@@ -86,9 +93,18 @@ private:
     String^ projectDir_;
 
     // A file named from the project's folder, by its full path where it is there.
+    static bool Exists(String^ file) {
+        try { return !String::IsNullOrEmpty(file) && System::IO::File::Exists(file); } catch (Exception^) { return false; }
+    }
+
     String^ Full(String^ named) {
-        if (String::IsNullOrEmpty(named) || String::IsNullOrEmpty(projectDir_) || System::IO::Path::IsPathRooted(named)) return named;
+        if (named != nullptr) named = named->Trim();        // the build log sets a tool's lines in: the blanks are no part of the name
+        // and it writes the folder of the tools as <tools>: a header of GRIDE's own is beside this program
+        if (named != nullptr && named->StartsWith("<tools>\\"))
+            named = System::IO::Path::Combine(System::Windows::Forms::Application::StartupPath, named->Substring(8));
+        if (String::IsNullOrEmpty(named) || String::IsNullOrEmpty(projectDir_)) return named;
         try {
+            if (System::IO::Path::IsPathRooted(named)) return named;
             String^ full = System::IO::Path::GetFullPath(System::IO::Path::Combine(projectDir_, named));
             return System::IO::File::Exists(full) ? full : named;
         } catch (Exception^) { return named; }

@@ -1648,12 +1648,38 @@ namespace Gride
                 String^ folder = d->ProjectFolder;
                 Directory::CreateDirectory(folder);
                 GrideProject^ p = GrideProject::Create(d->ProjectName, folder, d->Language, d->Target, settings);   // the settings' compiler and options
+                // The layout asked for: sources in src\ and headers in inc\, inc in the .pro's "include" whether or not
+                // a header is made now (a source says #include "name.h"), or every file beside the .pro. Shalimar has
+                // no headers and no inc.
+                bool shalimar = d->Language == LanguageKind::Shalimar;
+                String^ srcDir = folder;
+                String^ incDir = folder;
+                if (d->SplitLayout)
+                {
+                    srcDir = Path::Combine(folder, "src");
+                    Directory::CreateDirectory(srcDir);
+                    if (!shalimar)
+                    {
+                        incDir = Path::Combine(folder, "inc");
+                        Directory::CreateDirectory(incDir);
+                        if (!p->IncludePaths->Contains("inc")) p->IncludePaths->Add("inc");
+                    }
+                }
+                String^ headerName = nullptr;
+                if (d->CreateHeader && !shalimar)
+                {
+                    headerName = String::Concat(d->ProjectName->ToLowerInvariant(), ".h");
+                    String^ headerFile = Path::Combine(incDir, headerName);
+                    if (!File::Exists(headerFile))
+                        File::WriteAllText(headerFile, HeaderTemplate(d->ProjectName, headerName), gcnew UTF8Encoding(false));
+                    p->AddFile(headerFile);
+                }
                 String^ mainFile = nullptr;
                 if (d->CreateMainFile)
                 {
-                    mainFile = Path::Combine(folder, MainFileName(d->Language));
+                    mainFile = Path::Combine(srcDir, MainFileName(d->Language));
                     if (!File::Exists(mainFile))
-                        File::WriteAllText(mainFile, MainTemplate(d->Language, Path::GetFileName(mainFile)), gcnew UTF8Encoding(false));
+                        File::WriteAllText(mainFile, MainTemplate(d->Language, Path::GetFileName(mainFile), headerName), gcnew UTF8Encoding(false));
                     p->AddFile(mainFile);
                 }
                 p->Save();
@@ -1672,6 +1698,27 @@ namespace Gride
             case LanguageKind::Shalimar: return String::Concat("main", settings->PrimaryShalimarExtension());
             default:                     return "main.c";
             }
+        }
+
+        // a new project's header: its guard and nothing else
+        static String^ HeaderTemplate(String^ projectName, String^ fileName)
+        {
+            String^ guard = Regex::Replace(Path::GetFileNameWithoutExtension(fileName)->ToUpperInvariant(), "[^A-Z0-9]", "_") + "_H";
+            array<String^>^ lines = gcnew array<String^>{
+                String::Format("/* {0} - {1}'s header, created by GRIDE 2.0 */", fileName, projectName),
+                String::Concat("#ifndef ", guard),
+                String::Concat("#define ", guard), "", "",
+                String::Concat("#endif /* ", guard, " */"), "" };
+            return String::Join("\r\n", lines);
+        }
+
+        // main, which includes the project's header when one was made with it
+        static String^ MainTemplate(LanguageKind lang, String^ fileName, String^ header)
+        {
+            String^ text = MainTemplate(lang, fileName);
+            if (String::IsNullOrEmpty(header) || lang == LanguageKind::Shalimar) return text;
+            int eol = text->IndexOf("\r\n");
+            return text->Insert(eol + 2, String::Concat("#include \"", header, "\"\r\n"));
         }
 
         static String^ MainTemplate(LanguageKind lang, String^ fileName)
@@ -2958,9 +3005,16 @@ namespace Gride
 
         void GoToMessage(BuildMessage^ m)
         {
-            if (m == nullptr || String::IsNullOrEmpty(m->FilePath)) return;
-            String^ f = m->FilePath;
-            if (!File::Exists(f) && project != nullptr)
+            if (m == nullptr) return;
+            // A message that names no file - a linker's, the build's own - says so: a double-click that did nothing
+            // looked like a list that had stopped working (the user's report, 2026-12-02).
+            if (String::IsNullOrWhiteSpace(m->FilePath)) { SetStatus("This message names no file to go to"); return; }
+            String^ f = m->FilePath->Trim();
+            // As the build log spells a place: the tools' folder as <tools>.
+            try { if (f->StartsWith("<tools>\\")) f = Path::Combine(Application::StartupPath, f->Substring(8)); } catch (Exception^) { }
+            bool there = false;
+            try { there = File::Exists(f); } catch (Exception^) { }
+            if (!there && project != nullptr && f->IndexOfAny(Path::GetInvalidPathChars()) < 0)
             {
                 // tools sometimes print paths relative to another folder - try by file name in the project
                 for each (String^ rel in project->SourceFiles)
@@ -2969,7 +3023,8 @@ namespace Gride
                     if (String::Equals(Path::GetFileName(full), Path::GetFileName(f), StringComparison::OrdinalIgnoreCase)) { f = full; break; }
                 }
             }
-            if (!File::Exists(f)) { SetStatus(String::Format("File not found: {0}", m->FilePath)); return; }
+            try { there = File::Exists(f); } catch (Exception^) { there = false; }
+            if (!there) { SetStatus(String::Format("File not found: {0}", m->FilePath)); return; }
             CodeEditor^ ed = OpenFile(f);
             if (ed == nullptr || m->Line <= 0) return;
             if (m->Column > 0) ed->GoToLineColumn(m->Line, m->Column);
@@ -2995,7 +3050,7 @@ namespace Gride
             String^ baseDir = project != nullptr ? project->ProjectDir : nullptr;
             String^ text = lines[lineIndex];
             BuildMessage^ m = parser->Parse(text, (Regex^)nullptr, baseDir);
-            if (m == nullptr) m = parser->ParseLocation(text, baseDir);      // RIDE's whereIs_: a place with no severity word
+            if (m == nullptr || m->Line <= 0) { BuildMessage^ place = parser->ParseLocation(text, baseDir); if (place != nullptr) m = place; }   // RIDE's whereIs_: a place with no severity word
             if (m == nullptr)
             {
                 // Find in Files result:  C:\path\file.c(12,5): text

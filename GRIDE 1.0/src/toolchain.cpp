@@ -335,6 +335,15 @@ std::string archFlag(ToolchainKind kind, const std::string& arch) {
 
 bool isEmulated(const std::string& arch) { return arch == "tms6747"; }
 
+// cpp11 goes by a file's name unless told: a .c handed to it (Treat .c as .cpp, CCS's --cpp_default) is said to be C++
+static std::string asCppFlag(ToolchainKind kind, const std::string& source) {
+    return kind == ToolCxx1 && source.size() > 2 && source.compare(source.size() - 2, 2, ".c") == 0 ? " -xc++" : "";
+}
+static std::string asCppFlag(ToolchainKind kind, const std::vector<std::string>& sources) {
+    for (size_t i = 0; i < sources.size(); ++i) if (!asCppFlag(kind, sources[i]).empty()) return " -xc++";
+    return "";
+}
+
 std::string emulatorProgram() {
     const char* fromEnv = std::getenv("VM6747");
     if (fromEnv && *fromEnv) return fromEnv;
@@ -754,6 +763,7 @@ Recipe targetRecipe(const Toolchain& tool, ToolchainKind kind,
 
     std::string named;
     for (size_t i = 0; i < sources.size(); ++i) named += " " + quote(sources[i]);
+    named += asCppFlag(kind, sources);
 
     if (kind == ToolMsvc) {
 
@@ -813,7 +823,7 @@ Recipe targetRecipe(const Toolchain& tool, ToolchainKind kind,
         }
         for (size_t i = 0; i < sources.size(); ++i) {
             recipe.commands.push_back(quote(programOf(tool, kind)) + " -S" + archFlag(kind, arch) +
-                                      " " + quote(sources[i]) + " -o " +
+                                      " " + quote(sources[i]) + asCppFlag(kind, sources[i]) + " -o " +
                                       quote(path::join(dir, objectFor(std::string(), sources[i], ".s"))) +
                                       configFlags(tool, kind, config, arch) + includeFlags(tool, kind));
             recipe.command += (i > 0 ? " && " : "") + recipe.commands.back();
@@ -873,6 +883,7 @@ Recipe objectRecipe(const Toolchain& tool, ToolchainKind kind,
 
     std::string named;
     for (size_t i = 0; i < sources.size(); ++i) named += " " + quote(sources[i]);
+    named += asCppFlag(kind, sources);
 
     if (kind == ToolMsvc) {
 
@@ -896,7 +907,7 @@ Recipe objectRecipe(const Toolchain& tool, ToolchainKind kind,
         for (size_t i = 0; i < sources.size(); ++i) {
             std::string out = objectFor(objectDir, sources[i], ".s");
             recipe.commands.push_back(quote(programOf(tool, kind)) + " -S" + archFlag(kind, arch) +
-                                      " " + quote(sources[i]) + " -o " + quote(out) +
+                                      " " + quote(sources[i]) + asCppFlag(kind, sources[i]) + " -o " + quote(out) +
                                       configFlags(tool, kind, config, arch) + includeFlags(tool, kind));
             recipe.command += (i > 0 ? " && " : "") + recipe.commands.back();
             objects.push_back(out);

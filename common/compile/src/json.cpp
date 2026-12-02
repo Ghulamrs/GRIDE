@@ -51,6 +51,19 @@ struct Reader {
         return true;
     }
 
+    bool hex4(unsigned& code) {
+        if (at + 4 > in.size()) return false;
+        code = 0;
+        for (int k = 0; k < 4; ++k) {
+            char h = in[at + k];
+            unsigned v = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 16u;
+            if (v > 15) return false;
+            code = code * 16 + v;
+        }
+        at += 4;
+        return true;
+    }
+
     bool string(std::string& out) {
         if (at >= in.size() || in[at] != '"') return fail("expected a string");
         ++at;
@@ -73,6 +86,24 @@ struct Reader {
                 case 'r':  out += '\r'; break;
                 case 'b':  out += '\b'; break;
                 case 'f':  out += '\f'; break;
+                case 'u': {
+                    // \uXXXX, which another program's writer may use for an apostrophe or a bracket (1.3: a settings.json
+                    // written so was not read at all); a pair of surrogates is one character
+                    unsigned code = 0;
+                    if (!hex4(code)) return fail("\\u wants four hexadecimal digits");
+                    if (code >= 0xD800 && code <= 0xDBFF && at + 1 < in.size() && in[at] == '\\' && in[at + 1] == 'u') {
+                        size_t back = at;
+                        unsigned low = 0;
+                        at += 2;
+                        if (hex4(low) && low >= 0xDC00 && low <= 0xDFFF) code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                        else at = back;
+                    }
+                    if (code < 0x80) out += static_cast<char>(code);
+                    else if (code < 0x800) { out += static_cast<char>(0xC0 | (code >> 6)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+                    else if (code < 0x10000) { out += static_cast<char>(0xE0 | (code >> 12)); out += static_cast<char>(0x80 | ((code >> 6) & 0x3F)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+                    else { out += static_cast<char>(0xF0 | (code >> 18)); out += static_cast<char>(0x80 | ((code >> 12) & 0x3F)); out += static_cast<char>(0x80 | ((code >> 6) & 0x3F)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+                    break;
+                }
                 default:   return fail("unknown escape in a string");
             }
         }

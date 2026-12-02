@@ -110,6 +110,18 @@ namespace Gride { namespace Services {
             return b;
         }
 
+        // where "file:line: text" ends its line number: the index of the colon after the first run of digits that
+        // stands between two colons and before a blank; -1 where there is none
+        static int FirstLineColon(String^ s)
+        {
+            for (int i = s->IndexOf(L':'); i >= 0; i = s->IndexOf(L':', i + 1))
+            {
+                int q = i + 1;
+                while (q < s->Length && s[q] >= L'0' && s[q] <= L'9') q++;
+                if (q > i + 1 && q + 1 < s->Length && s[q] == L':' && s[q + 1] == L' ') return q;
+            }
+            return -1;
+        }
         // c90's preprocessor writes two lines: "file:line: <the directive>" and a caret line
         // "        ^ message"; the column is where the caret points past the "file:line: " prefix
         // (RIDE compile.cpp parseCc1Preprocessor). A caret with nothing after it is somebody underlining.
@@ -121,15 +133,20 @@ namespace Gride { namespace Services {
             for (int i = 0; i < caret; i++) if (line[i] != L' ' && line[i] != L'\t') return nullptr;
             String^ message = line->Substring(caret + 1)->Trim();
             if (message->Length == 0) return nullptr;
-            int after = previous->LastIndexOf(": ");
+            // the line is the first ":digits: " of the text - the last ": " may be the directive's own
+            // ("#error stop: here"), and the diagnostic was lost
+            int after = FirstLineColon(previous);
             if (after <= 0) return nullptr;
             String^ where = previous->Substring(0, after);
             int lineAt = where->LastIndexOf(L':');
             if (lineAt <= 0 || lineAt + 1 >= where->Length) return nullptr;
             int lineNo;
             if (!Int32::TryParse(where->Substring(lineAt + 1), lineNo) || lineNo <= 0) return nullptr;
+            // "^ warning: '#pragma DATA_SECTION' is TI's ..." is a warning: listed as an error it stood in the errors' count
+            bool warns = message->StartsWith("warning: ");
+            if (warns) message = message->Substring(9)->Trim();
             BuildMessage^ b = gcnew BuildMessage();
-            b->Sev = Severity::Error;
+            b->Sev = warns ? Severity::Warning : Severity::Error;
             b->File = Absolute(where->Substring(0, lineAt), workDir);
             b->Line = lineNo;
             int prefix = after + 2;
@@ -201,14 +218,16 @@ namespace Gride { namespace Services {
         // and shalimar naming the program's other files it compiled ("shalimar: also compiled linalg.shl"): output too
         static initonly Regex^ banner = gcnew Regex("^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled )", RegexOptions::IgnoreCase | RegexOptions::Compiled);
         static initonly array<Regex^>^ builtIn = gcnew array<Regex^>{
-            // MSVC / MASM / GRIDE:  kalman.c(4,9): error E10: ...
-            gcnew Regex("^\\s*(?<file>[^(\"]+?)\\((?<line>\\d+)(,(?<col>\\d+))?\\)\\s*:\\s*(?<sev>fatal error|error|warning|remark|note)\\s*(?<code>[A-Za-z#]*\\d*)\\s*:?\\s*(?<msg>.*)$",
+            // MSVC / MASM / GRIDE:  kalman.c(4,9): error E10: ...   The file may hold a bracket of its own
+            // ("C:\\Program Files (x86)\\...\\stdio.h(12): warning"): it runs to the bracketed number the severity follows,
+            // where it stopped at the first bracket and LINK's shape took the line with no line number.
+            gcnew Regex("^\\s*(?<file>[^\"]+?)\\((?<line>\\d+)(,(?<col>\\d+))?\\)\\s*:\\s*(?<sev>fatal error|error|warning|remark|note)\\s*(?<code>[A-Za-z#]*\\d*)\\s*:?\\s*(?<msg>.*)$",
                         RegexOptions::IgnoreCase | RegexOptions::Compiled),
             // TI asm6x:  "main.asm", ERROR!   at line 5: [E0002] Illegal mnemonic specified
             gcnew Regex("^\\s*\"(?<file>[^\"]+)\",\\s*(?<sev>ERROR|WARNING|REMARK)!\\s+at\\s+(?:EOF|line\\s+(?<line>\\d+))\\s*:\\s*(?:\\[(?<code>\\w+)\\])?\\s*(?<msg>.*)$",
                         RegexOptions::IgnoreCase | RegexOptions::Compiled),
             // TI:  "kalman.c", line 4: error #20: identifier "x" is undefined
-            gcnew Regex("^\\s*\"(?<file>[^\"]+)\",\\s*line\\s+(?<line>\\d+)(:\\s*|\\s+)(?<sev>fatal error|error|warning|remark)\\s*(?<code>#?\\w*)\\s*:?\\s*(?<msg>.*)$",
+            gcnew Regex("^\\s*\"(?<file>[^\"]+)\",\\s*line\\s+(?<line>\\d+)(:\\s*|\\s+)(?<sev>fatal error|error|warning|remark)\\s*(?<code>#?[\\w-]*)\\s*:?\\s*(?<msg>.*)$",
                         RegexOptions::IgnoreCase | RegexOptions::Compiled),
             // GNU:  kalman.c:4:9: error: ...
             gcnew Regex("^\\s*(?<file>(?:[A-Za-z]:)?[^:]+):(?<line>\\d+):((?<col>\\d+):)?\\s*(?<sev>fatal error|error|warning|note)\\s*:?\\s*(?<code>)(?<msg>.*)$",
@@ -216,9 +235,12 @@ namespace Gride { namespace Services {
             // LINK : fatal error LNK1104: cannot open file 'x.lib'
             gcnew Regex("^\\s*(?<file>(?:[A-Za-z]:)?[^:]*?)\\s*:\\s*(?<sev>fatal error|error|warning)\\s+(?<code>[A-Za-z]+\\d+)\\s*:\\s*(?<msg>.*)$",
                         RegexOptions::IgnoreCase | RegexOptions::Compiled),
-            // RIDE's masm:  bad.s: line 3: unknown instruction 'BOGUS'
-            gcnew Regex("^\\s*(?<file>(?:[A-Za-z]:)?[^:]+\\.(?:s|asm|S)):\\s+line\\s+(?<line>\\d+):\\s*(?<sev>)(?<code>)(?<msg>.*)$",
-                        RegexOptions::Compiled)
+            // RIDE's masm:  bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's  a.s: line 4: warning: the constant ...
+            gcnew Regex("^\\s*(?<file>(?:[A-Za-z]:)?[^:]+\\.(?:s|asm|S)):\\s+line\\s+(?<line>\\d+):\\s*(?:(?<sev>warning|error):\\s*)?(?<code>)(?<msg>.*)$",
+                        RegexOptions::Compiled),
+            // TI's linker and compiler with no place:  error #10234-D: unresolved symbols remain
+            gcnew Regex("^\\s*>*\\s*(?<file>)(?<sev>fatal error|error|warning)\\s*(?<code>#[\\w-]+)\\s*:\\s*(?<msg>.*)$",
+                        RegexOptions::IgnoreCase | RegexOptions::Compiled)
         };
     };
 
@@ -245,13 +267,13 @@ namespace Gride { namespace Services {
         BuildMessage^ Feed(String^ line)
         {
             BuildMessage^ m = nullptr;
-            if (!BuildMessageParser::IsBanner(line))
-            {
-                m = BuildMessageParser::TryParse(line, workDir, custom);
-                if (m == nullptr) m = BuildMessageParser::TryParseShalimar(line, source);
-                if (m == nullptr) m = BuildMessageParser::TryParseCaret(previous, line, workDir);
-                if (m == nullptr) m = OwnLine(line);
-            }
+            // A banner is no line of a message, and is not the line before one either: it comes on the other stream,
+            // and landing between "file:line: #include ..." and its caret line it lost that message - sometimes.
+            if (BuildMessageParser::IsBanner(line)) return nullptr;
+            m = BuildMessageParser::TryParse(line, workDir, custom);
+            if (m == nullptr) m = BuildMessageParser::TryParseShalimar(line, source);
+            if (m == nullptr) m = BuildMessageParser::TryParseCaret(previous, line, workDir);
+            if (m == nullptr) m = OwnLine(line);
             previous = line;
             if (m != nullptr && m->Sev == Severity::Error && First == nullptr) First = m;
             return m;

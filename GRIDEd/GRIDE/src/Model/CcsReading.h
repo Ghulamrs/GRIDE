@@ -272,6 +272,7 @@ namespace Gride { namespace Model {
         property List<String^>^ Undefines;
         property List<String^>^ Includes;      // absolute, macros resolved, ${CG_TOOL_ROOT}/include left out
         property bool NoCompress;
+        property bool CppDefault;              // --cpp_default: the .c files are C++ ("Treat C files as C++ files")
         property CcsLink^ Link;
         property List<String^>^ Sources;       // absolute, exclusions applied, .cmd files apart
         property List<String^>^ Excluded;      // project-relative, as .cproject spells them
@@ -581,7 +582,12 @@ namespace Gride { namespace Model {
         }
 
         // ${ProjName}, ${PROJECT_ROOT}, ${PROJECT_LOC}, ${CG_TOOL_ROOT}, ${workspace_loc:/P/x}, a build variable; a macro nobody knows is left as written
-        String^ ResolveMacros(String^ text)
+        // The macros of a name are read first: "${workspace_loc:/${ProjName}/Drivers/inc}" is how CCS itself writes a
+        // folder of the project (its "Workspace..." button), and the first '}' of that closes ${ProjName - read to it,
+        // the path named nothing and the folder was missing from the search list (the user's report, 2026-12-02).
+        // configName, where the option is a configuration's, gives ${ConfigName} and the folder CCS builds in.
+        String^ ResolveMacros(String^ text) { return ResolveMacros(text, nullptr); }
+        String^ ResolveMacros(String^ text, String^ configName)
         {
             if (String::IsNullOrEmpty(text)) return String::Empty;
             StringBuilder^ out = gcnew StringBuilder();
@@ -589,29 +595,39 @@ namespace Gride { namespace Model {
             while (i < text->Length)
             {
                 if (text[i] != L'$' || i + 1 >= text->Length || text[i + 1] != L'{') { out->Append(text[i++]); continue; }
-                int close = text->IndexOf(L'}', i);
+                int close = -1, depth = 0;
+                for (int k = i + 2; k < text->Length; k++)
+                {
+                    if (text[k] == L'{' && text[k - 1] == L'$') depth++;
+                    else if (text[k] == L'}') { if (depth == 0) { close = k; break; } depth--; }
+                }
                 if (close < 0) { out->Append(text->Substring(i)); break; }
-                String^ macro = text->Substring(i + 2, close - i - 2);
+                String^ macro = ResolveMacros(text->Substring(i + 2, close - i - 2), configName);
                 String^ value = nullptr;
-                if (macro == "ProjName") value = Name;
-                else if (macro == "PROJECT_ROOT" || macro == "PROJECT_LOC") value = Dir;
+                if (macro == "ProjName" || macro == "project_name") value = Name;
+                else if (macro == "PROJECT_ROOT" || macro == "PROJECT_LOC" || macro == "ProjDirPath" || macro == "project_loc") value = Dir;
+                else if ((macro == "ConfigName" || macro == "config_name") && !String::IsNullOrEmpty(configName)) value = configName;
+                else if ((macro == "CWD" || macro == "PWD" || macro == "PROJECT_BUILD_DIR") && !String::IsNullOrEmpty(configName)) value = Dir + "/" + configName;
+                else if (macro == "WorkspaceDirPath") value = WorkspaceDir();
                 else if (macro == "CG_TOOL_ROOT") value = CgToolRoot;
                 else if (macro == "CG_TOOL_CL") value = "\"" + CgToolRoot + "/bin/cl6x\"";
                 else if (macro == "CG_CLEAN_CMD") value = "DEL /F";
                 else if (macro == "BuildArtifactFileName") value = Name + ".out";
                 else if (macro == "BuildDirectory") value = Dir;
                 else if (macro == "workspace_loc") value = WorkspaceDir();
-                else if (macro->StartsWith("workspace_loc:"))
+                else if (macro->StartsWith("workspace_loc:") || macro->StartsWith("project_loc:"))
                 {
-                    String^ rest = macro->Substring(14)->TrimStart(L'/');
+                    String^ rest = macro->Substring(macro->IndexOf(L':') + 1)->TrimStart(L'/');
                     int slash = rest->IndexOf(L'/');
                     String^ first = slash < 0 ? rest : rest->Substring(0, slash);
                     String^ member;
-                    if (Projects->TryGetValue(first, member)) value = slash < 0 ? member : member + "/" + rest->Substring(slash + 1);
+                    // the project itself, by its own name: its folder, whatever the folder is called and with no workspace read
+                    if (first == Name) value = slash < 0 ? Dir : Dir + "/" + rest->Substring(slash + 1);
+                    else if (Projects->TryGetValue(first, member)) value = slash < 0 ? member : member + "/" + rest->Substring(slash + 1);
                     else value = WorkspaceDir() + "/" + rest;
                 }
                 else { String^ v; if (Macros->TryGetValue(macro, v)) value = v; }
-                if (value == nullptr) { out->Append(text->Substring(i, close - i + 1)); i = close + 1; continue; }
+                if (value == nullptr) { out->Append("${" + macro + "}"); i = close + 1; continue; }
                 out->Append(value);
                 i = close + 1;
             }
@@ -868,6 +884,30 @@ namespace Gride { namespace Model {
         {
             return s != nullptr && s->Length >= 2 && s[0] == L'"' && s[s->Length - 1] == L'"' ? s->Substring(1, s->Length - 2) : (s == nullptr ? String::Empty : s);
         }
+        // "a/Debug/../Drivers/inc" as "a/Drivers/inc"
+        static String^ Tidy(String^ p)
+        {
+            List<String^>^ parts = gcnew List<String^>();
+            for each (String^ seg in p->Split(L'/'))
+            {
+                if (seg == "." || (seg->Length == 0 && parts->Count > 1)) continue;
+                String^ last = parts->Count > 0 ? parts[parts->Count - 1] : nullptr;
+                if (seg == ".." && last != nullptr && last->Length > 0 && last != ".." && !last->EndsWith(":")) { parts->RemoveAt(parts->Count - 1); continue; }
+                parts->Add(seg);
+            }
+            return String::Join("/", parts);
+        }
+        // A search path as CCS reads it: one not rooted is written from where CCS runs its compiler, the
+        // configuration's folder under the project, so "../Drivers/inc" is the project's Drivers/inc - read from the
+        // project's folder it was a folder beside the project, and never there. One written from the project's folder
+        // is taken so where that is the folder that is there.
+        String^ SearchDir(String^ d, String^ configName)
+        {
+            if (Rooted(d)) return Tidy(d);
+            String^ fromBuild = Tidy(Dir + "/" + configName + "/" + d);
+            String^ fromProject = Tidy(Dir + "/" + d);
+            return !Directory::Exists(fromBuild) && Directory::Exists(fromProject) ? fromProject : fromBuild;
+        }
         static bool Rooted(String^ p) { return !String::IsNullOrEmpty(p) && (p[0] == L'/' || p[0] == L'\\' || (p->Length > 1 && p[1] == L':')); }
         static void AddUnique(List<String^>^ into, String^ one) { if (!into->Contains(one)) into->Add(one); }
 
@@ -1026,12 +1066,16 @@ namespace Gride { namespace Model {
                     {
                         String^ raw = Unquoted(i);
                         if (raw->StartsWith(CgToolRootMacro)) { dropped->Add(raw); continue; }
-                        String^ d = CcsWorkspace::WithSlashes(ResolveMacros(raw));
-                        if (!Rooted(d)) d = Dir + "/" + d;
+                        String^ d = SearchDir(CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name)), out->Name);
                         AddUnique(out->Includes, d);
                     }
                     out->Mapped->Add(flag + " -> -I" + String::Join(" -I", out->Includes) +
                                      (dropped->Count == 0 ? String::Empty : " (" + String::Join(", ", dropped) + " is the compiler's own: GRIDE's headers instead)"));
+                }
+                else if (t == "compilerID.CPP_DEFAULT")
+                {
+                    out->CppDefault = o->Value == "true";
+                    out->Mapped->Add(flag + " -> " + (out->CppDefault ? "the .c files are compiled as C++, by cpp11 -xc++" : "a .c file is C, for c90"));
                 }
                 else if (t == "compilerID.NO_COMPRESS")
                 {
@@ -1068,8 +1112,7 @@ namespace Gride { namespace Model {
                     {
                         String^ raw = Unquoted(i);
                         if (raw->StartsWith(CgToolRootMacro)) { dropped->Add(raw); continue; }
-                        String^ d = CcsWorkspace::WithSlashes(ResolveMacros(raw));
-                        if (!Rooted(d)) d = Dir + "/" + d;
+                        String^ d = SearchDir(CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name)), out->Name);
                         AddUnique(out->Link->SearchPaths, d);
                     }
                     out->Mapped->Add(flag + " -> -i " + String::Join(" -i ", out->Link->SearchPaths) +

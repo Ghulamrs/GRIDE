@@ -857,8 +857,16 @@ ExprPtr Parser::primary(Program *program) {
                            "reaches a variadic function, so va_arg cannot ask "
                            "for it - ask for '" + promotes + "'");
 
-        if (want->isStructOrUnion() || want->isArray())
-            src_.fail(pos, "va_arg of an aggregate is not supported yet");
+        // C90 7.8.1.2 takes any object type whose pointer is `type *`: a structure or union too. The C6747 reads it
+        // through the pointer its caller passed and Windows x64 from its slot, or through the pointer there when
+        // it is not 1, 2, 4 or 8 bytes (1.4: refused everywhere until then; the electrical engineer's trial of
+        // cpp11 1.83 met it in a C program for the C6747). The System V and Darwin argument areas are not done.
+        if (want->isArray())
+            src_.fail(pos, "va_arg of an array is not one: '" + want->describe() + " *' is not the type of a pointer "
+                           "to it, as C90 7.8.1.2 asks - the array arrived as a pointer, so ask for that");
+        const std::string arch = target_.name();
+        if (want->isStructOrUnion() && arch != "tms6747" && arch != "x86_64-windows")
+            src_.fail(pos, "va_arg of a structure or union is not supported yet for " + arch);
 
         ExprPtr n(new VaArg(std::move(list)));
         n->setType(want);

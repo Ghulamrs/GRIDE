@@ -24,7 +24,7 @@ namespace Gride { namespace UI {
     public ref class NewProjectDialog : public ThemedDialog
     {
     public:
-        NewProjectDialog(String^ defaultLocation, bool haveWorkspace) : ThemedDialog("New Project", 880, 600)
+        NewProjectDialog(String^ defaultLocation, bool haveWorkspace) : ThemedDialog("New Project", 880, 680)
         {
             Targets = gcnew List<Target>();
             ImportCcs = false;
@@ -98,12 +98,27 @@ namespace Gride { namespace UI {
                 cb->Text = TargetInfo::Name(t);
                 cb->Tag = t;
                 cb->AutoSize = true;
-                cb->Checked = t == Target::Windows || t == Target::C6747;
+                // Windows alone to begin with: a project is the C6747's when it is asked to be - the DSP template ticks
+                // it - not by default (a console program had a C6747 configuration and c6747.cmd it never wanted)
+                cb->Checked = t == Target::Windows;
                 cb->Margin = WF::Padding(0, 4, 18, 0);
+                cb->CheckedChanged += gcnew EventHandler(this, &NewProjectDialog::OnTemplateChanged);
                 targetBoxes->Add(cb);
                 tg->Controls->Add(cb);
             }
             AddRow(grid, "Targets", tg);
+            layoutMode = gcnew ComboBox();
+            layoutMode->DropDownStyle = ComboBoxStyle::DropDownList;
+            layoutMode->Items->Add("Every file in the project folder");
+            layoutMode->Items->Add("Sources in src\\, headers in inc\\ (inc is an include folder)");
+            layoutMode->SelectedIndex = 0;
+            layoutMode->SelectedIndexChanged += gcnew EventHandler(this, &NewProjectDialog::OnTemplateChanged);
+            AddRow(grid, "Folder layout", layoutMode);
+            headerBox = gcnew CheckBox();
+            headerBox->Text = "Create a header file (.h) and include it from the first source";
+            headerBox->AutoSize = true;
+            headerBox->CheckedChanged += gcnew EventHandler(this, &NewProjectDialog::OnTemplateChanged);
+            AddRow(grid, "Header", headerBox);
 
             Controls->Add(grid);
             Controls->Add(cols);
@@ -119,6 +134,10 @@ namespace Gride { namespace UI {
         property List<Target>^ Targets;
         property bool NewWorkspace { bool get() { return safe_cast<String^>(workspaceMode->SelectedItem)->StartsWith("Create"); } }
         property bool ImportCcs;
+        // sources in src\ and headers in inc\, inc an include folder; else every file in the project's folder
+        property bool SplitLayout { bool get() { return layoutMode->SelectedIndex == 1; } }
+        // <name>.h written and included from the first source
+        property bool CreateHeader { bool get() { return headerBox->Enabled && headerBox->Checked; } }
 
     protected:
         virtual bool OnAccept() override
@@ -151,6 +170,20 @@ namespace Gride { namespace UI {
         TextBox^ locationBox;
         ComboBox^ workspaceMode;
         List<CheckBox^>^ targetBoxes;
+        ComboBox^ layoutMode;
+        CheckBox^ headerBox;
+        String^ shownTemplate;          // the template the targets and the header were last set for
+
+        bool Ticked(Target t)
+        {
+            for each (CheckBox^ cb in targetBoxes) if (safe_cast<Target>(cb->Tag) == t) return cb->Checked;
+            return false;
+        }
+
+        void Tick(Target t, bool on)
+        {
+            for each (CheckBox^ cb in targetBoxes) if (safe_cast<Target>(cb->Tag) == t) cb->Checked = on;
+        }
 
         static Control^ Captioned(String^ caption, Control^ c)
         {
@@ -199,22 +232,62 @@ namespace Gride { namespace UI {
                 return;
             }
             description->Text = ProjectTemplates::Describe(t);
+            if (settingUp) return;
+
+            // A template chosen sets the targets and the header to its own, once; what is ticked after that stays.
+            // The DSP template is the C6747's alone; leaving it gives Windows back.
+            String^ key = ((int)Lang).ToString() + "|" + t;
+            if (key != shownTemplate)
+            {
+                settingUp = true;
+                bool dsp = t == "DSP Application (C6747)";
+                bool wasDsp = shownTemplate != nullptr && shownTemplate->EndsWith("(C6747)");
+                if (dsp) { Tick(Target::C6747, true); Tick(Target::Windows, false); }
+                else if (wasDsp) { Tick(Target::C6747, false); Tick(Target::Windows, true); }
+                headerBox->Checked = t == "Static Library";
+                settingUp = false;
+                shownTemplate = key;
+            }
+            bool files = t != "Empty Project" && t != "From C Source";
+            headerBox->Enabled = files && Lang != Language::Shalimar;
+
             String^ n = ProjectName;
             if (n->Length == 0) n = "Project";
             String^ ext = ".c";
             if (Lang == Language::Cpp11) ext = ".cpp";
             if (Lang == Language::Shalimar) ext = ".shl";
+            String^ first = "main" + ext;
+            if (t == "Static Library") first = n->ToLowerInvariant() + ext;
+            if (t == "Shalimar Module") first = "module.shl";
+            bool split = SplitLayout;
+            bool header = CreateHeader;
+            bool c6747 = Lang != Language::Shalimar && files && (t == "DSP Application (C6747)" || Ticked(Target::C6747));
+            bool inc = split && Lang != Language::Shalimar;
+
             StringBuilder^ sb = gcnew StringBuilder();
             sb->Append(n + "\\\n");
             sb->Append("+-- " + n + ".pro\n");
-            sb->Append("+-- src\\\n");
-            if (t != "Empty Project" && t != "From C Source") sb->Append("|   `-- main" + ext + "\n");
-            sb->Append("+-- inc\\\n+-- lib\\\n");
-            if (t->Contains("DSP")) sb->Append("+-- c6747.cmd\n");
+            if (split)
+            {
+                sb->Append("+-- src\\\n");
+                if (files) sb->Append("|   `-- " + first + "\n");
+                if (inc) sb->Append("+-- inc\\\n");
+                if (header) sb->Append("|   `-- " + n->ToLowerInvariant() + ".h\n");
+                if (t == "Static Library") sb->Append("+-- lib\\\n");
+            }
+            else
+            {
+                if (files) sb->Append("+-- " + first + "\n");
+                if (header) sb->Append("+-- " + n->ToLowerInvariant() + ".h\n");
+            }
+            if (c6747) sb->Append("+-- c6747.cmd\n");
             sb->Append("`-- out\\<cfg>\\<target>\\\n\n");
+            if (inc) sb->Append("inc is an include folder:\na source says #include \"name.h\".\n\n");
             sb->Append("Paths inside the .pro are\nrelative to the .pro folder.");
             layout->Text = sb->ToString();
         }
+
+        bool settingUp;                 // the handler's own ticks are not the user's
 
         void OnBrowse(Object^ sender, EventArgs^ e)
         {
@@ -276,9 +349,10 @@ namespace Gride { namespace UI {
                 return false;
             }
             if (!Path::HasExtension(name)) name = name + t->Extension;
-            String^ folder = Folder->Length > 0 ? Folder : t->Folder;
-            String^ dir = project->ProjectDir;
-            if (folder != "linker" && folder != "doc") dir = Path::Combine(dir, folder);
+            String^ folder = Folder->Length > 0 ? Folder : ProjectTemplates::GroupFor(project, t);
+            // where the group's files are: src\ for a project kept in src\ and inc\, the project's folder for one
+            // whose files are all beside the .pro
+            String^ dir = ProjectTemplates::DirFor(project, folder);
             FilePath = Path::Combine(dir, name);
             if (File::Exists(FilePath) && project->ContainsFile(FilePath))
             {
@@ -301,7 +375,7 @@ namespace Gride { namespace UI {
             String^ stem = "newfile";
             if (nameBox->Text->Trim()->Length > 0) stem = Path::GetFileNameWithoutExtension(nameBox->Text->Trim());
             nameBox->Text = stem + t->Extension;
-            folderBox->Text = t->Folder;
+            folderBox->Text = ProjectTemplates::GroupFor(project, t);
         }
     };
 

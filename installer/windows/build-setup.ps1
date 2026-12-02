@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.10",
+    [string]$Version = "1.10.16",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -69,6 +69,15 @@ Set-StrictMode -Version 2
 . (Join-Path $PSScriptRoot "Msi-Com.ps1")
 if ($Version -notmatch '^\d{1,3}\.\d{1,3}\.\d{1,5}$') { throw "the version must be major.minor.build: $Version" }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)          # GRIDEx3
+# The Help says which Setup its table of versions is: a Setup must not ship a Help that names another (the user
+# trials of Setup 1.10.5 and of cpp11 1.83 both found the line one release behind). Moved with $Version or not built.
+$helpPage = Join-Path $root "docs\GRIDE_Help.html"
+if (Test-Path -LiteralPath $helpPage) {
+    $helpText = [IO.File]::ReadAllText($helpPage)
+    foreach ($said in @("These are the versions of Setup $Version.", "<tr><td>GRIDE Setup</td><td>$Version</td>")) {
+        if (-not $helpText.Contains($said)) { throw "docs\GRIDE_Help.html does not say '$said' - move its table of versions to Setup $Version" }
+    }
+}
 if (-not $OutDir) { $OutDir = Join-Path $root "installer\dist" }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 New-Item -ItemType Directory -Force "$OutDir\tmp", "$OutDir\logs" | Out-Null

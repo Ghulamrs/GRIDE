@@ -34,7 +34,17 @@ command processor. Since RTS6x 1.4 the rest of C90's and C99's library is there 
 `at_quick_exit` were added by it (found missing by the suite's run on the C6747). Of those, the multibyte
 functions are the "C" locale's, a character one byte; `setvbuf` accepts a mode and an array and changes
 nothing, RTS6x's streams writing each write to the host as it is made; `tmpnam` gives `t<three characters>.tmp`.
-`main` is entered with `argc` 0 and `argv[0]` null, as the standard allows a program with no
+C99's float functions are RTS6x's own since 1.9 (cpp11 1.86) - all 57, `sqrtf` to `fmaf` - and `<cmath>`'s
+`float` overloads call them, on every target, where before they computed in double and rounded. On the C6747 each
+is worked in double by kernels written for a float's 24 bits (`src\math\FloatMath.h`), within 1 ulp of the true
+value and nearly always the nearest float; `sqrtf`, `fabsf`, `floorf`, `ceilf`, `truncf`, `roundf`, `rintf`,
+`fmodf` and the others whose answer is exact always are. Their special values and `errno` are the double
+functions', and a finite result past `FLT_MAX`, or a nonzero one rounded to zero, is a range error (`ERANGE`); a
+result left subnormal is not. On Windows the suite's programs take the Microsoft runtime's float functions, and
+grt's are RTS6x's.
+`main` is entered with the arguments sim6747 is given (`sim6747 --run prog.out -- a b`: `argc` 3, `argv[0]`
+the program), which it writes into the `.out`'s `.args` section - GRIDE's linker command file keeps 4 KB for it;
+a program linked without one is entered with `argc` 0 and `argv[0]` null, as the standard allows a program with no
 environment ([basic.start.main]/2). `set_terminate` and `set_unexpected` answer a null pointer for the handler
 before the first one set, and `get_terminate` one until then - the default handler, which
 [get.terminate]'s note allows; Microsoft's runtime answers its own function there.
@@ -53,8 +63,14 @@ before the first one set, and `get_terminate` one until then - the default handl
 - **`#include <...>`** searches the compiler's `include` directory - `c++`, the C headers in `c` and, on Windows,
   `win` - then `-I` directories; `"..."` searches the including file's directory first ([cpp.include]/2-3).
 - **`#pragma once`** reads a file once, **`#pragma pack`** packs a struct's members on x86_64-windows,
-  x86_64-linux and arm64-darwin and is refused on tms6747, whose loads are aligned; every other `#pragma` is
-  ignored ([cpp.pragma]).
+  x86_64-linux and arm64-darwin and is refused on tms6747, whose loads are aligned (c90 refuses it there too since
+  1.4); every other `#pragma` is ignored ([cpp.pragma]) - TI's `DATA_ALIGN`, `DATA_SECTION` and `CODE_SECTION`
+  with a warning since 1.85, as they change where a C6747 board's data and code go (`alignas(N)` aligns an
+  object), its hints such as `MUST_ITERATE` without one.
+- **TI's macros** on tms6747: since 1.85 `_TMS320C6X`, `_TMS320C6740`, `__TI_EABI__` and `__little_endian__` are
+  defined, as TI's cl6x defines them, beside `__TMS320C6X__`, `__TMS320C6740__`, `__C6X__` and `__LITTLE_ENDIAN__`.
+  TI's keywords (`interrupt`, `cregister`, `restrict`, `near`, `far`) and intrinsics (`_sadd`, `_mpy2`, ...) are not
+  supported; an error that lands on one says it is TI's and what to write instead.
 - **Extended alignments** ([basic.align]/3): every power of two to 8192 is supported for objects of static
   storage duration, members and `new`; for an object of automatic storage duration on x86_64-windows,
   x86_64-linux and arm64-darwin, whose frames are realigned, and not on tms6747, where it is refused as

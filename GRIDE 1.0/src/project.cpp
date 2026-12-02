@@ -153,6 +153,18 @@ bool definesMain(const std::string& line, Language lang) {
 
 }
 
+// "Treat .c as .cpp": a C++ project's .c files are C++ where the settings say so, or the project itself does (a CCS
+// project's --cpp_default, which needs no .cpp beside it). A C++ project is one that holds a C++ source.
+bool Project::treatsCAsCpp() const {
+    if (ccs_)
+        for (size_t c = 0; c < ccsReading_.configs.size(); ++c) if (ccsReading_.configs[c].cppDefault) return true;
+    if (!settings::cAsCpp()) return false;
+    for (size_t i = 0; i < groups_.size(); ++i)
+        for (size_t j = 0; j < groups_[i].files.size(); ++j)
+            if (sourceLanguageFor(groups_[i].files[j]) == LangCpp) return true;
+    return false;
+}
+
 std::string Project::mainFile() const {
     for (size_t i = 0; i < groups_.size(); ++i)
         for (size_t j = 0; j < groups_[i].files.size(); ++j) {
@@ -851,9 +863,11 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
 
         std::vector<std::string> byLanguage[LangCount];
         bool sawShalimar = false, sawOther = false;
+        const bool cAsCpp = treatsCAsCpp();
         for (size_t f = 0; f < group.files.size(); ++f) {
             Language lang = sourceLanguageFor(group.files[f]);
             if (lang == LangPlain) continue;
+            if (lang == LangC && cAsCpp) lang = LangCpp;       // Treat .c as .cpp: the C++ compiler's, with -xc++
             if (lang == LangShalimar) sawShalimar = true; else sawOther = true;
             std::string full = absolute(group.files[f]);
             if (!path::exists(full)) gone.push_back(group.files[f]);

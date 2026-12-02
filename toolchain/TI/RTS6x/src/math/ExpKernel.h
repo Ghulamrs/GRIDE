@@ -19,6 +19,9 @@ public:
     // e^z = m 2^k, k set and m returned, for |z.hi| <= 746 + 512 ln 2: past 700, 512 ln 2 is taken out first.
     static DoubleDouble extended(DoubleDouble z, int &k);
 
+    // FloatMath::power reads 2^(j/128) from the tables.
+    friend class FloatMath;
+
 private:
     // 2^(j/128) = powerTop_[j] + powerRest_[j], the top of 26 bits.
     static const double powerTop_[128], powerRest_[128];

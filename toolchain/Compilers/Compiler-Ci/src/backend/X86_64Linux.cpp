@@ -1193,6 +1193,9 @@ void X86_64Linux::visit(const VaArg &n) {
         a_->ins("lea", mem(8, "%rcx"), reg("%rdx"));
         a_->ins("mov", reg("%rdx"), mem("%rax"));
         a_->ins("mov", reg("%rcx"), reg("%rax"));
+        // A structure of 1, 2, 4 or 8 bytes is its slot; any other came as the address of the caller's copy
+        // (msAggregateToRax, the Microsoft ABI), and a structure's value is its address here.
+        if (t->isStructOrUnion() && !msInRegister(t->size(target_))) a_->ins("mov", mem("%rax"), reg("%rax"));
         load(t);
         return;
     }

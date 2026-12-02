@@ -268,6 +268,7 @@ namespace Gride { namespace UI {
         void OpenPath(String^ path);
         void SetWorkspace(Workspace^ w);
         bool CloseWorkspace();
+        void ClearLowerWindows();
         void SaveWorkspace();
         EditorDocument^ OpenDocument(String^ path, int line);
         void AddRecentFile(String^ path);

@@ -242,7 +242,13 @@ ProjectFiles resolveFiles(const Project &p, FileSystem &fs, const Words &never) 
             for (size_t n = 0; n < names.size(); ++n) {
                 const std::string &name = names[n];
                 if (name.empty() || name[name.size() - 1] == '\\') continue;          // a folder
-                if (!matches(mask, name)) continue;
+                if (!matches(mask, name)) {
+                    // "Treat .c as .cpp": a pattern of a C++ extension takes the .c files it would take as .cpp
+                    size_t dot = mask.find_last_of('.');
+                    bool asCpp = !p.cAsCpp.empty() && dot != std::string::npos && contains(p.cAsCpp, lower(mask.substr(dot))) &&
+                                 matches(mask.substr(0, dot) + ".c", name);
+                    if (!asCpp) continue;
+                }
                 if (samePath(combine(folder, name), p.file)) continue;                // the .pro itself
                 if (endsWith(name, ".build.log") || endsWith(name, ".build.previous.log") || endsWith(name, ".stamps")) continue;
                 found.push_back(name);
@@ -303,6 +309,23 @@ struct Reader {
 
 }
 
+void treatCAsCpp(Project &p, const BuildSettings &s, const Definitions &d) {
+    p.cAsCpp.clear();
+    if (!s.cAsCpp) return;
+    const LanguageDef *cpp = d.language("C++");
+    if (!cpp) return;
+    bool is = false;
+    if (!p.language.empty()) {
+        std::string l = lower(p.language);                  // "C++11", "Cpp11", "C++"
+        is = l.find("++") != std::string::npos || l.compare(0, 3, "cpp") == 0;
+    } else {
+        for (size_t g = 0; g < p.groups.size() && !is; ++g)
+            for (size_t e = 0; e < p.groups[g].entries.size() && !is; ++e)
+                is = contains(cpp->extensions, extension(p.groups[g].entries[e]));
+    }
+    if (is) p.cAsCpp = cpp->extensions;
+}
+
 BuildSettings readBuildSettings(const Json &settings, const std::string &outlook) {
     BuildSettings s;
     if (!settings.is(Json::Object)) return s;
@@ -325,6 +348,7 @@ BuildSettings readBuildSettings(const Json &settings, const std::string &outlook
     s.ti = r.text("ti", "tiCompilerDir", "TiCompilerDir", "ti");
     s.tilib = r.text("tilib", "tiLibDir", "TiLibDir", "tilib");
     s.askNative = r.flag("askNative", "askNativeTools", "AskNativeTools", "askNative", true);
+    s.cAsCpp = r.flag("cAsCpp", "treatCAsCpp", "TreatCAsCpp", "cAsCpp", false);
     const Json &build = settings.get("build");
     s.paths = named(build.has("paths") ? build.get("paths") : settings.get("paths"));
     if (s.compiler.empty()) s.compiler = "auto";

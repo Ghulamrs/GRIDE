@@ -3,19 +3,196 @@
 <head>
 <meta charset="utf-8">
 <title>RTS6747 reference - GRIDE</title>
-<meta http-equiv="refresh" content="0; url=RIDE_Manual.html#21-tms6747-the-fourth-target">
 <style>
-  body { font-family: "Segoe UI", sans-serif; margin: 40px; background: #F6F6F4; color: #1E1F22; }
+  body { font-family: "Segoe UI", sans-serif; margin: 0; background: #F6F6F4; color: #1E1F22; line-height: 1.5; }
+  header { background: #1F2226; color: #F2F2F2; padding: 22px 40px; }
+  header h1 { margin: 0; font-size: 26px; } header p { margin: 4px 0 0; color: #C9CED6; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 40px 50px; }
+  h2 { border-bottom: 2px solid #E0A23B; padding-bottom: 4px; margin-top: 30px; }
+  h3 { margin-top: 22px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; background: #fff; }
+  th, td { border: 1px solid #D5D8DD; padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: #ECEDEF; }
+  td.n, th.n { text-align: right; }
+  code, kbd { font-family: Consolas, monospace; background: #ECEDEF; padding: 1px 5px; border-radius: 3px; }
+  pre { font-family: Consolas, monospace; background: #fff; border: 1px solid #D5D8DD; padding: 10px 14px; overflow-x: auto; }
+  .note { background: #FFF6E5; border-left: 4px solid #E0A23B; padding: 8px 14px; margin: 12px 0; }
   a { color: #8A5A00; }
 </style>
 </head>
 <body>
-<h1>RTS6747 reference</h1>
-<p>This reference is RIDE 5.17's Complete Manual, which ships with GRIDE as <a href="RIDE_Manual.html">RIDE_Manual.html</a>.
-Opening its chapter&hellip;</p>
+<header>
+  <h1>RTS6747 - programming the C6747</h1>
+  <p>Building, timing and placing a program for the TMS320C6747 with GRIDE: optimisation levels, cycles, <code>clock()</code>, the memory map and TI's extensions. cpp11 1.90, c90 1.7, RTS6x 1.9, sim6747 1.7.</p>
+</header>
+<main>
+
+<p>This chapter is for an engineer writing C or C++ for the C6747 with GRIDE. The electrical engineer's
+qualification trial of cpp11 1.83 asked for it, and most of its figures come from that trial's programs - filters,
+control loops, fixed-point kernels, a benchmark - or were measured for this page with the toolchain of Setup
+1.10.12.</p>
+
+<h2 id="glance">1. At a glance</h2>
+<table>
+  <tr><th>The target</th><td><code>tms6747</code>: the project's <code>arch</code> in the <code>.pro</code>, or the TMS320C6747 target in Project &gt; Properties; New Project offers it</td></tr>
+  <tr><th>The chain</th><td><code>cpp11</code> or <code>c90 -S -arch tms6747</code> &rarr; <code>.s</code> &rarr; <code>asm6x</code> &rarr; <code>.obj</code> &rarr; <code>lnk6x -mv6740 --abi=eabi</code> with <code>rts6x.lib</code> (Release) or <code>rts6xd.lib</code> (Debug) &rarr; <code>.out</code> &rarr; <code>sim6747 --run</code>. Nothing of TI's is needed.</td></tr>
+  <tr><th>The languages</th><td>cpp11: C++03 with C++11's extensions, freestanding (<code>__STDC_HOSTED__</code> 0) with the hosted library shipped over RTS6x - exceptions, RTTI, iostreams and the containers work on the DSP. c90: ISO C 90.</td></tr>
+  <tr><th>Types</th><td><code>char</code> signed; <code>short</code> 2 bytes; <code>int</code> and <code>long</code> 4; <code>long long</code> 8; pointers and <code>size_t</code> 4; <code>wchar_t</code> 2, unsigned; <code>long double</code> a double. Little-endian. IEEE <code>float</code> and <code>double</code> without subnormals (the C674x flushes them to zero).</td></tr>
+  <tr><th>The clock</th><td>300 MHz is assumed: <code>clock()</code> counts microseconds, 300 cycles a tick (section 4)</td></tr>
+  <tr><th>The memory</th><td>by default one flat 64 MB RAM at <code>0xC0000000</code> with a 1 MB stack and a 16 MB heap (section 5) - the simulator's world, not a board's map</td></tr>
+  <tr><th>TI's extensions</th><td>refused or ignored, each by name (section 6); <code>__TMS320C6X__</code>, <code>_TMS320C6X</code>, <code>_TMS320C6740</code>, <code>__TI_EABI__</code> and <code>__little_endian__</code> are defined</td></tr>
+</table>
+
+<h2 id="levels">2. Configurations and optimisation levels</h2>
+<p>A project's two configurations pass, for <code>tms6747</code>:</p>
+<table>
+  <tr><th></th><th>Debug</th><th>Release</th></tr>
+  <tr><td>Optimisation</td><td><code>-O0</code></td><td><code>-O2</code></td></tr>
+  <tr><td>Line table</td><td><code>-g</code> (sim6747's debugger steps it)</td><td>none</td></tr>
+  <tr><td>Defines</td><td><code>_DEBUG=1</code></td><td><code>NDEBUG=1</code></td></tr>
+  <tr><td>Runtime</td><td><code>rts6xd.lib</code> (RTS6x built <code>-O0 -g</code>)</td><td><code>rts6x.lib</code> (RTS6x built <code>-O2</code>)</td></tr>
+</table>
+<p>What each level does on the C6000:</p>
+<table>
+  <tr><th>Level</th><th>cpp11</th><th>c90</th></tr>
+  <tr><td><code>-O0</code></td><td>every statement as written, locals in memory; the only level <code>-g</code> is taken with (the scheduler carries no source position through its packets, and the compiler says so)</td><td>the same</td></tr>
+  <tr><td><code>-O1</code></td><td>locals in registers, instructions scheduled into packets of up to eight</td><td>instructions scheduled into packets</td></tr>
+  <tr><td><code>-O2</code></td><td><code>-O1</code> and the loop passes: an array walked by a pointer stepped by its accesses or once a turn, a loop of a few turns known from constants written out, the short-lived values each in a register of its own, the loads of a local no pointer reaches kept out of loops; and software pipelining - a loop's turns overlapped, as TI's <code>-O2</code> does, the body spread over both sides' units and load paths (since 1.87); a <code>?:</code> of plain values a select, with no branch (since 1.88); a pointer stepped once a turn kept under its own name, and a loop reading and writing through pointers it was given overlapped behind a test that their ranges are apart (since 1.89)</td><td>the loop passes, not the pipelining</td></tr>
+</table>
+<p>One kernel - a 32-tap float FIR over 256 samples and an integer dot product, four times - in cycles from
+<code>main</code> on sim6747:</p>
+<table>
+  <tr><th></th><th class="n"><code>-O0</code></th><th class="n"><code>-O1</code></th><th class="n"><code>-O2</code></th></tr>
+  <tr><td>cpp11</td><td class="n">4,644,259</td><td class="n">960,350</td><td class="n">268,471</td></tr>
+  <tr><td>c90</td><td class="n">7,279,528</td><td class="n">2,187,457</td><td class="n">1,647,277</td></tr>
+</table>
+<p>So <b>never time real-time code from a Debug image</b>: the trial's kernels ran 3 to 35 times slower at
+<code>-O0</code> than at <code>-O2</code>, whole programs 3 to 7 times. And a loop whose speed matters is better compiled by
+cpp11 - C that is also valid C++ goes into a <code>.cpp</code> file unchanged, and only cpp11 pipelines.</p>
+<p>A level is set per project and per configuration in the <code>.pro</code>, or on the C++ and C tabs of Project &gt; Properties:</p>
+<pre>"options": { "release": { "cpp11.opt": "-O1", "c90.opt": "-O1" } }</pre>
+<div class="note"><b>-O2 since cpp11 1.84.</b> The trial found 1.83's pipeliner reading an array element before the
+store two to four turns back had written it (<code>y[i] = y[i - 2] * 0.5f</code>), and qualified the C6747 at
+<code>-O1</code> only. cpp11 1.84 fixed it; the conformance suite has since run every such loop shape at every trip count
+from 0 to 40 on the C6747, and its C6747 gate passes at <code>-O0</code>, <code>-O1</code> and <code>-O2</code>. With 1.84 or
+later Release at <code>-O2</code> is the level to use; <code>-O1</code> stays a sound fall-back, at a median 3% more cycles in
+the trial's programs.</div>
+<p>A function that touches a <code>volatile</code> object keeps each access where it is written: cpp11 does not pipeline
+a loop holding one, and c90 does not schedule such a function at all. Keep register polling in small functions of
+its own, so that the arithmetic around it is optimised.</p>
+
+<h2 id="cycles">3. Measuring cycles, and what to expect</h2>
+<h3>Measuring</h3>
 <ul>
-  <li><a href="RIDE_Manual.html#21-tms6747-the-fourth-target">21. tms6747 - the fourth target</a></li>
-  <li><a href="RIDE_Manual.html#23-the-tms320c6747-c6000-target">23. The TMS320C6747 / C6000 target</a></li>
+  <li><b>The whole program:</b> <code>sim6747 --run -c prog.out</code> prints on exit <code>CYCLES count=&hellip;</code>, the cycles from <code>main</code> to <code>exit</code>, counted as TI's simulator counts <code>cycle.CPU</code>.</li>
+  <li><b>By function:</b> <code>sim6747 --run -p prog.out</code> prints a <code>PROFILE</code> line for each function: the cycles spent in it (its callees' are theirs), its share, its packets and how many times it was entered.</li>
+  <li><b>A stretch of code:</b> <code>clock()</code> before and after; the difference times 300 is cycles (section 4).</li>
 </ul>
+<p>sim6747 counts no memory stalls: every load takes its pipeline latency, as if all memory were L1. On a board,
+code and data in external SDRAM pay for cache misses on top, so the simulator's figure is the floor. Place hot code
+and data in L2 (section 5).</p>
+<h3>Against TI's cl6x</h3>
+<ul>
+  <li>Over the forty tests of RTS6x's benchmark (<code>toolchain\TI\RTS6x\bench</code>) GRIDE's programs take 2.00 times TI's cycles (the geometric mean; cpp11 1.72 against cl6x 8.2.2), at 1.01 times its code size.</li>
+  <li>In the trial's kernels (cpp11 1.89 against cl6x 8.5, cycles): a float FIR 1.09 times TI's, a dot product 1.08, CRC-32 1.01, an FFT 1.09, a biquad cascade 1.46, a Q15 FIR 1.62 - its loop one cycle a tap, where TI takes two taps a cycle with <code>DOTP2</code> - and Clarke and Park with <code>sinf</code> and <code>cosf</code> 2.8. Before 1.87 the FFT was 3.1 times, the biquad 4.1, the Q15 FIR 4.2; at 1.88 the FFT 1.41, the biquad 2.19.</li>
+  <li>Up to about 11 times in small fixed-size code that cl6x unrolls whole and keeps in registers - a 4x4 float matrix product, short inlined class methods (28 times before 1.87); what it lacks is registers. Unroll such loops by hand.</li>
+  <li>Allocation is quicker than TI's: <code>new</code> and <code>delete</code> take a third of its cycles; throwing and catching costs about what it does in TI's library.</li>
+</ul>
+<h3>The float functions</h3>
+<p>Since RTS6x 1.9 C99's float functions - <code>sinf</code>, <code>expf</code>, <code>sqrtf</code> and the rest, 57 in all - are
+RTS6x's own, and <code>&lt;cmath&gt;</code>'s <code>float</code> overloads call them. Each is within 1 ulp; <code>sqrtf</code>,
+<code>floorf</code>, <code>truncf</code> and the others whose answer is exact always give the nearest float. Cycles per call
+at <code>-O2</code>:</p>
+<table>
+  <tr><th>Function</th><th class="n">RTS6x 1.9</th><th class="n">through double, before</th><th>Function</th><th class="n">RTS6x 1.9</th><th class="n">through double, before</th></tr>
+  <tr><td><code>sinf</code>, <code>cosf</code></td><td class="n">332</td><td class="n">about 700</td><td><code>logf</code></td><td class="n">258</td><td class="n">614</td></tr>
+  <tr><td><code>tanf</code></td><td class="n">715</td><td class="n">5,339</td><td><code>log10f</code></td><td class="n">265</td><td class="n">1,191</td></tr>
+  <tr><td><code>atanf</code></td><td class="n">791</td><td class="n">5,618</td><td><code>expf</code></td><td class="n">352</td><td class="n">494</td></tr>
+  <tr><td><code>atan2f</code></td><td class="n">863</td><td class="n">1,206</td><td><code>exp2f</code></td><td class="n">298</td><td class="n">1,685</td></tr>
+  <tr><td><code>sqrtf</code></td><td class="n">339</td><td class="n">475</td><td><code>powf</code></td><td class="n">607</td><td class="n">1,290</td></tr>
+  <tr><td><code>floorf</code></td><td class="n">81</td><td class="n">174</td><td></td><td></td><td></td></tr>
+</table>
+<p>In float code call the <code>f</code> functions, or <code>std::sin</code> and the rest on a <code>float</code>: in C, <code>sin(x)</code> of
+a float converts it to double and calls the double function.</p>
+<h3>Code size</h3>
+<p>A Release program with RTS6x was 36 to 250 KB of <code>.text</code> in the trial, and <code>&lt;iostream&gt;</code> alone brings
+about 130 KB of it. The C6747's L2 is 256 KB: a program meant to run from L2 prints with <code>printf</code>, if at all.</p>
+
+<h2 id="clock">4. <code>clock()</code>, <code>time()</code> and the program's arguments</h2>
+<table>
+  <tr><th><code>clock()</code></th><td>microseconds: <code>CLOCKS_PER_SEC</code> is 1,000,000, and RTS6x divides the cycle count by 300 - a 300 MHz part. To get cycles from a <code>clock()</code> difference, multiply it by 300.</td></tr>
+  <tr><th>Its range</th><td>the cycle count it divides is 32 bits, so <code>clock()</code> wraps every 2<sup>32</sup> cycles, <b>14.3 seconds</b> of C6747 time. Time stretches shorter than that, and take differences rather than absolute values.</td></tr>
+  <tr><th><code>time()</code></th><td>the host's calendar time in seconds since 1970</td></tr>
+  <tr><th>Where they come from</th><td>both ask the host through <code>C$$IO$$</code>, TI's C I/O channel (its commands <code>0xF9</code> and <code>0xF8</code>), as <code>printf</code>, <code>getenv</code> and the file functions do. sim6747 answers it, and on a board a debugger attached to it (CCS) does; a board running with none attached gets no answer. Time there with the C674x's <code>TSCL</code>/<code>TSCH</code> counter, read in assembly.</td></tr>
+  <tr><th><code>main</code>'s arguments</th><td>those given after the program: <code>sim6747 --run prog.out -- 4 fast</code> gives <code>argc</code> 3, <code>argv[0]</code> the program. sim6747 writes them into the <code>.out</code>'s <code>.args</code> section, for which GRIDE's linker command file keeps 4 KB (<code>--args=0x1000</code>); a program linked without one runs with <code>argc</code> 0, and sim6747 says so.</td></tr>
+</table>
+
+<h2 id="memory">5. The memory map</h2>
+<p>When a project brings no linker command file, GRIDE writes <code>ti-link.cmd</code> into the build directory
+(<code>toolchain.json</code>'s <code>linkerCommandFiles</code>):</p>
+<pre>--rom_model
+--stack_size=0x100000          1 MB stack
+--heap_size=0x1000000          16 MB heap (malloc, new)
+--args=0x1000                  4 KB for main's arguments
+MEMORY   { RAM : origin = 0xC0000000, length = 0x04000000 }      64 MB, all of it
+SECTIONS { .text .const .data .bss .far .fardata .neardata .rodata .cinit
+           .init_array .switch .cio .stack .sysmem .args .vm6747.eh   &gt; RAM }</pre>
+<p>That is the simulator's world: one memory at the start of the C6747's external SDRAM window, and nothing in L2. A
+board needs its own map. A <code>.cmd</code> file in the project is linked instead of GRIDE's: Black's New Project writes
+<code>c6747.cmd</code> for every C6747 project, and Project &gt; Add New Item (<kbd>Ctrl+Shift+A</kbd>) offers a linker
+command file. Both start from the C6747's memories:</p>
+<table>
+  <tr><th>Memory</th><th>Origin</th><th>In the template</th></tr>
+  <tr><td>L2 RAM, internal</td><td><code>0x11800000</code></td><td>256 KB: code, stack, constants, small data, <code>.cio</code></td></tr>
+  <tr><td>Shared RAM</td><td><code>0x80000000</code></td><td>128 KB, unused</td></tr>
+  <tr><td>External SDRAM (EMIFB)</td><td><code>0xC0000000</code></td><td>64 MB: the heap and <code>.far</code> data</td></tr>
+</table>
+<p>The template's stack and heap are 8 KB each (<code>-stack 0x2000</code>, <code>-heap 0x2000</code>): size them to the
+program, and add <code>.args</code> to a memory if <code>main</code> reads its arguments under sim6747. lnk6x reads TI's
+command-file language; where it fails on a file and names no fault in the program, GRIDE offers TI's own linker
+when Tools &gt; Options names a TI compiler directory (<code>tools.tilnk6x</code> in <a href="Settings_Files.html">Settings Files</a>).</p>
+<p>To place one object, TI's <code>#pragma DATA_SECTION</code> does nothing here (section 6): put such objects in a file of
+their own and map that file's sections in the command file. To align one, write <code>alignas(64)</code> on a static or
+global object in C++; it is honoured. On a local, an alignment above 8 is refused by name - the stack is kept
+8-aligned.</p>
+
+<h2 id="ti">6. TI's extensions, and what they become</h2>
+<p>GRIDE's compilers are ISO compilers for the C6000, not cl6x: TI's keywords are ordinary names to them, and TI's
+intrinsics undeclared functions. What happens to each, in cpp11 and c90 alike:</p>
+<table>
+  <tr><th>In code written for TI</th><th>GRIDE</th><th>Write instead</th></tr>
+  <tr><td><code>interrupt void isr(void)</code></td><td>an error, and a note: <i>'interrupt' is a keyword of TI's C6000 compiler (an interrupt service routine), which GRIDE's compilers do not have</i></td><td>the routine in assembly - saving what it uses, returning with <code>B IRP</code> - calling C for the work; or the routine built with TI's cl6x</td></tr>
+  <tr><td><code>restrict</code></td><td>an error, and a note that it is C99's and TI's</td><td>leave it out: it only promises that two pointers do not alias</td></tr>
+  <tr><td><code>cregister</code>, <code>near</code>, <code>far</code></td><td>an error, and a note naming the keyword as TI's</td><td>control registers in assembly; <code>near</code> and <code>far</code> left out (scalars are near data, as cl6x makes them)</td></tr>
+  <tr><td>Intrinsics: <code>_sadd</code>, <code>_mpy2</code>, <code>_amem4</code>, <code>_itof</code> ...</td><td>an error (not declared), and a note that it is an intrinsic of TI's</td><td>what it does, in C: <code>_sadd</code> a saturating add, <code>_itof</code> a <code>memcpy</code> of the bits</td></tr>
+  <tr><td><code>#pragma DATA_ALIGN</code></td><td>ignored, with a warning</td><td><code>alignas(N)</code> on the object, in C++</td></tr>
+  <tr><td><code>#pragma DATA_SECTION</code>, <code>CODE_SECTION</code></td><td>ignored, with a warning</td><td>a file of its own and the linker command file (section 5)</td></tr>
+  <tr><td><code>#pragma pack</code></td><td>refused for the C6747 by both: its loads are aligned only</td><td>read and write a wire format byte by byte; never lay a struct over received bytes</td></tr>
+  <tr><td><code>MUST_ITERATE</code>, <code>UNROLL</code> and every other pragma</td><td>ignored without a word</td><td>nothing; unroll by hand where it pays</td></tr>
+  <tr><td><code>#ifdef _TMS320C6X</code></td><td>defined, as are <code>__TMS320C6X__</code>, <code>_TMS320C6740</code>, <code>__TI_EABI__</code> and <code>__little_endian__</code></td><td>-</td></tr>
+</table>
+<p>The objects GRIDE writes follow TI's C6000 EABI - argument registers, how structs are passed and returned, the
+Itanium C++ layout, TI's exception tables - so a function built by cl6x (an interrupt routine, a vendor's library)
+links in and is called as one of GRIDE's own.</p>
+
+<h2 id="runtime">7. What RTS6x provides</h2>
+<ul>
+  <li><b>C:</b> C90's library and C99's, but for the wide-character functions beyond <code>wcslen</code>, <code>&lt;fenv.h&gt;</code> (there is no floating-point environment) and <code>system</code>. Files and streams go to the host through <code>C$$IO$$</code>, each write sent as it is made.</li>
+  <li><b>C++:</b> the headers a freestanding implementation owes, and the hosted library over them: strings, the containers and algorithms, iostreams, the smart pointers, <code>std::function</code>, exceptions and RTTI.</li>
+  <li><b>No threads:</b> <code>std::thread</code> cannot start one (it throws), and <code>thread_local</code> is one static copy.</li>
+  <li><b>Floating point:</b> no subnormals - a result below <code>FLT_MIN</code> or <code>DBL_MIN</code> is zero, as on the C674x, and <code>numeric_limits</code> says <code>denorm_absent</code>. Division is done in software (the C674x has no divide); multiplication and addition are the hardware's.</li>
+  <li><b>The end:</b> <code>main</code>'s return is the exit status sim6747 reports; an exception nothing catches prints its type and <code>what()</code>, and the status is 134.</li>
+</ul>
+<p>Each implementation-defined choice is recorded in cpp11's <code>docs\IMPLEMENTATION-DEFINED.md</code>, and what is not
+supported in <code>docs\EXCLUSIONS.md</code>.</p>
+
+<h2>In RIDE's manual</h2>
+<p>RIDE 5.17's Complete Manual (<a href="RIDE_Manual.html">RIDE_Manual.html</a>) has the background:</p>
+<ul>
+  <li><a href="RIDE_Manual.html#21-tms6747-the-fourth-target">21. tms6747 - the fourth target</a> and <a href="RIDE_Manual.html#23-the-tms320c6747-c6000-target">23. The TMS320C6747 / C6000 target</a> - the chain and the EABI.</li>
+  <li><a href="RIDE_Manual.html#25-real-silicon-a-out-from-the-editor-and-the-ti-build-path">25. Real silicon</a> - a <code>.out</code> for the chip, and TI's build path.</li>
+</ul>
+<p>Beside this page: <a href="VM6747_Reference.html">VM6747 / SIM6747</a> for running and debugging, <a href="ASM6x_LNK6x_Reference.html">ASM6x / LNK6x</a> for assembling and linking, <a href="Settings_Files.html">Settings Files</a> for the <code>.pro</code> and <code>toolchain.json</code>.</p>
+</main>
 </body>
 </html>

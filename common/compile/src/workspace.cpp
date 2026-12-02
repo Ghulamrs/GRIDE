@@ -72,6 +72,7 @@ std::vector<Listed> Workspace::files(const std::string &project) const {
     Project p;
     std::string why;
     if (!readProject(project, *data_->fs, p, why)) return std::vector<Listed>();
+    treatCAsCpp(p, data_->settings, data_->defs);
     return resolveFiles(p, *data_->fs, Words()).listed;
 }
 
@@ -99,6 +100,7 @@ Project heldProject(const WorkspaceData &d, const std::string &project, const Pr
     }
     p.groups = groups;
     p.exclude = held.exclude;
+    treatCAsCpp(p, d.settings, d.defs);
     return p;
 }
 
@@ -157,6 +159,7 @@ EntriesChange Workspace::writeAsPatterns(const std::string &project) const {
     Project p;
     std::string why, text;
     if (!readProject(project, fs, p, why)) { r.note = why; return r; }
+    treatCAsCpp(p, data_->settings, data_->defs);
     fs.read(project, text);
     bool bom = text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0;
     if (bom) text.erase(0, 3);

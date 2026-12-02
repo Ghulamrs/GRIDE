@@ -27,6 +27,34 @@ bool rooted(const std::string& p) {
     return !p.empty() && (p[0] == '/' || p[0] == '\\' || (p.size() > 1 && p[1] == ':'));
 }
 
+// "a/Debug/../Drivers/inc" as "a/Drivers/inc"
+std::string tidy(const std::string& p) {
+    std::vector<std::string> parts;
+    for (size_t at = 0;;) {
+        size_t slash = p.find('/', at);
+        std::string seg = p.substr(at, slash == std::string::npos ? std::string::npos : slash - at);
+        const bool up = seg == ".." && !parts.empty() && !parts.back().empty() && parts.back() != ".." && parts.back()[parts.back().size() - 1] != ':';
+        if (up) parts.pop_back();
+        else if (seg != "." && !(seg.empty() && parts.size() > 1)) parts.push_back(seg);
+        if (slash == std::string::npos) break;
+        at = slash + 1;
+    }
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) out += (i ? "/" : "") + parts[i];
+    return out;
+}
+
+// A search path as CCS reads it: one not rooted is written from where CCS runs its compiler, the configuration's
+// folder under the project, so "../Drivers/inc" is the project's Drivers/inc - read from the project's folder it was
+// a folder beside the project, and never there. One written from the project's folder is taken so where that is the
+// folder that is there.
+std::string searchDir(const std::string& dir, const std::string& projectDir, const std::string& configName) {
+    if (rooted(dir)) return tidy(dir);
+    const std::string fromBuild = tidy(projectDir + "/" + configName + "/" + dir);
+    const std::string fromProject = tidy(projectDir + "/" + dir);
+    return !path::isDirectory(fromBuild) && path::isDirectory(fromProject) ? fromProject : fromBuild;
+}
+
 std::string extensionOf(const std::string& name) {
     size_t dot = name.find_last_of('.');
     return dot == std::string::npos ? std::string() : name.substr(dot + 1);
@@ -199,31 +227,44 @@ std::string cgToolRootFor(const std::string& ccsRoot, const std::string& version
     return path::join(compilers, (major >= 8 ? "ti-cgt-c6000_" : "c6000_") + version);
 }
 
-std::string resolveMacros(const std::string& text, const Reading& reading) {
+// The macros of a name are read first: "${workspace_loc:/${ProjName}/Drivers/inc}" is how CCS itself writes a folder
+// of the project (its "Workspace..." button), and the first '}' of that closes ${ProjName - read to it, the path
+// named nothing and the folder was missing from the search list (the user's report, 2026-12-02).
+std::string resolveMacros(const std::string& text, const Reading& reading, const std::string& configName) {
     std::string out;
     for (size_t i = 0; i < text.size();) {
         if (text[i] != '$' || i + 1 >= text.size() || text[i + 1] != '{') { out += text[i++]; continue; }
-        size_t close = text.find('}', i);
+        size_t close = std::string::npos;
+        int depth = 0;
+        for (size_t k = i + 2; k < text.size(); ++k) {
+            if (text[k] == '{' && text[k - 1] == '$') ++depth;
+            else if (text[k] == '}') { if (depth == 0) { close = k; break; } --depth; }
+        }
         if (close == std::string::npos) { out += text.substr(i); break; }
-        std::string macro = text.substr(i + 2, close - i - 2);
+        std::string macro = resolveMacros(text.substr(i + 2, close - i - 2), reading, configName);
         std::string value;
         bool known = true;
-        if (macro == "ProjName") value = reading.name;
-        else if (macro == "PROJECT_ROOT" || macro == "PROJECT_LOC") value = reading.dir;
+        if (macro == "ProjName" || macro == "project_name") value = reading.name;
+        else if (macro == "PROJECT_ROOT" || macro == "PROJECT_LOC" || macro == "ProjDirPath" || macro == "project_loc") value = reading.dir;
+        else if ((macro == "ConfigName" || macro == "config_name") && !configName.empty()) value = configName;
+        else if ((macro == "CWD" || macro == "PWD" || macro == "PROJECT_BUILD_DIR") && !configName.empty()) value = reading.dir + "/" + configName;
+        else if (macro == "WorkspaceDirPath") value = workspaceDir(reading);
         else if (macro == "CG_TOOL_ROOT") value = reading.cgToolRoot;
         else if (macro == "CG_TOOL_CL") value = "\"" + reading.cgToolRoot + "/bin/cl6x\"";
         else if (macro == "CG_CLEAN_CMD") value = "DEL /F";
         else if (macro == "BuildArtifactFileName") value = reading.name + ".out";
         else if (macro == "BuildDirectory") value = reading.dir;
         else if (macro == "workspace_loc") value = workspaceDir(reading);
-        else if (macro.compare(0, 14, "workspace_loc:") == 0) {
+        else if (macro.compare(0, 14, "workspace_loc:") == 0 || macro.compare(0, 12, "project_loc:") == 0) {
             // ${workspace_loc:/P/x}: P is a project of the workspace, wherever its folder is.
-            std::string rest = macro.substr(14);
+            std::string rest = macro.substr(macro.find(':') + 1);
             if (!rest.empty() && rest[0] == '/') rest.erase(0, 1);
             size_t slash = rest.find('/');
             std::string first = rest.substr(0, slash);
             std::map<std::string, std::string>::const_iterator member = reading.projects.find(first);
-            if (member != reading.projects.end())
+            // the project itself, by its own name: its folder, whatever the folder is called and with no workspace read
+            if (first == reading.name) value = slash == std::string::npos ? reading.dir : path::join(reading.dir, rest.substr(slash + 1));
+            else if (member != reading.projects.end())
                 value = slash == std::string::npos ? member->second : path::join(member->second, rest.substr(slash + 1));
             else value = path::join(workspaceDir(reading), rest);
         } else {
@@ -231,7 +272,7 @@ std::string resolveMacros(const std::string& text, const Reading& reading) {
             if (it != reading.macros.end()) value = it->second;
             else known = false;
         }
-        if (!known) { out += text.substr(i, close - i + 1); i = close + 1; continue; }
+        if (!known) { out += "${" + macro + "}"; i = close + 1; continue; }
         out += value;
         i = close + 1;
     }
@@ -276,12 +317,14 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
             for (size_t k = 0; k < o.items.size(); ++k) {
                 std::string raw = unquoted(o.items[k]);
                 if (raw.compare(0, std::char_traits<char>::length(kCgToolRootMacro), kCgToolRootMacro) == 0) { dropped.push_back(raw); continue; }
-                std::string dir = path::withSlashes(resolveMacros(raw, reading));
-                if (!rooted(dir)) dir = path::join(reading.dir, dir);
+                std::string dir = searchDir(path::withSlashes(resolveMacros(raw, reading, out.name)), reading.dir, out.name);
                 addUnique(out.includes, dir);
             }
             out.mapped.push_back(flag + " -> -I" + joinedList(out.includes, " -I") +
                                  (dropped.empty() ? std::string() : " (" + joinedList(dropped) + " is the compiler's own: GRIDE's headers instead)"));
+        } else if (t == "compilerID.CPP_DEFAULT") {
+            out.cppDefault = o.value == "true";
+            out.mapped.push_back(flag + " -> " + (out.cppDefault ? "the .c files are compiled as C++, by cpp11 -xc++" : "a .c file is C, for c90"));
         } else if (t == "compilerID.NO_COMPRESS") {
             out.noCompress = o.value == "true";
             out.mapped.push_back(flag + " -> " + (out.noCompress ? "--no_compress" : "compact instructions kept"));
@@ -317,8 +360,7 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
             for (size_t k = 0; k < o.items.size(); ++k) {
                 std::string raw = unquoted(o.items[k]);
                 if (raw.compare(0, std::char_traits<char>::length(kCgToolRootMacro), kCgToolRootMacro) == 0) { dropped.push_back(raw); continue; }
-                std::string dir = path::withSlashes(resolveMacros(raw, reading));
-                if (!rooted(dir)) dir = path::join(reading.dir, dir);
+                std::string dir = searchDir(path::withSlashes(resolveMacros(raw, reading, out.name)), reading.dir, out.name);
                 addUnique(out.link.searchPaths, dir);
             }
             out.mapped.push_back(flag + " -> -i " + joinedList(out.link.searchPaths, " -i ") +

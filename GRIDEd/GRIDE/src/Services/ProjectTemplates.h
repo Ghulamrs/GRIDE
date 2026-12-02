@@ -39,7 +39,43 @@ namespace Gride { namespace Services {
             if (t == "Shalimar Program") return "Shalimar micro-compiler program for any target.";
             if (t == "Shalimar Module") return "Reusable Shalimar unit.";
             if (t == "From C Source") return "Start empty, then use Tools > Convert > C to Shalimar.";
-            return "Only the .pro file and the src / inc / lib folders.";
+            return "Only the .pro file, with its groups and no files.";
+        }
+
+        // The groups a new project's files go into, by the layout asked for in New Project: the folders' own names
+        // when the files are kept in src\ and inc\, the one format's Sources and Headers when they are kept in the
+        // project's folder (as the examples are).
+        static String^ SourceGroup(bool split) { return split ? "src" : "Sources"; }
+        static String^ HeaderGroup(bool split) { return split ? "inc" : "Headers"; }
+        static String^ LinkerGroup(bool split) { return split ? "linker" : "Linker"; }
+
+        // Add New Item's group for a kind of file: the project's own group for that kind when it has one, under either
+        // layout's name; else the name of the layout the project was made with.
+        static String^ GroupFor(GrideProject^ p, ItemTemplate^ t)
+        {
+            array<String^>^ names = Spellings(t->Folder);
+            for each (String^ n in names) { ProjectFolder^ f = p->FindFolder(n); if (f != nullptr) return f->Name; }
+            bool flat = p->FindFolder("Sources") != nullptr || p->FindFolder("Headers") != nullptr;
+            return flat ? names[names->Length - 1] : t->Folder;
+        }
+
+        // The folder on disk a new file of a group goes into: where the group's first entry is ("src/*.c" -> src\,
+        // "*.c" -> the project's folder); for a group with no entries, a folder of its name that is already there;
+        // else the project's folder for the one format's names and the linker and doc groups, a folder of the group's
+        // name for any other.
+        static String^ DirFor(GrideProject^ p, String^ group)
+        {
+            String^ dir = p->ProjectDir;
+            ProjectFolder^ f = p->FindFolder(group);
+            if (f != nullptr && f->Entries->Count > 0)
+            {
+                String^ sub = Path::GetDirectoryName(f->Entries[0]->Replace(L'/', L'\\'));
+                return String::IsNullOrEmpty(sub) || Path::IsPathRooted(sub) ? dir : Path::Combine(dir, sub);
+            }
+            if (Directory::Exists(Path::Combine(dir, group))) return Path::Combine(dir, group);
+            for each (String^ n in gcnew array<String^>{ "Sources", "Headers", "Linker", "Docs", "linker", "doc" })
+                if (String::Compare(group, n, true) == 0) return dir;
+            return Path::Combine(dir, group);
         }
 
         static array<ItemTemplate^>^ Items()
@@ -48,41 +84,67 @@ namespace Gride { namespace Services {
                 gcnew ItemTemplate("C90 source file", ".c", "src"),
                 gcnew ItemTemplate("C90 header file", ".h", "inc"),
                 gcnew ItemTemplate("C++11 source file", ".cpp", "src"),
-                gcnew ItemTemplate("C++11 header file", ".hpp", "inc"),
+                gcnew ItemTemplate("C++11 header file", ".h", "inc"),
                 gcnew ItemTemplate("Shalimar source file", ".shl", "src"),
                 gcnew ItemTemplate("Assembly file", ".asm", "src"),
                 gcnew ItemTemplate("Linker command file", ".cmd", "linker"),
                 gcnew ItemTemplate("Text file", ".txt", "doc") };
         }
 
-        // writes the starter files of a new project and adds them to it
-        static void Populate(GrideProject^ p)
+        // Writes the starter files of a new project and adds them to it. `split` keeps sources in src\ and headers in
+        // inc\ (and a library's in lib\), else every file is in the project's folder. With `split` a C or C++ project
+        // names inc in the .pro's "include", header or not, so a source says #include "abc.h" and never "inc/abc.h" -
+        // nothing else gives a compiler that folder (Black invents no include folder since 2026-11-13). `header`
+        // writes <name>.h, .h in C++ as in C, and includes it from the first source. A C6747 project, and only one,
+        // gets c6747.cmd.
+        static void Populate(GrideProject^ p, bool split, bool header)
         {
             String^ t = p->Template;
             String^ dir = p->ProjectDir;
-            if (t == "Empty Project" || t == "From C Source") { p->Save(); return; }
+            String^ srcDir = split ? Path::Combine(dir, "src") : dir;
+            String^ incDir = split ? Path::Combine(dir, "inc") : dir;
+            String^ srcGroup = SourceGroup(split);
+            String^ incGroup = HeaderGroup(split);
+
+            if (t == "Empty Project" || t == "From C Source")
+            {
+                // the groups of the layout, with nothing in them yet; Add New Item fills them where they are
+                if (split) PathUtil::EnsureDirectory(srcDir);
+                p->GetOrAddFolder(srcGroup);
+                if (p->Lang != Language::Shalimar)
+                {
+                    if (split) { PathUtil::EnsureDirectory(incDir); IncludeInc(p); }
+                    p->GetOrAddFolder(incGroup);
+                }
+                p->Save();
+                return;
+            }
 
             if (p->Lang == Language::Shalimar)
             {
                 String^ name = "main.shl";
                 if (t == "Shalimar Module") name = "module.shl";
-                Write(p, Path::Combine(dir, "src\\" + name), ShalimarStarter(p->Name, t == "Shalimar Module"), "src");
+                Write(p, Path::Combine(srcDir, name), ShalimarStarter(p->Name, t == "Shalimar Module"), srcGroup);
             }
             else
             {
                 bool cpp = p->Lang == Language::Cpp11;
-                String^ hdrExt = ".h";
-                if (cpp) hdrExt = ".hpp";
                 String^ srcExt = ".c";
                 if (cpp) srcExt = ".cpp";
                 String^ baseName = p->Name->ToLowerInvariant();
-                Write(p, Path::Combine(dir, "inc\\" + baseName + hdrExt), Header(p->Name), "inc");
+                // a header is .h in C and in C++ alike
+                String^ hdrName = header ? baseName + ".h" : nullptr;
+                if (split) { PathUtil::EnsureDirectory(incDir); IncludeInc(p); }
+                if (header) Write(p, Path::Combine(incDir, hdrName), Header(p->Name), incGroup);
                 if (t == "Static Library")
-                    Write(p, Path::Combine(dir, "src\\" + baseName + srcExt), LibrarySource(p->Name, baseName + hdrExt), "src");
+                {
+                    Write(p, Path::Combine(srcDir, baseName + srcExt), LibrarySource(p->Name, hdrName), srcGroup);
+                    if (split) { PathUtil::EnsureDirectory(Path::Combine(dir, "lib")); p->GetOrAddFolder("lib"); }
+                }
                 else
-                    Write(p, Path::Combine(dir, "src\\main" + srcExt), MainSource(p, t == "DSP Application (C6747)", baseName + hdrExt), "src");
+                    Write(p, Path::Combine(srcDir, "main" + srcExt), MainSource(p, t == "DSP Application (C6747)", hdrName), srcGroup);
                 if (t == "DSP Application (C6747)" || p->Targets->Contains(Target::C6747))
-                    Write(p, Path::Combine(dir, "c6747.cmd"), LinkerCmd(), "linker");
+                    Write(p, Path::Combine(dir, "c6747.cmd"), LinkerCmd(), LinkerGroup(split));
             }
             p->Save();
         }
@@ -123,7 +185,7 @@ namespace Gride { namespace Services {
             StringBuilder^ sb = gcnew StringBuilder();
             if (cpp) sb->Append("// main.cpp - " + p->Name + " (C++11)\r\n");
             else sb->Append("/* main.c - " + p->Name + " (C90) */\r\n");
-            sb->Append("#include \"" + header + "\"\r\n");
+            if (header != nullptr) sb->Append("#include \"" + header + "\"\r\n");
             if (!dsp) sb->Append("#include <stdio.h>\r\n");
             sb->Append("\r\n");
             if (dsp)
@@ -144,7 +206,25 @@ namespace Gride { namespace Services {
 
         static String^ LibrarySource(String^ name, String^ header)
         {
+            if (header == nullptr) return "/* " + name + " library */\r\n\r\n";
             return "/* " + name + " library */\r\n#include \"" + header + "\"\r\n\r\n";
+        }
+
+        // inc in the .pro's "include", once
+        static void IncludeInc(GrideProject^ p)
+        {
+            for each (String^ i in p->Includes) if (String::Compare(i->TrimEnd(L'/', L'\\'), "inc", true) == 0) return;
+            p->Includes->Add("inc");
+        }
+
+        // a starter's folder under either layout's name: src or Sources, inc or Headers, ... (the one format's last)
+        static array<String^>^ Spellings(String^ folder)
+        {
+            if (folder == "src") return gcnew array<String^>{ "src", "Sources" };
+            if (folder == "inc") return gcnew array<String^>{ "inc", "Headers" };
+            if (folder == "linker") return gcnew array<String^>{ "linker", "Linker" };
+            if (folder == "doc") return gcnew array<String^>{ "doc", "Docs" };
+            return gcnew array<String^>{ folder };
         }
 
         static String^ ShalimarStarter(String^ name, bool module)

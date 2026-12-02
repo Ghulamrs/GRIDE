@@ -26,6 +26,7 @@ struct ToolDef {
     bool lookupPath, lookupVcvars;
     std::string outputEncoding, diagnostics, archFlag, includeFlag, defineFlag, responseFile;
     Named languageFlags, configFlags, asmSyntaxFlags, linkFlags;
+    Named asLanguageFlags;                        // what tells it a file of another name is this language: "C++": "-xc++"
     std::map<std::string, Named> configFlagsByTarget;
     Words environmentNames;                       // the variables the tool is documented to read
     std::vector<OperationDef> operations;

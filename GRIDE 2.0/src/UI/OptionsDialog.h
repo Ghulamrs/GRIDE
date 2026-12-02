@@ -57,6 +57,7 @@ namespace Gride
         CheckBox^ chkSaveBeforeBuild;
         CheckBox^ chkJumpToFirstError;
         CheckBox^ chkAskNative;
+        CheckBox^ chkCAsCpp;
         CheckBox^ chkRunInIde;
         NumericUpDown^ numBuildJobs;
         TextBox^ txtRideRoot;
@@ -130,6 +131,7 @@ namespace Gride
             chkJumpToFirstError = Ui::AddCheck(p, "After a failed build, put the caret on the first error (as White does)", 340, 16);
             chkAskNative = Ui::AddCheck(p, "Offer the vendor's assembler and linker when the project's own fail", 340, 44);
             chkRunInIde = Ui::AddCheck(p, "Run programs in the Output pane (off: a console window)", 340, 72);
+            chkCAsCpp = Ui::AddCheck(p, "Treat .c as .cpp in a C++ project", 16, 72);
             Ui::AddLabel(p, "Files compiled at once:", 16, 102);
             numBuildJobs = gcnew NumericUpDown();
             numBuildJobs->Location = Point(160, 102);
@@ -528,6 +530,7 @@ namespace Gride
             chkSaveBeforeBuild->Checked = work->SaveBeforeBuild;
             chkJumpToFirstError->Checked = work->JumpToFirstError;
             chkAskNative->Checked = work->AskNativeTools;
+            chkCAsCpp->Checked = work->TreatCAsCpp;
             chkRunInIde->Checked = work->RunInIde;
             numBuildJobs->Value = Decimal(Math::Min(64, Math::Max(0, work->BuildJobs)));
             txtRideRoot->Text = work->RideRoot;
@@ -618,6 +621,7 @@ namespace Gride
             work->SaveBeforeBuild = chkSaveBeforeBuild->Checked;
             work->JumpToFirstError = chkJumpToFirstError->Checked;
             work->AskNativeTools = chkAskNative->Checked;
+            work->TreatCAsCpp = chkCAsCpp->Checked;
             work->RunInIde = chkRunInIde->Checked;
             work->BuildJobs = Decimal::ToInt32(numBuildJobs->Value);
             work->RideRoot = txtRideRoot->Text->Trim();

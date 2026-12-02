@@ -26,6 +26,7 @@ struct Config {
     std::vector<std::string> undefines;
     std::vector<std::string> includes;   // absolute, macros resolved, ${CG_TOOL_ROOT}/include left out
     bool noCompress;
+    bool cppDefault;                     // --cpp_default: the .c files are C++ ("Treat C files as C++ files")
     // The link, mapped: what lnk6x is handed beside the objects.
     TiLink link;
     // The sources this configuration builds: absolute, exclusions applied, .cmd files apart.
@@ -38,7 +39,7 @@ struct Config {
     std::vector<std::string> mapped;
     std::string prebuild, postbuild;     // as written, macros resolved; not run
 
-    Config() : which(ConfigDebug), debug(false), debugSaid(false), noCompress(false) {}
+    Config() : which(ConfigDebug), debug(false), debugSaid(false), noCompress(false), cppDefault(false) {}
 };
 
 struct Reading {
@@ -89,7 +90,8 @@ std::string mappingText(const Reading& reading, Configuration which);
 
 // ${ProjName}, ${PROJECT_ROOT}, ${PROJECT_LOC}, ${CG_TOOL_ROOT}, ${workspace_loc:/P/x}, a build
 // variable - resolved against the reading; a macro nobody knows is left as written.
-std::string resolveMacros(const std::string& text, const Reading& reading);
+// configName, where the text is a configuration's option, gives ${ConfigName} and the folder CCS builds in.
+std::string resolveMacros(const std::string& text, const Reading& reading, const std::string& configName = std::string());
 
 // Where ${CG_TOOL_ROOT} is: under the CCS root settings.json names, the compiler directory of
 // that version; else the TI compiler directory GRIDE's tms6747 builds already link against.

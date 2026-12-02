@@ -26,8 +26,11 @@
 // 1.2 (2026-11-25): what the user trial of Setup 1.10.5 found of the build - a step that failed without saying
 // "error" is one (G2) and a crash is named; a .pro's key nothing reads and a settings file's compiler options are
 // said in the log (G1, G3); a library target is refused by name (G3).
-#define GRIDE_COMPILE_MINOR 2
-#define GRIDE_COMPILE_NUMBER "1.2"
+// 1.3 (2026-12-02): "Treat .c as .cpp" (the user's option) - where the settings say so, a C++ project's .c file is a
+// C++ source: a pattern of a C++ extension takes it, the C++ compiler compiles it, and the compiler is told so where
+// it goes by the name (a tool's asLanguageFlags in toolchain.json: cpp11's -xc++).
+#define GRIDE_COMPILE_MINOR 3
+#define GRIDE_COMPILE_NUMBER "1.3"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and

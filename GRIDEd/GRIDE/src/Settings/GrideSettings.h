@@ -34,6 +34,7 @@ namespace Gride { namespace Settings {
             SaveBeforeBuild = true;
             JumpToFirstError = true;
             ShowCommandLines = false;
+            TreatCAsCpp = false;
             AskNativeTools = true;
             RunInIde = true;
             BuildJobs = 0;
@@ -69,6 +70,7 @@ namespace Gride { namespace Settings {
         property bool    JumpToFirstError;        // a failed build puts the caret on its first error (RIDE)
         property bool    ShowCommandLines;        // each tool's whole command line in the Output pane (the build's log has them always)
         property bool    AskNativeTools;          // RIDE's askNative: offer the vendor's assembler/linker when the project's own fail
+        property bool    TreatCAsCpp;             // in a C++ project a .c file is a C++ source: cpp11 compiles it (the user, 2026-12-02)
         property bool    RunInIde;                // Start Without Debugging runs in the Output pane (RIDE); off: an external console window
         property int     BuildJobs;               // how many of a project's files compile and assemble at once: 0 one per processor, 1 one at a time
         property String^ DefaultProjectLocation;
@@ -147,6 +149,7 @@ namespace Gride { namespace Settings {
             o->SetBool("saveBeforeBuild", SaveBeforeBuild);
             o->SetBool("jumpToFirstError", JumpToFirstError);
             o->SetBool("showCommandLines", ShowCommandLines);
+            o->SetBool("treatCAsCpp", TreatCAsCpp);
             o->SetBool("askNativeTools", AskNativeTools);
             o->SetBool("runInIde", RunInIde);
             o->SetNumber("buildJobs", BuildJobs);
@@ -190,6 +193,7 @@ namespace Gride { namespace Settings {
             SaveBeforeBuild = o->GetBool("saveBeforeBuild", SaveBeforeBuild);
             JumpToFirstError = o->GetBool("jumpToFirstError", JumpToFirstError);
             ShowCommandLines = o->GetBool("showCommandLines", ShowCommandLines);
+            TreatCAsCpp = o->GetBool("treatCAsCpp", TreatCAsCpp);
             AskNativeTools = o->GetBool("askNativeTools", AskNativeTools);
             RunInIde = o->GetBool("runInIde", RunInIde);
             BuildJobs = Math::Max(0, o->GetInt("buildJobs", BuildJobs));
@@ -584,9 +588,14 @@ namespace Gride { namespace Settings {
 
         // decides the language of a file from its extension; headers (.h)
         // follow the project language
-        Language DetectLanguage(String^ path, Language projectLang)
+        Language DetectLanguage(String^ path, Language projectLang) { return DetectLanguage(path, projectLang, false); }
+
+        // projectSays: the project itself takes its .c files as C++ (a CCS project's --cpp_default). With that, or with
+        // Options' "Treat .c as .cpp", a C++ project's .c file is C++: cpp11 compiles it, and the editor reads it so.
+        Language DetectLanguage(String^ path, Language projectLang, bool projectSays)
         {
             String^ ext = Path::GetExtension(path);
+            if (projectLang == Language::Cpp11 && (projectSays || Env->TreatCAsCpp) && String::Compare(ext, ".c", true) == 0) return Language::Cpp11;
             if (String::Compare(ext, ".h", true) == 0)
                 return (projectLang == Language::Cpp11 || projectLang == Language::Shalimar) ? projectLang : Language::C90;
             for each (LanguageSettings^ s in Languages)

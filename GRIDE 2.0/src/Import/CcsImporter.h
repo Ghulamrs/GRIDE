@@ -84,7 +84,9 @@ namespace Gride
                 String^ ext = Path::GetExtension(f)->ToLowerInvariant();
                 if (ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++") cpp = true;
             }
-            p->Language = Names::LanguageName(cpp ? LanguageKind::Cpp11 : LanguageKind::C90);
+            // --cpp_default ("Treat C files as C++ files") in a configuration: the project's .c files are C++, all of them
+            for each (CcsConfig^ c in r->Configs) if (c->CppDefault) p->CAsCpp = true;
+            p->Language = Names::LanguageName(cpp || p->CAsCpp ? LanguageKind::Cpp11 : LanguageKind::C90);
 
             // the configurations as GRIDE builds them: RIDE's mapping into the fields the engine reads
             for each (CcsConfig^ c in r->Configs)

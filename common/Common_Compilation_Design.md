@@ -145,6 +145,7 @@ outlook keeps them.
 | `vcvars`, `ti`, `tilib` | Visual Studio and TI's compiler, where used | `environment.vcvars`, `tiCompilerDir`, `tiLibDir` | `Vcvars`, `TiCompilerDir`, `TiLibDir` | `vcvars`, `ti`, `tilib` |
 | `jobs` | files compiled at once | `environment.buildJobs` | `BuildJobs` | `buildJobs` |
 | `askNative` | ask before falling back to Microsoft's or TI's tools | `environment.askNativeTools` | `AskNativeTools` | `askNative` |
+| `cAsCpp` | a C++ project's `.c` file is a C++ source: a pattern of a C++ extension takes it, the C++ compiler compiles it (1.3) | `environment.treatCAsCpp` | `TreatCAsCpp` | `cAsCpp` |
 | `options` | the Compiler Options' defaults for new projects | `compilerOptions` | `CompilerOptions` | `options` |
 | `showCommands` | whether the Output pane shows each command line (the log file always does) | `environment.showCommandLines` | always shown | not shown |
 | `paths` | named folders a `.pro` may use | `paths` (read only) | `paths` | `paths` (read only) |

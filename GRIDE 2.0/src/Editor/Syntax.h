@@ -31,7 +31,7 @@ namespace Gride
             TargetKind target = project != nullptr ? project->TargetValue : TargetKind::Windows;
             bool cppProject = project != nullptr && project->LanguageValue == LanguageKind::Cpp11;
             if (s != nullptr && s->IsShalimarExtension(ext)) return EditorMode::Shalimar;
-            if (String::Equals(ext, ".c")) return EditorMode::C90;
+            if (String::Equals(ext, ".c")) return project != nullptr && project->TakesCAsCpp(path, s != nullptr && s->TreatCAsCpp) ? EditorMode::Cpp11 : EditorMode::C90;
             if (String::Equals(ext, ".h")) return cppProject ? EditorMode::Cpp11 : EditorMode::C90;
             if (String::Equals(ext, ".cpp") || String::Equals(ext, ".cc") || String::Equals(ext, ".cxx") ||
                 String::Equals(ext, ".hpp") || String::Equals(ext, ".hh") || String::Equals(ext, ".hxx") ||

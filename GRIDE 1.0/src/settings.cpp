@@ -385,6 +385,16 @@ bool rememberAskNative(bool ask) {
     return writeInstall(root);
 }
 
+bool cAsCpp() {
+    return readInstall().get("cAsCpp").boolean(false);
+}
+
+bool rememberCAsCpp(bool on) {
+    Json root = readInstall();
+    root.set("cAsCpp", Json::fromBool(on));
+    return writeInstall(root);
+}
+
 // The compiler options a build uses when no project is open (options.h), kept as the dialog wrote them.
 Json compilerOptions() { return readInstall().get("options"); }
 bool rememberCompilerOptions(const Json& options) {

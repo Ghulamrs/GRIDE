@@ -98,7 +98,9 @@ namespace Gride { namespace Model {
                 if (!f->Files->Contains(rel)) f->Files->Add(rel);
                 if (PathUtil::HasExtension(abs, ".cpp")) anyCpp = true;
             }
-            p->Lang = anyCpp ? Language::Cpp11 : Language::C90;
+            // --cpp_default ("Treat C files as C++ files") in a configuration: the project's .c files are C++, all of them
+            for each (CcsConfig^ c in r->Configs) if (c->CppDefault) p->CAsCpp = true;
+            p->Lang = anyCpp || p->CAsCpp ? Language::Cpp11 : Language::C90;
 
             // the configurations as GRIDEd builds them: RIDE's mapping, into the fields the engine reads
             for each (CcsConfig^ c in r->Configs)

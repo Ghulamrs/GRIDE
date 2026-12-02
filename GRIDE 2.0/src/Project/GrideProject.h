@@ -327,6 +327,13 @@ namespace Gride
         property CcsReading^ Ccs;                              // a CCS project's reading (read afresh at every open and build), or nullptr
         property List<String^>^ CcsReportLines;                // RIDE's Messages lines about it, for the Output pane
         property bool IsCcs { bool get() { return Ccs != nullptr; } }
+        property bool CAsCpp;                                  // the project itself says its .c files are C++ (CCS's --cpp_default)
+        // "Treat .c as .cpp": a .c file of a C++ project is a C++ source where the project or Options (`option`) says so
+        bool TakesCAsCpp(String^ path, bool option)
+        {
+            return (CAsCpp || option) && LanguageValue == LanguageKind::Cpp11 && !String::IsNullOrEmpty(path) &&
+                   String::Equals(Path::GetExtension(path), ".c", StringComparison::OrdinalIgnoreCase);
+        }
         property VsInfo^ Vs;                                   // a Visual Studio project's reading and report (R08), or nullptr
         // the .pro's "paths": NAME -> value, which its lists use as $(NAME); kept in the file as it is, null when it has none
         property Dictionary<String^, String^>^ Paths;

@@ -157,7 +157,29 @@ namespace Gride { namespace UI {
         SaveWorkspace();
         workspace = nullptr;
         SetWorkspace(nullptr);
+        ClearLowerWindows();
         return true;
+    }
+
+    // A workspace closed takes what the lower windows held of it, as Grey's Close Project has since Setup 1.9.1:
+    // they kept the closed projects' build log, errors, search hits, watches and debugger views, and showed them
+    // under the next workspace. The Output pane's Build, Debug and Tools logs and the Error List emptied, Find
+    // Results cleared, the program's input line put away unless a program still runs, the watches dropped and the
+    // debugger's panes cleared (the debugger is stopped by now, and the breakpoints went with the workspace,
+    // saved in it), and the Output pane back on its Build log.
+    void MainForm::ClearLowerWindows()
+    {
+        output->Clear("Build");
+        output->Clear("Debug");
+        output->Clear("Tools");
+        output->ShowSource("Build");
+        errorList->Clear();
+        findResults->Clear();
+        if (!runner->IsRunning) { output->ShowInput(false, false); output->EchoInput = true; }
+        watch->Expressions->Clear();
+        for each (DebugPaneBase^ p in debugPanes) p->ClearView();
+        ClearExecutionMarkers();
+        RefreshBreakpointsPane();
     }
 
     void MainForm::SaveWorkspace()
@@ -243,8 +265,41 @@ namespace Gride { namespace UI {
     // for a message box on a double-click, the status bar says so
     void MainForm::OnNavigateTo(String^ file, int line, int column)
     {
-        if (String::IsNullOrEmpty(file)) return;
-        if (!File::Exists(file)) { SetStatus("Not found: " + file); return; }
+        // A message that names no file - a linker's, the build's own - says so: a double-click that did nothing looked
+        // like a list that had stopped working (the user's report, 2026-12-02).
+        if (String::IsNullOrWhiteSpace(file)) { SetStatus("This message names no file to go to"); return; }
+        file = file->Trim();
+        // As the build log spells a place: the tools' folder as <tools>, and a file of a project from its folder.
+        bool found = false;
+        try
+        {
+            if (file->StartsWith("<tools>\\")) file = Path::Combine(Application::StartupPath, file->Substring(8));
+            else if (!Path::IsPathRooted(file) && workspace != nullptr)
+                for each (GrideProject^ p in workspace->Projects)
+                {
+                    if (String::IsNullOrEmpty(p->ProjectDir)) continue;
+                    String^ there = Path::GetFullPath(Path::Combine(p->ProjectDir, file));
+                    if (File::Exists(there)) { file = there; break; }
+                }
+            found = File::Exists(file);
+            // A place the path does not lead to, by its name among the workspace's own files: one file of that name is
+            // the one meant, however the tool spelled where it is.
+            if (!found && workspace != nullptr)
+            {
+                String^ leaf = Path::GetFileName(file);
+                String^ only = nullptr;
+                int same = 0;
+                for each (GrideProject^ p in workspace->Projects)
+                    for each (String^ f in p->AllFiles())
+                        if (String::Compare(Path::GetFileName(f), leaf, true) == 0 && File::Exists(f) && (only == nullptr || !PathUtil::SamePath(only, f))) { only = f; same++; }
+                if (same == 1) { file = only; found = true; }
+            }
+            // one spelling for one file: cpp11 names a header "C:\proj/inc/a.h", and the document open as
+            // "C:\proj\inc\a.h" is the same one
+            if (found) file = Path::GetFullPath(file);
+        }
+        catch (Exception^) { found = false; }
+        if (!found) { SetStatus("Not found: " + file); return; }
         EditorDocument^ d = OpenDocument(file, 0);
         if (d != nullptr && line > 0) d->Editor->GoTo(line, column);
     }
@@ -318,7 +373,7 @@ namespace Gride { namespace UI {
         if (dlg->ImportCcs) { FileOpenCcs(); return; }
 
         GrideProject^ p = GrideProject::CreateNew(dlg->ProjectLocation, dlg->ProjectName, dlg->Lang, dlg->TemplateName, dlg->Targets);
-        ProjectTemplates::Populate(p);
+        ProjectTemplates::Populate(p, dlg->SplitLayout, dlg->CreateHeader);
         // RIDE's settings: the compiler a project starts with ("compiler") and the installation's Compiler Options ("options")
         String^ word = settings->Env->DefaultCompiler;
         if (!String::IsNullOrWhiteSpace(word) && String::Compare(word->Trim(), "auto", true) != 0 && RideToolchain::FromWord(word) != RideTool::Auto) p->Toolchain = word->Trim();

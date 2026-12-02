@@ -1,10 +1,12 @@
 // =============================================================================
 //  GrideProject.h - one project (.pro JSON file)
 //
-//  Layout on disk ("one step difference"):
+//  Layout on disk, as New Project asks for it:
 //      Project1\Project1.pro        <- this file
-//      Project1\src\*.c             <- sources, stored as "src/main.c"
-//      Project1\inc\*.h
+//      Project1\*.c, *.h            <- every file beside the .pro (groups Sources, Headers)
+//  or
+//      Project1\src\*.c             <- sources, stored as "src/main.c" (group src)
+//      Project1\inc\*.h             <- headers (group inc); "include": ["inc"]
 //  A read-only project imported from Code Composer Studio 7.4 uses the same
 //  class (Kind = "ccs7", IsReadOnly = true) - see CcsProjectReader.h.
 //
@@ -182,6 +184,7 @@ namespace Gride { namespace Model {
         property String^ FilePath;            // full path of the .pro (or CCS .project)
         property String^ Name;
         property Language Lang;
+        property bool CAsCpp;               // the project itself says its .c files are C++ (a CCS project's --cpp_default)
         property String^ Template;
         property String^ Kind;                // "gride", "ccs7" or "vs"
         property bool IsReadOnly;
@@ -718,11 +721,10 @@ namespace Gride { namespace Model {
         // Creates the folder skeleton + .pro for File > New > Project
         static GrideProject^ CreateNew(String^ parentDir, String^ name, Language lang, String^ templ, List<Target>^ targets)
         {
+            // the project's folder alone: its groups and sub-folders are the layout New Project asked for, which
+            // ProjectTemplates::Populate makes (src\ and inc\, or every file beside the .pro)
             String^ dir = Path::Combine(parentDir, name);
             PathUtil::EnsureDirectory(dir);
-            PathUtil::EnsureDirectory(Path::Combine(dir, "src"));
-            PathUtil::EnsureDirectory(Path::Combine(dir, "inc"));
-            PathUtil::EnsureDirectory(Path::Combine(dir, "lib"));
 
             GrideProject^ p = gcnew GrideProject();
             p->FilePath = Path::Combine(dir, name + ".pro");
@@ -730,9 +732,6 @@ namespace Gride { namespace Model {
             p->Lang = lang;
             p->Template = templ;
             p->Targets->AddRange(targets);
-            p->Folders->Add(gcnew ProjectFolder("src"));
-            p->Folders->Add(gcnew ProjectFolder("inc"));
-            p->Folders->Add(gcnew ProjectFolder("lib"));
             for each (Target t in targets)
             {
                 p->Configurations->Add(gcnew BuildConfiguration("Debug", t));

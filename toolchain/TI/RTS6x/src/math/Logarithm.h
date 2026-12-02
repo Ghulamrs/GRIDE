@@ -18,6 +18,9 @@ public:
     // ln a for a double-double a > 0.
     static DoubleDouble extended(const DoubleDouble &a);
 
+    // FloatMath::logarithm reads r_j and -ln r_j from the tables.
+    friend class FloatMath;
+
 private:
     // True with result set for a zero (pole: ERANGE, -inf), x < 0 (EDOM), +inf or a NaN.
     static bool special(double x, double &result);

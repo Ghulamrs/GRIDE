@@ -77,6 +77,10 @@ std::string namedTilinker();
 // front end asks and a yes builds again through the vendor's; false never asks. The user's design, 2026-09-20: ours by default, the vendor's by consent.
 bool askNative();
 bool rememberAskNative(bool ask);
+// **Treat .c as .cpp in a C++ project**: "cAsCpp" - a C++ project's .c file is a C++ source, which cpp11 compiles
+// and a *.cpp pattern takes (the user, 2026-12-02). Off unless the file says true.
+bool cAsCpp();
+bool rememberCAsCpp(bool on);
 // The Compiler Options the installation sets, used where no project is open (options.h).
 Json compilerOptions();
 bool rememberCompilerOptions(const Json& options);

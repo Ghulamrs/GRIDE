@@ -141,6 +141,7 @@ public:
     // build, never written - save() keeps GRIDE's own state in settings.json - and its options
     // read-only. isCcs() says so; the rest answer what was read.
     bool isCcs() const { return ccs_; }
+    bool treatsCAsCpp() const;        // a .c file of this project is a C++ source (Tools' option, or CCS's --cpp_default)
     // The CCS workspace the project was opened from through <workspace>/<project>.pro, or "".
     const std::string& ccsWorkspace() const { return ccsWorkspace_; }
     const ccs::Reading& ccsReading() const { return ccsReading_; }

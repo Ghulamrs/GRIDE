@@ -190,7 +190,7 @@ namespace Gride
     public:
         NewProjectDialog(String^ defaultLocation)
         {
-            Ui::SetupDialog(this, "New Project", 520, 230);
+            Ui::SetupDialog(this, "New Project", 520, 290);
             Ui::AddLabel(this, "Name:", 12, 14);
             txtName = Ui::AddText(this, 110, 12, 398);
             txtName->Text = "MyProject";
@@ -218,14 +218,28 @@ namespace Gride
             cboTarget->SelectedIndex = 0;
             Controls->Add(cboTarget);
 
-            chkMain = Ui::AddCheck(this, "Create a main source file", 110, 114);
+            // where the files go: beside the .pro, or sources in src\ and headers in inc\ with inc an include folder
+            // (the .pro's "include"), so that a source says #include "name.h" and never "inc/name.h"
+            Ui::AddLabel(this, "Layout:", 12, 114);
+            cboLayout = gcnew ComboBox();
+            cboLayout->DropDownStyle = ComboBoxStyle::DropDownList;
+            cboLayout->Location = Point(110, 112);
+            cboLayout->Width = 398;
+            cboLayout->Items->Add("Every file in the project folder");
+            cboLayout->Items->Add("Sources in src\\, headers in inc\\ (inc is an include folder)");
+            cboLayout->SelectedIndex = 0;
+            Controls->Add(cboLayout);
+            chkMain = Ui::AddCheck(this, "Create a main source file", 110, 146);
             chkMain->Checked = true;
-            chkFolder = Ui::AddCheck(this, "Create a folder for the project", 110, 140);
+            chkHeader = Ui::AddCheck(this, "Create a header file (.h) and include it from main", 110, 172);
+            chkHeader->AutoSize = true;
+            chkFolder = Ui::AddCheck(this, "Create a folder for the project", 110, 198);
             chkFolder->Checked = true;
-
-            Button^ ok = Ui::AddButton(this, "Create", 352, 190, 75);
+            cboLanguage->SelectedIndexChanged += gcnew EventHandler(this, &NewProjectDialog::OnLanguage);
+            OnLanguage(nullptr, nullptr);
+            Button^ ok = Ui::AddButton(this, "Create", 352, 248, 75);
             ok->Click += gcnew EventHandler(this, &NewProjectDialog::OnOk);
-            Button^ cancel = Ui::AddButton(this, "Cancel", 433, 190, 75);
+            Button^ cancel = Ui::AddButton(this, "Cancel", 433, 248, 75);
             cancel->DialogResult = System::Windows::Forms::DialogResult::Cancel;
             AcceptButton = ok;
             CancelButton = cancel;
@@ -235,6 +249,10 @@ namespace Gride
         property LanguageKind Language { LanguageKind get() { return Names::ParseLanguage(safe_cast<String^>(cboLanguage->SelectedItem)); } }
         property TargetKind Target     { TargetKind get() { return Names::ParseTarget(safe_cast<String^>(cboTarget->SelectedItem)); } }
         property bool CreateMainFile   { bool get() { return chkMain->Checked; } }
+        // sources in src\ and headers in inc\, inc an include folder; else every file beside the .pro
+        property bool SplitLayout      { bool get() { return cboLayout->SelectedIndex == 1; } }
+        // <name>.h written (C and C++ alike), and included from main when there is one
+        property bool CreateHeader     { bool get() { return chkHeader->Enabled && chkHeader->Checked; } }
         property String^ ProjectFolder
         {
             String^ get()
@@ -249,6 +267,14 @@ namespace Gride
         TextBox^ txtLocation;
         ComboBox^ cboLanguage;
         ComboBox^ cboTarget;
+        ComboBox^ cboLayout;
+        CheckBox^ chkHeader;
+
+        // Shalimar has no headers
+        void OnLanguage(Object^, EventArgs^)
+        {
+            chkHeader->Enabled = Language != LanguageKind::Shalimar;
+        }
         CheckBox^ chkMain;
         CheckBox^ chkFolder;
 

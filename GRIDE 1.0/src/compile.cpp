@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <thread>
 
 #ifdef _WIN32
@@ -25,25 +26,79 @@ const char* const kArches[kArchCount] = {"x86_64-windows", "x86_64-linux", "arm6
 
 namespace {
 
+// A file as a line of output names it: the build's log sets every tool line in by six blanks, and a name read with
+// them is no file - the Errors tab showed the row and a click found nothing to go to (the user's report, 2026-12-02).
+std::string unpadded(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t\r");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+bool allDigits(const std::string& s, size_t from, size_t to) {
+    if (from >= to) return false;
+    for (size_t i = from; i < to; ++i) if (s[i] < '0' || s[i] > '9') return false;
+    return true;
+}
+
+// `file:line` or `file:line:col` - digits after the last colon, and after the one before it where there are two; the
+// colon of `C:\dir\a.c:12` is the drive's and no line. A place without a column is column 1.
+bool placeOf(const std::string& where, std::string& file, size_t& lineNo, size_t& colNo) {
+    size_t last = where.rfind(':');
+    if (last == std::string::npos || last == 0 || !allDigits(where, last + 1, where.size())) return false;
+    size_t before = where.rfind(':', last - 1);
+    if (before != std::string::npos && before > 0 && allDigits(where, before + 1, last)) {
+        file = unpadded(where.substr(0, before));
+        lineNo = static_cast<size_t>(std::atol(where.c_str() + before + 1));
+        colNo = static_cast<size_t>(std::atol(where.c_str() + last + 1));
+    } else {
+        file = unpadded(where.substr(0, last));
+        lineNo = static_cast<size_t>(std::atol(where.c_str() + last + 1));
+        colNo = 1;
+    }
+    if (colNo == 0) colNo = 1;
+    return !file.empty() && lineNo != 0;
+}
+
 bool parseGnu(const std::string& line, Diagnostic& d) {
-    const std::string marker = ": error: ";
-    size_t at = line.find(marker);
+    static const char* const markers[] = { ": fatal error: ", ": error: " };
+    size_t at = std::string::npos, length = 0;
+    for (const char* marker : markers) {
+        size_t found = line.find(marker);
+        if (found != std::string::npos && (at == std::string::npos || found < at)) { at = found; length = std::strlen(marker); }
+    }
     if (at == std::string::npos) return false;
 
-    std::string where = line.substr(0, at);
-    size_t colAt = where.rfind(':');
-    if (colAt == std::string::npos || colAt == 0) return false;
-    size_t lineAt = where.rfind(':', colAt - 1);
-    if (lineAt == std::string::npos) return false;
+    std::string file;
+    size_t lineNo = 0, colNo = 0;
+    if (!placeOf(line.substr(0, at), file, lineNo, colNo)) return false;
 
-    size_t lineNo = static_cast<size_t>(std::atol(where.c_str() + lineAt + 1));
-    size_t colNo = static_cast<size_t>(std::atol(where.c_str() + colAt + 1));
-    if (lineNo == 0 || colNo == 0) return false;
-
-    d.file = where.substr(0, lineAt);
+    d.file = file;
     d.line = lineNo;
     d.col = colNo;
-    d.message = line.substr(at + marker.size());
+    d.message = line.substr(at + length);
+    d.present = true;
+    return true;
+}
+
+// The assemblers' shape, asm6x's and masm's: `bad.s: line 3: unknown instruction 'BOGUS'` - a file with an extension,
+// so that shalimar's `Error: line 3:` is not taken for one.
+bool parseLineWord(const std::string& line, Diagnostic& d) {
+    const std::string marker = ": line ";
+    size_t at = line.find(marker);
+    if (at == std::string::npos || at == 0) return false;
+    size_t from = at + marker.size(), to = from;
+    while (to < line.size() && line[to] >= '0' && line[to] <= '9') ++to;
+    if (to == from || to >= line.size() || line[to] != ':') return false;
+
+    std::string file = unpadded(line.substr(0, at));
+    size_t leaf = file.find_last_of("\\/");
+    if (file.empty() || file.find('.', leaf == std::string::npos ? 0 : leaf) == std::string::npos) return false;
+    size_t lineNo = static_cast<size_t>(std::atol(line.c_str() + from));
+    if (lineNo == 0) return false;
+
+    d.file = file;
+    d.line = lineNo;
+    d.col = 1;
+    d.message = unpadded(line.substr(to + 1));
     d.present = true;
     return true;
 }
@@ -69,7 +124,8 @@ bool parseMsvc(const std::string& line, Diagnostic& d) {
         colNo = static_cast<size_t>(std::atol(inside.c_str() + comma + 1));
     if (colNo == 0) colNo = 1;
 
-    d.file = line.substr(0, open);
+    d.file = unpadded(line.substr(0, open));
+    if (d.file.empty()) return false;
     d.line = lineNo;
     d.col = colNo;
 
@@ -89,7 +145,14 @@ bool parseCc1Preprocessor(const std::string& first, const std::string& caretLine
     for (size_t i = 0; i < caret; ++i)
         if (caretLine[i] != ' ' && caretLine[i] != '\t') return false;
 
-    size_t after = first.rfind(": ");
+    // `file:line: <the directive>`: the line is the first `:digits: ` of the text. The last ": " was taken before, and
+    // `#error stop: here` has one of its own - the diagnostic was lost.
+    size_t after = std::string::npos;
+    for (size_t i = first.find(':'); i != std::string::npos && after == std::string::npos; i = first.find(':', i + 1)) {
+        size_t q = i + 1;
+        while (q < first.size() && first[q] >= '0' && first[q] <= '9') ++q;
+        if (q > i + 1 && q + 1 < first.size() && first[q] == ':' && first[q + 1] == ' ') after = q;
+    }
     if (after == std::string::npos || after == 0) return false;
     std::string where = first.substr(0, after);
     size_t lineAt = where.rfind(':');
@@ -110,7 +173,8 @@ bool parseCc1Preprocessor(const std::string& first, const std::string& caretLine
     message = (begin == std::string::npos) ? std::string() : message.substr(begin);
     if (message.empty()) return false;
 
-    d.file = where.substr(0, lineAt);
+    d.file = unpadded(where.substr(0, lineAt));
+    if (d.file.empty()) return false;
     d.line = lineNo;
     d.col = col;
     d.message = message;
@@ -152,6 +216,7 @@ Diagnostic parseDiagnostic(const std::string& text, const std::string& source) {
 
         if (parseGnu(line, d) || parseMsvc(line, d)) return d;
         if (parseShalimar(line, source, d)) return d;
+        if (parseLineWord(line, d)) return d;
         if (parseCc1Preprocessor(previous, line, d)) return d;
 
         previous = line;

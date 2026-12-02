@@ -201,6 +201,7 @@ namespace Gride { namespace UI {
             showCommands = Check("Show each tool's command line in the Output pane (the build's log in the obj folder has them always)", env->ShowCommandLines);
             Row(String::Empty, showCommands);
             askNative = Check("Offer Visual Studio's (or TI's) assembler and linker when the project's own fail", env->AskNativeTools); Row(String::Empty, askNative);
+            cAsCpp = Check("Treat .c as .cpp in a C++ project (the C++ compiler compiles a .c file, and *.cpp takes it)", env->TreatCAsCpp); Row(String::Empty, cAsCpp);
             runInIde = Check("Run programs in the Output pane, with an input line (off: an external console window)", env->RunInIde); Row(String::Empty, runInIde);
             buildJobs = gcnew NumericUpDown(); buildJobs->Minimum = Decimal(0); buildJobs->Maximum = Decimal(64); buildJobs->Value = Decimal(Math::Min(64, Math::Max(0, env->BuildJobs)));
             Row("Files compiled at once", buildJobs);
@@ -227,6 +228,7 @@ namespace Gride { namespace UI {
             env->JumpToFirstError = jumpFirst->Checked;
             env->ShowCommandLines = showCommands->Checked;
             env->AskNativeTools = askNative->Checked;
+            env->TreatCAsCpp = cAsCpp->Checked;
             env->RunInIde = runInIde->Checked;
             env->BuildJobs = Decimal::ToInt32(buildJobs->Value);
         }
@@ -234,7 +236,7 @@ namespace Gride { namespace UI {
         EnvironmentSettings^ env;
         ComboBox^ theme;
         NumericUpDown^ tabSize; NumericUpDown^ buildJobs;
-        CheckBox^ insertSpaces; CheckBox^ lineNumbers; CheckBox^ whitespace; CheckBox^ reopen; CheckBox^ saveBefore; CheckBox^ jumpFirst; CheckBox^ showCommands; CheckBox^ askNative; CheckBox^ runInIde;
+        CheckBox^ insertSpaces; CheckBox^ lineNumbers; CheckBox^ whitespace; CheckBox^ reopen; CheckBox^ saveBefore; CheckBox^ jumpFirst; CheckBox^ showCommands; CheckBox^ askNative; CheckBox^ cAsCpp; CheckBox^ runInIde;
     };
 
     // ---- Environment > Fonts and Colors ----------------------------------------------------

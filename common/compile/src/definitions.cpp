@@ -238,6 +238,7 @@ Definitions readDefinitions(const Json &root, Words &problems) {
         t.defineFlag = j.get("defineFlag").text();
         t.responseFile = j.get("responseFile").text();
         t.languageFlags = named(j.get("languageFlags"));
+        t.asLanguageFlags = named(j.get("asLanguageFlags"));
         t.configFlags = named(j.get("configFlags"));
         t.asmSyntaxFlags = named(j.get("asmSyntaxFlags"));
         t.linkFlags = named(j.get("linkFlags"));

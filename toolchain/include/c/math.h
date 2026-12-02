@@ -6,10 +6,11 @@
 // disagreed with the platform's would be caught by the answer coming out wrong
 // rather than by anything here.
 //
-// Everything in C90's <math.h> is 'double' in and 'double' out. There are no
-// float or long double variants - 'sqrtf' and 'sqrtl' are C99, and 'long
-// double' is not a type this compiler has - so a program wanting a float result
-// converts one, which is what C90 programs did.
+// Everything in C90's <math.h> is 'double' in and 'double' out. The float
+// variants - 'sqrtf' and the rest - are C99's, declared below behind
+// _GRIDE_C99_LIBRARY; c90 without it has none, and 'long double' is not a type
+// this compiler has, so a C90 program wanting a float result converts one, which
+// is what C90 programs did.
 //
 // The three that are not simply 'double f(double)' are the ones that return a
 // second answer through a pointer: frexp splits a number into a fraction and an
@@ -187,6 +188,68 @@ double nearbyint(double);
 double copysign(double, double);
 double nextafter(double, double);
 double nexttoward(double, long double);
+// C99's float functions, RTS6x's own on the C6747 and in grt on Windows: worked in
+// double by kernels written for a float's 24 bits (sqrtf, sinf, cosf, tanf, expf,
+// exp2f, logf, log2f, log10f, atanf, atan2f, powf), on the bits (fabsf, truncf,
+// floorf, ceilf, roundf, copysignf, nextafterf), or as the double function rounded
+// once. Each is within 1 ulp (RTS6x's src\math\FloatMath.h).
+float acosf(float);
+float asinf(float);
+float atanf(float);
+float atan2f(float, float);
+float cosf(float);
+float sinf(float);
+float tanf(float);
+float acoshf(float);
+float asinhf(float);
+float atanhf(float);
+float coshf(float);
+float sinhf(float);
+float tanhf(float);
+float expf(float);
+float exp2f(float);
+float expm1f(float);
+float frexpf(float, int *);
+int ilogbf(float);
+float ldexpf(float, int);
+float logf(float);
+float log10f(float);
+float log1pf(float);
+float log2f(float);
+float logbf(float);
+float modff(float, float *);
+float scalbnf(float, int);
+float scalblnf(float, long);
+float cbrtf(float);
+float fabsf(float);
+float hypotf(float, float);
+float powf(float, float);
+float sqrtf(float);
+float erff(float);
+float erfcf(float);
+float lgammaf(float);
+float tgammaf(float);
+float ceilf(float);
+float floorf(float);
+float nearbyintf(float);
+float rintf(float);
+long lrintf(float);
+long long llrintf(float);
+float roundf(float);
+long lroundf(float);
+long long llroundf(float);
+float truncf(float);
+float fmodf(float, float);
+float remainderf(float, float);
+float remquof(float, float, int *);
+float copysignf(float, float);
+float nanf(const char *);
+float nextafterf(float, float);
+float nexttowardf(float, long double);
+float fdimf(float, float);
+float fmaxf(float, float);
+float fminf(float, float);
+float fmaf(float, float, float);
 #endif
 
 

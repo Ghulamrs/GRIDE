@@ -1154,6 +1154,9 @@ int gride_remember_windows_debugger(const char* choice) {
     return editor::settings::rememberWindowsDebugger(choice ? choice : "") ? 1 : 0;
 }
 
+int gride_c_as_cpp(void) { return editor::settings::cAsCpp() ? 1 : 0; }
+int gride_remember_c_as_cpp(int on) { return editor::settings::rememberCAsCpp(on != 0) ? 1 : 0; }
+
 int gride_build_jobs(void) { return static_cast<int>(editor::settings::buildJobs()); }
 
 int gride_remember_build_jobs(int jobs) {

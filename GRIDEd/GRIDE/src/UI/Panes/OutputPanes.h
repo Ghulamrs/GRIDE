@@ -212,8 +212,10 @@ namespace Gride { namespace UI {
         {
             int line = box->GetLineFromCharIndex(box->GetCharIndexFromPosition(e->Location));
             if (line < 0 || line >= box->Lines->Length) return;
-            BuildMessage^ m = BuildMessageParser::TryParse(box->Lines[line], nullptr);
-            if (m == nullptr || m->Line <= 0) m = BuildMessageParser::TryParseLocation(box->Lines[line], nullptr);
+            // The log names a file from its project's folder, or from <tools>: the place is read as written and the
+            // window finds the file (MainForm::OnNavigateTo) - a name a path cannot hold is no reason to go nowhere.
+            BuildMessage^ m = BuildMessageParser::TryParseLocation(box->Lines[line], nullptr);
+            if (m == nullptr || m->Line <= 0) m = BuildMessageParser::TryParse(box->Lines[line], nullptr);
             if (m == nullptr || m->Line <= 0) return;
             NavigateTo(m->File, m->Line, m->Column);
         }
@@ -238,7 +240,10 @@ namespace Gride { namespace UI {
             list = PaneUtil::MakeList(gcnew array<String^>{ "", "Code", "Description", "Project", "File", "Line" },
                                       gcnew array<int>{ 26, 70, 520, 110, 160, 50 });
             list->SmallImageList = IconFactory::CreateImageList(gcnew array<String^>{ "error", "warning", "info" });
-            list->DoubleClick += gcnew EventHandler(this, &ErrorListPane::OnDoubleClick);
+            // A row is activated - a double-click anywhere on it, or Enter - and the list itself says so: the pane no
+            // longer waits on the DoubleClick WinForms makes up from where the pointer is when the button comes up.
+            list->Activation = ItemActivation::Standard;
+            list->ItemActivate += gcnew EventHandler(this, &ErrorListPane::OnDoubleClick);
             Controls->Add(list);
             Controls->Add(bar);
             errors = warnings = infos = 0;
@@ -333,7 +338,7 @@ namespace Gride { namespace UI {
         {
             if (list->SelectedItems->Count == 0) return;
             BuildMessage^ m = safe_cast<BuildMessage^>(list->SelectedItems[0]->Tag);
-            if (!String::IsNullOrEmpty(m->File)) NavigateTo(m->File, m->Line, m->Column);
+            NavigateTo(m->File, m->Line, m->Column);     // with no file too: the window says that there is none
         }
     };
 
@@ -356,6 +361,13 @@ namespace Gride { namespace UI {
         }
 
         event NavigateHandler^ Navigate;
+
+        // nothing found, nothing asked: what a closed workspace leaves
+        void Clear()
+        {
+            list->Items->Clear();
+            header->Text = String::Empty;
+        }
 
         void Begin(String^ what)
         {
