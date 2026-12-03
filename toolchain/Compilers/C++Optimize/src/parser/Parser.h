@@ -171,7 +171,7 @@ private:
     };
     // The cv of a member function's `this` as its function type carries it, Type::kThisConst and kThisVolatile.
     static unsigned thisCvOf(const Signature &f) {
-        return (f.constThis ? Type::kThisConst : 0u) | (f.volatileThis ? Type::kThisVolatile : 0u);
+        return (f.constThis ? unsigned(Type::kThisConst) : 0u) | (f.volatileThis ? unsigned(Type::kThisVolatile) : 0u);
     }
 
     // One vtable slot: the function it currently points at, and enough of the
@@ -416,7 +416,7 @@ private:
         // **A friend defined inside the class is not a member of it**, and belongs to the namespace
         // the class was in, wherever the specialization was asked for.
         bool freeFunction = false;
-        std::vector<std::string> friendNamespace;
+        std::vector<std::string> friendNamespace{};   // a default, as freeFunction has: clang's -Wextra wants one
         static std::size_t npos() { return (std::size_t)-1; }
     };
     std::vector<PendingBody> pendingBodies_;
@@ -669,6 +669,10 @@ private:
     void refuseFailedBody(const Signature &chosen) const;
     // A constructor template specialization's C2 by its C1: a pattern's C2 cannot be recomputed from the substituted parameters.
     std::map<std::string, std::string> constructorC2_;
+    // A constructor template's specialization, by symbol - its own and any inherited one's - as Itanium spells it:
+    // the pattern and the arguments, which an inheriting constructor's CI1 and CI2 are spelled from too.
+    struct CtorTemplateOf { const Type *pattern; std::vector<TemplateArg> args; };
+    std::map<std::string, CtorTemplateOf> ctorTemplateOf_;
     // Constructors, by symbol, whose list initialises a virtual base: a delegating constructor's C1 cannot stand
     // in for theirs on Itanium.
     std::set<std::string> virtualBaseInitialisers_;
@@ -3544,7 +3548,7 @@ private:
         const Expr *placeholder; long long serial;
         std::vector<std::size_t> set; std::string key; const Type *cls; std::size_t pos;
         // Function templates of the name: their specializations join the set once a type is wanted.
-        std::vector<TemplateDecl> templates;
+        std::vector<TemplateDecl> templates{};   // a default: clang's -Wextra wants one where a row leaves it out
     };
     // [temp.deduct.funcaddr]: each template's specialization of the function type `target` names, made.
     std::vector<std::size_t> specializationsFor(const std::vector<TemplateDecl> &templates, const Type *target,
