@@ -169,7 +169,8 @@ bool startProgram(Process& process, const std::string& program, bool shalimar = 
                   const std::vector<std::string>& args = std::vector<std::string>());
 void pumpProgram(Process& process, ChunkSink sink, void* context);
 
-Diagnostic parseDiagnostic(const std::string& text, const std::string& source = std::string());
+// warningsToo: the Errors tab lists a warning; a build does not take one for what it failed on.
+Diagnostic parseDiagnostic(const std::string& text, const std::string& source = std::string(), bool warningsToo = false);
 
 }
 

@@ -528,6 +528,7 @@ namespace Gride { namespace UI {
         if (!docs->CloseAll(nullptr)) { e->Cancel = true; return; }
         if (debugger->IsActive) debugger->Stop();
         if (runner->IsRunning) runner->Stop();
+        if (ProgramRunner::IsVerifying) ProgramRunner::StopVerify();      // its vm6747 or sim6747 does not outlive the window
         SaveWorkspace();                            // writes the .grws only when something in it changed
         SaveSettings();
         terminal->StopShell();

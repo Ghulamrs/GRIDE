@@ -5573,7 +5573,13 @@ private:
             String^ named = nullptr;
             if (!breakNames_->TryGetValue(pair.Key, named)) named = pair.Key;
             Utf8 file(named);
-            for each (int line in pair.Value) gride_debugger_break(debugger_, file.c(), line);
+            // A breakpoint the debugger could not place - a line with no code, a program built without its lines - is
+            // said: the gutter showed it, the session started, and the program ran to its end past it (the review of
+            // 2026-12-02).
+            for each (int line in pair.Value)
+                if (gride_debugger_break(debugger_, file.c(), line) == 0)
+                    what_->Text = String::Format("the breakpoint on {0}:{1} could not be placed - the program has no code for that line",
+                                                 System::IO::Path::GetFileName(named), line);
         }
     }
 
@@ -5649,6 +5655,9 @@ private:
             return;
         }
         if (project ? !InProjectMode() : !InFileMode()) return;
+        // A debug session builds the program itself: an "Emulate on vm6747" whose build failed left its word standing
+        // (only a started run takes it), and this build linked no .out - the session fell back to vm6747.
+        gride_run_next(GRIDE_RUN_PROGRAM);
 
         ForgetError();
         Toolchain^ tools = ToolsNow();
@@ -6157,6 +6166,11 @@ private:
             for each (String^ head in heads)
                 if (t->StartsWith(head, StringComparison::OrdinalIgnoreCase) && t->Length > head->Length) {
                     lines[i] = lead + t->Substring(head->Length);
+                    // c90 sets a caret under the line it quoted: the caret's line loses the same blanks, or the caret
+                    // stood a folder's name to the right and the Errors tab read column 52 of a 34-character line
+                    if (i + 1 < lines->Length && lines[i + 1]->TrimStart()->StartsWith("^") &&
+                        lines[i + 1]->Length - lines[i + 1]->TrimStart()->Length >= head->Length)
+                        lines[i + 1] = lines[i + 1]->Substring(head->Length);
                     break;
                 }
         }

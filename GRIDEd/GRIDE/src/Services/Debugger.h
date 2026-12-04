@@ -175,6 +175,18 @@ namespace Gride { namespace Services {
         // the files of the program, so a leaf name the debugger says can be opened
         void SetSourceFiles(IEnumerable<String^>^ files) { sources->Clear(); if (files != nullptr) for each (String^ f in files) sources->Add(f); }
 
+        // how many names two paths share counted from their ends, whatever the case and the slashes: 0 where
+        // the files' own names differ
+        static int SharedTail(String^ a, String^ b)
+        {
+            array<wchar_t>^ slashes = gcnew array<wchar_t>{ L'\\', L'/' };
+            array<String^>^ x = a->Split(slashes, StringSplitOptions::RemoveEmptyEntries);
+            array<String^>^ y = b->Split(slashes, StringSplitOptions::RemoveEmptyEntries);
+            int n = 0;
+            while (n < x->Length && n < y->Length && String::Compare(x[x->Length - 1 - n], y[y->Length - 1 - n], true) == 0) n++;
+            return n;
+        }
+
         // a file as the debugger named it (a leaf, or a path) to the project's own
         String^ ResolveFile(String^ named)
         {
@@ -182,9 +194,12 @@ namespace Gride { namespace Services {
             try
             {
                 if (Path::IsPathRooted(named) && File::Exists(named)) return Path::GetFullPath(named);
-                String^ leaf = Path::GetFileName(named->Replace(L'/', L'\\'));
-                for each (String^ f in sources) if (String::Compare(Path::GetFileName(f), leaf, true) == 0) return f;
-                for each (String^ f in breakpoints->Keys) if (String::Compare(Path::GetFileName(f), leaf, true) == 0) return f;
+                // of the files of its name, the one that shares the most of its path: a\util.c is not b\util.c
+                String^ best = nullptr;
+                int most = 0;
+                for each (String^ f in sources) { int n = SharedTail(f, named); if (n > most) { most = n; best = f; } }
+                for each (String^ f in breakpoints->Keys) { int n = SharedTail(f, named); if (n > most) { most = n; best = f; } }
+                if (best != nullptr) return best;
             }
             catch (Exception^) { }
             return named;

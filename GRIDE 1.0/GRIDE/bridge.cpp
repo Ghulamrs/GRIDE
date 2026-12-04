@@ -350,12 +350,13 @@ std::atomic<bool> rebuildNext{false};
 // **Which builds compile.dll plans** (block.h; the design's step 5): a GRIDE project's, for Windows and the
 // C6747. Empty when it plans this one; else why the build is White's own planner's.
 std::string whyNotBlock(GRIDEProject* project, const char* arch) {
+    (void)arch;
     if (!project || !project->project.loaded()) return "no project is open";
     if (project->project.isCcs())
         return "a CCS project is read from its own files, which compile.dll does not plan yet";
-    const std::string target = arch ? arch : "";
-    if (target != "x86_64-windows" && !editor::isEmulated(target))
-        return "compile.dll plans builds for Windows and the C6747, not for " + target;
+    // The block plans every target: for one this machine cannot assemble for it writes the assembly and says that
+    // nothing here links it. White's own planner, which a cross target was sent to, built a Windows program for it
+    // and reported success (the review of 2026-12-02).
     const char* old = std::getenv("GRIDE_OLD_PLANNER");
     if (old && *old) return "GRIDE_OLD_PLANNER is set";
     if (!editor::block::problem().empty()) return editor::block::problem();
@@ -1187,7 +1188,7 @@ int gride_parse_diagnostic(const char* text, const char* source, int* line, int*
                           const char** file, const char** message) {
     static std::string* keptFile = new std::string();
     static std::string* keptMessage = new std::string();
-    editor::Diagnostic d = editor::parseDiagnostic(text ? text : "", source ? source : "");
+    editor::Diagnostic d = editor::parseDiagnostic(text ? text : "", source ? source : "", true);      // the Errors tab's: warnings too
     *keptFile = d.present ? d.file : std::string();
     *keptMessage = d.present ? d.message : std::string();
     if (line) *line = d.present ? static_cast<int>(d.line) : 0;

@@ -19,6 +19,19 @@ std::string unquoted(const std::string& s) {
     return s;
 }
 
+// A define as cl6x is given it. CCS writes the stored text into its makefile's command line, where the shell reads
+// it: \" is a quote of the value, a bare " only holds blanks together and is gone. NAME=\"text\" - the usual way to a
+// string literal - arrived with its backslashes and stopped the compile; NAME="a b" arrived as a string literal where
+// cl6x sees a b (the review of 2026-12-02).
+std::string asTheShellReads(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size() && s[i + 1] == '"') { out += '"'; ++i; }
+        else if (s[i] != '"') out += s[i];
+    }
+    return out;
+}
+
 bool endsWith(const std::string& s, const std::string& tail) {
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
@@ -63,7 +76,10 @@ std::string extensionOf(const std::string& name) {
 // What CCS's makefile would take a file for, by its extension (FORMAT.md, "Source files").
 enum Kind { Compiled, Command, NotBuilt, Header, Other };
 Kind kindOf(const std::string& name) {
+    // by the extension whatever its case: LINK.CMD, VECTORS.ASM and X.CPP were dropped in silence, and without its
+    // command file a project was linked with GRIDE's flat memory map
     std::string ext = extensionOf(name);
+    for (size_t i = 0; i < ext.size(); ++i) if (ext[i] >= 'A' && ext[i] <= 'Z') ext[i] = static_cast<char>(ext[i] - 'A' + 'a');
     if (ext == "c" || ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "C" || ext == "c++") return Compiled;
     if (ext == "cmd") return Command;
     if (ext == "asm" || ext == "s" || ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return NotBuilt;
@@ -307,7 +323,7 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
             out.debugSaid = true;
             out.mapped.push_back(flag + " -> " + (out.debug ? "-g" : "no -g"));
         } else if (t == "compilerID.DEFINE") {
-            for (size_t k = 0; k < o.items.size(); ++k) out.defines.push_back(unquoted(o.items[k]));
+            for (size_t k = 0; k < o.items.size(); ++k) out.defines.push_back(asTheShellReads(o.items[k]));
             out.mapped.push_back(flag + " -> -D" + joinedList(out.defines, " -D"));
         } else if (t == "compilerID.UNDEFINE") {
             for (size_t k = 0; k < o.items.size(); ++k) out.undefines.push_back(unquoted(o.items[k]));
@@ -317,7 +333,11 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
             for (size_t k = 0; k < o.items.size(); ++k) {
                 std::string raw = unquoted(o.items[k]);
                 if (raw.compare(0, std::char_traits<char>::length(kCgToolRootMacro), kCgToolRootMacro) == 0) { dropped.push_back(raw); continue; }
-                std::string dir = searchDir(path::withSlashes(resolveMacros(raw, reading, out.name)), reading.dir, out.name);
+                // a name GRIDE does not know (an environment variable, a product's macro) is said, not handed to the
+                // compiler as a folder called ${X} under the configuration's
+                const std::string resolved = path::withSlashes(resolveMacros(raw, reading, out.name));
+                if (resolved.find("${") != std::string::npos) { out.unsupported.push_back("the include path " + raw + " - it uses a name GRIDE does not know, and is not searched"); continue; }
+                std::string dir = searchDir(resolved, reading.dir, out.name);
                 addUnique(out.includes, dir);
             }
             out.mapped.push_back(flag + " -> -I" + joinedList(out.includes, " -I") +
@@ -347,6 +367,19 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
                                            : "-O" + level + " (CCS's default for " + out.name + ") -> " + out.opt);
     }
 
+    // -g with -O: the C6747's compilers refuse the two together, and a CCS project has them often - a Release with its
+    // symbols, a Debug with a level. The configuration's kind decides: Debug keeps -g and is not optimised, Release
+    // keeps its level and has no -g. Said here; before, every file of the build failed (the review of 2026-12-02).
+    {
+        const std::string level = !out.opt.empty() ? out.opt : (release ? std::string("-O2") : std::string());
+        const bool g = out.debugSaid ? out.debug : !release;
+        if (g && (level == "-O1" || level == "-O2")) {
+            const std::string why = ": cpp11 and c90 do not take -g with -O for the C6747 yet, and a ";
+            if (!release) { out.opt = "-O0"; out.mapped.push_back("-g with " + level + " -> -g alone" + why + "Debug configuration keeps its symbols"); }
+            else { out.debug = false; out.debugSaid = true; out.mapped.push_back("-g with " + level + " -> " + level + " alone" + why + "Release configuration keeps its level"); }
+        }
+    }
+
     // -- the linker
     out.link.given = true;
     for (size_t i = 0; i < linker.size(); ++i) {
@@ -369,6 +402,20 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
             std::vector<std::string> said;
             for (size_t k = 0; k < o.items.size(); ++k) {
                 std::string lib = unquoted(o.items[k]);
+                // A library named by a path is read as a search path is - CCS's "Workspace..." button writes
+                // "${workspace_loc:/${ProjName}/lib/dsplib.lib}", and "../lib/x.lib" is from the configuration's folder;
+                // taken as written it reached lnk6x unresolved, "cannot open". A bare name is looked for in the
+                // search paths, as before.
+                if (lib.find("${") != std::string::npos || lib.find('/') != std::string::npos || lib.find('\\') != std::string::npos) {
+                    lib = path::withSlashes(resolveMacros(lib, reading, out.name));
+                    if (lib.find("${") != std::string::npos) { out.unsupported.push_back("the library " + unquoted(o.items[k]) + " - it uses a name GRIDE does not know, and is not linked"); continue; }
+                    if (rooted(lib)) lib = tidy(lib);
+                    else {
+                        const std::string fromBuild = tidy(reading.dir + "/" + out.name + "/" + lib);
+                        const std::string fromProject = tidy(reading.dir + "/" + lib);
+                        lib = !path::exists(fromBuild) && path::exists(fromProject) ? fromProject : fromBuild;
+                    }
+                }
                 if (lib == "libc.a") { said.push_back("libc.a -> rts6740_elf_eh.lib (TI's index, which LNK6x does not read)"); lib = "rts6740_elf_eh.lib"; }
                 else said.push_back(lib);
                 addUnique(out.link.libraries, lib);
@@ -526,6 +573,10 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
                 if (out.macros.find(it->first) == out.macros.end()) out.macros[it->first] = it->second;
         config.prebuild = resolveMacros(configuration.attribute("prebuildStep"), out);
         config.postbuild = resolveMacros(configuration.attribute("postbuildStep"), out);
+        // GRIDE runs neither: named with what is not honoured, where they were read and dropped without a word - a
+        // post-build step makes the flash image, a pre-build one a header the sources include
+        if (config.prebuild.find_first_not_of(" \t\r\n") != std::string::npos) config.unsupported.push_back("the pre-build step (GRIDE does not run it): " + config.prebuild);
+        if (config.postbuild.find_first_not_of(" \t\r\n") != std::string::npos) config.unsupported.push_back("the post-build step (GRIDE does not run it): " + config.postbuild);
 
         found.clear();
         configuration.find("toolChain", found);
@@ -630,6 +681,8 @@ std::string mappingText(const Reading& reading, Configuration which) {
     text += "\n" + config->name + " - what CCS set, and what GRIDE builds with:\n";
     for (size_t i = 0; i < config->mapped.size(); ++i) text += "  " + config->mapped[i] + "\n";
     if (!config->link.cmdFiles.empty()) text += "  linker command file: " + joinedList(config->link.cmdFiles) + "\n";
+    // lnk6x reads one command file, where TI's linker reads them all: said, not left to be found out
+    if (config->link.cmdFiles.size() > 1) text += "  [only " + path::filename(config->link.cmdFiles[0]) + " is linked: lnk6x reads one command file - put the MEMORY and SECTIONS of the others into it]\n";
     if (!config->unsupported.empty()) {
         text += "\nnot supported, GRIDE's defaults instead:\n";
         for (size_t i = 0; i < config->unsupported.size(); ++i) text += "  " + config->unsupported[i] + "\n";

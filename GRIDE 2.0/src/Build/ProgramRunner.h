@@ -312,7 +312,7 @@ namespace Gride
             {
                 // the program, the Shalimar runtime's assembly for a Shalimar program, then the arguments (the order vm6747 reads them in)
                 String^ shmrt = HasShalimar(p, s) ? IdeSettingsPaths::FindShalimarRuntimeAsm(ToolchainFile::Current->LibraryByKind(t->Arch, "shalimarRuntime"), debug) : nullptr;
-                Dictionary<String^, String^>^ v = Vars(p, asmDir);
+                Dictionary<String^, String^>^ v = Vars(p, AssemblyFiles(asmDir));
                 v["ShalimarRuntimeDir"] = shmrt == nullptr ? String::Empty : PathUtil::Quote(shmrt);
                 v["Arguments"] = PathUtil::QuoteArguments(args);
                 v["args"] = v["Arguments"];
@@ -399,6 +399,37 @@ namespace Gride
         }
 
     public:
+        // What vm6747 is handed for a build's object folder. The folder itself, as before - unless it holds assembly
+        // this build did not write: the .s of a source since renamed, removed or excluded stays there, and vm6747
+        // stopped at "'helper' is also defined in obj/old.s" or ran the leftover code (the review of 2026-12-02).
+        // The block's <project>.stamps names what the build wrote; where it is as new as the folder's assembly, those
+        // files are handed over by name, written so that the template's one pair of quotes holds each of them.
+        static String^ AssemblyFiles(String^ objDir)
+        {
+            try
+            {
+                if (String::IsNullOrEmpty(objDir) || !Directory::Exists(objDir)) return objDir;
+                array<String^>^ stamps = Directory::GetFiles(objDir, "*.stamps");
+                array<String^>^ there = Directory::GetFiles(objDir, "*.s");
+                if (stamps->Length != 1 || there->Length < 2) return objDir;
+                DateTime stamped = File::GetLastWriteTimeUtc(stamps[0]);
+                for each (String^ f in there) if (File::GetLastWriteTimeUtc(f) > stamped) return objDir;      // another planner built since
+                List<String^>^ built = gcnew List<String^>();
+                for each (String^ line in File::ReadAllLines(stamps[0]))
+                {
+                    int tab = line->IndexOf(L'\t');
+                    String^ name = tab < 0 ? String::Empty : line->Substring(tab + 1)->Trim();
+                    if (!name->EndsWith(".s", StringComparison::OrdinalIgnoreCase)) continue;
+                    String^ full = Path::IsPathRooted(name) ? name : Path::Combine(objDir, name);
+                    if (!File::Exists(full)) return objDir;
+                    built->Add(full);
+                }
+                if (built->Count == 0 || built->Count >= there->Length) return objDir;                          // nothing left over
+                return String::Join("\" \"", built);
+            }
+            catch (Exception^) { return objDir; }
+        }
+
         // a Shalimar program: the project holds a Shalimar source (the debugger's choice asks too)
         static bool HasShalimar(GrideProject^ p, IdeSettings^ s)
         {

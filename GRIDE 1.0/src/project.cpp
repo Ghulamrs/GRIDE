@@ -196,6 +196,15 @@ std::string Project::fileToOpen() const {
 
 std::vector<std::string> Project::absoluteIncludes(const path::Names* names) const {
     std::vector<std::string> out;
+    // A CCS project's include folders are the configuration's own: both configurations' were given, Debug's first, so
+    // a Release build read Debug's config.h where each had one (the review of 2026-12-02).
+    if (ccs_) {
+        const ccs::Config* one = ccsReading_.config(settings::configuration() == "release" ? ConfigRelease : ConfigDebug);
+        if (one) {
+            for (size_t i = 0; i < one->includes.size(); ++i) out.push_back(path::absolute(absolute(one->includes[i])));
+            return out;
+        }
+    }
     for (size_t i = 0; i < includes_.size(); ++i)
         out.push_back(path::absolute(absolute(names ? names->expand(includes_[i]) : includes_[i])));
     return out;
@@ -864,10 +873,21 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
         std::vector<std::string> byLanguage[LangCount];
         bool sawShalimar = false, sawOther = false;
         const bool cAsCpp = treatsCAsCpp();
+        // A CCS project's groups hold every configuration's sources: the build takes the ones of the configuration
+        // being built. A file excluded from Debug alone was compiled in Debug too - two mains, or test code in the
+        // Release program (the review of 2026-12-02).
+        const ccs::Config* ccsNow = ccs_ ? ccsReading_.config(settings::configuration() == "release" ? ConfigRelease : ConfigDebug) : 0;
         for (size_t f = 0; f < group.files.size(); ++f) {
             Language lang = sourceLanguageFor(group.files[f]);
             if (lang == LangPlain) continue;
-            if (lang == LangC && cAsCpp) lang = LangCpp;       // Treat .c as .cpp: the C++ compiler's, with -xc++
+            if (ccsNow) {
+                bool here = false;
+                for (size_t s = 0; s < ccsNow->sources.size() && !here; ++s)
+                    here = path::relativeTo(ccsNow->sources[s], root_) == group.files[f] || withSlashes(ccsNow->sources[s]) == group.files[f];
+                if (!here) continue;
+            }
+            // Treat .c as .cpp: the C++ compiler's, with -xc++ - not a file its group or the project gives to c90 by name
+            if (lang == LangC && cAsCpp && group.toolchain != ToolCc1 && toolchain_ != ToolCc1) lang = LangCpp;
             if (lang == LangShalimar) sawShalimar = true; else sawOther = true;
             std::string full = absolute(group.files[f]);
             if (!path::exists(full)) gone.push_back(group.files[f]);
@@ -1156,7 +1176,9 @@ bool Project::loadCcs(const std::string& folder, std::string& error, const std::
             std::string defines, undefines;
             for (size_t i = 0; i < config.defines.size(); ++i) defines += (i ? ";" : "") + config.defines[i];
             for (size_t i = 0; i < config.undefines.size(); ++i) undefines += (i ? ";" : "") + config.undefines[i];
-            if (!config.defines.empty()) options_.set(config.which, tool + ".defines", defines);
+            // CCS's defines alone, none included: GRIDE's own _DEBUG=1 and NDEBUG=1 are no part of the project, and
+            // NDEBUG took a Release's asserts out unasked (the review of 2026-12-02)
+            options_.set(config.which, tool + ".defines", defines);
             if (!config.undefines.empty()) options_.set(config.which, tool + ".undefines", undefines);
         }
         options_.set(config.which, "cpp11.compress", config.noCompress ? "0" : "1");

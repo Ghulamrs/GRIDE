@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="680" height="560" viewBox="0 0 680 560" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
-<title>GRIDE.sln dependency tree</title>
-<desc>GRIDE, the startup project, depends on all eleven tool projects grouped as Compilers, TI and Windows. shc depends on cxx1; rts6x depends on cxx1, asm6x and shc. Everything builds into x64\config beside GRIDE.sln.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1076" height="900" viewBox="0 0 1076 900" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>GRIDE3.sln: the whole of GRIDE at Setup 1.10.19</title>
+<desc>Setup depends on ToolchainBeside, which depends on the three outlooks Black, Grey and White. Each outlook depends on the block (compile.dll and gride-plan) and on all thirteen tool projects, grouped as Compilers, TI and Windows. gride-plan depends on compile; shalimar on cpp11; rts6x on cpp11, shalimar, asm6x and ar6x; grt on c90, cpp11, masm and link. Everything builds into x64\config beside each outlook.</desc>
 <defs>
   <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
   <marker id="c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#D85A30" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -9,51 +9,129 @@
     .s { font-size: 12px; }
     .tool rect { fill: #E1F5EE; stroke: #0F6E56; stroke-width: 0.6; }
     .tool .h { fill: #085041; } .tool .s { fill: #0F6E56; }
+    .lib rect { fill: #FAECE7; stroke: #993C1D; stroke-width: 0.6; }
+    .lib .h { fill: #712B13; } .lib .s { fill: #993C1D; }
+    .file rect { fill: #F1EFE8; stroke: #888780; stroke-width: 0.6; }
+    .file .h { fill: #2C2C2A; font-size: 13px; } .file .s { fill: #5F5E5A; }
+    .look rect { fill: #EEEDFE; stroke: #534AB7; stroke-width: 0.6; }
+    .look .h { fill: #3C3489; } .look .s { fill: #534AB7; }
+    .ship rect { fill: #E6F1FB; stroke: #185FA5; stroke-width: 0.6; }
+    .ship .h { fill: #0C447C; } .ship .s { fill: #185FA5; }
     .group { fill: #F8F7F3; stroke: #888780; stroke-width: 0.6; stroke-dasharray: 4 3; }
     .gt { fill: #2C2C2A; }
+    .note { fill: #444441; }
     .wire { stroke: #5F5E5A; stroke-width: 0.8; fill: none; }
     .dep { stroke: #D85A30; stroke-width: 1.3; fill: none; }
   </style>
 </defs>
-<rect width="680" height="560" fill="#FFFFFF"/>
-<text x="340" y="22" text-anchor="middle" class="h" fill="#2C2C2A">GRIDEd\GRIDE.sln - one Visual Studio 2022 solution, the whole tool chain</text>
-<g transform="translate(0,14)">
-<rect x="240" y="30" width="200" height="56" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.6"/>
-<text class="h" x="340" y="54" text-anchor="middle" fill="#3C3489">GRIDE</text>
-<text class="s" x="340" y="73" text-anchor="middle" fill="#534AB7">startup · depends on all 11</text>
-<path class="wire" d="M340 86V108M135 108H570"/>
-<line class="wire" x1="135" y1="108" x2="135" y2="127" marker-end="url(#a)"/>
-<line class="wire" x1="365" y1="108" x2="365" y2="127" marker-end="url(#a)"/>
-<line class="wire" x1="570" y1="108" x2="570" y2="127" marker-end="url(#a)"/>
-<rect class="group" x="40" y="130" width="190" height="255" rx="12"/>
-<text class="h gt" x="54" y="155">Compilers</text>
-<rect class="group" x="270" y="130" width="190" height="255" rx="12"/>
-<text class="h gt" x="284" y="155">TI</text>
-<rect class="group" x="490" y="130" width="160" height="255" rx="12"/>
-<text class="h gt" x="504" y="155">Windows</text>
-<g class="tool"><rect x="55" y="170" width="160" height="32" rx="4"/><text class="h" x="67" y="191">cc1</text><text class="s" x="203" y="191" text-anchor="end">c90.exe</text></g>
-<g class="tool"><rect x="55" y="212" width="160" height="32" rx="4"/><text class="h" x="67" y="233">cxx1</text><text class="s" x="203" y="233" text-anchor="end">cpp11.exe</text></g>
-<g class="tool"><rect x="55" y="254" width="160" height="32" rx="4"/><text class="h" x="67" y="275">shc</text><text class="s" x="203" y="275" text-anchor="end">shalimar.exe</text></g>
-<g class="tool"><rect x="55" y="296" width="160" height="32" rx="4"/><text class="h" x="67" y="317">c2s</text><text class="s" x="203" y="317" text-anchor="end">c2s.exe</text></g>
-<g class="tool"><rect x="285" y="170" width="160" height="32" rx="4"/><text class="h" x="297" y="191">asm6x</text><text class="s" x="433" y="191" text-anchor="end">asm6x.exe</text></g>
-<g class="tool"><rect x="285" y="212" width="160" height="32" rx="4"/><text class="h" x="297" y="233">lnk6x</text><text class="s" x="433" y="233" text-anchor="end">lnk6x.exe</text></g>
-<rect x="285" y="254" width="160" height="32" rx="4" fill="#FAECE7" stroke="#993C1D" stroke-width="0.6"/>
-<text class="h" x="297" y="275" fill="#712B13">rts6x</text><text class="s" x="433" y="275" text-anchor="end" fill="#993C1D">6 libraries</text>
-<g class="tool"><rect x="285" y="296" width="160" height="32" rx="4"/><text class="h" x="297" y="317">sim6747</text><text class="s" x="433" y="317" text-anchor="end">sim6747.exe</text></g>
-<g class="tool"><rect x="285" y="338" width="160" height="32" rx="4"/><text class="h" x="297" y="359">vm6747</text><text class="s" x="433" y="359" text-anchor="end">vm6747.exe</text></g>
-<g class="tool"><rect x="502" y="170" width="136" height="32" rx="4"/><text class="h" x="514" y="191">masm</text><text class="s" x="626" y="191" text-anchor="end">masm.exe</text></g>
-<g class="tool"><rect x="502" y="212" width="136" height="32" rx="4"/><text class="h" x="514" y="233">link</text><text class="s" x="626" y="233" text-anchor="end">link.exe</text></g>
-<path class="dep" d="M55 270H47V228H53" marker-end="url(#c)"/>
-<path class="dep" d="M445 270H453V186H447" marker-end="url(#c)"/>
-<path class="dep" d="M285 262H250V228H217" marker-end="url(#c)"/>
-<path class="dep" d="M285 278H217" marker-end="url(#c)"/>
-<path class="wire" d="M135 385V405M365 385V405M570 385V405M135 405H570"/>
-<line class="wire" x1="340" y1="405" x2="340" y2="422" marker-end="url(#a)"/>
-<rect x="170" y="425" width="340" height="56" rx="8" fill="#FAEEDA" stroke="#854F0B" stroke-width="0.6"/>
-<text class="h" x="340" y="449" text-anchor="middle" fill="#633806">x64\&lt;config&gt;\ beside GRIDE.sln</text>
-<text class="s" x="340" y="468" text-anchor="middle" fill="#854F0B">GRIDE.exe, 10 tools, lib\, toolchain.json, docs</text>
-<line class="dep" x1="170" y1="506" x2="200" y2="506" marker-end="url(#c)"/>
-<text class="s" x="208" y="510" fill="#444441">builds first: the project runs that tool's output</text>
-<text class="s" x="170" y="530" fill="#444441">the examples are not in the solution: cppparse opens from its own .pro or .sln</text>
-</g>
+<rect width="1076" height="900" fill="#FFFFFF"/>
+<text x="538" y="24" text-anchor="middle" class="h" fill="#2C2C2A">GRIDE3.sln - one Visual Studio 2022 solution, the whole of GRIDE (Setup 1.10.19)</text>
+
+<!-- what is shipped -->
+<g class="ship"><rect x="378" y="40" width="320" height="48" rx="8"/>
+<text class="h" x="538" y="61" text-anchor="middle">Setup</text>
+<text class="s" x="538" y="79" text-anchor="middle">installer\windows · GRIDE-Setup-1.10.19.msi, validated</text></g>
+<line class="wire" x1="538" y1="88" x2="538" y2="109" marker-end="url(#a)"/>
+<g class="ship"><rect x="288" y="112" width="500" height="48" rx="8"/>
+<text class="h" x="538" y="133" text-anchor="middle">ToolchainBeside</text>
+<text class="s" x="538" y="151" text-anchor="middle">toolchain\msbuild · the tools, libraries, toolchain.json and docs beside each outlook</text></g>
+<path class="wire" d="M538 160V180M173 180H903"/>
+<line class="wire" x1="173" y1="180" x2="173" y2="197" marker-end="url(#a)"/>
+<line class="wire" x1="538" y1="180" x2="538" y2="197" marker-end="url(#a)"/>
+<line class="wire" x1="903" y1="180" x2="903" y2="197" marker-end="url(#a)"/>
+
+<!-- the three outlooks -->
+<g class="look"><rect x="30" y="200" width="286" height="72" rx="8"/>
+<text class="h" x="173" y="222" text-anchor="middle">Black · GRIDEd 1.5.0</text>
+<text class="s" x="173" y="241" text-anchor="middle">GRIDEd\GRIDE → GRIDE.exe</text>
+<text class="s" x="173" y="259" text-anchor="middle">to compile.dll through clr\Block.h</text></g>
+<g class="look"><rect x="395" y="200" width="286" height="72" rx="8"/>
+<text class="h" x="538" y="222" text-anchor="middle">Grey · GRIDE 2.0.0</text>
+<text class="s" x="538" y="241" text-anchor="middle">GRIDE 2.0 → GRIDE.exe</text>
+<text class="s" x="538" y="259" text-anchor="middle">to compile.dll through clr\Block.h</text></g>
+<g class="look"><rect x="760" y="200" width="286" height="72" rx="8"/>
+<text class="h" x="903" y="222" text-anchor="middle">White · GRIDE 1.0</text>
+<text class="s" x="903" y="241" text-anchor="middle">GRIDE 1.0\GRIDE → GRIDE.exe</text>
+<text class="s" x="903" y="259" text-anchor="middle">to compile.dll through src\block.cpp</text></g>
+<path class="wire" d="M173 272V294M538 272V294M903 272V294M134 294H927"/>
+<text class="s note" x="186" y="289">each depends on the block and all 13 tool projects</text>
+<line class="wire" x1="134" y1="294" x2="134" y2="313" marker-end="url(#a)"/>
+<line class="wire" x1="373" y1="294" x2="373" y2="313" marker-end="url(#a)"/>
+<line class="wire" x1="652" y1="294" x2="652" y2="313" marker-end="url(#a)"/>
+<line class="wire" x1="927" y1="294" x2="927" y2="313" marker-end="url(#a)"/>
+
+<!-- the four groups -->
+<rect class="group" x="24" y="316" width="220" height="300" rx="12"/>
+<text class="h gt" x="38" y="341">The block · common\compile</text>
+<rect class="group" x="268" y="316" width="210" height="300" rx="12"/>
+<text class="h gt" x="282" y="341">Compilers</text>
+<rect class="group" x="534" y="316" width="236" height="300" rx="12"/>
+<text class="h gt" x="548" y="341">TI · TMS320C6747</text>
+<rect class="group" x="802" y="316" width="250" height="300" rx="12"/>
+<text class="h gt" x="816" y="341">Windows · x86-64</text>
+
+<!-- the block -->
+<g class="tool"><rect x="36" y="356" width="196" height="32" rx="4"/><text class="h" x="48" y="377">compile</text><text class="s" x="220" y="377" text-anchor="end">compile.dll 1.6</text></g>
+<text class="s note" x="40" y="405">project · definitions · plan · stamps</text>
+<text class="s note" x="40" y="421">log · json · workspace · context · host</text>
+<g class="tool"><rect x="36" y="440" width="196" height="32" rx="4"/><text class="h" x="48" y="461">gride-plan</text><text class="s" x="220" y="461" text-anchor="end">gride-plan.exe 1.6</text></g>
+<g class="file"><rect x="36" y="482" width="196" height="32" rx="4"/><text class="h" x="48" y="503">gride_compile.h</text><text class="s" x="220" y="503" text-anchor="end">the C API</text></g>
+<g class="file"><rect x="36" y="524" width="196" height="32" rx="4"/><text class="h" x="48" y="545">clr\Block.h</text><text class="s" x="220" y="545" text-anchor="end">Black, Grey</text></g>
+<g class="file"><rect x="36" y="566" width="196" height="32" rx="4"/><text class="h" x="48" y="587">toolchain.json</text><text class="s" x="220" y="587" text-anchor="end">tools, targets</text></g>
+
+<!-- compilers -->
+<g class="tool"><rect x="280" y="356" width="186" height="32" rx="4"/><text class="h" x="292" y="377">c90</text><text class="s" x="454" y="377" text-anchor="end">c90.exe 1.8</text></g>
+<g class="tool"><rect x="280" y="398" width="186" height="32" rx="4"/><text class="h" x="292" y="419">cpp11</text><text class="s" x="454" y="419" text-anchor="end">cpp11.exe 1.91</text></g>
+<g class="tool"><rect x="280" y="440" width="186" height="32" rx="4"/><text class="h" x="292" y="461">shalimar</text><text class="s" x="454" y="461" text-anchor="end">shalimar.exe 1.3</text></g>
+<g class="tool"><rect x="280" y="482" width="186" height="32" rx="4"/><text class="h" x="292" y="503">c2s</text><text class="s" x="454" y="503" text-anchor="end">c2s.exe 1.2</text></g>
+<text class="s note" x="284" y="545">C 90 · C++03 with C++11</text>
+<text class="s note" x="284" y="561">Shalimar · C ⇄ Shalimar</text>
+<text class="s note" x="284" y="587">each writes assembly, 4 targets</text>
+
+<!-- TI -->
+<g class="tool"><rect x="546" y="356" width="206" height="32" rx="4"/><text class="h" x="558" y="377">asm6x</text><text class="s" x="740" y="377" text-anchor="end">asm6x.exe 1.4</text></g>
+<g class="tool"><rect x="546" y="398" width="206" height="32" rx="4"/><text class="h" x="558" y="419">lnk6x</text><text class="s" x="740" y="419" text-anchor="end">lnk6x.exe 1.4</text></g>
+<g class="tool"><rect x="546" y="440" width="206" height="32" rx="4"/><text class="h" x="558" y="461">ar6x</text><text class="s" x="740" y="461" text-anchor="end">ar6x.exe · build only</text></g>
+<g class="lib"><rect x="546" y="482" width="206" height="32" rx="4"/><text class="h" x="558" y="503">rts6x</text><text class="s" x="740" y="503" text-anchor="end">RTS6x 1.9 · 6 libraries</text></g>
+<g class="tool"><rect x="546" y="524" width="206" height="32" rx="4"/><text class="h" x="558" y="545">sim6747</text><text class="s" x="740" y="545" text-anchor="end">sim6747.exe 1.8</text></g>
+<g class="tool"><rect x="546" y="566" width="206" height="32" rx="4"/><text class="h" x="558" y="587">vm6747</text><text class="s" x="740" y="587" text-anchor="end">vm6747.exe 1.5</text></g>
+
+<!-- Windows -->
+<g class="tool"><rect x="814" y="356" width="220" height="32" rx="4"/><text class="h" x="826" y="377">masm</text><text class="s" x="1022" y="377" text-anchor="end">masm.exe 1.0</text></g>
+<g class="tool"><rect x="814" y="398" width="220" height="32" rx="4"/><text class="h" x="826" y="419">link</text><text class="s" x="1022" y="419" text-anchor="end">link.exe 1.0</text></g>
+<g class="tool"><rect x="814" y="440" width="220" height="32" rx="4"/><text class="h" x="826" y="461">gride-dbg</text><text class="s" x="1022" y="461" text-anchor="end">gride-dbg.exe 1.3</text></g>
+<g class="lib"><rect x="814" y="482" width="220" height="32" rx="4"/><text class="h" x="826" y="503">grt</text><text class="s" x="1022" y="503" text-anchor="end">grt 1.2 · its libraries</text></g>
+<text class="s note" x="818" y="545">grt: GRIDE's C and C++ runtime,</text>
+<text class="s note" x="818" y="561">start-up and Windows imports,</text>
+<text class="s note" x="818" y="577">with Shalimar's runtime (shmrt)</text>
+
+<!-- builds first -->
+<path class="dep" d="M36 456H28V372H34" marker-end="url(#c)"/>
+<path class="dep" d="M280 456H272V418H278" marker-end="url(#c)"/>
+<path class="dep" d="M752 494H762V372H754" marker-end="url(#c)"/>
+<path class="dep" d="M752 502H757V456H754" marker-end="url(#c)"/>
+<path class="dep" d="M546 492H514V410H468" marker-end="url(#c)"/>
+<path class="dep" d="M514 456H468" marker-end="url(#c)"/>
+<path class="dep" d="M1034 494H1044V372H1036" marker-end="url(#c)"/>
+<path class="dep" d="M1034 502H1039V414H1036" marker-end="url(#c)"/>
+<path class="dep" d="M814 498H786V630H256V368H278" marker-end="url(#c)"/>
+<path class="dep" d="M256 408H278" marker-end="url(#c)"/>
+
+<!-- where it all lands -->
+<path class="wire" d="M134 616V646M927 616V646M134 646H927"/>
+<line class="wire" x1="538" y1="646" x2="538" y2="667" marker-end="url(#a)"/>
+<rect x="198" y="670" width="680" height="80" rx="8" fill="#FAEEDA" stroke="#854F0B" stroke-width="0.6"/>
+<text class="h" x="538" y="693" text-anchor="middle" fill="#633806">x64\&lt;config&gt;\ beside each outlook: GRIDEd\, GRIDE 2.0\, GRIDE 1.0\</text>
+<text class="s" x="538" y="713" text-anchor="middle" fill="#854F0B">GRIDE.exe · compile.dll · gride-plan.exe · the 11 tools · toolchain.json · docs\ · share\</text>
+<text class="s" x="538" y="732" text-anchor="middle" fill="#854F0B">lib\tms6747 (RTS6x, printf6x, shmrt6x) · lib\x86_64-windows (grt, shmrt) · include\ (C and C++ headers)</text>
+
+<!-- legend and notes -->
+<line class="dep" x1="30" y1="778" x2="60" y2="778" marker-end="url(#c)"/>
+<text class="s note" x="68" y="782">builds first: the project runs that tool's output</text>
+<line class="wire" x1="400" y1="778" x2="430" y2="778" marker-end="url(#a)"/>
+<text class="s note" x="438" y="782">depends on: the solution builds what the arrow points at before it</text>
+<text class="s note" x="30" y="808">ar6x only makes RTS6x's libraries and is not installed · rts6x and grt build their libraries with the solution's own compilers, assemblers and librarians</text>
+<text class="s note" x="30" y="828">GRIDEd\GRIDE.sln, GRIDE 2.0\GRIDE.sln and GRIDE 1.0\GRIDE.sln hold one outlook each with the same block and tool projects, without Setup</text>
+<text class="s note" x="30" y="848">not in the solution: compile-tests (the block's 225 checks), the examples (cppparse opens from its own .pro or .sln) and the macOS editor in macos\</text>
+<text class="s note" x="30" y="868">the numbers are what each program answers to --version at Setup 1.10.19, 2026-12-03 · 21 projects: 3 outlooks, 2 of the block, 14 of the toolchain, 2 for Setup</text>
 </svg>

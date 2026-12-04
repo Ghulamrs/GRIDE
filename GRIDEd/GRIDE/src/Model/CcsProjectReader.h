@@ -98,6 +98,15 @@ namespace Gride { namespace Model {
                 if (!f->Files->Contains(rel)) f->Files->Add(rel);
                 if (PathUtil::HasExtension(abs, ".cpp")) anyCpp = true;
             }
+            // What the reading says GRIDE does not build - TI's macro assembly, an object or a library lying in the folder -
+            // is shown and left out of the build: vectors.asm was handed to asm6x, which stopped at ".macro" (the review
+            // of 2026-12-02). The Output line "not built by GRIDE: ..." names them, as before.
+            for each (String^ n in r->NotBuilt)
+            {
+                String^ abs = (Path::IsPathRooted(n) ? n : r->Dir + "/" + n)->Replace(L'/', L'\\');
+                String^ rel = PathUtil::MakeRelative(dir, abs);
+                if (!p->ExcludedFiles->Contains(rel)) p->ExcludedFiles->Add(rel);
+            }
             // --cpp_default ("Treat C files as C++ files") in a configuration: the project's .c files are C++, all of them
             for each (CcsConfig^ c in r->Configs) if (c->CppDefault) p->CAsCpp = true;
             p->Lang = anyCpp || p->CAsCpp ? Language::Cpp11 : Language::C90;
@@ -112,10 +121,22 @@ namespace Gride { namespace Model {
                 b->Defines->AddRange(c->Defines);
                 for each (String^ inc in c->Includes) b->IncludeDirs->Add(Relative(dir, inc));
                 b->Optimise = c->Opt->Length == 0 ? "O0" : c->Opt->TrimStart(L'-');
+                // CCS's level and debug model, as the Compiler Options a build reads: they were shown as mapped and
+                // every Debug was built -g, every Release -O2 -DNDEBUG (the review of 2026-12-02)
+                for each (String^ tool in gcnew array<String^>{ "c90", "cpp11" })
+                {
+                    if (c->Opt->Length > 0) p->Options->Set(b->Config, tool + ".opt", c->Opt);
+                    if (c->DebugSaid) p->Options->Set(b->Config, tool + ".g", c->Debug ? "1" : "0");
+                    // the defines are CCS's alone (b->Defines): GRIDE's own _DEBUG=1 and NDEBUG=1 are no part of the
+                    // project, and NDEBUG took a Release's asserts out unasked
+                    p->Options->Set(b->Config, tool + ".defines", String::Empty);
+                }
                 // the undefines and --no_compress go as the compiler's extra flags (the defines carry the define flag)
                 List<String^>^ extra = gcnew List<String^>();
                 for each (String^ u in c->Undefines) extra->Add("-U" + u);
-                if (c->NoCompress) extra->Add("--no_compress");
+                // --no_compress is the Compiler Option, which cpp11 and the assembler are given: among the extra flags it
+                // went to c90 too, which refuses it - a CCS C project that stored it could not be built
+                if (c->NoCompress) p->Options->Set(b->Config, "cpp11.compress", "0");
                 b->ExtraCompileFlags = String::Join(" ", extra);
                 for each (String^ s in c->Link->SearchPaths) b->LibDirs->Add(Relative(dir, s));
                 b->Libs->AddRange(c->Link->Libraries);
@@ -129,7 +150,17 @@ namespace Gride { namespace Model {
                 p->Configurations->Add(b);
                 List<String^>^ excluded = gcnew List<String^>();
                 for each (String^ e in c->Excluded) excluded->Add(e->Replace(L'/', L'\\'));
-                // a source of the folder the configuration does not list is excluded there too (a .cmd is not a source)
+                // A source another configuration builds and this one does not is excluded here, by the path the project
+                // holds it under. The reading has applied CCS's exclusions, which name a linked file by its name in the
+                // project - not by where it is: such a file excluded from one configuration was built there all the same
+                // (the review of 2026-12-02).
+                for each (CcsConfig^ other in r->Configs)
+                    for each (String^ s in other->Sources)
+                    {
+                        if (c->Sources->Contains(s)) continue;
+                        String^ rel = PathUtil::MakeRelative(dir, s->Replace(L'/', L'\\'));
+                        if (!excluded->Contains(rel)) excluded->Add(rel);
+                    }
                 p->ExcludedByConfig[b->Config] = excluded;
             }
             if (p->Configurations->Count == 0)

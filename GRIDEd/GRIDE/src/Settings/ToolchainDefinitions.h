@@ -41,7 +41,7 @@ namespace Gride { namespace Settings {
 
     // how a debugger is driven on its standard input: the dialect its answers are read in (gdb, lldb,
     // cdb - or shalimar, a program that stops itself), the preamble sent at start, the marker asked
-    // for after every command, and the spelling of each command the IDE needs ($(File), $(Line),
+    // for after every command, and the spelling of each command the IDE needs ($(File), $(Path), $(Line),
     // $(Expr), $(Name), $(Value), $(N), $(Count), $(Address); the Shalimar session's $(Unit)); on a
     // pseudo-console where the debugger flushes its prompt only to one (cdb); with the variables the
     // child starts with (SHM_DEBUG=1) and, for the Shalimar session, the words its lines start with

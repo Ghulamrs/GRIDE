@@ -119,14 +119,31 @@ private:
         int row = 0, column = 0;
         const char* file = "";
         const char* message = "";
-        if (gride_parse_diagnostic(text.c(), source.c(), &row, &column, &file, &message) == 0) return false;
-        String^ named = Full(FromUtf8(file));
-        String^ said = FromUtf8(message);
+        String^ named;
+        String^ said;
+        bool warning = false;
+        if (gride_parse_diagnostic(text.c(), source.c(), &row, &column, &file, &message) == 0) {
+            // The parser is the build's, which goes to the first error and so reads errors alone: a compiler's warning
+            // is read here - "file:line[:col]: warning: text" - or the tab the heading promises warnings in never had one.
+            System::Text::RegularExpressions::Match^ w = System::Text::RegularExpressions::Regex::Match(line,
+                "^\\s*(?<file>(?:[A-Za-z]:)?[^:\\n]+):(?<line>\\d+):(?:(?<col>\\d+):)?\\s*warning:\\s*(?<msg>.*)$");
+            if (!w->Success) return false;
+            named = Full(w->Groups["file"]->Value);
+            said = w->Groups["msg"]->Value->Trim();
+            row = Int32::Parse(w->Groups["line"]->Value);
+            column = w->Groups["col"]->Success ? Int32::Parse(w->Groups["col"]->Value) : 0;
+            warning = true;
+        } else {
+            named = Full(FromUtf8(file));
+            said = FromUtf8(message);
+            // c90's caret line and the assembler's say the word first: "^ warning: ...", "line 4: warning: ..."
+            if (said->StartsWith("warning:")) { warning = true; said = said->Substring(8)->Trim(); }
+        }
         for (int i = 0; i < Rows->Count; ++i)
             if (String::Equals(safe_cast<String^>(Rows[i]->Cells[3]->Value), said) &&
                 safe_cast<String^>(Rows[i]->Cells[1]->Value) == row.ToString())
                 return true;
-        bool warning = line->Contains("warning") && !line->Contains("error");
+        if (!warning) warning = line->Contains("warning") && !line->Contains("error");
         int at = Rows->Add(Leaf(named), row.ToString(), column > 0 ? column.ToString() : "", said);
         Rows[at]->Cells[3]->Style->ForeColor = warning ? System::Drawing::Color::FromArgb(150, 100, 0)
                                                        : System::Drawing::Color::FromArgb(190, 20, 20);

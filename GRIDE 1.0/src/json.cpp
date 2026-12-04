@@ -73,6 +73,23 @@ struct Reader {
                 case 'r':  out += '\r'; break;
                 case 'b':  out += '\b'; break;
                 case 'f':  out += '\f'; break;
+                case 'u': {
+                    // \uXXXX: this file's own writer writes it for a control character, and another program's for an
+                    // apostrophe or a bracket - a settings.json holding one was not read at all (the review of 2026-12-02)
+                    unsigned code = 0;
+                    if (at + 4 > in.size()) return fail("a u escape wants four hexadecimal digits");
+                    for (int k = 0; k < 4; ++k) {
+                        const char h = in[at + k];
+                        const unsigned v = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 16u;
+                        if (v > 15) return fail("a u escape wants four hexadecimal digits");
+                        code = code * 16 + v;
+                    }
+                    at += 4;
+                    if (code < 0x80) out += static_cast<char>(code);
+                    else if (code < 0x800) { out += static_cast<char>(0xC0 | (code >> 6)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+                    else { out += static_cast<char>(0xE0 | (code >> 12)); out += static_cast<char>(0x80 | ((code >> 6) & 0x3F)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+                    break;
+                }
                 default:   return fail("unknown escape in a string");
             }
         }

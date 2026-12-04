@@ -59,6 +59,7 @@ struct LibraryDef {
 
 struct OptionDef {
     std::string id, control, flag, flagOn, flagOff, flagEach, silent, needs, environment;
+    Words choices;                                // a "choice" option's values; empty: any
     Named defaults;                               // "Debug" / "Release"; "" is both
     std::string defaultFor(const std::string &configuration) const;
 };

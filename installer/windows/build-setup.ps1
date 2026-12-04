@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.16",
+    [string]$Version = "1.10.19",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",

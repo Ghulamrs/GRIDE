@@ -44,7 +44,9 @@ itself from its `.pro`, and in Visual Studio from its own `examples\projects\cpp
 
 ### The tool chain in the solution
 
-![GRIDE.sln: GRIDE depends on the eleven tools; shc on cxx1; rts6x on cxx1, asm6x and shc; all build into x64\<config>](docs/solution-dependencies.svg)
+![GRIDE3.sln, the whole of GRIDE at Setup 1.10.19: Setup depends on ToolchainBeside, that on the three outlooks, each outlook on the block (compile.dll, gride-plan) and the thirteen tool projects; gride-plan on compile; shalimar on cpp11; rts6x on cpp11, shalimar, asm6x and ar6x; grt on c90, cpp11, masm and link; all build into x64\<config> beside each outlook](docs/solution-dependencies.svg)
+
+The picture is the whole of GRIDE as `GRIDE3.sln` builds it, redrawn on 2026-12-03 for Setup 1.10.19: the three outlooks, the block they share (`compile.dll` with `gride-plan`, `gride_compile.h`, `clr\Block.h` and `toolchain.json`), the fourteen projects of the toolchain with each program's version, `ToolchainBeside` and `Setup`. `GRIDEd\GRIDE.sln` is the same picture with Black alone and without the two projects at the top. The tree below is that solution's, by the project files' own names.
 
 The same picture as a PowerPoint slide, with speaker notes: [`docs/solution-dependencies.pptx`](docs/solution-dependencies.pptx).
 

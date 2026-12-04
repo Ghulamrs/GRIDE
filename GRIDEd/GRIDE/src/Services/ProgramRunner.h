@@ -132,8 +132,18 @@ namespace Gride { namespace Services {
             if (!String::IsNullOrEmpty(missing)) { say("[verify] " + missing); return 2; }
             List<String^>^ emulated = gcnew List<String^>();
             List<String^>^ simulated = gcnew List<String^>();
-            int emuStatus = Capture(emulateCommand, workDir, codePage, emulated);
-            Capture(simulateCommand, workDir, codePage, simulated);
+            // 3 when it was stopped: a program whose main never returns kept "Verifying..." for ever, with nothing
+            // enabled that could end it and a hidden vm6747 on a core until Task Manager (the review of 2026-12-02)
+            verifyStopped = false;
+            inVerify = true;
+            int emuStatus = 0;
+            try
+            {
+                emuStatus = Capture(emulateCommand, workDir, codePage, emulated);
+                if (!verifyStopped) Capture(simulateCommand, workDir, codePage, simulated);
+            }
+            finally { inVerify = false; }
+            if (verifyStopped) { say("[verify] stopped"); return 3; }
             String^ cycles = String::Empty;
             List<String^>^ b = gcnew List<String^>();
             for each (String^ line in simulated)
@@ -165,10 +175,25 @@ namespace Gride { namespace Services {
             r->Line += gcnew TextLineHandler(c, &LineCollector::Add);
             ToolRunOptions^ o = gcnew ToolRunOptions();
             o->OutputCodePage = codePage;
-            return r->Run(command, workDir, o);
+            verifying = r;
+            try { return r->Run(command, workDir, o); }
+            finally { verifying = nullptr; }
+        }
+
+        // a Verify in progress, and its end: the capture it is in is cancelled, which kills the program's tree
+        static property bool IsVerifying { bool get() { return inVerify; } }
+        static void StopVerify()
+        {
+            verifyStopped = true;
+            ToolRunner^ r = verifying;
+            if (r != nullptr) r->Cancel();
         }
 
     private:
+        static ToolRunner^ verifying;
+        static bool verifyStopped;
+        static bool inVerify;
+
         ref class LineCollector
         {
         public:

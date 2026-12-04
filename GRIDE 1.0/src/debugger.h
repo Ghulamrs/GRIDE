@@ -196,6 +196,9 @@ private:
     std::string askMoving(const std::string& command, size_t* told);
     void tell(const std::string& said);
     bool ownDebugger() const { return kind_ == DebuggerCdb && backend_ == "gride-dbg"; }
+    // A breakpoint's file as the engine is told it: its whole path for GRIDE's own (gride-dbg 1.3, sim6747 1.8,
+    // vm6747 1.5), which tell two sources of one name apart by their folders; its name alone for the others.
+    std::string fileFor(const std::string& file) const;
 
     Process child_;
     DebuggerKind kind_;

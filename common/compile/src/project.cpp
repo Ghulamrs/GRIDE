@@ -82,6 +82,8 @@ std::string Project::option(const Definitions &d, const std::string &config, con
     const Json *store = member(options, config);
     if (store) {
         const Json *v = member(*store, id);
+        // a number is its digits (1.4): "cpp11.g": 1 and "general.jobs": 4, written by hand, were read as nothing
+        if (v && v->is(Json::Number)) return std::to_string(v->integer());
         if (v) return v->is(Json::Bool) ? (v->boolean() ? "1" : "0") : v->text();
     }
     const OptionDef *o = d.option(id);
@@ -206,6 +208,18 @@ ProjectFiles resolveFiles(const Project &p, FileSystem &fs, const Words &never) 
         for (size_t e = 0; e < p.groups[g].entries.size(); ++e)
             if (!wildcard(p.groups[g].entries[e])) namedFiles.insert(key(p.groups[g].entries[e]));
 
+    // the project's own patterns for C files, folder and mask: what "Treat .c as .cpp" leaves to them
+    std::vector<std::pair<std::string, std::string> > cPatterns;
+    for (size_t g = 0; !p.cAsCpp.empty() && g < p.groups.size(); ++g)
+        for (size_t e = 0; e < p.groups[g].entries.size(); ++e) {
+            const std::string &entry = p.groups[g].entries[e];
+            if (!wildcard(entry) || extension(entry) != ".c") continue;
+            std::string e2 = forward(tidy(entry));
+            size_t slash = e2.find_last_of('/');
+            cPatterns.push_back(std::make_pair(slash == std::string::npos ? std::string() : e2.substr(0, slash),
+                                               slash == std::string::npos ? e2 : e2.substr(slash + 1)));
+        }
+
     for (size_t g = 0; g < p.groups.size(); ++g) {
         const Group &group = p.groups[g];
         for (size_t e = 0; e < group.entries.size(); ++e) {
@@ -243,10 +257,13 @@ ProjectFiles resolveFiles(const Project &p, FileSystem &fs, const Words &never) 
                 const std::string &name = names[n];
                 if (name.empty() || name[name.size() - 1] == '\\') continue;          // a folder
                 if (!matches(mask, name)) {
-                    // "Treat .c as .cpp": a pattern of a C++ extension takes the .c files it would take as .cpp
+                    // "Treat .c as .cpp": a pattern of a C++ extension takes the .c files it would take as .cpp - but
+                    // not one a pattern of the project's own asks for ("*.c" in another group keeps its files: 1.4)
                     size_t dot = mask.find_last_of('.');
                     bool asCpp = !p.cAsCpp.empty() && dot != std::string::npos && contains(p.cAsCpp, lower(mask.substr(dot))) &&
                                  matches(mask.substr(0, dot) + ".c", name);
+                    for (size_t c = 0; asCpp && c < cPatterns.size(); ++c)
+                        if (same(cPatterns[c].first, sub) && matches(cPatterns[c].second, name)) asCpp = false;
                     if (!asCpp) continue;
                 }
                 if (samePath(combine(folder, name), p.file)) continue;                // the .pro itself
@@ -301,6 +318,15 @@ struct Reader {
         const Json *j = find(key, b, g, w);
         return j ? list(*j) : Words();
     }
+    // "build.<key>", else the key of the outlook that asks and of no other: what an outlook's own box shows is then
+    // what its builds do, where another outlook's tick would change them unseen (1.4)
+    bool flagOwn(const std::string &key, const char *b, const char *g, const char *w, bool fallback) const {
+        const Json &build = root.get("build");
+        if (build.has(key)) return build.get(key).is(Json::Bool) ? build.get(key).boolean() : fallback;
+        if (old.empty()) return fallback;
+        const char *name = style[0] == 0 ? b : style[0] == 1 ? g : w;
+        return name && *name && old[0]->has(name) && old[0]->get(name).is(Json::Bool) ? old[0]->get(name).boolean() : fallback;
+    }
     bool flag(const std::string &key, const char *b, const char *g, const char *w, bool fallback) const {
         const Json *j = find(key, b, g, w);
         return j && j->is(Json::Bool) ? j->boolean() : fallback;
@@ -348,7 +374,7 @@ BuildSettings readBuildSettings(const Json &settings, const std::string &outlook
     s.ti = r.text("ti", "tiCompilerDir", "TiCompilerDir", "ti");
     s.tilib = r.text("tilib", "tiLibDir", "TiLibDir", "tilib");
     s.askNative = r.flag("askNative", "askNativeTools", "AskNativeTools", "askNative", true);
-    s.cAsCpp = r.flag("cAsCpp", "treatCAsCpp", "TreatCAsCpp", "cAsCpp", false);
+    s.cAsCpp = r.flagOwn("cAsCpp", "treatCAsCpp", "TreatCAsCpp", "cAsCpp", false);
     const Json &build = settings.get("build");
     s.paths = named(build.has("paths") ? build.get("paths") : settings.get("paths"));
     if (s.compiler.empty()) s.compiler = "auto";
@@ -403,6 +429,22 @@ std::vector<Group> compacted(const Project &p, FileSystem &fs, const Words &neve
             there.insert(lower(name));
         }
         if (there != kind.names) continue;
+        // "Treat .c as .cpp": the pattern would take the folder's .c files as well - one the project does not name
+        // would come into the build by the rewriting, so the names stay (1.4)
+        if (!p.cAsCpp.empty() && contains(p.cAsCpp, kind.ext)) {
+            bool adds = false;
+            for (size_t n = 0; n < names.size() && !adds; ++n) {
+                const std::string &name = names[n];
+                if (name.empty() || name[name.size() - 1] == '\\' || extension(name) != ".c") continue;
+                std::string rel = kind.folder.empty() ? name : kind.folder + "/" + name;
+                if (excluded(p.exclude, rel)) continue;
+                bool named = false;
+                for (size_t g = 0; g < groups.size() && !named; ++g)
+                    for (size_t e = 0; e < groups[g].entries.size() && !named; ++e) named = same(forward(tidy(groups[g].entries[e])), rel);
+                if (!named) adds = true;
+            }
+            if (adds) continue;
+        }
         size_t most = 0;
         for (size_t g = 1; g < groups.size(); ++g) if (kind.count[g] > kind.count[most]) most = g;
         // A language compiled as one run takes its first file as the program's own, and a pattern gives its

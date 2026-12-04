@@ -1,0 +1,9 @@
+<Project>
+  <!-- Read by every project under toolchain\ before its own settings (MSBuild's Directory.Build.props): the programs
+       are given msbuild\utf8.manifest, so that names in arguments, files and messages are UTF-8 in all of them alike. -->
+  <ItemDefinitionGroup>
+    <Manifest>
+      <AdditionalManifestFiles>$(MSBuildThisFileDirectory)msbuild\utf8.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+  </ItemDefinitionGroup>
+</Project>

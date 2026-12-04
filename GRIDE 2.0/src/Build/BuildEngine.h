@@ -74,7 +74,7 @@ namespace Gride
             };
             shalimar = gcnew Regex(R"RX(^Error: line (?<line>\d+):\s*(?<msg>.*)$)RX", RegexOptions::CultureInvariant);
             // shalimar compiling a program's other files names each one ("shalimar: also compiled linalg.shl"): output too
-            banner = gcnew Regex(R"RX(^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled ))RX", o);
+            banner = gcnew Regex(R"RX(^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled |.+ - 0 errors\b))RX", o);
             location = gcnew Regex(R"RX(^(?>\s*)(?<file>[^:(]*(?::[\\/][^:(]*)?)(?::(?<line>\d+)(?::(?<col>\d+))?:|\((?<line>\d+)(?:,(?<col>\d+))?\)\s*:))RX", RegexOptions::CultureInvariant);
         }
 
@@ -353,11 +353,42 @@ namespace Gride
             stepDone = gcnew System::Threading::AutoResetEvent(false);
         }
 
+        // The program the block built last, by project, configuration and target. A .pro that also holds Black's
+        // "configurations" entry is built from that entry - its outDir, its outputName - and Run and Debug looked where
+        // Grey's own configuration puts the program: "no out\Debug\Win\p.exe - build it first", or an older exe left
+        // there (the review of 2026-12-02). What the build said it made is what is run.
+        static Dictionary<String^, String^>^ blockPrograms = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+        static String^ ProgramKey(GrideProject^ p)
+        {
+            BuildConfiguration^ c = p->ActiveConfig();
+            return String::Concat(p->FilePath, "|", c == nullptr ? String::Empty : c->Name, "|", p->TargetValue.ToString());
+        }
+        static void RememberProgram(GrideProject^ p, String^ program)
+        {
+            if (p == nullptr || String::IsNullOrEmpty(p->FilePath)) return;
+            System::Threading::Monitor::Enter(blockPrograms);
+            try
+            {
+                if (String::IsNullOrEmpty(program)) blockPrograms->Remove(ProgramKey(p));
+                else blockPrograms[ProgramKey(p)] = program;
+            }
+            finally { System::Threading::Monitor::Exit(blockPrograms); }
+        }
+
         static String^ OutputFileOf(GrideProject^ p)
         {
             TargetInfo^ t = TargetInfo::Get(p->TargetValue);
             String^ name = String::IsNullOrWhiteSpace(p->OutputName) ? p->Name : p->OutputName->Trim();
-            return Path::Combine(p->OutputDirectory(), String::Concat(name, t->ExeExt));
+            String^ own = Path::Combine(p->OutputDirectory(), String::Concat(name, t->ExeExt));
+            if (!String::IsNullOrEmpty(p->FilePath))
+            {
+                String^ built = nullptr;
+                System::Threading::Monitor::Enter(blockPrograms);
+                try { blockPrograms->TryGetValue(ProgramKey(p), built); }
+                finally { System::Threading::Monitor::Exit(blockPrograms); }
+                try { if (!String::IsNullOrEmpty(built) && File::Exists(built)) return built; } catch (Exception^) { }
+            }
+            return own;
         }
 
         // RIDE's configuration: Debug unless the name says Release
@@ -409,9 +440,11 @@ namespace Gride
                     if (!ok && !token.IsCancellationRequested && (action == BuildAction::Build || action == BuildAction::Rebuild))
                         ok = NativeFallback(action == BuildAction::Rebuild);
                     if (ok && blockProgram != nullptr && blockProgram->Length > 0) res->OutputFile = blockProgram;
+                    if (ok) RememberProgram(project, blockProgram);
                 }
                 else
                 {
+                RememberProgram(project, nullptr);       // Grey's own planner builds where Grey's own configuration says
                 if (whyNot->Length > 0) Out(String::Concat("[", whyNot, " - this build is planned by Grey's own planner, not by compile.dll]"));
                 if (action != BuildAction::Clean) ok = NamesKnown();
                 if (ok && (action == BuildAction::Clean || action == BuildAction::Rebuild)) ok = Clean();
@@ -751,8 +784,18 @@ namespace Gride
                         {
                             GrideBlock::BlockStep^ step = plan->Steps[read];
                             String^ text = w->Text;
+                            int errorsBefore = errors;
                             ReadDiagnostics(step, text);
-                            if (w->Code == ToolRunner::ExitStartFailed) text = String::Concat(text, step->Tool, " could not be run: ", step->Program, "\r\n");
+                            // A step that failed with nothing the list could read - a compiler that crashed - still gets its
+                            // row, as Grey's own planner gives it one: the build said "failed (0 error(s))" over an empty list.
+                            if (w->Code != 0 && w->Code != ToolRunner::ExitCancelled && w->Code != ToolRunner::ExitStartFailed && errors == errorsBefore)
+                                AddMessage("error", String::Format("{0} exited with code {1} and no message the list could place - the Output pane has what it said.", step->Tool, w->Code),
+                                           String::IsNullOrEmpty(step->Source) ? nullptr : step->Source, 0);
+                            if (w->Code == ToolRunner::ExitStartFailed)
+                            {
+                                text = String::Concat(text, step->Tool, " could not be run: ", step->Program, "\r\n");
+                                AddMessage("error", String::Concat(step->Tool, " could not be run: ", step->Program), nullptr, 0);
+                            }
                             plan->Ran(read, w->Code == 0);
                             SayLog(plan->Finished(read, w->Code, text, w->Seconds));
                             if (w->Code != 0)
@@ -965,7 +1008,7 @@ namespace Gride
         {
             if (!Directory::Exists(outDir)) { Out("Nothing to clean."); return true; }
             // a CCS project's program goes to the temporary directory (RIDE's ride-ccs-<name>), which Clean may empty too
-            bool ccsScratch = project->IsCcs && PathUtil::IsStrictlyUnder(GrideProject::CcsBuildRoot(project->Name), outDir);
+            bool ccsScratch = project->IsCcs && PathUtil::IsStrictlyUnder(GrideProject::CcsBuildRoot(project->Name, project->Ccs->Dir), outDir);
             if (!PathUtil::IsStrictlyUnder(projectDir, outDir) && !ccsScratch)
             {
                 AddMessage("error", String::Format("Refusing to clean '{0}': it is not inside the project folder.", outDir), nullptr, 0);
@@ -1523,7 +1566,20 @@ namespace Gride
                 ToolDefinition^ t = id == nullptr ? nullptr : settings->GetTool(id);
                 if (t != nullptr) sb->AppendLine(t->ExecutablePath)->AppendLine(t->Arguments)->AppendLine(t->IncludeSwitch)
                                     ->AppendLine(t->DefineSwitch)->AppendLine(t->Environment)->AppendLine(t->SetupScript);
+                // The flags the tool is given for this configuration - a CCS project's level, -g and --no_compress, the
+                // Compiler Options of a lone file - and the tool itself by its time: none of them was in the stamp, so a
+                // changed option, a .cproject edited in CCS or a compiler replaced by Setup built nothing (the review of
+                // 2026-12-02).
+                if (t != nullptr)
+                {
+                    try { sb->AppendLine(ConfigFlags(t)); } catch (Exception^) { }
+                    try { String^ exe = t->ResolvedPath(); if (!String::IsNullOrEmpty(exe) && File::Exists(exe)) sb->AppendLine(File::GetLastWriteTimeUtc(exe).Ticks.ToString()); } catch (Exception^) { }
+                }
             }
+            // the include folders of this configuration (a CCS project's are its own), the project's compiler word, and
+            // whether a .c file is C++ here
+            if (config->IncludePathsHere != nullptr) sb->AppendLine(String::Join("|", config->IncludePathsHere->ToArray()));
+            sb->AppendLine(project->Toolchain)->AppendLine(project->CAsCpp || settings->TreatCAsCpp ? "c as c++" : String::Empty);
             return sb->ToString();
         }
 
@@ -1537,6 +1593,8 @@ namespace Gride
               ->AppendLine(String::Join("|", libs->ToArray()))->AppendLine(String::Join("|", cmdFiles->ToArray()))
               ->AppendLine(String::Join("|", config->LibraryDirs->ToArray()))
               ->AppendLine(crtLibs == nullptr ? String::Empty : crtLibs)->AppendLine(ownPdb ? "/DEBUG" : String::Empty);
+            // a command file edited: its time is part of what the link reads
+            for each (String^ c in cmdFiles) { try { if (File::Exists(c)) sb->AppendLine(File::GetLastWriteTimeUtc(c).Ticks.ToString()); } catch (Exception^) { } }
             return sb->ToString();
         }
 
@@ -1799,6 +1857,8 @@ namespace Gride
             va["out"] = u->ObjFile;
             va["AsmFile"] = u->AsmFile; va["ObjFile"] = u->ObjFile; va["Name"] = u->Stem;
             ToolPass^ assemble = Pass(assembler, va, ToolEnvironment(assembler));
+            // compact instructions off is the assembler's to honour (cpp11 -S only passes the word to an asm6x it runs)
+            if (target->Emulated && ConfigFlags(settings->GetTool(ToolIds::CompilerCpp11))->Contains("--no_compress")) assemble->Args = String::Concat(assemble->Args, " --no_compress");
             assemble->Removed = gcnew array<String^>{ u->ObjFile };
             assemble->Writes = u->ObjFile;
             assemble->Step = "assemble";

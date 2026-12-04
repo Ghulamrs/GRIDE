@@ -188,6 +188,18 @@ namespace Gride
         // the files of the program, so a leaf name the debugger says can be opened
         void SetSourceFiles(IEnumerable<String^>^ files) { sources->Clear(); if (files != nullptr) for each (String^ f in files) sources->Add(f); }
 
+        // how many names two paths share counted from their ends, whatever the case and the slashes: 0 where
+        // the files' own names differ
+        static int SharedTail(String^ a, String^ b)
+        {
+            array<wchar_t>^ slashes = gcnew array<wchar_t>{ L'\\', L'/' };
+            array<String^>^ x = a->Split(slashes, StringSplitOptions::RemoveEmptyEntries);
+            array<String^>^ y = b->Split(slashes, StringSplitOptions::RemoveEmptyEntries);
+            int n = 0;
+            while (n < x->Length && n < y->Length && String::Compare(x[x->Length - 1 - n], y[y->Length - 1 - n], true) == 0) n++;
+            return n;
+        }
+
         // a file as the debugger named it (a leaf, or a path) to the project's own
         String^ ResolveFile(String^ named)
         {
@@ -195,9 +207,12 @@ namespace Gride
             try
             {
                 if (Path::IsPathRooted(named) && File::Exists(named)) return Path::GetFullPath(named);
-                String^ leaf = Path::GetFileName(named->Replace(L'/', L'\\'));
-                for each (String^ f in sources) if (String::Compare(Path::GetFileName(f), leaf, true) == 0) return f;
-                for each (String^ f in breakpoints->Keys) if (String::Compare(Path::GetFileName(f), leaf, true) == 0) return f;
+                // of the files of its name, the one that shares the most of its path: a\util.c is not b\util.c
+                String^ best = nullptr;
+                int most = 0;
+                for each (String^ f in sources) { int n = SharedTail(f, named); if (n > most) { most = n; best = f; } }
+                for each (String^ f in breakpoints->Keys) { int n = SharedTail(f, named); if (n > most) { most = n; best = f; } }
+                if (best != nullptr) return best;
             }
             catch (Exception^) { }
             return named;
@@ -1093,7 +1108,7 @@ namespace Gride
             l->Program = program;
             if (!BuildEngine::IsDebugConfig(cfg->Name))
             {
-                l->WhyNot = String::Concat(shalimar ? Str(ShalimarWords::ReleaseHasNoSession) : Str("release is built without -g"), " - choose Debug on the toolbar, then F5");
+                l->WhyNot = String::Concat(shalimar ? Str(ShalimarWords::ReleaseHasNoSession) : Str("release is built without -g"), " - choose Debug on the toolbar, then F8");
                 return l;
             }
             bool emitsLines = compiler == nullptr || !compiler->TakesArch() || (td != nullptr && !String::IsNullOrEmpty(td->DebugInfo));
@@ -1133,7 +1148,7 @@ namespace Gride
                 {
                     l->Tool = vmDef; l->Session = vmDef->Session; l->Program = assembly;
                     String^ rt = shalimar && !String::IsNullOrEmpty(shalimarRuntimeDir) ? PathUtil::Quote(shalimarRuntimeDir) : String::Empty;
-                    l->Command = String::Concat(PathUtil::Quote(vm), " ", vmDef->OperationArgs("debug")->Replace("$(Program)", assembly)->Replace("$(ShalimarRuntimeDir)", rt)->Trim());
+                    l->Command = String::Concat(PathUtil::Quote(vm), " ", vmDef->OperationArgs("debug")->Replace("$(Program)", ProgramLauncher::AssemblyFiles(assembly))->Replace("$(ShalimarRuntimeDir)", rt)->Trim());
                 }
                 if (l->Session == nullptr) l->WhyNot = String::Concat(l->Tool->Name, " has no session in toolchain.json - nothing knows how to drive it");
                 return l;
@@ -1507,9 +1522,12 @@ namespace Gride
             return DebugTranscript::ReadMemoryBytes(dialect, said, session->Marker, length);
         }
 
+        // While the program runs the debugger takes no word: a breakpoint toggled then is remembered and sent before the
+        // next move, at the program's next stop. It was dropped, though the gutter showed it (the review of 2026-12-02).
         virtual void BreakpointsChanged() override
         {
             if (state == DebugState::Break) SetEveryBreakpoint();
+            else breakpointsStale = true;
         }
 
         // the program's input, where the session can hand it over (gride-dbg's ".input"): at once, even
@@ -1551,13 +1569,17 @@ namespace Gride
         DebugStop^ last;
         Object^ gate;
         volatile bool moving;
+        bool breakpointsStale;          // toggled while the program ran: sent before the next move
         bool onConsole;
         String^ entryFile;      // where main() starts (Start's), for the stop there
         int entryLine;
 
         String^ Fill(String^ templ, String^ file, int line)
         {
-            return templ->Replace("$(File)", Path::GetFileName(file))->Replace("$(Line)", line.ToString());
+            // $(File) is the file's name alone, for a debugger that knows a source by its name (cdb, gdb, lldb);
+            // $(Path) is its whole path, for one that tells two sources of one name apart by their folders
+            // (gride-dbg 1.3, sim6747 1.8, vm6747 1.5)
+            return templ->Replace("$(Path)", file)->Replace("$(File)", Path::GetFileName(file))->Replace("$(Line)", line.ToString());
         }
 
         // every stored breakpoint: clear, then break each (RIDE's SetEveryBreakpoint)
@@ -1586,6 +1608,7 @@ namespace Gride
         void BeginMove(String^ command, bool stepping)
         {
             if (moving) return;
+            if (breakpointsStale && state == DebugState::Break) { breakpointsStale = false; SetEveryBreakpoint(); }
             moving = true;
             if (state != DebugState::Running) SetState(DebugState::Running);
             ThreadPool::QueueUserWorkItem(gcnew WaitCallback(gcnew Move(this, command, stepping), &Move::Run));

@@ -113,11 +113,17 @@ namespace Gride
                 if (c->Link->RomModel == 1) link->Add("--rom_model");
                 else if (c->Link->RomModel == 0) link->Add("--ram_model");
                 b->LinkFlags = String::Join(" ", link);
-                b->OutputDir = Path::Combine(GrideProject::CcsBuildRoot(r->Name), b->Name);
+                b->OutputDir = Path::Combine(GrideProject::CcsBuildRoot(r->Name, r->Dir), b->Name);
                 for each (String^ i in c->Includes) b->IncludePathsHere->Add(Native(i));
                 for each (String^ s in c->Link->SearchPaths) b->LibraryDirs->Add(Native(s));
                 b->LibrariesHere->AddRange(c->Link->Libraries);
                 for each (String^ e in c->Excluded) b->ExcludedFiles->Add(Native(r->Dir + "/" + e));
+                // A source another configuration builds and this one does not is excluded here by where it is: CCS names
+                // a linked file by its name in the project, and such a file excluded from one configuration was built
+                // there all the same (the review of 2026-12-02).
+                for each (CcsConfig^ other in r->Configs)
+                    for each (String^ s in other->Sources)
+                        if (!c->Sources->Contains(s) && !b->ExcludedFiles->Contains(Native(s))) b->ExcludedFiles->Add(Native(s));
                 b->LinkerCommandFiles = gcnew List<String^>();
                 for each (String^ cmd in c->Link->CmdFiles) b->LinkerCommandFiles->Add(Native(cmd));
                 p->Configurations->Add(b);
@@ -137,7 +143,7 @@ namespace Gride
                 for each (String^ name in gcnew array<String^>{ "Debug", "Release" })
                 {
                     BuildConfiguration^ b = gcnew BuildConfiguration(name);
-                    b->OutputDir = Path::Combine(GrideProject::CcsBuildRoot(r->Name), name);
+                    b->OutputDir = Path::Combine(GrideProject::CcsBuildRoot(r->Name, r->Dir), name);
                     b->LinkerCommandFiles = gcnew List<String^>();
                     p->Configurations->Add(b);
                 }

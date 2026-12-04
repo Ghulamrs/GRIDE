@@ -639,10 +639,10 @@ namespace Gride { namespace UI {
     bool MainForm::HasProject() { return ContextProject() != nullptr; }
     bool MainForm::HasWritableProject() { GrideProject^ p = ContextProject(); return p != nullptr && !p->IsReadOnly; }
     bool MainForm::HasSelectedFile() { return explorer->SelectedFile != nullptr; }
-    bool MainForm::CanBuild() { Workspace^ w = BuildSpace(); return w != nullptr && w->Projects->Count > 0 && !engine->IsBuilding && !debugger->IsActive && !runner->IsRunning; }
+    bool MainForm::CanBuild() { Workspace^ w = BuildSpace(); return w != nullptr && w->Projects->Count > 0 && !engine->IsBuilding && !debugger->IsActive && !runner->IsRunning && !ProgramRunner::IsVerifying; }
     bool MainForm::CanBatch() { return workspace != nullptr && CanBuild(); }     // a lone file has no batch
-    bool MainForm::IsBuilding() { return engine->IsBuilding || runner->IsRunning; }
-    bool MainForm::IsRunning() { return runner->IsRunning; }
+    bool MainForm::IsBuilding() { return engine->IsBuilding || runner->IsRunning || ProgramRunner::IsVerifying; }
+    bool MainForm::IsRunning() { return runner->IsRunning || ProgramRunner::IsVerifying; }
     bool MainForm::IsDebugging() { return debugger->IsActive; }
     bool MainForm::IsInBreak() { return debugger->State == DebugState::Break; }
     bool MainForm::CanStartDebug() { return IsInBreak() || CanBuild(); }

@@ -746,12 +746,14 @@ int Process::readAny(std::string& into, bool* isStderr, int timeoutMs) {
     }
 }
 
+namespace { bool crashCode(DWORD code) { return code >= 0xC0000000u && code < 0xD0000000u; } }
+
 bool Process::ended(int* status) {
     if (!held_->child) return true;
     if (!held_->reaped && WaitForSingleObject(held_->child, 0) == WAIT_OBJECT_0) {
         DWORD code = 0;
         GetExitCodeProcess(held_->child, &code);
-        held_->status = static_cast<int>(code);
+        held_->status = crashCode(code) ? static_cast<int>(code & 0x7FFFFFFFu) : static_cast<int>(code);      // as finish() below
         held_->reaped = true;
     }
     if (held_->reaped && status) *status = held_->status;
@@ -763,7 +765,11 @@ int Process::finish() {
         WaitForSingleObject(held_->child, INFINITE);
         DWORD code = 0;
         GetExitCodeProcess(held_->child, &code);
-        held_->status = static_cast<int>(code);
+        // A program that crashed ends with Windows' own code - 0xC0000005 - which is negative as an int, and below zero
+        // means "could not be started" to every caller: the compiler's last words were thrown away for "could not run
+        // cpp11". The top bit is taken off; compile.cpp's showFailed writes the code back in full. Only of a stop code
+        // (0xC...): a program of the user's that returns -1 still returned -1.
+        held_->status = crashCode(code) ? static_cast<int>(code & 0x7FFFFFFFu) : static_cast<int>(code);
         held_->reaped = true;
         CloseHandle(held_->child);
         held_->child = NULL;

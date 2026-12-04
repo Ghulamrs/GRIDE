@@ -112,6 +112,8 @@ private:
     Configuration c_;
     std::string config_, configName_;  // the kind (Debug | Release) and the name as asked for
     bool debug_;
+    Words linkReads_;                  // what the link reads beside the objects: the project's own linker command file
+    Words projectCmds_;                // linker command files among the project's own files (1.5)
     std::string outDir_, objDir_;
     Named names_;                      // what a project's lists may use as $(NAME)
     Table table_;
@@ -135,8 +137,20 @@ private:
 
     bool optionApplies(const OptionDef &o, const ToolDef &tool) const;
     Words configFlags(const ToolDef &tool, bool lineTable);
-    bool asCpp(const std::string &path) const { return !p_.cAsCpp.empty() && same(extension(path), ".c") && d_.language("C++") != 0; }
+    // "Treat .c as .cpp" for this file - not where its group, the project or the settings name a compiler of C alone:
+    // files given to c90 by name are C (1.4; with the option on such a group was refused, "c90 does not compile C++")
+    bool asCpp(const std::string &path, const std::string &group) const {
+        if (p_.cAsCpp.empty() || !same(extension(path), ".c") || d_.language("C++") == 0) return false;
+        const Group *g = p_.group(group);
+        std::string word;
+        if (g && !g->toolchain.empty() && !same(g->toolchain, "auto")) word = g->toolchain;
+        else if (!p_.toolchain.empty() && !same(p_.toolchain, "auto")) word = p_.toolchain;
+        else if (!cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto")) word = cx_.settings.compiler;
+        const ToolDef *named = word.empty() ? 0 : d_.toolOfWord(word);
+        return !(named && named->takes("C") && !named->takes("C++"));
+    }
     void optionEnvironment(const ToolDef &tool, Step &step);
+    std::string optionValue(const OptionDef &o);
     void machineEnvironment(const ToolDef &tool, Step &step);
     Words includeFlags(const ToolDef &tool);
 
@@ -226,7 +240,7 @@ Words Planner::configFlags(const ToolDef &tool, bool lineTable) {
         for (size_t i = 0; i < tool.options.size(); ++i) {
             const OptionDef *o = d_.option(tool.options[i]);
             if (!o || !o->environment.empty() || !optionApplies(*o, tool)) continue;
-            std::string value = p_.option(d_, config_, o->id);
+            std::string value = optionValue(*o);
             Words add;
             if (same(o->control, "check")) {
                 if (value == "1" && !o->flagOn.empty()) add = cutWords(o->flagOn);
@@ -245,7 +259,52 @@ Words Planner::configFlags(const ToolDef &tool, bool lineTable) {
         for (size_t i = 0; i < r.size(); ++i) if (r[i] != "-g") kept.push_back(r[i]);
         r = kept;
     }
+    // The emulated target's compilers refuse -g with -O (the C6000 scheduler carries no source position through its
+    // packets), and a project's options are one set for every target: a level that builds for Windows stopped every
+    // file here. A Debug build keeps -g and is not optimised; a Release build keeps its level and has no line
+    // table - and the build says which (1.4).
+    if (t_->emulated && usesArch(tool)) {
+        std::string level;
+        bool g = false;
+        for (size_t i = 0; i < r.size(); ++i) {
+            if (r[i] == "-g") g = true;
+            else if (r[i].size() == 3 && r[i].compare(0, 2, "-O") == 0 && r[i] != "-O0") level = r[i];
+        }
+        if (g && !level.empty()) {
+            const std::string drop = debug_ ? level : std::string("-g");
+            Words kept;
+            for (size_t i = 0; i < r.size(); ++i) if (r[i] != drop) kept.push_back(r[i]);
+            r = kept;
+            warn(tool.name + " does not take -g with " + level + " for " + t_->arch + " yet: this " + config_ + " build is made " +
+                 (debug_ ? "with -g and without " + level : "with " + level + " and without -g, so it has no line table"));
+        }
+    }
     return r;
+}
+
+// A Compiler Option's value as the project has it, checked against what the option takes (1.4). Black writes "1", "0" and
+// one of the choices; a .pro written by hand may hold true, "true" or "-O3". A tick's true and false are read; anything
+// else, and a choice the option does not list, is said and the option's default built - "-O3" went to cpp11, which
+// knows no -O3 and refused every file with "unknown option".
+std::string Planner::optionValue(const OptionDef &o) {
+    std::string value = p_.option(d_, config_, o.id);
+    const std::string usual = o.defaultFor(config_);
+    if (same(o.control, "check")) {
+        if (same(value, "true") || same(value, "yes") || same(value, "on")) return "1";
+        if (same(value, "false") || same(value, "no") || same(value, "off")) return "0";
+        if (value != "1" && value != "0" && value != usual) {
+            warn("the project's option " + o.id + " is \"" + value + "\", which is neither 1 nor 0 - built as " + (usual.empty() ? "unset" : usual) + ", its default");
+            return usual;
+        }
+    } else if (same(o.control, "choice") && !o.choices.empty() && !value.empty() && value != usual) {
+        bool listed = false;
+        for (size_t i = 0; i < o.choices.size(); ++i) if (o.choices[i] == value) listed = true;
+        if (!listed) {
+            warn("the project's option " + o.id + " is \"" + value + "\", which is not one of " + join(o.choices, ", ") + " - built with " + (usual.empty() ? "none" : usual) + ", its default");
+            return usual;
+        }
+    }
+    return value;
 }
 
 // the variables a Compiler Option sets (CPP11_DECLINES): set when the option is on, absent when it is off
@@ -253,7 +312,7 @@ void Planner::optionEnvironment(const ToolDef &tool, Step &step) {
     for (size_t i = 0; i < tool.options.size(); ++i) {
         const OptionDef *o = d_.option(tool.options[i]);
         if (!o || o->environment.empty()) continue;
-        std::string value = p_.option(d_, config_, o->id);
+        std::string value = optionValue(*o);
         if (same(o->control, "check")) { if (value != "1") continue; }
         else if (value.empty()) continue;
         step.environment.push_back(std::make_pair(o->environment, value));
@@ -317,11 +376,23 @@ const ToolDef *Planner::choose(Source &s) {
     const LanguageDef &lang = *s.language;
     const Group *g = p_.group(s.file.group);
     std::string word, from;
+    bool settingsWord = false;
     if (g && !g->toolchain.empty() && !same(g->toolchain, "auto")) { word = g->toolchain; from = "the group " + g->name + " names " + word; }
     else if (!p_.toolchain.empty() && !same(p_.toolchain, "auto")) { word = p_.toolchain; from = "the project names " + word; }
-    else if (!cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto")) { word = cx_.settings.compiler; from = "the settings name " + word; }
+    else if (!cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto")) { word = cx_.settings.compiler; from = "the settings name " + word; settingsWord = true; }
     std::string ext = extension(s.file.path);
     const ToolDef *own = d_.toolFor(*t_, lang.role);
+    // The settings' word is the compiler a project that names none is given where it can be - not a rule over every
+    // project: "cl" there refused every tms6747 build ("cl does not build for tms6747"), and "cpp11" every C file. Where
+    // its compiler does not take the file or the target, the file's own does (the review of 2026-12-02).
+    if (settingsWord) {
+        const ToolDef *named = d_.toolOfWord(word);
+        if (!named || !named->takes(lang.name) || !named->serves(t_->arch)) {
+            note("the settings name " + word + ", which " + (!named ? "is no compiler toolchain.json knows" : !named->serves(t_->arch) ? "does not build for " + t_->arch : "does not compile " + lang.name) +
+                 ": a file's own compiler is used there");
+            word.clear();
+        }
+    }
     if (!word.empty()) {
         const ToolDef *named = d_.toolOfWord(word);
         if (!named) { error("\"" + word + "\" is not a compiler toolchain.json knows (" + from + ")", s.file.path); return 0; }
@@ -360,6 +431,10 @@ void Planner::finish(Step &step, const ToolDef &tool) {
     step.encoding = tool.outputEncoding;
     step.diagnostics = tool.diagnostics;
     step.stamp = stampOf(step);
+    // The tool itself is part of what a step is: a compiler replaced where it stood - a Setup upgrade - left every
+    // step "up to date" with the old one's objects (the review of 2026-12-02). Its time goes into the stamp.
+    long long when = cx_.fs.modified(step.program);
+    if (when) step.stamp = stampHash(step.stamp + "@" + std::to_string(when));
 }
 
 Step Planner::make(const std::string &kind, const ToolDef &tool, const std::string &operation, const std::string &forFile, bool &ok) {
@@ -464,12 +539,21 @@ Plan Planner::run() {
         const ProjectFile &f = all.files[i];
         if (d_.header(f.path)) { if (!f.missing) headers.push_back(f.path); continue; }
         if (!p_.builds(f.group) || excluded(p_.excludeFromBuild, f.relative)) continue;
+        // A linker command file among the project's files is the project's (1.5): Grey adds board.cmd to a C6747
+        // project as a file, and the block linked GRIDE's flat memory all the same. A .cmd is also a batch script on
+        // this machine, so only one that speaks of MEMORY or SECTIONS is taken.
+        if (t_->emulated && !f.missing && endsWith(f.path, ".cmd")) {
+            std::string text;
+            if (cx_.fs.read(f.path, text) && (text.find("MEMORY") != std::string::npos || text.find("SECTIONS") != std::string::npos))
+                projectCmds_.push_back(f.path);
+            continue;
+        }
         const LanguageDef *lang = d_.languageOf(f.path);
         if (!lang) continue;                      // a group can hold anything: notes, a Makefile
         if (f.missing) { error("the build names " + f.relative + ", and it is not there: put it back, or take it out of the group " + f.group, f.path); continue; }
         Source s;
         s.file = f;
-        s.asCpp = asCpp(f.path);
+        s.asCpp = asCpp(f.path, f.group);
         if (s.asCpp) lang = d_.language("C++");
         s.language = lang;
         sources.push_back(s);
@@ -484,7 +568,7 @@ Plan Planner::run() {
             Source s;
             s.file.path = single;
             s.file.relative = forward(relative(p_.folder, single));
-            s.asCpp = asCpp(single);
+            s.asCpp = asCpp(single, std::string());
             s.language = s.asCpp ? d_.language("C++") : lang;
             sources.push_back(s);
         }
@@ -557,7 +641,14 @@ Plan Planner::run() {
             // GRIDE's assembler and linker; only a compiler without it goes to the Debug assembler and linker
             bool lineTable = true;
             std::string syntax;
-            if (!writesObject && ownCodeView(*compiler)) syntax = get(compiler->asmSyntaxFlags, "ownCodeView");
+            // The machine's own assembler, asked for (the native-tools question): it reads its own spelling, and no
+            // line table of GRIDE's. The compilers were given GRIDE's masm spelling and -g, and ml64 refused every
+            // file - a yes to the question could not succeed (the review of 2026-12-02).
+            if (!writesObject && native && t_->host && d_.toolFor(*t_, "nativeAssembler") && compiler->asmSyntaxFlags.count("nativeAssembler")) {
+                syntax = get(compiler->asmSyntaxFlags, "nativeAssembler");
+                if (debug_) { lineTable = false; note("the machine's own assembler takes no line table from " + compiler->name + ": this build is not one for the debugger"); }
+            }
+            else if (!writesObject && ownCodeView(*compiler)) syntax = get(compiler->asmSyntaxFlags, "ownCodeView");
             else if (!writesObject && codeViewTarget(*compiler) && !native) {
                 const ToolDef *carrier = d_.toolFor(*t_, "debugAssembler");
                 if (carrier && !cx_.findTool(*carrier, t_, 0).empty()) { viaClang = true; clang = true; syntax = get(compiler->asmSyntaxFlags, "codeview"); }
@@ -612,6 +703,10 @@ Plan Planner::run() {
         bool ok;
         Step step = make("assemble", *as, "assemble", asmFile, ok);
         if (!ok) continue;
+        // "Compact 16-bit instructions" off is the assembler's to honour: cpp11 -S passes the word on only when it runs
+        // asm6x itself, so in a planned build the option changed nothing (the review of 2026-12-02). The whole program.
+        const OptionDef *compress = d_.option("cpp11.compress");
+        if (t_->emulated && compress && optionValue(*compress) == "0") step.argv.insert(step.argv.begin(), "--no_compress");
         step.shown = leaf(asmFile);
         step.why = asWhy;
         step.inputs = one(asmFile);
@@ -624,7 +719,9 @@ Plan Planner::run() {
 
     for (size_t i = 0; i < compiles.size(); ++i) plan_.steps.push_back(compiles[i]);
     for (size_t i = 0; i < assembles.size(); ++i) plan_.steps.push_back(assembles[i]);
-    plan_.asksNative = cx_.settings.askNative && !native && (d_.toolFor(*t_, "nativeAssembler") || d_.toolFor(*t_, "nativeLinker"));
+    // Not on the emulated target: TI's linker wants TI's runtime, which the block does not plan - asked, a yes linked
+    // TI's lnk6x against RTS6x and failed on __TI_STACK_END (the review of 2026-12-02).
+    plan_.asksNative = cx_.settings.askNative && !native && !t_->emulated && (d_.toolFor(*t_, "nativeAssembler") || d_.toolFor(*t_, "nativeLinker"));
 
     if (r_.action == CompileFile || !plan_.runnable()) return plan_;
     if (cross) {
@@ -799,8 +896,20 @@ bool Planner::emulatedLibraries(const std::string &unit) {
     table_["LibDirFlags"] = dirs;
 
     std::string cmd = c_.linkerCmd.empty() ? std::string() : inProject(c_.linkerCmd);
+    if (cmd.empty() && !projectCmds_.empty()) {
+        cmd = projectCmds_[0];
+        note("the linker command file is the project's own " + leaf(cmd) + ", from among its files");
+        // lnk6x links one command file; a second is said, as lnk6x itself says it of two on its command line
+        for (size_t i = 1; i < projectCmds_.size(); ++i)
+            warn("the project has a second linker command file, " + leaf(projectCmds_[i]) + ", which is not linked - " + leaf(cmd) + " is; name the one to link as the configuration's linkerCmd");
+    }
+    linkReads_.clear();
+    if (!cmd.empty() && cx_.fs.isFile(cmd)) linkReads_.push_back(cmd);      // the project's own: an edit of it links again
     if (cmd.empty() || !cx_.fs.isFile(cmd)) {
         const LinkerCommandFileDef *f = d_.linkerCommandFile(t_->linkerCommandFile);
+        // a command file the configuration names and that is not there: GRIDE's own memory map was linked in its
+        // place without a word, and a board's program was placed where no board has memory
+        if (!cmd.empty()) warn("the linker command file " + c_.linkerCmd + " is not there - " + (f && !f->name.empty() ? "GRIDE's own " + f->name + ", one flat memory, is linked in its place" : "none is linked"));
         cmd.clear();
         if (f && !f->name.empty()) {
             cmd = combine(objDir_, f->name);
@@ -820,7 +929,9 @@ void Planner::link(const std::vector<Source> &sources, const Words &objects, con
     // went through clang; else the target's
     const ToolDef *ld = 0;
     std::string why;
-    if (native && d_.toolFor(*t_, "nativeLinker")) { ld = d_.toolFor(*t_, "nativeLinker"); why = "the machine's own linker, asked for"; }
+    if (native && t_->emulated && d_.toolFor(*t_, "nativeLinker"))
+        warn("TI's own linker wants TI's runtime, which this build does not carry: " + (d_.toolFor(*t_, "linker") ? d_.toolFor(*t_, "linker")->name : std::string("the target's linker")) + " links it with RTS6x");
+    else if (native && d_.toolFor(*t_, "nativeLinker")) { ld = d_.toolFor(*t_, "nativeLinker"); why = "the machine's own linker, asked for"; }
     if (!ld && clObjects && t_->host) {
         const char *roles[2] = { "debugLinker", "nativeLinker" };
         for (int i = 0; i < 2 && !ld; ++i) {
@@ -851,6 +962,7 @@ void Planner::link(const std::vector<Source> &sources, const Words &objects, con
     step.shown = leaf(plan_.program);
     step.why = why + (runtime_.empty() ? std::string() : "; runtime: " + runtime_);
     step.inputs = objects;
+    for (size_t i = 0; i < linkReads_.size(); ++i) step.inputs.push_back(linkReads_[i]);
     step.outputs = one(plan_.program);
     step.wave = 2;
     machineEnvironment(*ld, step);

@@ -204,7 +204,7 @@ namespace Gride { namespace UI {
     void MainForm::CancelBuild()
     {
         // RIDE's Build > Stop ends a running program the same way, and everything it started
-        if (runner->IsRunning) { StopProgram(); return; }
+        if (runner->IsRunning || ProgramRunner::IsVerifying) { StopProgram(); return; }
         engine->Cancel();
         afterBuild = AfterBuild::Nothing;
         SetStatus("Cancelling build...");
@@ -331,6 +331,8 @@ namespace Gride { namespace UI {
 
     void MainForm::StopProgram()
     {
+        // a Verify runs its two programs on a thread of its own, outside the runner: Stop Program ends it too
+        if (ProgramRunner::IsVerifying) { SetStatus("Stopping Verify..."); ProgramRunner::StopVerify(); return; }
         if (!runner->IsRunning) return;
         SetStatus("Stopping the program...");
         runner->Stop();
@@ -581,8 +583,17 @@ namespace Gride { namespace UI {
             for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang, p->CAsCpp) == Language::Shalimar) shalimar = true;
             String^ shmrt = shalimar ? RideToolchain::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::RideRoot, cfg->IsDebug) : nullptr;
             DebugLaunch^ launch = DebuggerChoice::For(p, cfg, tc, settings, program, AssemblyProgramFor(p, cfg, tc), shalimar, shmrt);
-            if (!launch->Possible) output->Append("Debug", launch->WhyNot + " - the placeholder stands in");
-            else if (launch->Kind == DebuggerKind::Shalimar) engine = gcnew ShalimarSession(launch);
+            if (!launch->Possible)
+            {
+                // No debugger for this build - a Release has no line table, or none is installed: it is said, and no
+                // session starts, as in Grey and White. The placeholder stood in: it stepped through the text of main and
+                // filled Registers and Memory with values of its own making, which read as the program's (the review of
+                // 2026-12-02).
+                output->Append("Debug", launch->WhyNot);
+                SetStatus(launch->WhyNot);
+                return;
+            }
+            if (launch->Kind == DebuggerKind::Shalimar) engine = gcnew ShalimarSession(launch);
             else engine = gcnew ProcessDebugger(launch);
         }
         AttachDebugger(engine);
@@ -625,7 +636,7 @@ namespace Gride { namespace UI {
         void Run()
         {
             int status = ProgramRunner::Verify(emulate, simulate, workDir, 65001, outName, missing, gcnew Action<String^>(this, &VerifyJob::Say));
-            form->OnRunExited(status, false);
+            form->OnRunExited(status, status == 3);
         }
     private:
         MainForm^ form;
@@ -819,6 +830,7 @@ namespace Gride { namespace UI {
         if (workspace != nullptr) workspace->IsDirty = true;
         RefreshBreakpointsPane();
         if (debugger->IsActive) debugger->BreakpointsChanged();     // toggling while stopped resends them (RIDE)
+        if (debugger->IsActive && debugger->State == DebugState::Running) SetStatus("The program is running: the breakpoint takes effect from its next stop");
     }
 
     void MainForm::OnBreakpointRemove(String^ file, int line)

@@ -216,7 +216,7 @@ namespace Gride { namespace Services {
             "^\\s*(?<file>[^:(]*(?::[\\\\/][^:(]*)?)(?::(?<line>\\d+)(?::(?<col>\\d+))?:|\\((?<line>\\d+)(?:,(?<col>\\d+))?\\)\\s*:)",
             RegexOptions::Compiled);
         // and shalimar naming the program's other files it compiled ("shalimar: also compiled linalg.shl"): output too
-        static initonly Regex^ banner = gcnew Regex("^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled )", RegexOptions::IgnoreCase | RegexOptions::Compiled);
+        static initonly Regex^ banner = gcnew Regex("^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled |.+ - 0 errors\\b)", RegexOptions::IgnoreCase | RegexOptions::Compiled);
         static initonly array<Regex^>^ builtIn = gcnew array<Regex^>{
             // MSVC / MASM / GRIDE:  kalman.c(4,9): error E10: ...   The file may hold a bracket of its own
             // ("C:\\Program Files (x86)\\...\\stdio.h(12): warning"): it runs to the bracketed number the severity follows,

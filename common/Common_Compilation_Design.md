@@ -344,8 +344,10 @@ GRIDE build   c-bank   Debug   x86_64-windows   12-11-2026 14:05:11   Black 1.5.
 tools         compile 1.0, toolchain.json as shipped; from C:\...\GRIDE\Black
 files         Sources: *.c -> main.c, account.c
 [1/4] compile   main.c       c90 1.3       chosen: by extension (.c is C; the project says auto)
+      c90: obj\Debug\Win\main.s - 0 errors
       c90.exe -S main.c -o obj\Debug\Win\main.s -arch x86_64-windows -O0 -g -D_DEBUG=1 -masm=masm
 [2/4] compile   account.c    c90 1.3       chosen: by extension (.c is C; the project says auto)
+      c90: obj\Debug\Win\account.s - 0 errors
       c90.exe -S account.c -o obj\Debug\Win\account.s -arch x86_64-windows -O0 -g -D_DEBUG=1 -masm=masm
       account.c(14): warning: 'rate' is read here and nothing has been assigned to it
 [3/4] assemble  main.s, account.s          masm 1.0
@@ -355,6 +357,15 @@ files         Sources: *.c -> main.c, account.c
       link.exe /nologo /subsystem:console /out:out\Debug\Win\c-bank.exe ... /DEBUG
 built         out\Debug\Win\c-bank.exe   0 errors, 1 warning   0.9 s
 ```
+
+**A file compiled with nothing wrong is one line** (the user's requirement, 2026-12-03; compile 1.6). GRIDE's own
+compilers say a clean compile in three lines - their © line, the file they wrote by its full name, and
+`c90: compilation completed successfully - 0 errors` - which with the step's line and the command told one file in
+five. The block takes the three out of what the step wrote and gives one, `c90: obj\Debug\Win\main.s - 0 errors`,
+as the item's second line: what came of the file, brief, before how it was asked. Anything else the compiler
+wrote - a warning, shalimar's "also compiled" - stays below the command; a compile that failed, a compiler
+run with `-nologo` and another maker's compiler are told as they were. The compilers themselves are not changed:
+run by hand they print their three lines. Black shows the line in its success colour.
 
 The `files` line says what each pattern of the build's groups gave (section 3.4); a file that was not there at
 the last build is marked `(new)`, and a pattern that matched nothing is named.

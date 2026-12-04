@@ -752,6 +752,34 @@ std::string objectFor(const std::string& dir, const std::string& source,
     if (dot != std::string::npos) leaf.resize(dot);
     return dir.empty() ? leaf + suffix : path::join(dir, leaf + suffix);
 }
+
+// The same for one source of a list, with a name of its own where two of the list share one: drivers/uart/init.c and
+// drivers/spi/init.c both gave init.s, written at the same time, and one program lost a file (the review of
+// 2026-12-02). The folder's name goes in front; where that is shared too, the file's place in the list.
+std::string objectFor(const std::string& dir, const std::vector<std::string>& sources, size_t i, const char* suffix) {
+    struct Stem {
+        static std::string of(const std::string& source) {
+            std::string leaf = path::filename(source);
+            size_t dot = leaf.find_last_of('.');
+            if (dot != std::string::npos) leaf.resize(dot);
+            for (size_t k = 0; k < leaf.size(); ++k) if (leaf[k] >= 'A' && leaf[k] <= 'Z') leaf[k] = static_cast<char>(leaf[k] - 'A' + 'a');
+            return leaf;
+        }
+        static std::string folded(const std::string& source) { return of(path::parent(source)) + "_" + of(source); }
+    };
+    bool shared = false, sharedFolded = false;
+    for (size_t k = 0; k < sources.size(); ++k) {
+        if (k == i) continue;
+        if (Stem::of(sources[k]) == Stem::of(sources[i])) shared = true;
+        if (Stem::folded(sources[k]) == Stem::folded(sources[i])) sharedFolded = true;
+    }
+    if (!shared) return objectFor(dir, sources[i], suffix);
+    std::string leaf = path::filename(sources[i]);
+    size_t dot = leaf.find_last_of('.');
+    if (dot != std::string::npos) leaf.resize(dot);
+    std::string name = path::filename(path::parent(sources[i])) + "_" + leaf + (sharedFolded ? "_" + std::to_string(i + 1) : std::string());
+    return dir.empty() ? name + suffix : path::join(dir, name + suffix);
+}
 }
 
 Recipe targetRecipe(const Toolchain& tool, ToolchainKind kind,
@@ -824,7 +852,7 @@ Recipe targetRecipe(const Toolchain& tool, ToolchainKind kind,
         for (size_t i = 0; i < sources.size(); ++i) {
             recipe.commands.push_back(quote(programOf(tool, kind)) + " -S" + archFlag(kind, arch) +
                                       " " + quote(sources[i]) + asCppFlag(kind, sources[i]) + " -o " +
-                                      quote(path::join(dir, objectFor(std::string(), sources[i], ".s"))) +
+                                      quote(path::join(dir, objectFor(std::string(), sources, i, ".s"))) +
                                       configFlags(tool, kind, config, arch) + includeFlags(tool, kind));
             recipe.command += (i > 0 ? " && " : "") + recipe.commands.back();
         }
@@ -905,7 +933,7 @@ Recipe objectRecipe(const Toolchain& tool, ToolchainKind kind,
 
     if (isEmulated(arch)) {
         for (size_t i = 0; i < sources.size(); ++i) {
-            std::string out = objectFor(objectDir, sources[i], ".s");
+            std::string out = objectFor(objectDir, sources, i, ".s");
             recipe.commands.push_back(quote(programOf(tool, kind)) + " -S" + archFlag(kind, arch) +
                                       " " + quote(sources[i]) + asCppFlag(kind, sources[i]) + " -o " + quote(out) +
                                       configFlags(tool, kind, config, arch) + includeFlags(tool, kind));
@@ -1075,7 +1103,7 @@ Recipe programRecipe(const Toolchain& tool, ToolchainKind kind,
         // Shalimar one beside the runtime, which the launch adds.
         recipe.assemblyPath = mine(productNamed("run")) + ".s";
         recipe.command = quote(programOf(tool, kind)) + " -S" + archFlag(kind, arch) + " " +
-                         quote(source) + " -o " + quote(recipe.assemblyPath) +
+                         quote(source) + asCppFlag(kind, source) + " -o " + quote(recipe.assemblyPath) +
                          configFlags(tool, kind, config, arch) + includeFlags(tool, kind);
         return recipe;
     }
@@ -1103,7 +1131,7 @@ Recipe programRecipe(const Toolchain& tool, ToolchainKind kind,
     // cc1 and cxx1 take sources only, so a library rides on F4, where the host links the objects;
     // the machine's own C++ takes them here. assemblerFlag as on F4: without it cpp11 writes the
     // GNU spelling and hands masm.exe clang's command line - "usage: asm -t x64 ..." in the first 4.0 install.
-    recipe.command = quote(program) + " " + quote(source) + " -o " +
+    recipe.command = quote(program) + " " + quote(source) + asCppFlag(kind, source) + " -o " +
                      quote(recipe.assemblyPath) + configFlags(tool, kind, config, arch) +
                      assemblerFlag(kind, arch, config) + includeFlags(tool, kind) +
                      (kind == ToolCxx ? libraryArguments(tool) : std::string());
@@ -1230,7 +1258,10 @@ bool prepareFor(ToolchainKind kind, Configuration config, const std::string& arc
 
 bool nativeToolsAvailable(const std::string& arch) {
     if (isEmulated(arch)) {
-        std::string ti = settings::ti();
+        // TI's compiler directory named under Tools, not a CCS merely found on the disk: the link takes TI's lnk6x
+        // only when it is named (compile.cpp: RTS6x and GRIDE's lnk6x otherwise). With a CCS found alone, a yes to
+        // "Use TI's lnk6x" ran GRIDE's lnk6x again and said TI's had failed as well (the review of 2026-12-02).
+        std::string ti = settings::namedTi();
         if (ti.empty()) return false;
         std::string lnk = path::join(path::join(ti, "bin"), "lnk6x.exe");
         return path::exists(lnk) || path::exists(path::join(path::join(ti, "bin"), "lnk6x"));

@@ -203,7 +203,7 @@ bool parseShalimar(const std::string& line, const std::string& source, Diagnosti
     return true;
 }
 
-Diagnostic parseDiagnostic(const std::string& text, const std::string& source) {
+Diagnostic parseDiagnostic(const std::string& text, const std::string& source, bool warningsToo) {
     Diagnostic d;
 
     std::string previous;
@@ -214,10 +214,13 @@ Diagnostic parseDiagnostic(const std::string& text, const std::string& source) {
                                                                     : end - at);
         if (!line.empty() && line[line.size() - 1] == '\r') line.resize(line.size() - 1);
 
-        if (parseGnu(line, d) || parseMsvc(line, d)) return d;
-        if (parseShalimar(line, source, d)) return d;
-        if (parseLineWord(line, d)) return d;
-        if (parseCc1Preprocessor(previous, line, d)) return d;
+        const bool read = parseGnu(line, d) || parseMsvc(line, d) || parseShalimar(line, source, d) || parseLineWord(line, d) ||
+                          parseCc1Preprocessor(previous, line, d);
+        // A warning is not what a build stopped at: c90's "^ warning: #pragma DATA_SECTION is TI's" and asm6x's
+        // "line 4: warning:" were, and a build that succeeded said "error: warning: ..." and moved the caret there
+        // (the review of 2026-12-02).
+        if (read && (warningsToo || d.message.compare(0, 8, "warning:") != 0)) return d;
+        if (read) d = Diagnostic();
 
         previous = line;
         if (end == std::string::npos) break;
@@ -440,7 +443,11 @@ void showFailed(const std::string& step, int status, std::string& output, LineSi
     const size_t dot = name.find_last_of('.');
     if (dot != std::string::npos && dot > 0) name.resize(dot);
     if (!output.empty() && output[output.size() - 1] != '\n') output += "\n";
-    const std::string said[2] = { "[" + name + " returned " + std::to_string(status) + " - its command line:]", "> " + step };
+    // 0x40000000 and above is a Windows stop code with its top bit taken off (process.cpp): the program crashed
+    char crash[48] = "";
+    if (status >= 0x40000000) std::snprintf(crash, sizeof crash, "0x%08X (it crashed)", static_cast<unsigned>(status) | 0x80000000u);
+    const std::string said[2] = { "[" + name + (crash[0] ? " stopped with " + std::string(crash) : " returned " + std::to_string(status)) +
+                                  " - its command line:]", "> " + step };
     for (size_t i = 0; i < 2; ++i) {
         output += said[i] + "\n";
         if (sink) sink(context, said[i]);
@@ -1033,7 +1040,9 @@ std::vector<std::string> assemblyIn(const std::string& dir) {
     std::vector<path::Entry> all = path::entries(dir);
     for (size_t i = 0; i < all.size(); ++i) {
         const std::string& n = all[i].name;
-        if (!all[i].directory && n.size() > 2 && n.compare(n.size() - 2, 2, ".s") == 0 && n.find(' ') == std::string::npos)
+        // a name with a blank in it is a file like any other - every command line here quotes its names; "my util.c"
+        // was compiled and then left out of the assembly, and the link missed what it defines (the review of 2026-12-02)
+        if (!all[i].directory && n.size() > 2 && n.compare(n.size() - 2, 2, ".s") == 0)
             found.push_back(path::join(dir, n));
     }
     return found;
@@ -1090,6 +1099,8 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
         if (!say.empty()) { result.ok = false; result.output += say + "\n"; if (sink) sink(context, say); return; }
     }
     std::string command = q(as);
+    // compact instructions off is the assembler's to honour (cpp11 -S only passes the word to an asm6x it runs)
+    if (configFlags(tool, ToolCxx1, config, "tms6747").find("--no_compress") != std::string::npos) command += " --no_compress";
     for (size_t i = 0; i < sources.size(); ++i) command += " " + q(sources[i]);
     tell("$ asm6x " + std::to_string(sources.size()) + " sources");
     if (runCaptured(command, result.output, sink, context) != 0) {
@@ -1190,7 +1201,7 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
                 libs[i] = ours6x;
         rts = libs[0];
         if (shmPacked) link += " -l " + shmLib;
-        for (size_t i = 0; i < libs.size(); ++i) link += " -l " + libs[i];
+        for (size_t i = 0; i < libs.size(); ++i) link += " -l " + q(libs[i]);     // a path may hold a blank
     } else {
         // Shalimar's runtime before the C runtime it calls into, so lnk6x finds what it needs after it.
         if (shmPacked) link += " -l " + shmLib;

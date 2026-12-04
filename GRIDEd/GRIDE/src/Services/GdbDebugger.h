@@ -1053,7 +1053,16 @@ namespace Gride { namespace Services {
         static DateTime NewestIn(String^ dir)
         {
             DateTime newest = DateTime::MinValue;
-            for each (String^ f in Directory::GetFiles(dir)) { DateTime t = File::GetLastWriteTimeUtc(f); if (t > newest) newest = t; }
+            // the assembly alone: the build's log and its stamps are written into the same folder after the link, so by
+            // every file there the .out was always "older than the assembly" and a program of several sources was never
+            // debugged as linked (the review of 2026-12-02)
+            for each (String^ f in Directory::GetFiles(dir))
+            {
+                String^ ext = Path::GetExtension(f)->ToLowerInvariant();
+                if (ext != ".s" && ext != ".asm") continue;
+                DateTime t = File::GetLastWriteTimeUtc(f);
+                if (t > newest) newest = t;
+            }
             return newest;
         }
     };
@@ -1272,9 +1281,12 @@ namespace Gride { namespace Services {
             return DebugTranscript::ReadMemoryBytes(dialect, said, session->Marker, length);
         }
 
+        // While the program runs the debugger takes no word: a breakpoint toggled then is remembered and sent before the
+        // next move, at the program's next stop. It was dropped, though the gutter showed it (the review of 2026-12-02).
         virtual void BreakpointsChanged() override
         {
             if (state == DebugState::Break) SetEveryBreakpoint();
+            else breakpointsStale = true;
         }
 
         // the program's input, where the session can hand it over (gride-dbg's ".input"): at once, even
@@ -1316,13 +1328,17 @@ namespace Gride { namespace Services {
         DebugStop^ last;
         Object^ gate;
         volatile bool moving;
+        bool breakpointsStale;          // toggled while the program ran: sent before the next move
         bool onConsole;
         String^ entryFile;      // where main() starts (Start's), for the stop there
         int entryLine;
 
         String^ Fill(String^ templ, String^ file, int line)
         {
-            return templ->Replace("$(File)", Path::GetFileName(file))->Replace("$(Line)", line.ToString());
+            // $(File) is the file's name alone, for a debugger that knows a source by its name (cdb, gdb, lldb);
+            // $(Path) is its whole path, for one that tells two sources of one name apart by their folders
+            // (gride-dbg 1.3, sim6747 1.8, vm6747 1.5)
+            return templ->Replace("$(Path)", file)->Replace("$(File)", Path::GetFileName(file))->Replace("$(Line)", line.ToString());
         }
 
         // every stored breakpoint: clear, then break each (RIDE's SetEveryBreakpoint)
@@ -1351,6 +1367,7 @@ namespace Gride { namespace Services {
         void BeginMove(String^ command, bool stepping)
         {
             if (moving) return;
+            if (breakpointsStale && state == DebugState::Break) { breakpointsStale = false; SetEveryBreakpoint(); }
             moving = true;
             if (state != DebugState::Running) SetState(DebugState::Running);
             ThreadPool::QueueUserWorkItem(gcnew WaitCallback(gcnew Move(this, command, stepping), &Move::Run));

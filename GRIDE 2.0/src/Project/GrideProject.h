@@ -110,7 +110,16 @@ namespace Gride
         bool Excludes(String^ full)
         {
             if (ExcludedFiles == nullptr) return false;
-            for each (String^ e in ExcludedFiles) if (PathUtil::SamePath(e, full)) return true;
+            for each (String^ e in ExcludedFiles)
+            {
+                if (PathUtil::SamePath(e, full)) return true;
+                // a folder excluded - CCS excludes "tests" from Release alone - takes every file under it: the entry
+                // never equalled a file of the folder, and Release compiled them (the review of 2026-12-02)
+                if (String::IsNullOrEmpty(e) || String::IsNullOrEmpty(full)) continue;
+                String^ dir = e->Replace(L'/', Path::DirectorySeparatorChar)->TrimEnd(Path::DirectorySeparatorChar) + Path::DirectorySeparatorChar;
+                String^ file = full->Replace(L'/', Path::DirectorySeparatorChar);
+                if (file->Length > dir->Length && file->StartsWith(dir, StringComparison::OrdinalIgnoreCase)) return true;
+            }
             return false;
         }
 
@@ -331,8 +340,10 @@ namespace Gride
         // "Treat .c as .cpp": a .c file of a C++ project is a C++ source where the project or Options (`option`) says so
         bool TakesCAsCpp(String^ path, bool option)
         {
-            return (CAsCpp || option) && LanguageValue == LanguageKind::Cpp11 && !String::IsNullOrEmpty(path) &&
-                   String::Equals(Path::GetExtension(path), ".c", StringComparison::OrdinalIgnoreCase);
+            if (!(CAsCpp || option) || LanguageValue != LanguageKind::Cpp11 || String::IsNullOrEmpty(path) ||
+                !String::Equals(Path::GetExtension(path), ".c", StringComparison::OrdinalIgnoreCase)) return false;
+            // a file its group, or the project, gives to c90 by name is C
+            return !String::Equals(ToolWords::ToolOfWord(ToolchainFor(path)), ToolIds::CompilerC90);
         }
         property VsInfo^ Vs;                                   // a Visual Studio project's reading and report (R08), or nullptr
         // the .pro's "paths": NAME -> value, which its lists use as $(NAME); kept in the file as it is, null when it has none
@@ -342,11 +353,17 @@ namespace Gride
         List<String^>^ ImportReportLines() { return IsVs ? Vs->ReportLines : CcsReportLines; }
 
         // where a CCS project's program goes: the temporary directory, never the CCS folder (RIDE's ride-ccs-<name>)
-        static String^ CcsBuildRoot(String^ projectName)
+        // By the name and by where the project is: two projects called Hello - two checkouts, or the installed example
+        // and one's own - shared one folder, and the second was "up to date" with the first one's objects and ran its
+        // code (the review of 2026-12-02).
+        static String^ CcsBuildRoot(String^ projectName, String^ projectDir)
         {
             StringBuilder^ safe = gcnew StringBuilder();
             for each (wchar_t c in projectName) safe->Append(Char::IsLetterOrDigit(c) || c == L'-' || c == L'_' ? c : L'_');
-            return Path::Combine(Path::GetTempPath(), String::Concat("gride-ccs-", safe->ToString()));
+            String^ where = (projectDir == nullptr ? String::Empty : projectDir)->Replace(L'/', L'\\')->TrimEnd(L'\\')->ToLowerInvariant();
+            unsigned int h = 2166136261u;                       // FNV-1a: the same folder gives the same word every run
+            for each (wchar_t c in where) { h ^= (unsigned int)c; h *= 16777619u; }
+            return Path::Combine(Path::GetTempPath(), String::Format("gride-ccs-{0}-{1:x8}", safe->ToString(), h));
         }
 
         property LanguageKind LanguageValue { LanguageKind get() { return Names::ParseLanguage(Language); } }
@@ -642,6 +659,9 @@ namespace Gride
             p->FilePath = Path::GetFullPath(path);
             p->IsReadOnly = false;
             p->ResolveFiles();           // what the entries give - the files - now that the folder is known (3.4)
+            // The language of a project that says none is its files', and the files are known only now: read before,
+            // a project of "*.cpp" was C90, and the next save wrote that into the .pro (the review of 2026-12-02).
+            if (!j->Has("language")) p->Language = Names::LanguageName(LanguageOfFiles(p->SourceFiles));
             p->Normalize();
             return p;
         }
@@ -890,10 +910,17 @@ namespace Gride
             if (String::IsNullOrWhiteSpace(arch)) return TargetKind::Windows;
             String^ a = arch->Trim()->ToLowerInvariant();
             if (a->Contains("6747") || a->StartsWith("tms")) return TargetKind::TMS6747;
-            if (a->EndsWith("-windows") || a->EndsWith("-linux") || a->EndsWith("-darwin")) return TargetKind::Windows;
+            if (a->EndsWith("-linux")) return TargetKind::Linux;
+            if (a->EndsWith("-darwin")) return TargetKind::macOS;
+            if (a->EndsWith("-windows")) return TargetKind::Windows;
             return Names::ParseTarget(arch);
         }
-        static String^ ArchOf(TargetKind k) { return k == TargetKind::TMS6747 ? Str("tms6747") : Str("x86_64-windows"); }
+        // every target's own word: Linux and macOS were written "x86_64-windows", so a project switched to one of them
+        // was pinned to Windows in its .pro, built nothing ("builds for x86_64-windows only") and said "Succeeded"
+        static String^ ArchOf(TargetKind k)
+        {
+            return k == TargetKind::TMS6747 ? Str("tms6747") : k == TargetKind::Linux ? Str("x86_64-linux") : k == TargetKind::macOS ? Str("arm64-darwin") : Str("x86_64-windows");
+        }
         // the language of a project that does not say one: C++ when a file is C++, else Shalimar when one is, else C
         static LanguageKind LanguageOfFiles(List<String^>^ files)
         {

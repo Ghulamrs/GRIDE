@@ -1263,6 +1263,10 @@ bool Debugger::sendInput(const std::string& line) {
     return child_.say(".input " + line);
 }
 
+std::string Debugger::fileFor(const std::string& file) const {
+    return ownDebugger() || kind_ == DebuggerC6x ? file : path::filename(file);
+}
+
 bool Debugger::breakAt(const std::string& file, size_t line) {
     if (!running()) return false;
 
@@ -1271,10 +1275,10 @@ bool Debugger::breakAt(const std::string& file, size_t line) {
 
     std::string said;
     if (dbg_gdbLike(kind_)) {
-        said = ask("break " + path::filename(file) + ":" + digitsIn);
+        said = ask("break " + fileFor(file) + ":" + digitsIn);
     } else if (kind_ == DebuggerCdb) {
 
-        said = ask("bp `" + path::filename(file) + ":" + digitsIn + "`");
+        said = ask("bp `" + fileFor(file) + ":" + digitsIn + "`");
         return said.find("Couldn't resolve") == std::string::npos &&
                said.find("Bp expression") == std::string::npos;
     } else {
@@ -1340,7 +1344,7 @@ static bool atFunctionEntry(const std::string& said);
 Stop Debugger::runToEntry(const std::string& file, size_t line) {
     std::string refused;
     if (running() && !file.empty() && line > 0) {
-        const std::string at = path::filename(file) + ":" + std::to_string(line);
+        const std::string at = fileFor(file) + ":" + std::to_string(line);
         std::string said;
         // For once where the engine has the words: gride-dbg's bp /1, gdb's tbreak, lldb's --one-shot; cdb's
         // stays, as Black's does, and is passed once - main's first line is reached once.

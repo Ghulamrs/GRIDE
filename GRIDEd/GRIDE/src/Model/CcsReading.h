@@ -734,6 +734,10 @@ namespace Gride { namespace Model {
                         if (!out->Macros->ContainsKey(kv.Key)) out->Macros[kv.Key] = kv.Value;
                 config->Prebuild = out->ResolveMacros(Attr(configuration, "prebuildStep"));
                 config->Postbuild = out->ResolveMacros(Attr(configuration, "postbuildStep"));
+                // GRIDE runs neither: named with what is not honoured, where they were read and dropped without a word -
+                // a post-build step makes the flash image, a pre-build one a header the sources include
+                if (config->Prebuild->Trim()->Length > 0) config->Unsupported->Add("the pre-build step (GRIDE does not run it): " + config->Prebuild->Trim());
+                if (config->Postbuild->Trim()->Length > 0) config->Unsupported->Add("the post-build step (GRIDE does not run it): " + config->Postbuild->Trim());
 
                 XmlNode^ toolChain = configuration->SelectSingleNode(".//toolChain");
                 if (toolChain == nullptr) { out->Notes->Add("configuration " + config->Name + " has no toolChain"); continue; }
@@ -837,6 +841,8 @@ namespace Gride { namespace Model {
             text->Append("\n" + config->Name + " - what CCS set, and what GRIDE builds with:\n");
             for each (String^ m in config->Mapped) text->Append("  " + m + "\n");
             if (config->Link->CmdFiles->Count > 0) text->Append("  linker command file: " + String::Join(", ", config->Link->CmdFiles) + "\n");
+            // lnk6x reads one command file, where TI's linker reads them all: said, not left to be found out
+            if (config->Link->CmdFiles->Count > 1) text->Append("  [only " + System::IO::Path::GetFileName(config->Link->CmdFiles[0]) + " is linked: lnk6x reads one command file - put the MEMORY and SECTIONS of the others into it]\n");
             if (config->Unsupported->Count > 0)
             {
                 text->Append("\nnot supported, GRIDE's defaults instead:\n");
@@ -884,6 +890,21 @@ namespace Gride { namespace Model {
         {
             return s != nullptr && s->Length >= 2 && s[0] == L'"' && s[s->Length - 1] == L'"' ? s->Substring(1, s->Length - 2) : (s == nullptr ? String::Empty : s);
         }
+        // A define as cl6x is given it. CCS writes the stored text into its makefile's command line, where the shell
+        // reads it: \" is a quote of the value, a bare " only holds blanks together and is gone. NAME=\"text\" - the
+        // usual way to a string literal - arrived with its backslashes and stopped the compile; NAME="a b" arrived as a
+        // string literal where cl6x sees a b (the review of 2026-12-02).
+        static String^ AsTheShellReads(String^ s)
+        {
+            if (s == nullptr) return String::Empty;
+            System::Text::StringBuilder^ b = gcnew System::Text::StringBuilder();
+            for (int i = 0; i < s->Length; i++)
+            {
+                if (s[i] == L'\\' && i + 1 < s->Length && s[i + 1] == L'"') { b->Append(L'"'); i++; }
+                else if (s[i] != L'"') b->Append(s[i]);
+            }
+            return b->ToString();
+        }
         // "a/Debug/../Drivers/inc" as "a/Drivers/inc"
         static String^ Tidy(String^ p)
         {
@@ -901,6 +922,14 @@ namespace Gride { namespace Model {
         // configuration's folder under the project, so "../Drivers/inc" is the project's Drivers/inc - read from the
         // project's folder it was a folder beside the project, and never there. One written from the project's folder
         // is taken so where that is the folder that is there.
+        // the same for a library named by a path
+        String^ LibraryFile(String^ f, String^ configName)
+        {
+            if (Rooted(f)) return Tidy(f);
+            String^ fromBuild = Tidy(Dir + "/" + configName + "/" + f);
+            String^ fromProject = Tidy(Dir + "/" + f);
+            return !System::IO::File::Exists(fromBuild) && System::IO::File::Exists(fromProject) ? fromProject : fromBuild;
+        }
         String^ SearchDir(String^ d, String^ configName)
         {
             if (Rooted(d)) return Tidy(d);
@@ -915,7 +944,9 @@ namespace Gride { namespace Model {
         static int KindOf(String^ name)
         {
             String^ ext = Path::GetExtension(name);
-            if (ext->Length > 0) ext = ext->Substring(1);
+            // by the extension whatever its case: LINK.CMD, VECTORS.ASM and X.CPP were dropped in silence, and without
+            // its command file a project was linked with GRIDE's flat memory map
+            if (ext->Length > 0) ext = ext->Substring(1)->ToLowerInvariant();
             if (ext == "c" || ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "C" || ext == "c++") return KindCompiled;
             if (ext == "cmd") return KindCommand;
             if (ext == "asm" || ext == "s" || ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return KindNotBuilt;
@@ -1051,7 +1082,7 @@ namespace Gride { namespace Model {
                 }
                 else if (t == "compilerID.DEFINE")
                 {
-                    for each (String^ i in o->Items) out->Defines->Add(Unquoted(i));
+                    for each (String^ i in o->Items) out->Defines->Add(AsTheShellReads(i));
                     out->Mapped->Add(flag + " -> -D" + String::Join(" -D", out->Defines));
                 }
                 else if (t == "compilerID.UNDEFINE")
@@ -1066,7 +1097,11 @@ namespace Gride { namespace Model {
                     {
                         String^ raw = Unquoted(i);
                         if (raw->StartsWith(CgToolRootMacro)) { dropped->Add(raw); continue; }
-                        String^ d = SearchDir(CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name)), out->Name);
+                        // a name GRIDE does not know (an environment variable, a product's macro) is said, not handed to the
+                        // compiler as a folder called ${X} under the configuration's
+                        String^ resolved = CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name));
+                        if (resolved->Contains("${")) { out->Unsupported->Add("the include path " + raw + " - it uses a name GRIDE does not know, and is not searched"); continue; }
+                        String^ d = SearchDir(resolved, out->Name);
                         AddUnique(out->Includes, d);
                     }
                     out->Mapped->Add(flag + " -> -I" + String::Join(" -I", out->Includes) +
@@ -1098,6 +1133,21 @@ namespace Gride { namespace Model {
                 out->Mapped->Add(level->Length == 0 ? "optimization not set in CCS -> GRIDE's default" : "-O" + level + " (CCS's default for " + out->Name + ") -> " + out->Opt);
             }
 
+            // -g with -O: the C6747's compilers refuse the two together, and a CCS project has them often - a Release with
+            // its symbols, a Debug with a level. The configuration's kind decides: Debug keeps -g and is not optimised,
+            // Release keeps its level and has no -g. Said here; before, every file of the build failed, or (Black) the
+            // level and the model were shown as mapped and never used (the review of 2026-12-02).
+            {
+                String^ level = out->Opt->Length > 0 ? out->Opt : (out->IsDebug ? String::Empty : gcnew String("-O2"));
+                bool g = out->DebugSaid ? out->Debug : out->IsDebug;
+                if (g && (level == "-O1" || level == "-O2"))
+                {
+                    String^ why = ": cpp11 and c90 do not take -g with -O for the C6747 yet, and a ";
+                    if (out->IsDebug) { out->Opt = "-O0"; out->Mapped->Add("-g with " + level + " -> -g alone" + why + "Debug configuration keeps its symbols"); }
+                    else { out->Debug = false; out->DebugSaid = true; out->Mapped->Add("-g with " + level + " -> " + level + " alone" + why + "Release configuration keeps its level"); }
+                }
+            }
+
             out->Link->Given = true;
             for each (CcsStored^ o in linker)
             {
@@ -1112,7 +1162,9 @@ namespace Gride { namespace Model {
                     {
                         String^ raw = Unquoted(i);
                         if (raw->StartsWith(CgToolRootMacro)) { dropped->Add(raw); continue; }
-                        String^ d = SearchDir(CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name)), out->Name);
+                        String^ resolved = CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name));
+                        if (resolved->Contains("${")) { out->Unsupported->Add("the library search path " + raw + " - it uses a name GRIDE does not know, and is not searched"); continue; }
+                        String^ d = SearchDir(resolved, out->Name);
                         AddUnique(out->Link->SearchPaths, d);
                     }
                     out->Mapped->Add(flag + " -> -i " + String::Join(" -i ", out->Link->SearchPaths) +
@@ -1124,6 +1176,16 @@ namespace Gride { namespace Model {
                     for each (String^ i in o->Items)
                     {
                         String^ lib = Unquoted(i);
+                        // A library named by a path is read as a search path is - CCS's "Workspace..." button writes
+                        // "${workspace_loc:/${ProjName}/lib/dsplib.lib}", and "../lib/x.lib" is from the configuration's
+                        // folder; taken as written it reached lnk6x unresolved, "cannot open". A bare name is looked
+                        // for in the search paths, as before.
+                        if (lib->Contains("${") || lib->Contains("/") || lib->Contains("\\"))
+                        {
+                            String^ resolved = CcsWorkspace::WithSlashes(ResolveMacros(lib, out->Name));
+                            if (resolved->Contains("${")) { out->Unsupported->Add("the library " + lib + " - it uses a name GRIDE does not know, and is not linked"); continue; }
+                            lib = LibraryFile(resolved, out->Name);
+                        }
                         if (lib == cd->RuntimeIndex) { said->Add(lib + " -> " + cd->RuntimeLibrary + " (TI's index, which LNK6x does not read)"); lib = cd->RuntimeLibrary; }
                         else said->Add(lib);
                         AddUnique(out->Link->Libraries, lib);

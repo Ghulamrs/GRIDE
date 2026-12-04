@@ -42,7 +42,7 @@
     "tabs": ["General", "C (c90)", "C++ (cpp11)", "Shalimar"],
     "options": {
       "general.nologo": { "tab": "General", "label": "Hide the compiler's banner (-nologo)", "control": "check", "default": "0", "flagOn": "-nologo", "hint": "c90, cpp11 and shalimar" },
-      "general.jobs": { "tab": "General", "label": "Parallel jobs (-j)", "control": "choice", "choices": ["Auto", "1", "2", "4", "8"], "default": "Auto", "flag": "-j$(Value)", "silent": "Auto", "hint": "c90 and cpp11; Auto is serial below four files" },
+      "general.jobs": { "tab": "General", "label": "Parallel jobs (-j)", "control": "choice", "choices": ["Auto", "1", "2", "4", "8"], "default": "Auto", "flag": "-j$(Value)", "silent": "Auto", "hint": "c90 and cpp11, for a run that is given several files. A GRIDE build gives a compiler one file a run and compiles several files at once itself - Tools > Options has that number - so this option changes nothing there; it counts where a compiler is given all the files at once - White building a CCS project, a command line" },
       "general.time": { "tab": "General", "label": "Phase timings (-time)", "control": "check", "default": "0", "flagOn": "-time", "hint": "c90 and cpp11" },
       "c90.opt": { "tab": "C (c90)", "label": "Optimization", "control": "choice", "choices": ["-O0", "-O1", "-O2"], "default": { "Debug": "-O0", "Release": "-O2" }, "flag": "$(Value)", "silent": "-O0", "hint": "tms6747: -O1 schedules packets and -O2 is -O1 today (no pipelining; cpp11 has it); x86_64: -O2 is -O1 today" },
       "c90.g": { "tab": "C (c90)", "label": "Debug line table (-g)", "control": "check", "default": { "Debug": "1", "Release": "0" }, "flagOn": "-g", "needs": "lineTable", "unavailable": "no line table for $(Arch) (x86_64-linux and arm64-darwin have one)", "hint": "" },
@@ -240,7 +240,7 @@
       "configFlags": { "Debug": "-g -D_DEBUG=1", "Release": "-O2 -DNDEBUG=1" },
       "configFlagsByTarget": {},
       "options": ["c90.opt", "c90.g", "c90.defines", "c90.undefines", "general.nologo", "general.jobs", "general.time"],
-      "asmSyntaxFlags": { "codeview": "-masm=gnu", "assemblerNamed": "", "ownCodeView": "-masm=masm" },
+      "asmSyntaxFlags": { "codeview": "-masm=gnu", "assemblerNamed": "", "ownCodeView": "-masm=masm", "nativeAssembler": "" },
       "operations": {
         "compileToAssembly": {
           "description": "C to assembly, the step every GRIDE build runs",
@@ -301,7 +301,7 @@
       "configFlags": { "Debug": "-g -D_DEBUG=1", "Release": "-O2 -DNDEBUG=1" },
       "configFlagsByTarget": {},
       "options": ["cpp11.opt", "cpp11.g", "cpp11.compress", "cpp11.defines", "cpp11.undefines", "general.nologo", "general.jobs", "general.time", "cpp11.declines"],
-      "asmSyntaxFlags": { "codeview": "-masm=gnu", "assemblerNamed": "-masm=masm", "ownCodeView": "-masm=masm" },
+      "asmSyntaxFlags": { "codeview": "-masm=gnu", "assemblerNamed": "-masm=masm", "ownCodeView": "-masm=masm", "nativeAssembler": "-masm=ml64" },
       "operations": {
         "compileToAssembly": {
           "description": "C++ to assembly",
@@ -551,7 +551,7 @@
       "operations": {
         "link": {
           "description": "objects to a console program",
-          "args": "/nologo /subsystem:console /out:\"$(Output)\" $(Objects) $(LibDirFlags) $(LibFlags) $(CrtLibs) $(LinkFlags)",
+          "args": "/nologo /subsystem:console /stack:8388608 /out:\"$(Output)\" $(Objects) $(LibDirFlags) $(LibFlags) $(CrtLibs) $(LinkFlags)",
           "output": "$(Output)",
           "arguments": { "/nologo": "no banner", "/subsystem:console": "a console program", "/out:": "the program to write", "/LIBPATH:": "a library directory", "/DEBUG": "write a PDB (the Debug linker)" }
         }
@@ -632,7 +632,7 @@
       "configFlagsByTarget": {},
       "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "" },
       "operations": {
-        "link": { "description": "objects to a console program with a PDB", "args": "/nologo /subsystem:console /DEBUG /out:\"$(Output)\" $(Objects) $(LibDirFlags) $(LibFlags) $(CrtLibs) $(LinkFlags)", "output": "$(Output)", "arguments": { "/DEBUG": "write the PDB", "/out:": "the program to write" } }
+        "link": { "description": "objects to a console program with a PDB", "args": "/nologo /subsystem:console /stack:8388608 /DEBUG /out:\"$(Output)\" $(Objects) $(LibDirFlags) $(LibFlags) $(CrtLibs) $(LinkFlags)", "output": "$(Output)", "arguments": { "/DEBUG": "write the PDB", "/out:": "the program to write" } }
       }
     },
     "as": {
@@ -793,7 +793,7 @@
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": { "GRIDE_DEBUG_SIM6747": "set by GRIDE for a debugging session, as White sets it" },
-      "session": { "like": "gdb", "commands": { "run": "run" } },
+      "session": { "like": "gdb", "commands": { "run": "run", "break": "break $(Path):$(Line)", "runToLine": "tbreak $(Path):$(Line)" } },
       "archFlag": "",
       "includeFlag": "",
       "defineFlag": "",
@@ -822,7 +822,7 @@
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": { "GRIDE_DEBUG_VM6747": "set by GRIDE for a debugging session, as White sets it" },
-      "session": { "like": "gdb", "commands": { "run": "run" } },
+      "session": { "like": "gdb", "commands": { "run": "run", "break": "break $(Path):$(Line)", "runToLine": "tbreak $(Path):$(Line)" } },
       "archFlag": "",
       "includeFlag": "",
       "defineFlag": "",
@@ -885,8 +885,8 @@
         "marker": "<<gride-done>>",
         "markerCommand": ".printf \"<<gride%cdone>>\\n\", 0x2d",
         "commands": {
-          "break": "bp `$(File):$(Line)`", "clearBreakpoints": "bc *", "run": "g", "continue": "g", "stepOver": "p", "stepInto": "t", "stepOut": "gu",
-          "afterMove": ".lastevent", "where": "ln", "runToLine": "bp /1 `$(File):$(Line)`",
+          "break": "bp `$(Path):$(Line)`", "clearBreakpoints": "bc *", "run": "g", "continue": "g", "stepOver": "p", "stepInto": "t", "stepOut": "gu",
+          "afterMove": ".lastevent", "where": "ln", "runToLine": "bp /1 `$(Path):$(Line)`",
           "locals": "dv /t /V", "evaluate": "?? $(Expr)", "address": "?? &($(Expr))", "type": "?? $(Expr)", "set": "?? $(Name) = $(Value)",
           "frames": "k", "frame": ".frame $(N)", "registers": "r", "memory": "db $(Address) L$(Count)", "quit": "q",
           "input": ".input $(Text)"

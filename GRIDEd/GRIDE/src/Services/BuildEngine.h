@@ -181,7 +181,7 @@ namespace Gride { namespace Services {
             for each (String^ f in p->AllFiles())
             {
                 if (p->IsExcludedIn(f, configName) || IsHeader(f) || !p->IsBuilt(f)) continue;
-                Language l = settings->DetectLanguage(f, p->Lang, p->CAsCpp);
+                Language l = SourceLanguage(p, f);
                 if ((LanguageInfo::IsCompiled(l) || l == Language::Assembly) && seen->Add(f)) r->Add(f);
             }
             return r;
@@ -296,7 +296,7 @@ namespace Gride { namespace Services {
         {
             for each (String^ src in BuildableFiles(p, cfg->Config))
             {
-                Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
+                Language lang = SourceLanguage(p, src);
                 if (lang == Language::Assembly) continue;
                 RideTool tool = RideToolchain::Resolve(RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang);
                 if (RideToolchain::DebugsWithCodeView(tool, t, true) && !RideToolchain::OwnCodeView(tool, t, true)) return true;
@@ -755,7 +755,16 @@ namespace Gride { namespace Services {
             if (++toolLines > MaxToolLines)
             {
                 toolHidden++;
-                if (m != nullptr) summary->Count(m);
+                if (m != nullptr)
+                {
+                    // The pane stops at MaxToolLines lines; the Error List does not lose a message for it. A file of many
+                    // TI #pragma warnings and one real error showed "1 error(s)" and no error row (the review of
+                    // 2026-12-02). Errors always; warnings for the next few hundred lines.
+                    if (currentProject != nullptr) m->Project = currentProject->Name;
+                    if (m->Sev == Severity::Error && m->Line > 0 && !String::IsNullOrEmpty(m->File)) placedError = true;
+                    summary->Count(m);
+                    if (m->Sev == Severity::Error || toolHidden <= 400) Message(m);
+                }
                 return;
             }
             // the compilers' banner and their echo of the file written say nothing the step's line has not
@@ -924,7 +933,7 @@ namespace Gride { namespace Services {
             cl = false; other = false;
             for each (String^ src in sources)
             {
-                Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
+                Language lang = SourceLanguage(p, src);
                 if (lang != Language::Assembly && RideToolchain::Resolve(RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang) == RideTool::Cl) cl = true;
                 else other = true;
             }
@@ -1250,7 +1259,13 @@ namespace Gride { namespace Services {
                             if (w->Code != 0 && w->Code != ToolRunner::ExitCancelled && w->Code != ToolRunner::ExitStartFailed && !placed)
                                 Report(Severity::Error, String::IsNullOrEmpty(step->Source) ? nullptr : step->Source,
                                        String::Format("{0} stopped with code {1} and no message the list could place - the Output pane has what it said", step->Tool, w->Code));
-                            if (w->Code == ToolRunner::ExitStartFailed) text += step->Tool + " could not be run: " + step->Program + "\r\n";
+                            if (w->Code == ToolRunner::ExitStartFailed)
+                            {
+                                text += step->Tool + " could not be run: " + step->Program + "\r\n";
+                                // and in the Error List, as Black's own planner says it: the log alone had it
+                                Report(Severity::Error, String::IsNullOrEmpty(step->Source) ? nullptr : step->Source,
+                                       step->Tool + " could not be run: " + step->Program);
+                            }
                             plan->Ran(read, w->Code == 0);
                             SayLog(plan->Finished(read, w->Code, text, w->Seconds));
                             if (w->Code != 0)
@@ -1392,6 +1407,22 @@ namespace Gride { namespace Services {
                 return -2;
             }
 
+            // A CCS project holding only one of Debug / Release has no other to build. GRIDE's default configuration was built
+            // in its place - none of the project's include paths, defines or exclusions, GRIDE's flat memory - and written
+            // into the CCS folder, with no word (the review of 2026-12-02).
+            if (p->IsCcs && p->Ccs != nullptr && p->Ccs->Reading != nullptr && p->Ccs->Reading->Configs->Count > 0 && r->Action != BuildAction::Clean)
+            {
+                bool wantsDebug = String::Compare(r->Config, "Debug", true) == 0;
+                bool has = false;
+                for each (CcsConfig^ c in p->Ccs->Reading->Configs) if (c->IsDebug == wantsDebug) has = true;
+                if (!has)
+                {
+                    Report(Severity::Error, nullptr, "the CCS project " + p->Name + " has no " + r->Config + " configuration - choose " +
+                           (wantsDebug ? "Release" : "Debug") + " on the toolbar");
+                    return -1;
+                }
+            }
+
             ToolchainSettings^ tc = settings->Toolchain(t);
             BuildConfiguration^ cfg = p->GetConfiguration(r->Config, t);
             p->Names = NamesOf(p, cfg, tc, r);
@@ -1473,6 +1504,20 @@ namespace Gride { namespace Services {
             bool codeView = false;
             String^ lastFolder = nullptr;
 
+            // A Debug program's objects carry their own CodeView whether this run compiled them or not: the link is told
+            // /DEBUG by what the sources are, not by what was compiled now. Link Only, and a build that only linked again,
+            // wrote no PDB - the debugger bound no breakpoint and the program ran to its end (the review of 2026-12-02).
+            for each (String^ src in sources)
+            {
+                Language srcLang = SourceLanguage(p, src);
+                if (srcLang == Language::Assembly) continue;
+                RideTool srcTool = RideToolchain::Resolve(RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))), srcLang);
+                String^ srcTempl = tc->CompileCmd;
+                if (srcTool == RideTool::Cl || srcTool == RideTool::HostCxx) { if (!String::IsNullOrWhiteSpace(tc->CompileCmdCl)) srcTempl = tc->CompileCmdCl; }
+                else if (srcTool == RideTool::Shalimar && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) srcTempl = tc->CompileCmdShalimar;
+                if (srcTempl != nullptr && !srcTempl->Contains("$(ObjFile)") && RideToolchain::OwnCodeView(srcTool, t, debug)) ownCodeView = true;
+            }
+
             // ---- compile + assemble each source: every step decided here, in project order, before any tool
             // runs; then RunSteps runs them Jobs() at a time ----
             if (r->Action != BuildAction::LinkOnly)
@@ -1481,7 +1526,7 @@ namespace Gride { namespace Services {
                 for each (String^ src in sources)
                 {
                     if (runner->Cancelled) return -1;
-                    Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
+                    Language lang = SourceLanguage(p, src);
                     String^ name = stems[src];
                     List<String^>^ group = nullptr;
                     if (lang == Language::Shalimar && unit->Count > 1)
@@ -1510,11 +1555,17 @@ namespace Gride { namespace Services {
                     DateTime newestSource = File::GetLastWriteTime(src);
                     if (group != nullptr) for each (String^ g in group) if (File::GetLastWriteTime(g) > newestSource) newestSource = File::GetLastWriteTime(g);
                     String^ made = crossOnly ? asmFile : objFile;
-                    bool upToDate = r->Action == BuildAction::Build && File::Exists(made) &&
+                    // what the compile depends on beside the source and the headers, kept beside what it makes
+                    String^ signature = lang == Language::Assembly ? gcnew String("assembly") : CompileSignature(p, cfg, tc, tool, lang, t, debug);
+                    String^ signatureFile = made + ".sig";
+                    bool sameSignature = false;
+                    try { sameSignature = File::Exists(signatureFile) && File::ReadAllText(signatureFile) == signature; } catch (Exception^) { }
+                    bool upToDate = r->Action == BuildAction::Build && File::Exists(made) && sameSignature &&
                                     File::GetLastWriteTime(made) >= newestSource &&
                                     File::GetLastWriteTime(made) >= newestHeader;
                     if (upToDate) continue;
                     anyWork = true;
+                    if (!dry) { try { File::WriteAllText(signatureFile, signature); } catch (Exception^) { } }
 
                     mx->Set("Source", src);
                     mx->Set("Sources", group != nullptr ? MacroExpander::JoinQuoted(group) : MacroExpander::JoinQuoted(gcnew array<String^>{ src }));
@@ -1585,6 +1636,8 @@ namespace Gride { namespace Services {
                     ToolPass^ assemble = gcnew ToolPass();
                     assemble->Before->Add(String::Format("[{0}]  {1}  ->  {2}", as->Name, Path::GetFileName(asmFile), PathUtil::MakeRelative(p->ProjectDir, objFile)));
                     assemble->Command = mx->Expand(as->Cmd);
+                    // compact instructions off is the assembler's to honour (cpp11 -S only passes the word to an asm6x it runs)
+                    if (emulated && p->Options != nullptr && p->Options->Value(cfg->Config, "cpp11.compress") == "0") assemble->Command += " --no_compress";
                     assemble->Options = run;
                     assemble->Source = asmFile; assemble->ToolName = as->Name; assemble->TargetName = tc->Name;
                     assemble->Writes = objFile;
@@ -1633,7 +1686,21 @@ namespace Gride { namespace Services {
 
             // ---- link ----
             String^ program = BuildEngine::ProgramPath(p, cfg);
-            bool linkUpToDate = !anyWork && r->Action == BuildAction::Build && File::Exists(program);
+            // What the link depends on beside the objects' times: which objects they are, the command file and its time,
+            // the libraries and the flags. A source taken out of the project, an edited .cmd or another heap size linked
+            // nothing, and the program still held the old (the review of 2026-12-02).
+            List<String^>^ linkParts = gcnew List<String^>(objects);
+            String^ ownCmd = String::IsNullOrEmpty(cfg->LinkerCmd) ? String::Empty : p->ToAbsolute(cfg->LinkerCmd);
+            linkParts->Add(ownCmd);
+            try { if (ownCmd->Length > 0 && File::Exists(ownCmd)) linkParts->Add(File::GetLastWriteTimeUtc(ownCmd).Ticks.ToString()); } catch (Exception^) { }
+            if (cfg->Libs != nullptr) linkParts->Add(String::Join(";", cfg->Libs));
+            if (cfg->LibDirs != nullptr) linkParts->Add(String::Join(";", cfg->LibDirs));
+            linkParts->Add(cfg->ExtraLinkFlags == nullptr ? String::Empty : cfg->ExtraLinkFlags);
+            String^ linkSignature = String::Join("\n", linkParts);
+            String^ linkSignatureFile = program + ".sig";
+            bool sameLink = false;
+            try { sameLink = File::Exists(linkSignatureFile) && File::ReadAllText(linkSignatureFile) == linkSignature; } catch (Exception^) { }
+            bool linkUpToDate = !anyWork && sameLink && r->Action == BuildAction::Build && File::Exists(program);
             if (linkUpToDate)
             {
                 for each (String^ o in objects)
@@ -1645,6 +1712,7 @@ namespace Gride { namespace Services {
                 summary->Program = program;
                 return 0;
             }
+            if (!dry) { try { PathUtil::EnsureDirectory(Path::GetDirectoryName(linkSignatureFile)); File::WriteAllText(linkSignatureFile, linkSignature); } catch (Exception^) { } }
 
             // cl's objects (a part the project or a folder gives to cl) are Microsoft's: its link.exe links them
             bool clObjects = false, otherObjects = false;
@@ -1809,7 +1877,10 @@ namespace Gride { namespace Services {
                 }
                 if (!libs->Contains(l)) libs->Add(l);
             }
-            if (cfg->Libs->Count == 0 && rts->Length > 0) { libs->Add(rts); namedRts = true; }
+            // The runtime is linked whether the configuration names it or not: one that named its own libraries alone (a
+            // board library, a DSP library) was linked without it, and every printf and _c_int00 was unresolved (the review
+            // of 2026-12-02). It goes last - a library is searched for what is still wanted, so a project's own come first.
+            if (!namedRts && rts->Length > 0) { libs->Add(rts); namedRts = true; }
             // the .pro's "libraries", for every configuration
             for each (String^ l in p->Libraries) if (!String::IsNullOrWhiteSpace(l) && !libs->Contains(p->ToAbsolute(l->Trim()))) libs->Add(p->ToAbsolute(l->Trim()));
             if (shalimarProgram)
@@ -1933,6 +2004,38 @@ namespace Gride { namespace Services {
         // switches, and the include and define flags in the compiler's own spelling - the project's
         // directories, the target's, the shared ones of the settings, then the installation's headers
         // the compiler reads (RIDE's includeFlags)
+        // What a compile depends on beside the source and the project's headers: the compiler and its time, its flags, the
+        // folders and the names it is given. Black's own planner compared times alone, so a changed define, option or
+        // include folder, a .cproject edited and refreshed, a new compiler or "Treat .c as .cpp" built nothing, and the
+        // old program was run (the review of 2026-12-02).
+        String^ CompileSignature(GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc, RideTool tool, Language lang, Target t, bool debug)
+        {
+            String^ compiler = String::Empty;
+            String^ when = String::Empty;
+            try
+            {
+                compiler = tc->ResolveFor(RideToolchain::RoleOf(tool), tc->CompilerFor(tool));
+                if (File::Exists(compiler)) when = File::GetLastWriteTimeUtc(compiler).Ticks.ToString();
+            }
+            catch (Exception^) { }
+            return String::Join("\n", gcnew array<String^>{
+                RideToolchain::Name(tool), compiler, when, lang.ToString(),
+                RideToolchain::ConfigFlags(tool, debug, t, p->Options, p->Names),
+                cfg->IncludeDirs == nullptr ? String::Empty : String::Join(";", cfg->IncludeDirs),
+                cfg->Defines == nullptr ? String::Empty : String::Join(";", cfg->Defines),
+                cfg->ExtraCompileFlags == nullptr ? String::Empty : cfg->ExtraCompileFlags });
+        }
+
+        // The language a source is compiled as: the settings' reading of it, except that a .c file its folder or its
+        // project gives to c90 by name stays C under "Treat .c as .cpp" - the build was refused, "c90 does not compile C++".
+        Language SourceLanguage(GrideProject^ p, String^ src)
+        {
+            Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
+            if (lang == Language::Cpp11 && PathUtil::HasExtension(src, ".c") &&
+                RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))) == RideTool::C90) lang = Language::C90;
+            return lang;
+        }
+
         void SetCompilerMacros(MacroExpander^ mx, RideTool tool, Language lang, GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc)
         {
             bool debug = cfg->IsDebug;

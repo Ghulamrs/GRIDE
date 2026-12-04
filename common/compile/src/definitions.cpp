@@ -287,6 +287,7 @@ Definitions readDefinitions(const Json &root, Words &problems) {
         o.flagOff = j.get("flagOff").text();
         o.flagEach = j.get("flagEach").text();
         o.silent = j.get("silent").text();
+        o.choices = list(j.get("choices"));
         o.needs = j.get("needs").text();
         o.environment = j.get("environment").text();
         const Json &def = j.get("default");

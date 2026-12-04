@@ -27,12 +27,53 @@ struct StepState {
     StepState() : done(false), upToDate(false), exitCode(0), seconds(0) {}
 };
 
+// A compiler of GRIDE's own that compiled with nothing wrong says so in three lines: its (c) line, the file it wrote
+// by its full name, and "<name>: compilation completed successfully - 0 errors". With the step's line and the
+// command that told one file's compile in five lines. Here they are taken out of what the step wrote and told
+// as one: `name` the compiler, `files` what it wrote, `rest` what followed the dash ("0 errors", and what it
+// adds about a file compiled without -O). False, and nothing taken, where the compiler did not say it was done:
+// a compile that failed, a -nologo, another maker's compiler.
+bool cleanCompile(Words &lines, std::string &name, Words &files, std::string &rest) {
+    const std::string done = ": compilation completed successfully - ";
+    size_t at = lines.size();
+    for (size_t k = 0; k < lines.size(); ++k) {
+        const std::string t = trim(lines[k]);
+        const size_t d = t.find(done);
+        if (d == std::string::npos || d == 0 || t.find_first_of(" \t") < d) continue;
+        name = t.substr(0, d);
+        rest = t.substr(d + done.size());
+        at = k;
+    }
+    if (at == lines.size()) return false;
+    Words kept;
+    for (size_t k = 0; k < lines.size(); ++k) {
+        const std::string t = trim(lines[k]);
+        if (k == at) continue;
+        if (t.compare(0, 2, "\xC2\xA9") == 0) continue;                                   // the (c) line
+        // a file by its full name and nothing else: C:\...\main.s, \\server\..., /Users/.../main.s
+        const bool full = (t.size() > 3 && t[1] == ':' && (t[2] == '\\' || t[2] == '/')) || t.compare(0, 2, "\\\\") == 0 || (!t.empty() && t[0] == '/');
+        if (full && t.find(": ") == std::string::npos && t.find('(') == std::string::npos) { files.push_back(t); continue; }
+        kept.push_back(lines[k]);
+    }
+    lines.swap(kept);
+    return true;
+}
+
 std::string padded(const std::string &s, size_t width) { return s.size() + 2 > width ? s + "  " : s + std::string(width - s.size(), ' '); }
 
 // provisional until the diagnostics reader of the design's step 7: a line counts when it says "error" or
 // "warning" the way the tools' dialects all do, before a colon or after one
 int counts(const std::string &line, const char *word) {
     std::string l = lower(line), w = word;
+    // A line set in from the margin is what a compiler shows of the source, or the second line of a message: it is a
+    // message of its own only where the word begins it (TI's " error #10234-D: ...", the preprocessor's "^ warning: ...").
+    // One error on a line holding printf("an error occurred: %d") was counted twice (the review of 2026-12-02).
+    if (!l.empty() && (l[0] == ' ' || l[0] == '\t')) {
+        size_t at = l.find_first_not_of(" \t>");
+        if (at != std::string::npos && l[at] == '^') at = l.find_first_not_of(" \t", at + 1);
+        if (at == std::string::npos) return 0;
+        if (l.compare(at, w.size(), w) != 0 && !(l.compare(at, 6, "fatal ") == 0 && l.compare(at + 6, w.size(), w) == 0)) return 0;
+    }
     for (size_t at = l.find(w); at != std::string::npos; at = l.find(w, at + 1)) {
         bool before = at == 0 || l[at - 1] == ' ' || l[at - 1] == ':' || l[at - 1] == '\t';
         size_t end = at + w.size();
@@ -99,9 +140,18 @@ struct BuildLogData {
             const Step &s = plan.steps[item.steps[i]];
             const StepState &st = states[item.steps[i]];
             if (st.upToDate) { add(into, "      " + s.shown + " - up to date"); continue; }
-            add(into, command(s), true);
+            if (!st.done) { add(into, "      " + s.shown + " - not run"); continue; }
             Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
             while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+            // what came of the file first, in one line, then how it was asked: "c90: obj\Debug\Win\main.s - 0 errors"
+            std::string compiler, rest;
+            Words written;
+            if (s.kind == "compile" && st.exitCode == 0 && cleanCompile(lines, compiler, written, rest)) {
+                std::string files;
+                for (size_t k = 0; k < written.size(); ++k) files += (k ? ", " : "") + shownPath(written[k]);
+                add(into, "      " + compiler + ": " + (files.empty() ? "" : files + " - ") + rest);
+            }
+            add(into, command(s), true);
             const int errorsBefore = errors;
             for (size_t k = 0; k < lines.size(); ++k) {
                 errors += counts(lines[k], "error");
@@ -302,8 +352,18 @@ std::vector<std::string> BuildLog::end(double elapsed) {
         d.add(r, padded(d.plan.program.empty() ? "done" : "built", 14) +
                  (d.plan.program.empty() ? std::string() : d.shownPath(d.plan.program) + "   ") + count);
     } else {
-        for (size_t i = d.next; i < d.items.size(); ++i)
-            if (!d.items[i].released) d.add(r, padded("not run", 14) + d.items[i].brief);
+        // An item of several steps of which one ran and failed - the assembles of a build, when the first stops the
+        // rest - is shown with what that step wrote and counted: it was "not run", the build "failed 0 errors", and the
+        // assembler's message nowhere (the review of 2026-12-02).
+        for (size_t i = d.next; i < d.items.size(); ++i) {
+            if (d.items[i].released) continue;
+            bool any = false;
+            for (size_t k = 0; k < d.items[i].steps.size(); ++k) if (d.states[d.items[i].steps[k]].done) any = true;
+            if (any) d.release(d.items[i], r);
+            else d.add(r, padded("not run", 14) + d.items[i].brief);
+        }
+        std::snprintf(count, sizeof count, "%d error%s, %d warning%s   %.1f s", d.errors, d.errors == 1 ? "" : "s",
+                      d.warnings, d.warnings == 1 ? "" : "s", elapsed >= 0 ? elapsed : d.seconds);
         d.add(r, padded("failed", 14) + count);
     }
     d.save();

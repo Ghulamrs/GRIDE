@@ -2187,8 +2187,9 @@ namespace Gride
             TabPage^ t = FindTab(file);
             if (t != nullptr) { CodeEditor^ ed = safe_cast<CodeEditor^>(t->Tag); ed->Breakpoints = set->Count == 0 ? nullptr : set; ed->RefreshMarks(); }
             breakpointsPane->Fill(breakpoints);
-            if (debugger != nullptr && debugger->State == DebugState::Break) debugger->BreakpointsChanged();
+            if (debugger != nullptr && debugger->IsActive) debugger->BreakpointsChanged();
             SetStatus(set->Contains(line) ? String::Format("a breakpoint on {0}:{1}", Path::GetFileName(file), line) : String::Format("no breakpoint on {0}:{1}", Path::GetFileName(file), line));
+            if (debugger != nullptr && debugger->State == DebugState::Running) SetStatus("the program is running: the breakpoint takes effect from its next stop");
             UpdateUi();
         }
 
@@ -2558,6 +2559,16 @@ namespace Gride
             {
                 job->Project = JsonClone<GrideProject>(p);
                 job->Project->FilePath = p->FilePath;
+                // What the one format holds beside the stored members goes with the copy: the groups, each file's group, a
+                // group's own compiler word, the groups the program is built from and the .pro's "paths". Without them
+                // Grey's own planner built a group the build leaves out (compilerpp's sample.cpp, a second main), gave a
+                // group's files to the wrong compiler and stopped at a $(NAME) of the project's (the review of 2026-12-02).
+                if (p->Groups != nullptr) job->Project->Groups = gcnew List<String^>(p->Groups);
+                if (p->GroupOf != nullptr) job->Project->GroupOf = gcnew Dictionary<String^, String^>(p->GroupOf, p->GroupOf->Comparer);
+                if (p->GroupToolchains != nullptr) job->Project->GroupToolchains = gcnew Dictionary<String^, String^>(p->GroupToolchains, p->GroupToolchains->Comparer);
+                if (p->BuildGroups != nullptr) job->Project->BuildGroups = gcnew List<String^>(p->BuildGroups);
+                if (p->Paths != nullptr) job->Project->Paths = gcnew Dictionary<String^, String^>(p->Paths, p->Paths->Comparer);
+                job->Project->CAsCpp = p->CAsCpp;
                 job->Project->Normalize();
             }
             job->Settings = JsonClone<IdeSettings>(settings);

@@ -8,7 +8,8 @@
 //  are answered on stdout in cdb's words, so GRIDE's engine drives it as it
 //  drives cdb (toolchain.json's session, dialect "cdb"):
 //
-//    bp [/1] `file:line`   a breakpoint at every address of the line (/1: once)
+//    bp [/1] `file:line`   a breakpoint at every address of the line (/1: once); file is a name alone -
+//                          every source of that name - or a path: the one source it names
 //    bc *                  every breakpoint cleared
 //    g                     run to a breakpoint or the end
 //    p  t  gu              step over a line, into a call, out of the function
@@ -44,7 +45,7 @@
 #include <vector>
 #pragma comment(lib, "dbghelp.lib")
 
-#define GRIDE_DBG_VERSION "1.2"
+#define GRIDE_DBG_VERSION "1.3"
 
 // the mark before the rest of a line whose start was told unfinished: GRIDE joins it to that start
 #define CONTINUED "<<more>>"
@@ -498,8 +499,50 @@ static int breakpointAt(DWORD64 a)
     return -1;
 }
 
+// ---- which of the program's sources a breakpoint's file names -----------------------------------------
+// A name alone is every source of that name, as it was before 1.3. A path is the source whose own path, as
+// the program's lines record it, shares the most names with it counted from the file's back through its
+// folders: a\util.c and b\util.c are two files, and a path the program was not built under (a tree since
+// moved, the runtime's sources installed elsewhere) still finds its file by what is left of it.
+static std::vector<std::string> pathParts(const std::string& path)
+{
+    std::vector<std::string> parts;
+    std::string part;
+    for (size_t i = 0; i <= path.size(); i++) {
+        char ch = i < path.size() ? path[i] : '\\';
+        if (ch != '\\' && ch != '/') { part += static_cast<char>(tolower(static_cast<unsigned char>(ch))); continue; }
+        if (part == "..") { if (!parts.empty()) parts.pop_back(); }
+        else if (!part.empty() && part != ".") parts.push_back(part);
+        part.clear();
+    }
+    return parts;
+}
+
+// how many names two paths share from their ends: 0 where the files' own names differ
+static int sharedTail(const std::string& a, const std::string& b)
+{
+    std::vector<std::string> x = pathParts(a), y = pathParts(b);
+    size_t n = 0;
+    while (n < x.size() && n < y.size() && x[x.size() - 1 - n] == y[y.size() - 1 - n]) n++;
+    return static_cast<int>(n);
+}
+
+// the sources dbghelp gave for a file's name, each with how much of the wanted path it shares
+struct SourceScores { std::string wanted; std::map<std::string, int> score; int best = 0; };
+
+static BOOL CALLBACK onSourceName(PSRCCODEINFO info, PVOID context)
+{
+    SourceScores* s = static_cast<SourceScores*>(context);
+    if (s->score.count(info->FileName)) return TRUE;
+    int n = sharedTail(info->FileName, s->wanted);
+    s->score[info->FileName] = n;
+    if (n > s->best) s->best = n;
+    return TRUE;
+}
+
 struct LineHits {
     std::vector<DWORD64>* to; DWORD line;
+    const SourceScores* only = nullptr;     // a path was given: the lines of the sources that share most of it
     DWORD next = 0, prev = 0;               // the nearest lines after and before it that have code
     DWORD64 nextAt = 0, prevAt = 0;
     std::string source;                     // the file as the program's lines name it
@@ -509,6 +552,10 @@ struct LineHits {
 static BOOL CALLBACK onSourceLine(PSRCCODEINFO info, PVOID context)
 {
     LineHits* h = static_cast<LineHits*>(context);
+    if (h->only) {
+        std::map<std::string, int>::const_iterator f = h->only->score.find(info->FileName);
+        if (f == h->only->score.end() || f->second == 0 || f->second != h->only->best) return TRUE;
+    }
     DWORD n = info->LineNumber;
     if (n == 0 || n >= 0xf00000) return TRUE;
     if (n == h->line) {
@@ -549,15 +596,25 @@ static DWORD64 bodyStart(DWORD64 at, DWORD64 end);
 // body's is kept, where the parameters are stored, so a stop there reads them
 static bool resolve(const std::string& file, DWORD line, std::vector<DWORD64>& at)
 {
+    // dbghelp takes a path for its file's name alone (a\util.c:5 gave b\util.c's line 5 too): it is asked by
+    // the name, and the lines of any source but the one the path names are left out here
+    size_t slash = file.find_last_of("\\/");
+    bool byPath = slash != std::string::npos;
+    std::string leaf = byPath ? file.substr(slash + 1) : file;
+    SourceScores scores;
+    scores.wanted = file;
+    if (byPath) SymEnumSourceLines(process, exeBase, NULL, leaf.c_str(), 0, 0, onSourceName, &scores);
     LineHits h;
     h.to = &at; h.line = line;
-    SymEnumSourceLines(process, exeBase, NULL, file.c_str(), 0, 0, onSourceLine, &h);
+    if (byPath) h.only = &scores;
+    SymEnumSourceLines(process, exeBase, NULL, leaf.c_str(), 0, 0, onSourceLine, &h);
     if (at.empty() && (h.next != 0 || h.prev != 0)) {
         bool sameFunction = h.next != 0 && h.prev != 0 && symbolAt(h.prevAt).start == symbolAt(h.nextAt).start;
         LineHits n;
         n.to = &at;
+        n.only = h.only;
         n.line = h.prev != 0 && (h.next == 0 || (sameFunction && continuesCode(h.source, line))) ? h.prev : h.next;
-        SymEnumSourceLines(process, exeBase, NULL, file.c_str(), 0, 0, onSourceLine, &n);
+        SymEnumSourceLines(process, exeBase, NULL, leaf.c_str(), 0, 0, onSourceLine, &n);
     }
     for (size_t i = 0; i < at.size(); i++) {
         Sym fn = symbolAt(at[i]);
@@ -568,11 +625,12 @@ static bool resolve(const std::string& file, DWORD line, std::vector<DWORD64>& a
         if (bodyToo) { at.erase(at.begin() + static_cast<std::ptrdiff_t>(i)); i--; }
     }
     if (!at.empty()) return true;
+    if (byPath && scores.best > 0) return false;          // its source is known and has no such line
     LONG disp = 0;
     IMAGEHLP_LINE64 l;
     memset(&l, 0, sizeof l);
     l.SizeOfStruct = sizeof l;
-    if (!SymGetLineFromName64(process, NULL, file.c_str(), line, &disp, &l)) return false;
+    if (!SymGetLineFromName64(process, NULL, leaf.c_str(), line, &disp, &l)) return false;
     at.push_back(l.Address);
     return true;
 }
@@ -1759,6 +1817,7 @@ static const char* const usage =
     "  --version    the version;  --help  this text\n"
     "commands:\n"
     "  bp [/1] `file:line`   a breakpoint at the line (/1: once)     bl  the breakpoints   bc *  clear them\n"
+    "                        file: a name alone (every source of that name), or a path (the one it names)\n"
     "  g                     run to a breakpoint or the end\n"
     "  p  t  gu              step over a line, into a call, out of the function\n"
     "  k  .frame N           the call stack; a frame for dv and ??\n"

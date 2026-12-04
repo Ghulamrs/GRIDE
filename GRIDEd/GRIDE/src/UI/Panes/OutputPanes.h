@@ -181,6 +181,8 @@ namespace Gride { namespace UI {
             Theme^ t = ThemeManager::Current;
             String^ low = s->ToLowerInvariant();
             if (low->StartsWith("------") || low->StartsWith("======")) return low->Contains(" 0 failed") ? t->SuccessText : t->Accent;
+            // a file compiled with nothing wrong, the build log's one line for it: "      c90: obj\Debug\Win\main.s - 0 errors"
+            if (Regex::IsMatch(low, "^\\s+[\\w+-]+: .* - 0 errors\\b")) return t->SuccessText;
             if (Regex::IsMatch(low, "\\berror\\b|fatal")) return t->ErrorText;
             if (Regex::IsMatch(low, "\\bwarning\\b")) return t->WarningText;
             if (low->StartsWith("[")) return t->Text;
