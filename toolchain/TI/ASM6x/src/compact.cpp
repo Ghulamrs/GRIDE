@@ -405,7 +405,7 @@ public:
 static bool compress_section(Unit &u, int si)
 {
     Section &sec = u.sections[(size_t)si];
-    if (!sec.hasCode || sec.dataBytes || sec.insns.empty()) return false;
+    if (!sec.hasCode || sec.dataBytes || sec.insns.empty() || sec.noCompress) return false;
     /* the instructions must be the section: no .align padding among them */
     for (size_t k = 0; k < sec.insns.size(); k++) if (sec.insns[k] != 4 * k) return false;
     unsigned long codeEnd = 4 * (unsigned long)sec.insns.size();

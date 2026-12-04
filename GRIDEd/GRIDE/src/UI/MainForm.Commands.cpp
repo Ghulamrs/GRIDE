@@ -130,7 +130,9 @@ namespace Gride { namespace UI {
         c = Cmd("Build.DryRun", "&Dry Run Project (commands only)", nullptr, nullptr, DO(DryRun)); c->CanExecute = WHEN(CanBuild);
         c = Cmd("Build.DryRunWorkspace", "Dr&y Run Workspace (commands only)", nullptr, nullptr, DO(DryRunWorkspace)); c->CanExecute = WHEN(CanBuild);
         c = Cmd("Build.ShowLog", "Show Build &Log", nullptr, nullptr, DO(ShowBuildLog)); c->CanExecute = WHEN(CanBuild);
+        c = Cmd("Build.ShowMap", "Show &Map File (C6747)", nullptr, nullptr, DO(ShowMapFile)); c->CanExecute = WHEN(CanBuild);
         c = Cmd("Build.Compile", "Compile", "Ctrl+F7", nullptr, DO(CompileFile)); c->CanExecute = WHEN(CanBuild);
+        c = Cmd("Build.Preprocess", "&Preprocess File (.pp)", nullptr, nullptr, DO(PreprocessFile)); c->CanExecute = WHEN(CanBuild);
         c = Cmd("Build.AssembleOnly", "Assemble Only (ASM6x / MASM)", nullptr, nullptr, DO(AssembleOnly)); c->CanExecute = WHEN(CanBuild);
         c = Cmd("Build.LinkOnly", "Link Only (LNK6x / LINK)", nullptr, nullptr, DO(LinkOnly)); c->CanExecute = WHEN(CanBuild);
         c = Cmd("Build.Batch", "Batch B&uild...", nullptr, nullptr, DO(BatchBuild)); c->CanExecute = WHEN(CanBatch);
@@ -290,8 +292,8 @@ namespace Gride { namespace UI {
         miBuild = TopMenu("&Build");
         miBuild->DropDownOpening += gcnew EventHandler(this, &MainForm::OnBuildMenuOpening);
         AddItems(miBuild, gcnew array<String^>{ "Build.BuildWorkspace", "Build.RebuildWorkspace", "Build.CleanWorkspace", "Build.DryRunWorkspace", "-",
-                                                "Build.BuildProject", "Build.RebuildProject", "Build.CleanProject", "Build.DryRun", "Build.ShowLog", "-",
-                                                "Build.Compile", "Build.AssembleOnly", "Build.LinkOnly", "-",
+                                                "Build.BuildProject", "Build.RebuildProject", "Build.CleanProject", "Build.DryRun", "Build.ShowLog", "Build.ShowMap", "-",
+                                                "Build.Compile", "Build.Preprocess", "Build.AssembleOnly", "Build.LinkOnly", "-",
                                                 "Build.Batch", "Build.ConfigManager", "-", "Build.Cancel" });
 
         // ---- Debug
@@ -448,7 +450,7 @@ namespace Gride { namespace UI {
             "-", "Project.SetStartup", "-", "Project.AddNewItem", "Project.AddExisting", "Project.NewFolder", "-",
             "Project.RefreshCcs", "Project.CcsMapping", "Project.Dependencies", "Project.RemoveProject", "-", "Project.OpenFolder", "Project.CompilerOptions", "Project.Properties" });
         explorer->FolderMenu = MakeContextMenu(gcnew array<String^>{ "Project.AddNewItem", "Project.AddExisting", "-", "Project.OpenFolder" });
-        explorer->FileMenu = MakeContextMenu(gcnew array<String^>{ "File.OpenSelected", "Build.Compile", "-", "Project.Exclude",
+        explorer->FileMenu = MakeContextMenu(gcnew array<String^>{ "File.OpenSelected", "Build.Compile", "Build.Preprocess", "-", "Project.Exclude",
             "Project.Rename", "Project.Remove", "-", "Tools.CToShalimar", "Tools.ShalimarToC", "-", "Project.OpenFolder", "View.Properties" });
     }
 

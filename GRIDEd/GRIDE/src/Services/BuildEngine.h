@@ -1539,6 +1539,20 @@ namespace Gride { namespace Services {
                     String^ asmFile = lang == Language::Assembly ? src : Path::Combine(objDir, name + tc->AsmExt);
                     String^ objFile = Path::Combine(objDir, name + tc->ObjExt);
                     objects->Add(objFile);
+                    // an assembly source of the project's own on the emulated target: the emulator runs the assembly in
+                    // the objects' folder, and a file written by hand is not there - a line that brings it in is, as the
+                    // block writes one (compile 1.7)
+                    if (lang == Language::Assembly && RideToolchain::IsEmulated(t))
+                    {
+                        try
+                        {
+                            String^ stub = Path::Combine(objDir, Path::GetFileName(src));
+                            String^ text = "; written by GRIDE for the emulator, which runs the assembly in this folder: the project's own source\r\n        .copy \"" + Path::GetFullPath(src) + "\"\r\n";
+                            if (String::Compare(Path::GetFullPath(stub), Path::GetFullPath(src), true) != 0 &&
+                                (!File::Exists(stub) || File::ReadAllText(stub) != text)) { Directory::CreateDirectory(objDir); File::WriteAllText(stub, text); }
+                        }
+                        catch (Exception^) { }
+                    }
 
                     // which compiler takes the file: the folder's word, else the project's, else the language (RIDE's resolve)
                     RideTool tool = RideToolchain::Resolve(RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang);

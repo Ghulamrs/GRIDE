@@ -27,6 +27,11 @@ foreach ($b in (Import-Csv (Join-Path $suite 'baseline.tsv') -Delimiter "`t")) {
 $work = {
     param($mine, $suite, $Out, $Bin, $grt, $LevelsIn, $CompileSecs, $RunSecs)
     $env:LIB = ''
+    # The module that holds Add-Type, loaded by name before the first use of it: in a fresh PowerShell a file named
+    # Add-Type on the PATH is run in its place while the module is not yet loaded, and where that file is no program
+    # Windows asks what to open it with - a dialog nobody sees, behind which this job and its sixth of the cases
+    # stood still (seen on the build machine, 2026-11-19).
+    Import-Module Microsoft.PowerShell.Utility
     # A program that faults stays until Windows Error Reporting has done with it, 4 to 40 seconds, and two cases end
     # that way as cl's did. This mode, which the programs inherit, ends them at once with the same exit code.
     Add-Type -Namespace Grt -Name Faults -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'

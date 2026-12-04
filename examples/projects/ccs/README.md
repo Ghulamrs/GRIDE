@@ -9,6 +9,7 @@ it; they are here to try that on.
 |------------|-------------------------------------------------------------------|
 | `Hello`    | C: CCS 7.4's own Hello World template - `hello.c`, one `printf`   |
 | `Sample`   | C++: `Math.cpp` over class templates for a vector, a matrix and a quaternion (`Vector.h`, `Matrix.h`, `Quat.h`), printed with `std::cout` |
+| `Timer`    | C and assembly: a timer-driven interrupt - `main.c`, whose `timer_isr` is declared `interrupt`, and `vectors.asm`, the vector table in TI's macro assembly. The same two files as the GRIDE project `examples\projects\c6747-timer` |
 | `SampleExt`| C++: `Sample` extended - two 3x3 matrices multiplied, a vector's cross, dot and component products, a matrix times a vector, and a rotation about Z; the same three headers grown with the operators it uses |
 
 ## Opening one
@@ -36,6 +37,7 @@ GRIDE's default used instead.
 |------------|--------------------------------------------------------------------|
 | `Hello`    | `Hello World!`                                                     |
 | `Sample`   | `Hello Math!`, then a unit quaternion `1 0 0 0`, a zero vector and a zero 3x3 matrix |
+| `Timer`    | `Timer0 interrupts every 100000 clocks, 10 times`, `tick 1` to `tick 10`, `10 ticks counted, and the timer has stopped` - the same twelve lines from CCS 7.4's own build |
 | `SampleExt`| `Sample`'s lines, then `A`, `B`, `C = A * B`, `a`, `b`, `a * b`, `a . b = 32`, `a ^ b`, `A * a`, `Rz(0.5)` and `Rz * a` |
 
 Release builds also report the TI objects made: a `.out` for the real board

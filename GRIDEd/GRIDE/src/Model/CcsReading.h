@@ -949,7 +949,10 @@ namespace Gride { namespace Model {
             if (ext->Length > 0) ext = ext->Substring(1)->ToLowerInvariant();
             if (ext == "c" || ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "C" || ext == "c++") return KindCompiled;
             if (ext == "cmd") return KindCommand;
-            if (ext == "asm" || ext == "s" || ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return KindNotBuilt;
+            // an assembly source is built (2026-12-04): asm6x 1.5 reads TI's macros, which a vectors.asm is written in, and
+            // the file was left out for want of them. Linear assembly (.sa) is cl6x's alone.
+            if (ext == "asm" || ext == "s") return KindCompiled;
+            if (ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return KindNotBuilt;
             if (ext == "h" || ext == "hpp" || ext == "hh" || ext == "hxx") return KindHeader;
             return KindOther;
         }

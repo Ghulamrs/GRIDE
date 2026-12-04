@@ -35,8 +35,8 @@
 // the option is read from the asking outlook's own key, so that an outlook's box says what its builds do.
 // 1.5 (2026-12-03): the review's open findings - a linker command file among a C6747 project's own files is the one
 // linked where the configuration names none (Grey adds it as a file); a second is said.
-#define GRIDE_COMPILE_MINOR 6
-#define GRIDE_COMPILE_NUMBER "1.6"
+#define GRIDE_COMPILE_MINOR 7
+#define GRIDE_COMPILE_NUMBER "1.7"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and

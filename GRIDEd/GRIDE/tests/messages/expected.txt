@@ -1,0 +1,29 @@
+== c90
+Error   C:\p\inc/dev.h(5,1) | this declaration has no type - C90 would read it as 'int', a
+Info    C:\p\inc/dev.h(5,1) | 'cregister' is a keyword of TI's C6000 compiler (a control r
+Error   C:\p\main.c(1,1) | cannot find <nosuch.h> - looked in C:\p\inc/nosuch.h, C:\p/n
+Error   C:\p\main.c(4,24) | expected ';'
+Error   C:\p\main.c(2,1) | a conditional in this file was never closed by '#endif'
+Warning C:\p\main.c(2,1) | '#pragma DATA_SECTION' is TI's, and c90 ignores it - GRIDE's
+Error   C:\p\main.c(9,1) | #error stop: here
+Error   C:\p\main.c(12,1) | cannot find "drv.h" - looked in C:\p/drv.h, C:\p\Drivers\inc
+Error   C:\p\src\sub.c(3,9) | 'x' was not declared
+== cpp11
+Error   C:\p\src/../inc/part.h(4,39) | 'struct Part' has no member 'nofield'
+Error   C:\p\src\Sub.cpp(3,35) | 'undeclared_here' was not declared
+Info    C:\p\Math.cpp(6,5) | in the instantiation of 'Box<int>' asked for here
+== asm6x
+Warning C:\p\obj\a1.s(4,0) | the constant is truncated to 16 bits
+Error   C:\p\obj\a1.s(3,0) | BOGUS with these operands is not an instruction this assembl
+== lnk6x
+Error   -(0,0) | unresolved symbol: missing_fn
+Error   -(0,0) | .bss: does not fit in SHRAM - the program needs 807848 bytes
+Error   -(0,0) | nosuch.lib: cannot open
+== TI's lnk6x
+Error   -(0,0) | unresolved symbols remain
+Error   -(0,0) | errors encountered during linking; "Hello.out" not built
+Error   C:/p/C6747.cmd(30,0) | program will not fit into available memory
+== cl
+Warning C:\Program Files (x86)\Windows Kits\10\Include\ucrt\stdio.h(12,0) | 'X': macro redefinition
+Error   C:\p\main.c(4,9) | 'y': undeclared identifier
+Error   -(0,0) | cannot open file 'x.lib'

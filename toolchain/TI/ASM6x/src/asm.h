@@ -55,6 +55,8 @@ struct Section {
     unsigned long codeEnd;              /* the end of the last instruction: where a line-program sequence ends, before the padding */
     unsigned long dataBytes;            /* bytes of data emitted here: a code section holding any is not compressed */
     bool compressed;                    /* laid out in header-based fetch packets (--compress) */
+    bool noCompress = false;            /* .nocmp was written in it: every instruction stays 32 bits - an interrupt
+                                           vector table, whose slots are eight words each */
 };
 
 enum { SEC_PROGBITS = 1, SEC_NOBITS = 8, SEC_UNWIND = 0x70000001 };

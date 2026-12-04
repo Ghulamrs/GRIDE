@@ -358,6 +358,17 @@ files         Sources: *.c -> main.c, account.c
 built         out\Debug\Win\c-bank.exe   0 errors, 1 warning   0.9 s
 ```
 
+**An assembly source of the project's own** (compile 1.7) is assembled by the target's assembler, as it was. On the
+emulated target the block also writes, in the objects' folder, a file of its name holding one line, `.copy "<the
+source>"`: the emulator runs the assembly in that folder - the compilers' `.s` - and a file written by hand is not
+there. **Preprocess File** is Compile File with `GRIDE_PREPROCESS_DIR` set by the outlook: c90 and cpp11 then leave
+`<name>.pp` in that folder and compile on, and the step names the file among what it makes, so that it runs although
+the object is up to date.
+
+**A C6747 link leaves a map** (lnk6x 1.5): the link template of `toolchain.json` says `--map`, and lnk6x writes
+`<program>.map` beside the `.out`. The option names no file, so the block and each outlook's own planner - which
+fill the same template - need no word of their own for it; `-m name` and `--map_file=name` name one.
+
 **A file compiled with nothing wrong is one line** (the user's requirement, 2026-12-03; compile 1.6). GRIDE's own
 compilers say a clean compile in three lines - their © line, the file they wrote by its full name, and
 `c90: compilation completed successfully - 0 errors` - which with the step's line and the command told one file in

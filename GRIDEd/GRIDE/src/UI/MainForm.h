@@ -122,6 +122,7 @@ namespace Gride { namespace UI {
         DebugEngine^ debugger;
         CommandRegistry^ commands;
         AfterBuild afterBuild;
+        String^ preprocessOpen;      // Build > Preprocess File: the .pp the compile under way is to leave, opened when it ends
         bool programLineLast;     // the Debug output's last line is the program's, which its rest may go on
         Keys pendingChord;
         bool fullScreen;
@@ -403,7 +404,9 @@ namespace Gride { namespace UI {
         void DryRunWorkspace();
         void StartDryRun(List<GrideProject^>^ projects);
         void ShowBuildLog();
+        void ShowMapFile();
         void CompileFile();
+        void PreprocessFile();
         void AssembleOnly();
         void LinkOnly();
         void BatchBuild();

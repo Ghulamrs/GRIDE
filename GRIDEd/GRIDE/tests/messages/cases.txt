@@ -1,0 +1,45 @@
+@tool c90 | C:\p | C:\p\main.c
+C:\p\inc/dev.h:5:1: error: this declaration has no type - C90 would read it as 'int', and this compiler does not guess; write the type
+    extern cregister volatile unsigned int CSR;
+    ^
+C:\p\inc/dev.h:5:1: note: 'cregister' is a keyword of TI's C6000 compiler (a control register: TSCL, IER, CSR), which GRIDE's compilers do not have
+C:\p\main.c:1: #include <nosuch.h>
+               ^ cannot find <nosuch.h> - looked in C:\p\inc/nosuch.h, C:\p/nosuch.h, C:\Program Files (x86)\GRIDE\include/c/nosuch.h
+C:\p\main.c:4:24: error: expected ';'
+C:\p\main.c:2: int f(void) { return 0; }
+               ^ a conditional in this file was never closed by '#endif'
+C:\p\main.c:2: #pragma DATA_SECTION(buf, ".far")
+               ^ warning: '#pragma DATA_SECTION' is TI's, and c90 ignores it - GRIDE's link puts every section in one memory
+C:\p\main.c:9: #error stop: here
+               ^ #error stop: here
+C:\p\main.c:12: #include "drv.h"
+©2026 G. R. Akhtar - ANSI C (C90) with C99 extensions
+                ^ cannot find "drv.h" - looked in C:\p/drv.h, C:\p\Drivers\inc/drv.h
+src\sub.c:3:9: error: 'x' was not declared
+c90: compilation completed successfully - 0 errors
+cannot open C:\p\gone.c
+@tool cpp11 | C:\p | C:\p\src\Sub.cpp
+C:\p\src/../inc/part.h:4:39: error: 'struct Part' has no member 'nofield'
+    inline int part_bad(Part p) { return p.nofield; }
+                                          ^
+C:\p\src\Sub.cpp:3:35: error: 'undeclared_here' was not declared
+C:\p\Math.cpp:6:5: note: in the instantiation of 'Box<int>' asked for here
+@tool asm6x | C:\p | C:\p\obj\a1.s
+C:\p\obj\a1.s: line 4: warning: the constant is truncated to 16 bits
+C:\p\obj\a1.s: line 3: BOGUS with these operands is not an instruction this assembler knows
+@tool lnk6x | C:\p |
+lnk6x: unresolved symbol: missing_fn
+lnk6x: .bss: does not fit in SHRAM - the program needs 807848 bytes there and SHRAM has 131072 (676776 too many)
+lnk6x: nosuch.lib: cannot open
+@tool TI's lnk6x | C:\p |
+ undefined first referenced
+  symbol       in file
+ --------- ----------------
+ missing_fn ./hello.obj
+error #10234-D: unresolved symbols remain
+error #10010: errors encountered during linking; "Hello.out" not built
+"C:/p/C6747.cmd", line 30: error #10099-D: program will not fit into available memory
+@tool cl | C:\p | C:\p\main.c
+C:\Program Files (x86)\Windows Kits\10\Include\ucrt\stdio.h(12): warning C4005: 'X': macro redefinition
+main.c(4,9): error C2065: 'y': undeclared identifier
+LINK : fatal error LNK1104: cannot open file 'x.lib'

@@ -1,4 +1,5 @@
 #include "asm.h"
+#include "Macros.h"
 
 #include <fstream>
 
@@ -19,6 +20,16 @@ bool Assembler::run()
         if (!text.empty() && text[text.size() - 1] == '\r') text.erase(text.size() - 1);
         lines.push_back(text);
     }
+    /* 1.5: TI's macros are expanded before anything is read (Macros.h); origin is the line of the file each line
+       to assemble came from, for the messages */
+    std::vector<int> origin;
+    {
+        std::vector<std::string> expanded;
+        std::string why;
+        const size_t cut = input.find_last_of("/\\");
+        if (!expandMacros(lines, expanded, origin, why, cut == std::string::npos ? std::string() : input.substr(0, cut))) { unit.errors.push_back(input + ": " + why); return false; }
+        lines.swap(expanded);
+    }
     size_t slash = input.find_last_of("/\\");
     unit.source = slash == std::string::npos ? input : input.substr(slash + 1);
 
@@ -28,7 +39,7 @@ bool Assembler::run()
         unit.begin_pass(pass);
         target.begin_pass(pass);
         for (size_t i = 0; i < lines.size() && !target.finished(); i++) {
-            unit.line = (int)i + 1;
+            unit.line = origin[i];
             std::string err;
             if (!split_line(lines[i], tokens, err)) { unit.error(err); continue; }
             if (!tokens.empty()) target.statement(unit, tokens);
@@ -49,7 +60,7 @@ bool Assembler::run()
         unit.begin_pass(pass);
         target.begin_pass(pass);
         for (size_t i = 0; i < lines.size() && !target.finished(); i++) {
-            unit.line = (int)i + 1;
+            unit.line = origin[i];
             std::string err;
             if (!split_line(lines[i], tokens, err)) { unit.error(err); continue; }
             if (!tokens.empty()) target.statement(unit, tokens);

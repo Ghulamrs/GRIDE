@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GRIDE user trials - cpp11 1.80, Setup 1.10.5 - three users</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt; line-height: 1.42; color: #1b1b1b; max-width: 1080px; margin: 24px auto; padding: 0 22px; }
+  h1 { font-size: 20pt; margin: 0 0 4px 0; }
+  h2 { font-size: 14pt; margin: 30px 0 8px 0; padding-bottom: 3px; border-bottom: 2px solid #2b4a6f; color: #1d3554; }
+  h3 { font-size: 11.5pt; margin: 20px 0 6px 0; color: #1d3554; }
+  p { margin: 6px 0; }
+  .sub { color: #555; margin-bottom: 14px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 12px 0; font-size: 9.3pt; }
+  th, td { border: 1px solid #b9c2cc; padding: 3px 6px; vertical-align: top; text-align: left; }
+  th { background: #e6ecf3; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 9.2pt; background: #f1f3f5; padding: 0 2px; }
+  .box { border: 1px solid #b9c2cc; background: #f7f9fb; padding: 8px 12px; margin: 10px 0; }
+  .bad { background: #fbe9e7; }
+  .warn { background: #fff6dd; }
+  .ok { background: #e8f4ea; }
+  .who { white-space: nowrap; }
+  ul { margin: 4px 0 8px 0; padding-left: 22px; }
+  li { margin: 2px 0; }
+  .q { font-family: Consolas, "Courier New", monospace; font-size: 9pt; color: #333; }
+  @media screen and (max-width: 760px) { table { display: block; overflow-x: auto; } }
+  @media print { body { margin: 0; max-width: none; font-size: 9.5pt; } h2 { page-break-after: avoid; } tr { page-break-inside: avoid; } }
+</style>
+</head>
+<body>
+
+<h1>GRIDE user trials: three users, 73 programs, cpp11 1.80</h1>
+<p class="sub">GRIDE Setup 1.10.5 (Black outlook, cpp11 1.80, RTS6x 1.6) &middot; 2026-11-20 &middot; one report on the individual work of a
+software engineer, a physicist and a mathematician &middot; every finding in it was rebuilt and checked again before it was written down</p>
+
+<h2>1. The result in one page</h2>
+
+<p>Three users, each an Opus 5.5 agent given a persona and the same brief, worked as users of an installed GRIDE: they read the
+documents a user has, wrote their own C++11 programs, built them with <code>gride-plan</code> (what F7 does in Black) against GRIDE's own
+headers and libraries, and kept logs. None of them saw GRIDE's sources.</p>
+
+<table>
+<tr><th></th><th class="n">Software engineer</th><th class="n">Physicist</th><th class="n">Mathematician</th><th class="n">Together</th></tr>
+<tr><td>Projects written, each with its own <code>.pro</code></td><td class="n">24</td><td class="n">25</td><td class="n">24</td><td class="n">73</td></tr>
+<tr><td>Source files of their own</td><td class="n">128</td><td class="n">173</td><td class="n">143</td><td class="n">444</td></tr>
+<tr><td>Lines (of which code: not blank, not comment)</td><td class="n">14,937 (12,901)</td><td class="n">15,445 (12,936)</td><td class="n">16,094 (13,749)</td><td class="n">46,476 (39,586)</td></tr>
+<tr><td>Smallest project: lines / files</td><td class="n">508 / 3</td><td class="n">576 / 4</td><td class="n">579 / 4</td><td class="n"></td></tr>
+<tr><td>Pass their own checks in the end, Release and Debug, Windows</td><td class="n">24</td><td class="n">25</td><td class="n">24</td><td class="n">73 of 73</td></tr>
+<tr><td>Passed at the very first build and run, unchanged</td><td class="n">7</td><td class="n">7</td><td class="n">9</td><td class="n">23 of 73</td></tr>
+<tr><td>Also built for the C6747 and run on <code>sim6747</code></td><td class="n">13</td><td class="n">15</td><td class="n">9</td><td class="n">37</td></tr>
+<tr><td>&nbsp;&nbsp;of those, the Release run passed</td><td class="n">13</td><td class="n">13</td><td class="n">9</td><td class="n">35 of 37</td></tr>
+<tr><td>Reduced findings handed back (<code>findings\*.cpp</code>)</td><td class="n">24</td><td class="n">10</td><td class="n">24</td><td class="n">58</td></tr>
+<tr><td>&nbsp;&nbsp;confirmed when rebuilt for this report</td><td class="n">24</td><td class="n">10</td><td class="n">24</td><td class="n">58 of 58</td></tr>
+</table>
+
+<div class="box bad">
+<b>What cpp11 did.</b> It built every one of the 73 programs in the end, on both targets, and the optimised and unoptimised programs
+printed the same answers in every project. But only 23 of 73 went through untouched, and the users' 58 reduced findings come to
+<b>39 distinct faults of the compiler, 3 of the library and 8 of GRIDE's tools and documents</b>. Seven of the compiler's faults are
+<b>silent wrong code</b>: the program compiles and then crashes or prints wrong numbers. Two of those seven were met by all three users
+independently, in ordinary code: a class returned through a <b>virtual call</b>, and an object <b>returned by value</b> whose bytes are
+moved without a constructor - which breaks every <code>std::map</code> and <code>std::set</code> returned from a function. The conformance
+suite, at 1,151 of 1,151, has no program of either shape.
+</div>
+
+<div class="box ok">
+<b>What served them.</b> One folder holds the whole toolchain and needs nothing of Visual Studio. A project of five files rebuilds in
+about five seconds and the program is 160 to 560 KB. The C6747 is one switch away: all 37 projects given to it compiled and linked.
+The library is far more complete than the manual says - <code>&lt;random&gt;</code> gives the standard's own 10000th values for all nine
+engines, <code>&lt;regex&gt;</code>, <code>&lt;thread&gt;</code>, <code>&lt;future&gt;</code>, <code>&lt;chrono&gt;</code>,
+<code>&lt;valarray&gt;</code>, <code>&lt;ratio&gt;</code> and <code>&lt;complex&gt;</code> all worked. Exact integer results were the same
+on x86-64 and on the DSP. And where cpp11 refuses something it knows it cannot do, all three called its messages among the clearest
+they had read.
+</div>
+
+<div class="box warn">
+<b>What GRIDE's configuration gave them.</b> Include folders, groups with patterns and sub-folders, named paths, per-configuration
+compiler options in the <code>.pro</code>, program arguments, libraries to link, two configurations and the DSP target all worked at the
+first attempt, 73 projects over. What every one of them tripped on: a settings file's <code>compilerOptions</code> do not apply to an
+existing project, and nothing says so. What every one of them missed: a library target.
+</div>
+
+<h2>2. How the trial was run</h2>
+
+<ul>
+<li><b>The installation.</b> <code>GRIDE-Setup-1.10.5.msi</code> unpacked as an administrative image
+(<code>D:\gra\My Documents\GRIDE-user-trials-1.80\install</code>): the Black folder with its tools, headers, libraries and documents, and
+the Examples folder. Nothing was registered in Windows; the folders are what an installation holds. One example per compiler was built
+and run from it on both targets before the users started.</li>
+<li><b>The users.</b> Three background agents on Opus 5.5, each with a persona (a systems programmer of fifteen years; a computational
+physicist; a mathematician who programs to verify) and the same brief, <code>BRIEF.md</code>: at least 24 projects of at least 500 lines
+in at least 3 files, self-checking, Release and Debug on Windows, at least 8 also on the C6747, at least 6 with a configuration
+provision beyond the default; the first build's log kept; every failure classified as <i>mine</i>, <i>cpp11's</i>, <i>the library's</i>
+or <i>GRIDE's</i>, with clang as referee of validity only; every compiler fault reduced to a small file.</li>
+<li><b>What they could not do.</b> They cannot drive a window, so the editor itself (GRIDE.exe: the project tree, the dialogs,
+F5/F7, the debugger panes) was not used. They built with <code>gride-plan -build</code>, which is the same build block the editor calls,
+and two of them drove <code>gride-dbg</code> from a script.</li>
+<li><b>What was checked afterwards, for this report.</b> Each user's summary was not taken on trust:
+  <ul>
+  <li>every project was copied without its outputs, its lines and files counted again, rebuilt Release and Debug by the installed
+  <code>gride-plan</code> and run with the <code>.pro</code>'s arguments - 73 of 73 build and return 0 in both configurations;</li>
+  <li>every reduced finding was compiled again by the installed cpp11 1.80 at <code>-O0</code> and <code>-O2</code>, linked with GRIDE's
+  <code>masm</code>, <code>link</code> and runtime and run, and compiled and run by clang beside it - 58 of 58 behave as their authors
+  wrote; the findings that need two source files, the DSP target, the build tool or the documents were checked each in its own way;</li>
+  <li>the engineer's C6747 programs were built and run again (12 of 13 here; the thirteenth, <code>randomsim</code>, see section 3.1).
+  The physicist's and the mathematician's DSP runs, of up to 50 minutes each, were not repeated; their logs were read.</li>
+  </ul></li>
+</ul>
+
+<h2>3. The three users, one by one</h2>
+
+<h3>3.1 The software engineer</h3>
+
+<p>Wrote what a systems programmer writes at work: parsers, containers, allocators, smart pointers, a signal/slot library, a thread
+pool, a virtual machine, an interpreter, a test framework, a dependency-injection container, serialisation, a path library built as a
+<code>.lib</code>. 24 projects, 128 files, 14,937 lines.</p>
+
+<table>
+<tr><th>Project</th><th>What it is</th><th class="n">Files</th><th class="n">Lines (code)</th><th>First build</th><th>C6747</th></tr>
+<tr><td>exprcalc</td><td>expression parser, AST, visitors: evaluate, print, simplify, differentiate</td><td class="n">6</td><td class="n">1,080 (935)</td><td class="bad">built; both runs crashed (cpp11)</td><td>pass R, D</td></tr>
+<tr><td>jsonlib</td><td>JSON value as a tagged union, reader with line and column, writer, UTF-8</td><td class="n">6</td><td class="n">1,044 (919)</td><td class="bad">refused, then compiler crash (cpp11)</td><td>pass R, D</td></tr>
+<tr><td>confini</td><td>INI with interpolation, RFC 4180 CSV; files named in <code>args</code></td><td class="n">5</td><td class="n">638 (550)</td><td class="bad">refused (cpp11)</td><td></td></tr>
+<tr><td>containers</td><td>intrusive list, open-addressing hash map, skip list, LRU cache</td><td class="n">5</td><td class="n">765 (674)</td><td class="bad">refused (cpp11)</td><td>pass R, D</td></tr>
+<tr><td>rbtree</td><td>red-black tree with order statistics; B-tree with deletion</td><td class="n">5</td><td class="n">812 (709)</td><td class="ok">built, passed</td><td>pass R, D</td></tr>
+<tr><td>alloc</td><td>arena, fixed pools, a standard allocator, class and global operator new</td><td class="n">5</td><td class="n">527 (439)</td><td class="bad">refused (cpp11 gap)</td><td>pass R, D</td></tr>
+<tr><td>smartptr</td><td>own unique/shared/weak pointers, shared-from-this, intrusive Ref</td><td class="n">5</td><td class="n">642 (539)</td><td class="bad">refused (cpp11 gap)</td><td>pass R, D</td></tr>
+<tr><td>signals</td><td>signal/slot with priorities and scoped connections; state machine</td><td class="n">5</td><td class="n">573 (479)</td><td class="bad">refused (cpp11)</td><td>pass R</td></tr>
+<tr><td>cliargs</td><td>command-line parser; 13 <code>args</code> and a data file from the <code>.pro</code></td><td class="n">3</td><td class="n">518 (455)</td><td>built (own test wrong)</td><td></td></tr>
+<tr><td>bytevm</td><td>stack VM, two-pass assembler, disassembler, call frames</td><td class="n">6</td><td class="n">606 (532)</td><td class="bad">built; runs crashed (cpp11)</td><td>pass R, D</td></tr>
+<tr><td>textalgo</td><td>KMP, Boyer-Moore, Rabin-Karp, Z, Aho-Corasick, LCS diff, edit distance</td><td class="n">6</td><td class="n">599 (520)</td><td class="ok">built, passed</td><td>pass R, D</td></tr>
+<tr><td>compress</td><td>bit streams, length-limited Huffman, LZ77, RLE, CRC-32</td><td class="n">5</td><td class="n">518 (454)</td><td class="ok">built, passed</td><td>pass R, D</td></tr>
+<tr><td>numerics</td><td>big integers (base 1e9) and Q16/Q30 fixed point</td><td class="n">4</td><td class="n">514 (427)</td><td class="bad">refused, 19 errors (cpp11)</td><td>pass R, D</td></tr>
+<tr><td>jobqueue</td><td>thread pool with futures, blocking queue, latch, timer scheduler</td><td class="n">6</td><td class="n">555 (483)</td><td class="bad">refused, 7 errors (cpp11)</td><td></td></tr>
+<tr><td>graph</td><td>BFS, Dijkstra, Bellman-Ford, Floyd-Warshall, SCC, MST; named paths, settings file</td><td class="n">4</td><td class="n">543 (485)</td><td class="bad">run crashed (cpp11)</td><td></td></tr>
+<tr><td>regexes</td><td>own Thompson-NFA regex engine against <code>&lt;regex&gt;</code>; globs</td><td class="n">4</td><td class="n">523 (465)</td><td class="bad">built; runs crashed (cpp11)</td><td>pass R</td></tr>
+<tr><td>logging</td><td>levels, formatters, sinks, macros; per-configuration defines</td><td class="n">5</td><td class="n">540 (466)</td><td class="ok">built, passed</td><td></td></tr>
+<tr><td>unittest</td><td>test framework with self-registering tests, used on a string library</td><td class="n">6</td><td class="n">520 (436)</td><td>built (own count wrong)</td><td></td></tr>
+<tr><td>di</td><td>dependency injection: type erasure, lifetimes, child containers, cycles</td><td class="n">6</td><td class="n">510 (420)</td><td class="bad">refused (cpp11)</td><td></td></tr>
+<tr><td>serial</td><td>one <code>serialize()</code> per type; binary, text, counting, hashing archives</td><td class="n">6</td><td class="n">531 (445)</td><td class="bad">refused (cpp11)</td><td></td></tr>
+<tr><td>minilang</td><td>interpreter for a small language with closures; script named in <code>args</code></td><td class="n">5</td><td class="n">827 (755)</td><td>built (own lexer wrong)</td><td></td></tr>
+<tr><td>pathutil</td><td>path library built as a <code>.lib</code>, and a program that links it</td><td class="n">7</td><td class="n">533 (451)</td><td class="ok">built, passed</td><td></td></tr>
+<tr><td>randomsim</td><td><code>&lt;random&gt;</code> engines, chi-square tests, Monte Carlo, queues, Markov chains</td><td class="n">7</td><td class="n">511 (430)</td><td class="ok">built, passed</td><td>pass R, after 51 minutes</td></tr>
+<tr><td>plugins</td><td>image-filter plugins behind interfaces, registry filled before <code>main</code></td><td class="n">6</td><td class="n">508 (433)</td><td class="ok">built, passed</td><td></td></tr>
+</table>
+
+<p><b>How cpp11 answered.</b> Thirteen projects compiled at the first build; seven passed outright. Of the seventeen that needed
+changes, fourteen needed them because of cpp11 - five of those only showed at run time - and three because of the engineer's own
+mistakes. 23 compiler findings: six wrong code, one compiler crash (a stack overflow after a minute on <code>std::swap</code> of an
+unnamed union), sixteen refusals of valid C++11 - three about lambdas in templates, five about member templates.</p>
+
+<p><b>The engineer's judgment, in their order:</b> fix the silent wrong-code bugs first ("I found them only because every program checks
+itself; most users' programs do not"); then lambdas in templates - thread pools, DI containers and signal libraries are written that
+way and each needed a hand-written functor; make the exclusion list true; say when something is not applied or not counted; give the
+<code>.pro</code> a library target and linker options. Served well by: the one-folder toolchain, quick builds, the DSP path, the
+library, static registration before <code>main</code>, a debugger that works from a pipe, and "refusals by name - the best I have seen
+from a young compiler".</p>
+
+<p><b>Checked for this report.</b> All 24 rebuild and pass in both configurations, and twelve of the thirteen C6747 programs were
+built and run again and pass. The thirteenth, <code>randomsim</code>, is a Monte Carlo study that takes 0.5 s on the PC and
+<b>51 minutes</b> on <code>sim6747</code>: the engineer's script stopped it at 340 s, the check for this report gave up at 600 s, and the
+engineer then ran it by hand to its end - 39 of 39 checks, exit 0 after 3,052 s (the simulator process was seen running for that
+time; the run was not repeated a third time).</p>
+
+<h3>3.2 The physicist</h3>
+
+<p>Wrote the programs of a computational physics course and a lab: N-body gravity, Kepler's equation, an ODE suite, oscillators,
+Schr&ouml;dinger's equation both ways, heat, waves, Poisson, Ising, FFT, special functions, quadrature, units checked by the compiler,
+relativity, rigid bodies, optics, a fixed-point DSP chain, decay chains, a shock tube, random walks - and the lab's linear-algebra
+library with three programs that link it. 25 projects, 173 files, 15,445 lines.</p>
+
+<table>
+<tr><th>Project</th><th>What it is</th><th class="n">Files</th><th class="n">Lines (code)</th><th>First build and run</th><th>C6747 (seconds on sim6747)</th></tr>
+<tr><td>nbody</td><td>Euler, leapfrog, Yoshida-4, RK4; Kepler pair, figure-eight, 64-body cluster</td><td class="n">8</td><td class="n">646 (530)</td><td class="bad">refused, then link failed (cpp11)</td><td>pass (187)</td></tr>
+<tr><td>kepler</td><td>Kepler's equation by four solvers, elements and state, Kepler's laws</td><td class="n">4</td><td class="n">617 (522)</td><td class="bad">run crashed (cpp11)</td><td>pass (38)</td></tr>
+<tr><td>odesuite</td><td>Euler to Dormand-Prince 5(4), implicit and symplectic steppers</td><td class="n">6</td><td class="n">629 (527)</td><td class="bad">own include missing; then run crashed twice (cpp11)</td><td>pass (58)</td></tr>
+<tr><td>oscillator</td><td>damped driven oscillator, pendulum by AGM, Duffing, coupled pair</td><td class="n">6</td><td class="n">626 (525)</td><td class="ok">built, passed</td><td>pass (215)</td></tr>
+<tr><td>schrodinger1d</td><td>bound states: Numerov, Sturm bisection, WKB, transfer matrices</td><td class="n">7</td><td class="n">640 (532)</td><td>built; 2 own checks</td><td></td></tr>
+<tr><td>tdse</td><td>time-dependent Schr&ouml;dinger by Crank-Nicolson; Rabi oscillation</td><td class="n">9</td><td class="n">613 (510)</td><td>built; 1 own check</td><td class="warn">too heavy: stopped at 1,500</td></tr>
+<tr><td>heat</td><td>FTCS, BTCS, Crank-Nicolson, 2-D ADI; three groups, a named path</td><td class="n">9</td><td class="n">627 (528)</td><td>built; 2 own checks</td><td>pass (1,591)</td></tr>
+<tr><td>wave</td><td>string by leapfrog: d'Alembert, modes, dispersion, junction, drum</td><td class="n">7</td><td class="n">604 (500)</td><td>built; 1 own check</td><td>pass (2,975)</td></tr>
+<tr><td>poisson</td><td>Jacobi, SOR, multigrid, CG; Debug under <code>gride-dbg</code></td><td class="n">7</td><td class="n">612 (515)</td><td class="ok">built, passed</td><td></td></tr>
+<tr><td>ising</td><td>Metropolis and Wolff against enumeration and Onsager; <code>args</code></td><td class="n">7</td><td class="n">586 (500)</td><td class="ok">built, passed</td><td></td></tr>
+<tr><td>fft</td><td>radix-2 and Bluestein FFT, Parseval, windows, Welch PSD, 2-D</td><td class="n">6</td><td class="n">607 (513)</td><td class="ok">built, passed</td><td>pass (1,152)</td></tr>
+<tr><td>specfun</td><td>gamma, erf, Bessel, orthogonal polynomials; a 41-function <code>&lt;cmath&gt;</code> survey</td><td class="n">7</td><td class="n">633 (544)</td><td>built; 3 own checks</td><td>pass (50), after a library finding</td></tr>
+<tr><td>quadrature</td><td>Newton-Cotes to tanh-sinh, Gauss rules, Monte Carlo</td><td class="n">7</td><td class="n">613 (517)</td><td>built; 4 own checks</td><td>pass (1,916)</td></tr>
+<tr><td>units</td><td>dimensional analysis by the compiler: SI quantities, literals, RK4 in units</td><td class="n">10</td><td class="n">705 (565)</td><td>built; 3 own checks</td><td>pass (1), after a header-order finding</td></tr>
+<tr><td>relativity</td><td>4-vectors, the Lorentz group, decays, Doppler, field tensor, Boris pusher</td><td class="n">7</td><td class="n">620 (510)</td><td class="ok">built, passed</td><td>pass (49)</td></tr>
+<tr><td>rigidbody</td><td>quaternions, Euler's equations, the tennis-racket theorem, a heavy top</td><td class="n">6</td><td class="n">595 (507)</td><td>built; own uncaught exception</td><td></td></tr>
+<tr><td>optics</td><td>ABCD matrices, Gaussian beams, resonators; a bench read from a file</td><td class="n">9</td><td class="n">640 (519)</td><td>built; own uncaught exception</td><td></td></tr>
+<tr><td>dspchain</td><td>Q15 fixed point, FIR design, biquads, Goertzel, a polyphase decimator</td><td class="n">6</td><td class="n">617 (522)</td><td class="bad">refused (cpp11)</td><td>pass (21)</td></tr>
+<tr><td>decay</td><td>decay chains: Pad&eacute; exponential, Bateman, branching, Monte Carlo</td><td class="n">7</td><td class="n">600 (500)</td><td>built; own uncaught exception</td><td>pass (239)</td></tr>
+<tr><td>physlib</td><td>the lab's linear-algebra <b>library</b> (LU, Cholesky, QR, Jacobi) and its test</td><td class="n">5</td><td class="n">618 (535)</td><td class="ok">built, passed</td><td></td></tr>
+<tr><td>normalmodes</td><td>normal modes through physlib: chains, CO<sub>2</sub>, a double pendulum</td><td class="n">7</td><td class="n">614 (501)</td><td>built; 2 own checks</td><td></td></tr>
+<tr><td>fitting</td><td>least squares through physlib, Levenberg-Marquardt, chi-square; <code>args</code></td><td class="n">7</td><td class="n">606 (513)</td><td class="ok">built, passed</td><td></td></tr>
+<tr><td>electrostatics</td><td>point charges, Gauss's law, multipoles, images, a capacitor</td><td class="n">7</td><td class="n">599 (501)</td><td>built; 3 own checks</td><td></td></tr>
+<tr><td>shocktube</td><td>Sod's problem: exact Riemann solver, HLL, HLLC, MUSCL-Hancock</td><td class="n">5</td><td class="n">576 (500)</td><td>own include missing</td><td></td></tr>
+<tr><td>randomwalk</td><td>lattice, Gaussian and Cauchy walks, P&oacute;lya, gambler's ruin, Langevin</td><td class="n">7</td><td class="n">602 (500)</td><td>built; 2 own checks</td><td class="warn">too heavy: stopped at 3,600</td></tr>
+</table>
+
+<p><b>How cpp11 answered.</b> The physicist's code leans on numerics more than on template machinery, and cpp11 took most of it as
+written: 21 of 25 compiled at the first build, and of the fourteen first runs that failed, thirteen failed on the physicist's own
+tolerances, expectations and uncaught exceptions. But the four projects that met the compiler met it hard: <code>kepler</code> crashed with no output
+because a <code>std::map</code> was returned by value; <code>odesuite</code> crashed twice over, on a virtual <code>step()</code>
+returning a <code>std::valarray</code> and on a virtual <code>name()</code> returning a string longer than 15 characters - "about twelve
+bisection builds to locate", the heap corruption surfacing much later in unrelated code; <code>nbody</code> was refused for a nested
+type named in a member's out-of-class definition and then failed to link because explicit instantiation emits nothing;
+<code>dspchain</code> was refused for a friend operator that calls a static member of its class. Ten findings: three wrong code, one
+missing code, two refusals, two of the library on the C6747, two of GRIDE.</p>
+
+<p><b>The numerical record,</b> which no one else looked at as closely: all 41 C++11 <code>&lt;cmath&gt;</code> functions tried are
+present and right (<code>fma</code> exact, <code>expm1</code>, <code>log1p</code>, <code>remquo</code>, <code>nearbyint</code> ...);
+<code>max_digits10</code> round trips are exact; <code>&lt;complex&gt;</code> is right in float and double; the same seed gives a
+bit-identical run; Debug and Release print identical text in every project. The C6747 against Windows: identical output for six
+projects, last-digit differences in six, traced to the DSP's math library (<code>sin(2.5)</code> is correctly rounded on Windows and
+1 ulp off on the C6747). <code>long double</code> is <code>double</code> on both targets. Release kernels ran 1.8 to 3.5 times faster
+than Debug.</p>
+
+<p><b>The physicist's judgment, in their order:</b> fix the return of class objects by value, including from virtual functions - "the
+most common C++ a physicist writes; the programs crashed far from the cause, with nothing printed"; make explicit instantiation emit
+code and report a failed link honestly; fix the two lookup gaps; on the C6747 keep <code>trunc</code> out of the standard names, make
+<code>numeric_limits</code>, <code>vm6747</code> and <code>sim6747</code> agree about subnormals, and let <code>sim6747</code> pass
+arguments and count cycles for a linked program; make <code>-settings</code> take effect for a project or say that it does not, and
+document the <code>.pro</code>'s <code>options</code> in the Help; bring the manual's library chapters up to date. Served well by: "a
+broad C++11 front end; output identical between Debug and Release; a C6747 target that ran 13 projects; complete build logs and dry
+runs; and a debugger that found a throw in one command". Apart from the returns by value, "the numbers can be trusted".</p>
+
+<p><b>Checked for this report.</b> All 25 rebuild and pass in both configurations (eight after their shared folder and the library were
+copied beside them). All ten findings confirmed, the DSP ones on <code>sim6747</code>.</p>
+
+<h3>3.3 The mathematician</h3>
+
+<p>Wrote exact arithmetic first and generic code wherever an algebraic structure allows it: big integers, rationals and continued
+fractions, primes to &pi;(10<sup>10</sup>), modular arithmetic by templates, polynomials over four rings, Reed-Solomon over
+GF(2<sup>8</sup>), exact linear algebra, Schreier-Sims (the order of Rubik's group), partitions, Dancing Links, graph theorems, symbolic
+differentiation, automatic differentiation, interval arithmetic, elliptic curves, the Cayley-Dickson tower, a SAT solver, and number
+theory decided by the compiler. 24 projects, 143 files, 16,094 lines.</p>
+
+<table>
+<tr><th>Project</th><th>What it is</th><th class="n">Files</th><th class="n">Lines (code)</th><th>First build and run</th><th>C6747 Release (seconds)</th></tr>
+<tr><td>bigint</td><td>Karatsuba, Knuth D, Lucas-Lehmer to 1279, Miller-Rabin</td><td class="n">6</td><td class="n">1,006 (873)</td><td class="bad">refused</td><td>pass (356)</td></tr>
+<tr><td>rational-cf</td><td>exact rationals, continued fractions, Pell, Bernoulli, Stern-Brocot</td><td class="n">5</td><td class="n">636 (539)</td><td class="ok">passed</td><td></td></tr>
+<tr><td>primes</td><td>sieves, Meissel &pi;(10<sup>10</sup>), Montgomery Miller-Rabin, Pollard-Brent</td><td class="n">5</td><td class="n">660 (568)</td><td class="bad">link failed</td><td></td></tr>
+<tr><td>modular</td><td><code>Mod&lt;P&gt;</code>, SFINAE on primality, CRT, discrete logs, NTT</td><td class="n">6</td><td class="n">795 (682)</td><td class="bad">refused</td><td>pass (432)</td></tr>
+<tr><td>polynomial</td><td><code>Poly&lt;R&gt;</code> over Z, Q, F<sub>p</sub>, C: gcd, resultants, Sturm, cyclotomic</td><td class="n">6</td><td class="n">854 (731)</td><td class="bad">refused</td><td></td></tr>
+<tr><td>gf-rs</td><td><code>GF&lt;p, c0..cn&gt;</code>, RS(255,223) with Berlekamp-Massey, Chien, Forney</td><td class="n">5</td><td class="n">682 (590)</td><td class="ok">passed</td><td>pass (391)</td></tr>
+<tr><td>exact-linalg</td><td><code>Matrix&lt;F&gt;</code>: Bareiss, Hilbert closed forms to H<sub>12</sub>, Smith form</td><td class="n">6</td><td class="n">671 (574)</td><td class="bad">refused; then wrong determinants</td><td></td></tr>
+<tr><td>numlinalg</td><td>LU, Householder QR, Cholesky, Jacobi and QR eigenvalues, SVD</td><td class="n">4</td><td class="n">585 (518)</td><td>own include missing</td><td></td></tr>
+<tr><td>permgroups</td><td>Schreier-Sims: Rubik's cube, M<sub>11</sub>, M<sub>12</sub>; Burnside</td><td class="n">7</td><td class="n">699 (583)</td><td class="bad">refused; then crashed</td><td>pass (82)</td></tr>
+<tr><td>combinatorics</td><td>partitions three ways, Stirling, Bell, Catalan, Young tableaux</td><td class="n">6</td><td class="n">663 (568)</td><td class="ok">passed</td><td>pass (36)</td></tr>
+<tr><td>dlx</td><td>Dancing Links: queens to 13, pentominoes (9,356), Sudoku from a file</td><td class="n">7</td><td class="n">607 (520)</td><td class="ok">passed</td><td></td></tr>
+<tr><td>graphs</td><td>matrix-tree theorem, chromatic polynomials, max-flow, Hopcroft-Karp</td><td class="n">4</td><td class="n">658 (582)</td><td class="bad">refused</td><td>pass (89)</td></tr>
+<tr><td>symbolic</td><td>expression trees, differentiation, simplification, a parser, Taylor series</td><td class="n">5</td><td class="n">768 (678)</td><td class="bad">refused; then crashed</td><td></td></tr>
+<tr><td>autodiff</td><td><code>Dual&lt;T&gt;</code> nested to third order, Hessians, reverse mode, Taylor jets</td><td class="n">7</td><td class="n">635 (529)</td><td class="bad">refused (one own, one cpp11)</td><td></td></tr>
+<tr><td>interval</td><td>outward-rounded intervals, interval Newton, Krawczyk in 2-D</td><td class="n">7</td><td class="n">620 (515)</td><td>own bound too tight</td><td></td></tr>
+<tr><td>rootopt</td><td>eight root finders with measured orders, Nelder-Mead, CG, BFGS</td><td class="n">5</td><td class="n">592 (522)</td><td>own include missing; then heap corruption (cpp11)</td><td></td></tr>
+<tr><td>quadrature</td><td>Gauss rules from recurrences, Clenshaw-Curtis, tanh-sinh, Romberg</td><td class="n">6</td><td class="n">607 (512)</td><td class="ok">passed</td><td></td></tr>
+<tr><td>geometry</td><td>exact predicates: three hulls, Pick, Delaunay, Minkowski sums</td><td class="n">6</td><td class="n">603 (510)</td><td class="ok">passed</td><td>pass (4)</td></tr>
+<tr><td>elliptic</td><td>curves over F<sub>p</sub> and F<sub>p&sup2;</sub>: group law, counting, Hasse, BSGS</td><td class="n">5</td><td class="n">579 (500)</td><td class="ok">passed</td><td>pass (81)</td></tr>
+<tr><td>hypercomplex</td><td>Cayley-Dickson by a template template parameter; Cl(p,q)</td><td class="n">7</td><td class="n">619 (504)</td><td class="ok">passed</td><td></td></tr>
+<tr><td>probability</td><td>nine <code>&lt;random&gt;</code> engines against the standard's values; exact Markov chains</td><td class="n">8</td><td class="n">618 (523)</td><td class="bad">refused; then crashed</td><td></td></tr>
+<tr><td>logic</td><td>formula parser, CNF two ways, DPLL, pigeonhole, DIMACS from a file</td><td class="n">5</td><td class="n">702 (621)</td><td class="ok">passed</td><td></td></tr>
+<tr><td>dynamics</td><td>Collatz, aliquot cycles, Life, Feigenbaum &delta;, the sandpile group</td><td class="n">6</td><td class="n">601 (507)</td><td class="bad">crashed (cpp11)</td><td></td></tr>
+<tr><td>ctnt</td><td>number theory decided by the compiler; tables by pack expansion; <code>&lt;ratio&gt;</code></td><td class="n">9</td><td class="n">634 (500)</td><td class="bad">refused, four times</td><td>pass (544)</td></tr>
+</table>
+
+<p><b>How cpp11 answered.</b> Nine passed at once; thirteen were refused at the first build and two failed at the first run; 220
+builds were logged to get all 24 through. The mathematician's style - generic code spread over namespaces, exact types with their own
+operators, constants worked out by the compiler - is where cpp11 is thinnest: 19 compiler findings, four of them wrong code and
+fifteen refusals, of which five are name lookup across namespaces and in templates and four are <code>constexpr</code>. The worst
+moment: every determinant over Q came out as a pair of heap addresses (det H<sub>1</sub> = 3010199792/3010199856) because
+<code>return echelon(m).det;</code> destroys the temporary before copying its member. Three times the mathematician fell again into a
+wrong-code fault already reported - a map returned by value twice, a const captured once - "which says how ordinary those shapes
+are".</p>
+
+<p><b>What worked without a word:</b> scalar <code>constexpr</code> number theory (the primality of 10<sup>9</sup>+7, primitive roots,
+&phi;(10<sup>6</sup>), all decided while compiling), variadic packs as a field's modulus, template template parameters, SFINAE on
+primality, user-defined literals including literal operator templates, <code>std::valarray</code> and <code>std::slice</code>,
+<code>std::ratio</code>, <code>std::bitset</code>, <code>enable_shared_from_this</code>. On the C6747 every exact integer result is the
+same as on x86-64, at <code>-O2</code> and in Debug.</p>
+
+<p><b>Checked for this report.</b> All 24 rebuild and pass in both configurations (two after the sibling projects whose sources they
+share were copied beside them). All 24 findings confirmed; the one that needs two source files was built as two.</p>
+
+<h2>4. cpp11's response, taken together</h2>
+
+<h3>4.1 Silent wrong code - seven faults</h3>
+
+<p>Each compiles without a message and then crashes or computes wrong values, at <code>-O0</code> and <code>-O2</code> alike, and - being
+faults of the front end - on the C6747 too, except where noted. E, P, M: who met it.</p>
+
+<table>
+<tr><th>#</th><th>The shape</th><th>What happens</th><th class="who">Met by</th><th>Reduced file</th></tr>
+<tr class="bad"><td>W1</td><td><code>std::string n = r.name();</code> where <code>name()</code> is <b>virtual</b> and returns a class with a constructor and destructor
+(<code>string</code>, <code>vector</code>, <code>unique_ptr</code>, <code>valarray</code>, <code>shared_ptr</code>, one's own)</td>
+<td>the result is copied bitwise, the copy moved from, the original destroyed: the caller's object is empty or freed. Heap corruption in Debug, empty values in Release, a double free on the DSP. The same function called non-virtually is right.</td>
+<td class="who">E, P, M</td><td><code>virtual-call-returns-class</code>, <code>virtual-returns-call-result</code>, <code>virtual-returns-long-string</code>, <code>wrong-code-virtual-returns-movable</code></td></tr>
+<tr class="bad"><td>W2</td><td><code>T x = f();</code> for any class with its own copy or move constructor</td>
+<td>the object is built in <code>f</code>'s frame and its bytes moved to <code>x</code> with no constructor called. An object that holds its own address breaks: GRIDE's <code>std::map</code>, <code>std::set</code> and <code>std::list</code> keep a node inside themselves, so <b>every one returned by value is corrupt</b> - an endless loop or 0xC0000005 on iterating. <code>x = f();</code> (assignment) is right, and vector and string survive because their bytes do not point at themselves.</td>
+<td class="who">E, P, M</td><td><code>return-map-by-value</code>, <code>return-by-value-skips-constructor</code>, <code>wrong-code-return-moves-object-bitwise</code></td></tr>
+<tr class="bad"><td>W3</td><td><code>c ? x : g(s.substr(k))</code> - a class temporary in one arm of <code>?:</code></td>
+<td>the temporary's destructor runs when its arm was not taken (and twice when it was): "constructed 0, destroyed 1". Heap corruption.</td>
+<td class="who">E, M</td><td><code>conditional-temporary-destroyed-unevaluated</code>, <code>wrong-code-conditional-temporary-destroyed</code></td></tr>
+<tr class="bad"><td>W4</td><td><code>return make(x).b;</code> - a member of a returned temporary, in a return statement</td>
+<td>the temporary is destroyed before the member is copied out: 0 in Release, 0xDDDDDDDD in Debug. As an initialiser or an argument the same expression is right.</td>
+<td class="who">M</td><td><code>wrong-code-member-of-temporary</code></td></tr>
+<tr class="bad"><td>W5</td><td>a class with a user-written constructor, an <code>unordered_map</code> member and a <code>vector&lt;string&gt;</code> member, an inline accessor and an out-of-line member</td>
+<td>a clean-up that belongs to the map's code is placed in a function that has none: a <code>long long</code> parameter's stack slot is tested and zeroed as if it were a clean-up flag. Every edge weight of a graph was silently 0; reduced, a crash.</td>
+<td class="who">E</td><td><code>user-ctor-map-vector-member</code></td></tr>
+<tr class="bad"><td>W6</td><td>deduction of <code>const B&lt;T&gt; *</code> from a pointer <b>variable</b> to a derived class, beside an overload taking <code>...</code></td>
+<td>works for <code>&amp;x</code>, fails for a variable, and the <code>(...)</code> overload is chosen without a word: shared-from-this returned empty pointers.</td>
+<td class="who">E</td><td><code>deduce-base-template-from-pointer-variable</code></td></tr>
+<tr class="bad"><td>W7</td><td>an enumeration inside a function type used as a template argument: <code>Signal&lt;void(State, Event)&gt;</code></td>
+<td>the enumeration is taken for <code>int</code>: <code>Name&lt;void(int)&gt;</code> picks the specialisation for <code>void(Color)</code>, and two different signal types became one class.</td>
+<td class="who">E</td><td><code>enum-in-function-type-template-argument</code></td></tr>
+</table>
+
+<p>Two more are not silent but belong with these, because the program is valid and what cpp11 emits is wrong; both end in a link
+error that names a mangled symbol and nothing else:</p>
+
+<table>
+<tr><th>#</th><th>The shape</th><th>What happens</th><th class="who">Met by</th><th>Reduced file</th></tr>
+<tr class="warn"><td>W8</td><td><code>template struct Box&lt;double&gt;;</code> and <code>template float Box&lt;float&gt;::twice() const;</code> - explicit instantiation</td>
+<td>accepted, and <b>nothing is emitted</b>; a second file that relies on it gets "unresolved external symbols (13)".</td><td class="who">P</td><td><code>explicit-instantiation-emits-nothing</code></td></tr>
+<tr class="warn"><td>W9</td><td>a <code>constexpr</code> function defined in a header that two files include</td>
+<td>emitted as an ordinary public function in each: "already defined" on Windows, "symbol redefined" from <code>lnk6x</code>. With <code>inline constexpr</code> it links.</td><td class="who">M</td><td><code>constexpr-not-inline</code></td></tr>
+</table>
+
+<h3>4.2 The compiler itself crashing - one</h3>
+<p><code>std::swap</code> of a struct holding an unnamed union: cpp11 runs for about a minute and dies with 0xC00000FD (stack overflow);
+<code>gride-plan</code> reports "exit code -1073741571 ... failed 0 errors, 0 warnings" (E, <code>std-swap-unnamed-union-hangs</code>).</p>
+
+<h3>4.3 Valid C++11 refused - 29 distinct shapes</h3>
+
+<table>
+<tr><th>Area</th><th>The shape</th><th>cpp11's message, abridged</th><th class="who">Met by</th></tr>
+<tr><td rowspan="3">Lambdas</td><td><code>[&amp;]</code> capture of a const object - even a static const local</td><td class="q">'b' is 'struct Box &amp;' and this is 'const struct Box' - a reference that can write cannot bind to a const</td><td class="who">E, M</td></tr>
+<tr><td>any lambda in a member function template</td><td class="q">'submit::$_0' declares no member 'operator()' with these parameters and qualifiers</td><td class="who">E</td></tr>
+<tr><td>a lambda whose parameters expand a pack</td><td class="q">expected a type</td><td class="who">E</td></tr>
+<tr><td rowspan="3">Friends</td><td>a friend defined in its class calling a static or later member of that class unqualified</td><td class="q">'saturate' was not declared - a prototype must come first</td><td class="who">E, P, M</td></tr>
+<tr><td>a friend function <i>template</i> defined in its class</td><td class="q">a friend function template defined inside its class is not supported yet - declare it there and define it outside</td><td class="who">M</td></tr>
+<tr><td>a <code>constexpr</code> hidden friend, or constexpr member of a class template, returning the class</td><td class="q">'operator+' was declared to return 'const class Fixed&lt;16&gt;' and this says 'class Fixed&lt;16&gt;' (+18 cascades)</td><td class="who">E</td></tr>
+<tr><td rowspan="6">Member templates</td><td>a second member template of the same name and another arity</td><td class="q">'get' takes 3 argument(s), given 4</td><td class="who">E</td></tr>
+<tr><td>a member template calling its sibling <code>get&lt;T&gt;(s)</code></td><td class="q">'cfg::Ini::getOr&lt;int&gt;' is defined twice</td><td class="who">E</td></tr>
+<tr><td><code>&amp;C::f&lt;T&gt;</code></td><td class="q">'destroyOne' is a member function template, and naming one without calling it is not supported yet</td><td class="who">E</td></tr>
+<tr><td><code>template &lt;class T&gt; static void (*f())(void *)</code></td><td class="q">a member function template needs a name</td><td class="who">E</td></tr>
+<tr><td><code>c.f&lt;D&gt;()...</code> - a pack of member template calls</td><td class="q">include/c/stddef.h:20:1: error: expected ','</td><td class="who">E</td></tr>
+<tr><td><code>using std::exp; exp(x)</code> in a member template instantiated from another namespace: ADL skipped</td><td class="q">no function called 'std::exp' takes these 1 argument(s)</td><td class="who">M</td></tr>
+<tr><td rowspan="5">Name lookup</td><td>a function template instantiated with the lookup of an earlier same-named template of another namespace</td><td class="q">'half' was not declared - a prototype must come first</td><td class="who">M</td></tr>
+<tr><td>a function template whose name is a class template's somewhere (<code>la::rank(x)</code> beside <code>std::rank</code>)</td><td class="q">'rank' is a class template, and instantiating one is not supported yet</td><td class="who">M</td></tr>
+<tr><td><code>using namespace s;</code> hides the global overload - inside <code>&lt;cmath&gt;</code>'s own <code>std::pow</code> too</td><td class="q">include/c++/cmath:329:60: error: no function called 'sym::pow' takes these 2 argument(s)</td><td class="who">M</td></tr>
+<tr><td>a mem-initializer of <code>ns::S::S()</code> defined outside the namespace cannot see the names of <code>ns</code></td><td class="q">'Kind' was not declared</td><td class="who">E</td></tr>
+<tr><td>a static member function's default argument naming a member</td><td class="q">'P' was not declared</td><td class="who">M</td></tr>
+<tr><td rowspan="8">Templates</td><td>a nested type named unqualified in the out-of-class definition of a class template's member: <code>T A&lt;T&gt;::get(const S &amp;s)</code></td><td class="q">this declaration has no type; write one</td><td class="who">P</td></tr>
+<tr><td><code>template &lt;class T, Hook T::*M&gt;</code> named from outside its namespace</td><td class="q">intrusive_list.h:28:23: error: expected a type</td><td class="who">E</td></tr>
+<tr><td>a partial specialisation that leaves out a defaulted argument</td><td class="q">expected ','</td><td class="who">M</td></tr>
+<tr><td>a static member of a partial specialisation defined out of class</td><td class="q">'Tab::v' is declared here and not defined</td><td class="who">M</td></tr>
+<tr><td><code>X{r}</code> inside class template X</td><td class="q">'X' is a class template, and instantiating one is not supported yet</td><td class="who">E</td></tr>
+<tr><td>a typedef of a specialisation over a class still incomplete</td><td class="q">include/c++/utility:156:8: error: 'second' has an incomplete type</td><td class="who">E</td></tr>
+<tr><td>deducing <code>std::map&lt;K, V&gt; &amp;</code> (the defaulted arguments get in the way)</td><td class="q">'K' cannot be worked out from this call: it is 'basic_string&lt;...&gt;' in one argument and 'const basic_string&lt;...&gt;' in another</td><td class="who">E</td></tr>
+<tr><td>an empty pack in a mem-initializer, with an aggregate holding an <code>enum class</code> in a <code>map</code></td><td class="q">'int' does not convert to 'enum class di::Lifetime' implicitly</td><td class="who">E</td></tr>
+<tr><td rowspan="3">constexpr</td><td>an aggregate with an array member returned by a constexpr function</td><td class="q">'t' is 'constexpr', and its value could not be worked out while compiling ...</td><td class="who">M</td></tr>
+<tr><td>a constexpr call through a function-pointer template argument</td><td class="q">the condition of a 'static_assert' has to be a constant the compiler can work out here, and this is not one</td><td class="who">M</td></tr>
+<tr><td><code>sizeof...</code> in a signature</td><td class="q">'sizeof...' is not supported yet in an expression over a template's parameters in a signature</td><td class="who">M</td></tr>
+<tr><td>Special members</td><td><code>= default</code> copy assignment beside a move assignment drops out</td><td class="q">argument 2 of 'V::operator=' is 'struct V &amp;&amp;' and this is an object with an address of its own</td><td class="who">M</td></tr>
+</table>
+
+<p>The pattern across the three: the engineer's refusals cluster on <b>lambdas and member templates</b>, the mathematician's on
+<b>name lookup across namespaces</b> and <b>constexpr of class type</b>, the physicist's few on <b>class templates defined across
+files</b>. The one refusal all three met is the friend defined in its class.</p>
+
+<h3>4.4 The library - three</h3>
+<ul>
+<li><b>On the C6747, <code>&lt;sstream&gt;</code>, <code>&lt;cmath&gt;</code>, <code>&lt;iostream&gt;</code> in that order do not compile</b>
+(P): the DSP math header's macro <code>trunc</code> &rarr; <code>__c6xabi_trunc</code> reaches <code>&lt;fstream&gt;</code>, where
+<code>ios_base::trunc</code> is the open mode. Any other order compiles. Confirmed.</li>
+<li><b>On the C6747, <code>numeric_limits&lt;double&gt;::has_denorm</code> says subnormals exist and <code>sim6747</code> flushes them to
+zero</b> (P): <code>1e-300 * 1e-10</code> is 0, <code>fpclassify(denorm_min())</code> is <code>FP_ZERO</code>; the emulator
+<code>vm6747</code> keeps them, so GRIDE's two ways of running a DSP program disagree. Confirmed on <code>sim6747</code>. Which of the
+two is the chip's behaviour is a question for the CCS oracle; it was not asked here.</li>
+<li><b><code>is_same</code>, <code>extent</code>, <code>rank</code> ... are found without <code>std::</code></b> (M): invalid code accepted,
+and the leak is what makes the function-template-against-class-template refusal bite in practice. Confirmed: clang refuses the file.</li>
+</ul>
+
+<h3>4.5 The diagnostics</h3>
+
+<p>All three reached the same judgment by themselves. <b>When the refusal is genuine, the message is very good</b>: file, line and
+column, the line with a caret, the whole instantiation chain, and often the rule or the remedy:</p>
+<ul class="q">
+<li>'vector' is a template of the namespace 'std', and nothing brings it here - [basic.lookup.unqual]; write 'std::vector', or a using-declaration</li>
+<li>a local class cannot have a member template - [temp.mem]/2</li>
+<li>'K' cannot be worked out from this call: it is 'basic_string&lt;...&gt;' in one argument and 'const basic_string&lt;...&gt;' in another</li>
+<li>this call to 'json::Value::operator[]' is ambiguous &nbsp;(the engineer's own error, and clang said the same)</li>
+<li>$(GRAPH_EXTRA) ... is not a known name: name it under "paths" in the .pro or in settings.json &nbsp;(gride-plan)</li>
+</ul>
+<p><b>When cpp11 itself is wrong, the message blames the code with the same confidence</b>, and these cost the most time:</p>
+<ul class="q">
+<li>include/c/stddef.h:20:1: error: expected ',' &nbsp;- for a pack expansion in the user's own template</li>
+<li>'half' was not declared - a prototype must come first &nbsp;- for a function declared three lines above ("C's advice in a C++ compiler")</li>
+<li>'cfg::Ini::getOr&lt;int&gt;' is defined twice &nbsp;- for a function defined once</li>
+<li>no function called '$adl:item#245' takes these 2 argument(s) &nbsp;- an internal name, no candidates</li>
+<li>... and this is not one &nbsp;- for a static_assert, with no hint why</li>
+</ul>
+<p>Smaller notes: errors arrive one name at a time (fixing <code>saturate</code> revealed <code>fromRaw</code>); one refusal gave 19 errors of
+which the first was the real one; one false warning ("'st' is read here and nothing has been assigned to it" for <code>(void)st;</code>);
+cpp11's exit code is -1, not 1, when the error lies inside a library header. And the seven wrong-code faults have no message at all:
+a crashed program also loses its buffered <code>std::cout</code>, so the users saw <i>zero</i> lines of output and no place to start.</p>
+
+<h3>4.6 Speed, size, and the two configurations</h3>
+<ul>
+<li>A full Release rebuild of a 3-to-10-file project took 1.0 to 16.8 s; the median over the 73 is a little over 5 s. One file compiles
+in 0.1 to 0.3 s; the heaviest are the template-heavy ones (polynomial 16.8 s, exact-linalg 13.7 s). cpp11's own timing option showed
+1,015 of 1,193 ms of one file spent in the parser, evaluating constants.</li>
+<li>Release programs are 162 to 561 KB, linked statically with GRIDE's runtime and <code>kernel32</code> only; Debug ones about twice.</li>
+<li>Release and Debug printed identical output in all 73 projects once the faults above were worked round, and <code>-O1</code> agreed
+with both where it was tried. No fault in this trial belongs to the optimiser.</li>
+<li>One observation that is not a bug: cpp11 gave a recursive interpreter's <code>eval()</code> a 6 KB frame, about 20 KB per interpreted
+call, so 400 levels overflowed the 1 MB stack - and the <code>.pro</code> has no way to ask the linker for more.</li>
+</ul>
+
+<h3>4.7 The C6747</h3>
+<ul>
+<li>37 projects were built with <code>-target tms6747</code>; every one compiled and linked (one only after the header-order
+work-round). 35 Release runs passed on <code>sim6747</code> with the same checks as on Windows; the two others are workloads the
+simulator did not finish in the time given (2,000 Crank-Nicolson steps on 6,401 complex points, stopped at 1,500 s, and a
+random-walk study stopped at 3,600 s), not failures.</li>
+<li><code>&lt;regex&gt;</code>, <code>&lt;random&gt;</code>, <code>&lt;complex&gt;</code>, <code>&lt;valarray&gt;</code>, exceptions and virtual
+dispatch all work on the DSP. Integer results are identical to x86-64; floating results differ in the last digit where the DSP's
+<code>sin</code> is 1 ulp off.</li>
+<li>The simulator is the cost: a run of 3 s on the PC took 50 minutes (<code>wave</code>, 2,975 s) and one of half a second took 51
+(<code>randomsim</code>); Debug runs take two to four times longer again. The physicist and the mathematician shrank their workloads under <code>__TMS320C6X__</code> - the one macro the physicist
+found the target to define, where TI's compiler also defines <code>_TMS320C6X</code>, <code>_TMS320C6740</code> and
+<code>__TI_EABI__</code>.</li>
+<li>The simulator's own messages were praised: "a 4-byte load at 0xfffffffc, where the C6747 has no memory (_Z4makev+32)" names
+the function and the offset.</li>
+</ul>
+
+<h2>5. How GRIDE's configuration provisions served them</h2>
+
+<table>
+<tr><th>Provision</th><th>Used in</th><th>Result</th></tr>
+<tr class="ok"><td>Include folders (<code>"include"</code>), in the project and reaching into another project</td><td>E 18 projects; P units, heat and the shared ledger; M rational-cf, polynomial, exact-linalg, symbolic</td><td>worked every time</td></tr>
+<tr class="ok"><td>Several groups, patterns, sub-folders; groups shown but not compiled (headers, data, problems)</td><td>E confini (4 groups), unittest, plugins, cliargs; P heat, poisson; M dlx, logic</td><td>worked; <code>-files</code> shows exactly what each pattern gave</td></tr>
+<tr class="ok"><td>Named paths: <code>"paths"</code> in the <code>.pro</code> or in a settings file, <code>$(NAME)</code>, <code>$(Config)</code></td><td>E graph, pathutil; P heat, rigidbody, electrostatics, normalmodes; M rootopt</td><td>worked; an unknown name stops the build with "a model message"</td></tr>
+<tr class="ok"><td><code>"options"</code> in the <code>.pro</code>, per configuration: optimisation level, defines, timings</td><td>E alloc (-O1, a define), logging, randomsim; P odesuite-float, dspchain (<code>SAMPLE_RATE=8000;BLOCK=205</code>); M numlinalg-o1, ctnt (<code>general.time</code>)</td><td>works exactly as wanted and shows in every command line - but all three found it in <code>TOOLCHAIN-FORMAT.md</code>, not where the Help sent them</td></tr>
+<tr class="bad"><td>A settings file of one's own, <code>-settings</code>, with <code>compilerOptions</code></td><td>E alloc; P odesuite; M bigint</td><td><b>not applied, and nothing says so</b>; the same file's <code>paths</code> are used. See below.</td></tr>
+<tr class="ok"><td>Program arguments and input files: <code>"args"</code></td><td>E confini, cliargs (13 arguments), minilang; P ising, optics, fitting; M dlx, logic, dynamics</td><td>recorded and passed; the program runs in the project folder, so relative paths work. <code>gride-plan</code> itself does not run the program, and <code>sim6747 --run</code> cannot hand a DSP program a command line.</td></tr>
+<tr class="warn"><td>Libraries: <code>"libraries"</code> to link</td><td>E pathutil; P physlib &rarr; normalmodes, fitting</td><td>using one worked first time, <code>$(Config)</code> choosing the Debug or Release library. <b>Making one is by hand</b>: build a program project, then archive its objects with GRIDE's own <code>link /LIB</code>.</td></tr>
+<tr class="ok"><td>Sharing sources between projects (a group naming <code>../bigint/src/*.cpp</code>)</td><td>M rational-cf, polynomial, exact-linalg</td><td>works - and is how the mathematician shared a library, the format having no library target</td></tr>
+<tr class="ok"><td>Two <code>.pro</code> files in one folder</td><td>P odesuite, M numlinalg</td><td>works; both write the same <code>obj\</code> and <code>out\</code>, so a rebuild of one cleans the other's objects</td></tr>
+<tr class="ok"><td>The second target, <code>-target tms6747</code></td><td>37 projects</td><td>one switch; every build succeeded</td></tr>
+<tr class="ok"><td>Debug with <code>gride-dbg</code>, scripted</td><td>E numerics; P poisson, decay, optics</td><td>breakpoint by file and line, locals with types and values, the stack with source lines; <code>sxe eh</code> stopped at the physicist's own uncaught throw and located it in one run</td></tr>
+<tr class="ok"><td><code>-dry</code>, <code>-files</code>, the full log with every command line</td><td>all three</td><td>praised: "deterministic, well logged"</td></tr>
+</table>
+
+<h3>5.1 What stood in their way - GRIDE's tools, format and documents</h3>
+
+<table>
+<tr><th>#</th><th>What happens</th><th class="who">Met by</th><th>Checked</th></tr>
+<tr><td>G1</td><td><b>A <code>-settings</code> file's <code>compilerOptions</code> change nothing in a project's build</b>, silently: the log still says <code>-O2 -DNDEBUG=1</code>.</td><td class="who">E, P, M</td>
+<td>True, and <b>by design</b>: <code>Settings_Files.html</code> says they are "what a new project starts with", a project's own being its <code>.pro</code>'s <code>options</code>. But <code>gride-plan --help</code> says only "another settings.json in place of yours", and the brief written for this trial told the users to expect optimisation and defines from it - that error is the trial's, not theirs. What remains GRIDE's: no word in the log that part of the file was not used.</td></tr>
+<tr><td>G2</td><td><b>A failed link, and a crashed compiler, both end "failed 0 errors, 0 warnings"</b>; the exit code is right, the count is not.</td><td class="who">E, P, M</td><td>Confirmed.</td></tr>
+<tr><td>G3</td><td><b>No library target.</b> <code>"target": "x.lib"</code> is planned as <code>x.lib.exe</code>, and an unknown key in the <code>.pro</code> is ignored silently.</td><td class="who">E, P, M</td><td>Confirmed; the manual's chapter 11 says a project uses libraries and does not make one.</td></tr>
+<tr><td>G4</td><td><b>The manual's library and exclusion chapters are out of date.</b> <code>RIDE_Manual.html</code> says <code>&lt;thread&gt;</code>, <code>&lt;mutex&gt;</code>, <code>&lt;atomic&gt;</code>, <code>&lt;chrono&gt;</code>, <code>&lt;regex&gt;</code>, <code>&lt;random&gt;</code> are not shipped and that a map is a sorted vector with pointer iterators; that member class templates and <code>dynamic_cast</code> across two bases are refused. All of that ships and works. <code>GRIDE_Help.html</code>'s version table ends "These are the versions of Setup 1.9.2" under the 1.10.5 numbers. <code>Build_Policy.md</code>, written "for every lane working on this repository", ships among the user's documents. The compiler's banner says "C++03 with C++11 extensions" where the manual says "ISO C++11". None of the faults of section 4 is listed anywhere.</td><td class="who">E, P, M</td><td>Confirmed in the installed documents.</td></tr>
+<tr><td>G5</td><td><b><code>sim6747 --run</code> takes no arguments for the program</b> ("cannot open beta"), <code>--help</code> does not mention <code>--run</code>, and <code>-c</code> with <code>--run</code> gives no cycle count - so a project whose <code>args</code> name its input file cannot run on the DSP as configured.</td><td class="who">P, E</td><td>Confirmed.</td></tr>
+<tr><td>G6</td><td><b>No linker options in a <code>.pro</code></b> (wanted: <code>/STACK</code>), no options per file, none per target, only two configurations.</td><td class="who">E, M</td><td>As the format documents it.</td></tr>
+<tr><td>G7</td><td><b><code>gride-dbg --help</code></b> tries to start a program called <code>--help</code>; there is no usage text. A command file piped from PowerShell with a byte-order mark gives "Syntax error"; a session ended with 0xC000013A after <code>q</code>. The stack shows the makers' build path (<code>D:\...\GRIDE3\toolchain\Windows\RT\start\main.c</code>) from the runtime's debug information.</td><td class="who">E, P</td><td><code>--help</code> confirmed.</td></tr>
+<tr><td>G8</td><td><b>An uncaught exception says only "abort() has been called"</b> - not the exception's type nor its <code>what()</code> - and the buffered output is lost with it. Three of the physicist's own bugs cost a debugging round each for this.</td><td class="who">P</td><td>Reported; not rebuilt here.</td></tr>
+</table>
+
+<h3>5.2 Their judgment of the format, in their words</h3>
+<ul>
+<li>Engineer: "For one program in several folders with include paths, defines and arguments the format scales well; for a solution
+of libraries and programs it does not yet."</li>
+<li>Mathematician: "The build itself - one command, deterministic, a full log with every command line, <code>-files</code>,
+<code>-dry</code>, <code>-time</code>" served well; missed "a library target; options per target; a debugger session from the command
+line" (the documents show <code>gride-dbg</code> only through the window).</li>
+<li>Physicist: the named path, the groups and the library reference with <code>$(Config)</code> "worked first time"; the settings file
+"silently does nothing for an existing .pro".</li>
+</ul>
+
+<h2>6. The users' own mistakes</h2>
+<p>For scale: of the 50 projects that did not pass at the first attempt, 31 needed a change because of cpp11 and 19 failed on the
+user's own code alone (3 of the engineer's 17, 14 of the physicist's 18, 2 of the mathematician's 15) - and where the fault was the
+user's, cpp11 was right every time it said so. The engineer: an ambiguous <code>d["k"][0]</code> (cpp11 and clang agreed), a lifetime forgotten, three wrong
+expectations, a lexer that refused <code>&amp;&amp;</code>. The physicist: <code>std::max</code> without <code>&lt;algorithm&gt;</code> twice,
+some thirty tolerances and hand-worked expectations, three uncaught exceptions of their own, one use of an unspecified order of
+evaluation ("my bug, cpp11 is within its rights"). The mathematician: the same missing include twice, a wrong constant, bounds tighter
+than the mathematics allows, a local class with a member template - "refused with the best message of the trial". None of the 58 findings
+turned out, on checking, to be the user's own invalid code laid at cpp11's door.</p>
+
+<h2>7. What this trial does and does not show</h2>
+<ul>
+<li>The users are language models with personas, not people. They write quickly, read documents completely, and reduce faults
+patiently; a person would have met fewer shapes in the same hours and been stopped longer by each. The kinds of fault found do not
+depend on that; the count of projects finished in an afternoon does.</li>
+<li>The editor window was not exercised at all - no dialogs, no project tree, no debugger panes. Everything said here about
+configuration is about the project format, the settings file and the build block, which the editor shares.</li>
+<li>clang judged validity with Microsoft's headers at <code>-std=c++14</code>; it speaks to the language, not to GRIDE's library.</li>
+<li>Nothing was installed through Windows Installer; the administrative image holds the same files.</li>
+<li>Two of the 37 DSP runs did not finish, for the simulator's speed.</li>
+<li>The brief misled all three about <code>-settings</code> (G1). Their time on it is this trial's fault.</li>
+</ul>
+
+<h2>8. What follows from it - candidates for the next round, in order of weight</h2>
+<p>Nothing was changed in GRIDE for this report. In the order the three users' weights, taken together, put them:</p>
+<ol>
+<li><b>W1 and W2</b> - the virtual call returning a class, and the object returned by value without its constructor. All three met
+both; together they make <code>std::map</code>/<code>std::set</code> factories and polymorphic value-returning interfaces unusable.</li>
+<li><b>W3 to W7</b>, the other silent faults, and <b>W8, W9</b> (explicit instantiation; <code>constexpr</code> implies inline).</li>
+<li><b>The friend defined in its class</b> (all three) and <b><code>[&amp;]</code> of a const object</b> (two of three, "the most common
+capture there is"); then lambdas in member function templates.</li>
+<li><b>Name lookup across namespaces and in templates</b> - five shapes; and the traits visible without <code>std::</code>.</li>
+<li><b>Member templates</b> - overloads by arity, address-of, a sibling call, a pack of calls.</li>
+<li><b>The documents</b>: the manual's chapters 71 and 72 and its exclusion list, the Help's version line, <code>Build_Policy.md</code>
+among the user's documents; and the Help should lead to the <code>.pro</code>'s <code>options</code>.</li>
+<li><b>The build block's words</b>: count a failed link as an error; name a compiler crash as one; say once when a settings file's
+<code>compilerOptions</code> are not used for a project.</li>
+<li><b>The DSP</b>: the <code>trunc</code> macro; the subnormals question, by the oracle; arguments and <code>--help</code> for
+<code>sim6747 --run</code>.</li>
+<li><b>The format</b>: a library target; linker options. These span the three outlooks and want a design first.</li>
+<li><b>The suite</b>: the 58 reduced files are ready-made cases - the 7 wrong-code ones first, since nothing in the suite's 2,052
+programs has their shapes.</li>
+</ol>
+
+<h2>9. Where everything is</h2>
+<table>
+<tr><th>What</th><th>Where</th></tr>
+<tr><td>The installation the users worked from</td><td><code>D:\gra\My Documents\GRIDE-user-trials-1.80\install</code> (Setup 1.10.5 as an administrative image)</td></tr>
+<tr><td>The brief</td><td><code>D:\gra\My Documents\GRIDE-user-trials-1.80\BRIEF.md</code></td></tr>
+<tr><td>The engineer's work</td><td><code>...\engineer</code>: 24 project folders with <code>logs\</code>, <code>REPORT.md</code>, <code>results.tsv</code>, <code>findings\</code> (24), <code>_tools\journal.md</code></td></tr>
+<tr><td>The physicist's work</td><td><code>...\physicist</code>: 25 project folders, <code>shared\</code>, <code>results.tsv</code> (93 rows), <code>findings\</code> (10), <code>tools\journal.txt</code>, <code>tools\reporttable.md</code>. There is no <code>REPORT.md</code> there: the harness the agents ran under refuses report files from a sub-agent, and the physicist handed its account back as text instead - section 3.2 is written from that text, the journal and the logs. (The engineer and the mathematician met the same refusal and wrote their <code>REPORT.md</code> through the shell.)</td></tr>
+<tr><td>The mathematician's work</td><td><code>...\mathematician</code>: 24 project folders, <code>REPORT.md</code>, <code>results.tsv</code>, <code>findings\</code> (24), <code>tools\journal.txt</code></td></tr>
+<tr><td>This report</td><td><code>docs\reviews</code> in the repository; a copy and a PDF in <code>D:\gra\My Documents</code></td></tr>
+</table>
+
+</body>
+</html>

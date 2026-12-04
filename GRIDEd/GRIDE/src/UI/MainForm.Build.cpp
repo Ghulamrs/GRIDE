@@ -135,6 +135,22 @@ namespace Gride { namespace UI {
         OpenDocument(file, 0);
     }
 
+    // **Build > Show Map File** (2026-12-04; the user's "Could we have provision to generate a map file of a tms6747
+    // project"): every link for the C6747 leaves <program>.map beside the .out - lnk6x --map, asked for by
+    // toolchain.json - with the memory and what is used of it, each section with what every object gave it, and every
+    // global symbol with its address. This opens it.
+    void MainForm::ShowMapFile()
+    {
+        GrideProject^ p = BuildContextProject();
+        if (p == nullptr) return;
+        if (!RideToolchain::IsEmulated(CurrentTarget()))
+        { MessageBox::Show(this, "A map file is written for a TMS320C6747 program, by its linker lnk6x - choose that target.", "Map File", MessageBoxButtons::OK, MessageBoxIcon::Information); return; }
+        String^ map = Path::ChangeExtension(BuildEngine::ProgramPath(p, p->GetConfiguration(CurrentConfig(), CurrentTarget())), ".map");
+        if (!File::Exists(map))
+        { MessageBox::Show(this, "No link of " + p->Name + " for " + CurrentConfig() + " has left a map yet - build the project:\n" + map, "Map File", MessageBoxButtons::OK, MessageBoxIcon::Information); return; }
+        OpenDocument(map, 0);
+    }
+
     void MainForm::CompileFile()
     {
         String^ file = explorer->SelectedFile;
@@ -144,6 +160,37 @@ namespace Gride { namespace UI {
         Workspace^ w = BuildSpace();
         GrideProject^ p = w == nullptr ? nullptr : w->FindProjectForFile(file);
         if (p == nullptr) { MessageBox::Show(this, "This file is not part of any project in the workspace.", "Compile"); return; }
+        List<GrideProject^>^ one = gcnew List<GrideProject^>();
+        one->Add(p);
+        StartBuild(BuildAction::CompileFile, one, file);
+    }
+
+    // **Build > Preprocess File** (2026-12-04; the user's "add a feature to generate a preprocessed file of some .cpp file",
+    // with CCS 7.4's --preproc_only for reference): the file as the compiler read it after its #includes and macros,
+    // written as <name>.pp in the objects' folder and opened. It is a Compile of the one file with
+    // GRIDE_PREPROCESS_DIR set for the compiler, which writes the text and compiles on - so the options, the include
+    // folders and the defines are the project's own, whichever planner made the command.
+    void MainForm::PreprocessFile()
+    {
+        String^ file = explorer->SelectedFile;
+        EditorDocument^ d = docs->Active;
+        if (file == nullptr && d != nullptr && !d->IsUntitled) file = d->FilePath;
+        if (file == nullptr) return;
+        String^ ext = Path::GetExtension(file)->ToLowerInvariant();
+        if (ext != ".c" && ext != ".cpp" && ext != ".cc" && ext != ".cxx" && ext != ".c++")
+        { MessageBox::Show(this, "Preprocess File is for a C or a C++ source: " + Path::GetFileName(file) + " is neither.", "Preprocess File"); return; }
+        Workspace^ w = BuildSpace();
+        GrideProject^ p = w == nullptr ? nullptr : w->FindProjectForFile(file);
+        if (p == nullptr) { MessageBox::Show(this, "This file is not part of any project in the workspace.", "Preprocess File"); return; }
+        String^ dir = p->ToAbsolute(p->GetConfiguration(CurrentConfig(), CurrentTarget())->ObjDir);
+        try
+        {
+            Directory::CreateDirectory(dir);
+            preprocessOpen = Path::Combine(dir, Path::GetFileNameWithoutExtension(file) + ".pp");
+            if (File::Exists(preprocessOpen)) File::Delete(preprocessOpen);
+        }
+        catch (Exception^ e) { preprocessOpen = nullptr; MessageBox::Show(this, "The preprocessed file cannot be written in " + dir + ": " + e->Message, "Preprocess File"); return; }
+        Environment::SetEnvironmentVariable("GRIDE_PREPROCESS_DIR", dir);
         List<GrideProject^>^ one = gcnew List<GrideProject^>();
         one->Add(p);
         StartBuild(BuildAction::CompileFile, one, file);
@@ -253,6 +300,15 @@ namespace Gride { namespace UI {
         else if (s->Ok) SetStatus(String::Format("Build succeeded  ({0} warning(s))", s->Warnings));
         else SetStatus(String::Format("Build failed  ({0} error(s), {1} warning(s))", s->Errors, s->Warnings));
         if (s->Errors > 0) bottomArea->ShowPane(errorList);
+        if (preprocessOpen != nullptr)
+        {
+            // Preprocess File: the text is written before the compile reads it, so it is there after an error too
+            String^ pp = preprocessOpen;
+            preprocessOpen = nullptr;
+            Environment::SetEnvironmentVariable("GRIDE_PREPROCESS_DIR", nullptr);
+            if (File::Exists(pp)) { OnNavigateTo(pp, 1, 1); SetStatus("Preprocessed: " + pp); }
+            else output->Append("Build", "no preprocessed file was written: " + pp + " - the compiler of this file does not write one (c90 and cpp11 do)");
+        }
         for each (EditorDocument^ d in docs->Documents) d->ChangedOnDisk();   // swallow timestamp changes made by tools
         // RIDE puts the caret on the first error, opening the file when nothing has - never the assembly a
         // compiler generated (a .s or .asm no project lists): the Error List still names it

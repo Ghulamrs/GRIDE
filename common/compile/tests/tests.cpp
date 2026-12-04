@@ -238,13 +238,143 @@ void testPatterns() {
     equal(words(compacted(v, fs3, Words(), defs)[0].entries), "*.u", "compacting: a first file that the pattern gives first anyway needs no name");
 }
 
+std::string entriesOf(const Project &p, const std::string &group) {
+    const Group *g = p.group(group);
+    return g ? words(g->entries) : std::string("(no such group)");
+}
+
+// what an outlook writes (3.4): Add File, Remove from project, a file renamed, names as patterns
+// "Treat .c as .cpp" (1.3): where the settings say so, a C++ project's pattern of a C++ extension takes the .c files
+void testCAsCpp() {
+    Definitions defs = definitionsOf(toolchainForTests);
+    Fake fs;
+    const char *there[] = { "main.cpp", "util.c", "src\\a.cpp", "src\\b.c", "notes.c.txt" };
+    for (size_t i = 0; i < sizeof there / sizeof *there; ++i) fs.put(std::string("C:\\p\\") + there[i]);
+    BuildSettings off, on;
+    on.cAsCpp = true;
+    Project p = projectOf(fs, "{\"groups\":{\"Sources\":[\"*.cpp\",\"src/*.cpp\"]}}");
+    treatCAsCpp(p, off, defs);
+    ProjectFiles f = resolveFiles(p, fs, Words());
+    equal(filesOf(f, "Sources"), "main.cpp src/a.cpp", "c as cpp: not set, a .c beside *.cpp is no file of the project");
+    treatCAsCpp(p, on, defs);
+    f = resolveFiles(p, fs, Words());
+    equal(filesOf(f, "Sources"), "main.cpp util.c src/a.cpp src/b.c", "c as cpp: set, *.cpp takes the .c files of its folder");
+    Project c = projectOf(fs, "{\"groups\":{\"Sources\":[\"*.c\"]}}");
+    treatCAsCpp(c, on, defs);
+    check(c.cAsCpp.empty(), "c as cpp: a project that names no C++ source is a C project, and is left as it is");
+    Project l = projectOf(fs, "{\"language\":\"C90\",\"groups\":{\"Sources\":[\"*.cpp\"]}}");
+    treatCAsCpp(l, on, defs);
+    check(l.cAsCpp.empty(), "c as cpp: the .pro's language is what the project is");
+    Project m = projectOf(fs, "{\"language\":\"C++11\",\"groups\":{\"Sources\":[\"*.c\"]}}");
+    treatCAsCpp(m, on, defs);
+    check(!m.cAsCpp.empty(), "c as cpp: a C++ project by its language, whatever its files are called");
+    std::string error;
+    Json s = Json::parse("{\"environment\":{\"treatCAsCpp\":true},\"TreatCAsCpp\":false}", error);
+    check(readBuildSettings(s, "Black").cAsCpp && !readBuildSettings(s, "Grey").cAsCpp, "c as cpp: each outlook's own key first");
+    check(!readBuildSettings(Json::parse("{}", error), "White").cAsCpp, "c as cpp: not set is off");
+    // 1.4: a "*.c" pattern of the project keeps its files; names are not rewritten into a pattern that adds a .c file;
+    // the option is the asking outlook's own key, or build.cAsCpp for all
+    Project two = projectOf(fs, "{\"groups\":{\"Sources\":[\"*.cpp\"],\"C\":[\"*.c\"]}}");
+    treatCAsCpp(two, on, defs);
+    f = resolveFiles(two, fs, Words());
+    equal(filesOf(f, "Sources") + " / " + filesOf(f, "C"), "main.cpp / util.c", "c as cpp: a *.c pattern of the project keeps its files");
+    Project named = projectOf(fs, "{\"groups\":{\"Sources\":[\"main.cpp\"]}}");
+    treatCAsCpp(named, on, defs);
+    equal(words(compacted(named, fs, Words(), defs)[0].entries), "main.cpp", "c as cpp: names stay where the pattern would bring an unnamed .c in");
+    treatCAsCpp(named, off, defs);
+    equal(words(compacted(named, fs, Words(), defs)[0].entries), "*.cpp", "c as cpp: not set, the names become the pattern as before");
+    Json black = Json::parse("{\"environment\":{\"treatCAsCpp\":true}}", error);
+    check(readBuildSettings(black, "Black").cAsCpp && !readBuildSettings(black, "White").cAsCpp && !readBuildSettings(black, "Grey").cAsCpp,
+          "c as cpp: another outlook's tick is not this one's");
+    Json all = Json::parse("{\"build\":{\"cAsCpp\":true}}", error);
+    check(readBuildSettings(all, "Grey").cAsCpp && readBuildSettings(all, "White").cAsCpp, "c as cpp: build.cAsCpp is every outlook's");
+    Json u = Json::parse("{\"a\":\"it\\u0027s \\u00e9 \\ud83d\\ude00\"}", error);
+    equal(u.get("a").text(), "it's \xC3\xA9 \xF0\x9F\x98\x80", "json: the u escapes, a surrogate pair among them");
+}
+
+void testEntries() {
+    Definitions defs = definitionsOf(toolchainForTests);
+    Fake fs;
+    const char *there[] = { "main.cpp", "util.cpp", "sample.cpp", "a.h", "backend\\gen.cpp", "backend\\emit.cpp", "old\\legacy.cpp", "old\\other.cpp",
+                            "out\\Debug\\Box\\made.cpp", "bin\\gen.cpp", "notes" };
+    for (size_t i = 0; i < sizeof there / sizeof *there; ++i) fs.put(std::string("C:\\p\\") + there[i]);
+    fs.put("C:\\shared\\common.cpp");
+    const char *text = "{\"groups\":{\"Sources\":[\"*.cpp\"],\"Headers\":[\"*.h\"],\"Input\":[\"sample.cpp\"],\"Old\":[\"old/legacy.cpp\"]},"
+                       "\"configurations\":{\"Debug|Box\":{\"outDir\":\"bin\"}}}";
+    std::string note;
+
+    Project p = projectOf(fs, text);
+    equal(words(neverMatched(p)), "C:\\p\\out|C:\\p\\obj|C:\\p\\bin", "entries: no pattern takes from out, obj or a configuration's own output folder");
+    check(!addFile(p, fs, defs, "Sources", "C:\\p\\util.cpp", note) && note.empty(), "add: a file a pattern already gives writes nothing");
+    check(!addFile(p, fs, defs, "Sources", "C:\\p\\sample.cpp", note), "add: nor does a file another group names");
+
+    check(addFile(p, fs, defs, "Sources", "C:\\p\\backend\\gen.cpp", note), "add: a file in a folder no entry covers");
+    equal(entriesOf(p, "Sources"), "*.cpp|backend/*.cpp", "add: the folder's pattern is written");
+    equal(note, "Sources: backend/*.cpp is written for backend/gen.cpp - 1 more file of the folder is in the project with it", "add: and how many came with it is said");
+
+    note.clear();
+    check(addFile(p, fs, defs, "Old", "C:\\p\\old\\other.cpp", note) && note.empty(), "add: a folder whose files of the kind are listed by name");
+    equal(entriesOf(p, "Old"), "old/legacy.cpp|old/other.cpp", "add: takes one more name");
+
+    check(addFile(p, fs, defs, "Sources", "C:\\shared\\common.cpp", note), "add: a file outside the project's folder");
+    equal(entriesOf(p, "Sources"), "*.cpp|backend/*.cpp|C:/shared/common.cpp", "add: is written by name");
+    check(addFile(p, fs, defs, "Notes", "C:\\p\\notes", note), "add: a file with no extension, into a group that is new");
+    equal(entriesOf(p, "Notes"), "notes", "add: is written by name, a pattern for it would be `*`");
+    check(addFile(p, fs, defs, "Sources", "C:\\p\\bin\\gen.cpp", note), "add: a file in an output folder");
+    equal(entriesOf(p, "Sources"), "*.cpp|backend/*.cpp|C:/shared/common.cpp|bin/gen.cpp", "add: is written by name, a pattern takes nothing from there");
+
+    // Remove from project
+    Project r = projectOf(fs, text);
+    note.clear();
+    check(removeFile(r, fs, "C:\\p\\old\\legacy.cpp", note) && note.empty(), "remove: a named file");
+    equal(entriesOf(r, "Old"), "", "remove: its entry is taken out");
+    check(removeFile(r, fs, "C:\\p\\util.cpp", note), "remove: a file a pattern gives");
+    equal(words(r.exclude), "util.cpp", "remove: goes into exclude");
+    equal(note, "util.cpp is in \"exclude\" now: *.cpp of Sources would take it", "remove: and Output is told why");
+    equal(filesOf(resolveFiles(r, fs, neverMatched(r)), "Sources"), "main.cpp", "remove: so no group has it");
+    check(removeFile(r, fs, "C:\\p\\sample.cpp", note), "remove: a named file that a pattern would take once its name is gone");
+    equal(entriesOf(r, "Input") + " / " + words(r.exclude), " / util.cpp|sample.cpp", "remove: loses its name and is excluded as well");
+    check(!removeFile(r, fs, "C:\\p\\nowhere.cpp", note), "remove: a file that is not in the project changes nothing");
+
+    // and back again
+    note.clear();
+    check(addFile(r, fs, defs, "Sources", "C:\\p\\util.cpp", note), "add: a file that was taken out");
+    equal(words(r.exclude) + " / " + note, "sample.cpp / util.cpp is no longer in \"exclude\"", "add: leaves exclude, and the pattern has it again");
+    Project x = projectOf(fs, "{\"groups\":{\"Sources\":[\"*.cpp\"]},\"exclude\":[\"util*.cpp\"]}");
+    check(addFile(x, fs, defs, "Sources", "C:\\p\\util.cpp", note), "add: a file an exclude pattern keeps out");
+    equal(entriesOf(x, "Sources") + " / " + words(x.exclude), "*.cpp|util.cpp / util*.cpp", "add: is written by name, which beats the exclusion");
+
+    // a file renamed
+    Project n = projectOf(fs, text);
+    check(renameFile(n, fs, "C:\\p\\sample.cpp", "C:\\p\\input\\first.cpp"), "rename: a named file");
+    equal(entriesOf(n, "Input"), "input/first.cpp", "rename: its entry follows");
+    check(!renameFile(n, fs, "C:\\p\\util.cpp", "C:\\p\\tools.cpp"), "rename: a file a pattern gives needs nothing written");
+
+    // a language compiled as one run: the group's first file keeps its name in front of the pattern
+    Fake fu;
+    fu.put("C:\\p\\primes.u"); fu.put("C:\\p\\numbers.u");
+    Project u = projectOf(fu, "{\"groups\":{\"Sources\":[]}}");
+    check(addFile(u, fu, defs, "Sources", "C:\\p\\primes.u", note), "add: the first file of a language compiled as one");
+    equal(entriesOf(u, "Sources"), "primes.u|*.u", "add: keeps its name in front of the pattern");
+    equal(filesOf(resolveFiles(u, fu, neverMatched(u)), "Sources"), "primes.u numbers.u", "add: so it is the program's own, and the others follow");
+
+    // names as patterns, as an outlook asks for it on a save
+    Fake fn;
+    fn.put("C:\\p\\a.cpp"); fn.put("C:\\p\\b.cpp"); fn.put("C:\\p\\a.h");
+    Project c = projectOf(fn, "{\"groups\":{\"Sources\":[\"a.cpp\",\"b.cpp\"],\"Headers\":[\"a.h\"]}}");
+    check(namesAsPatterns(c, fn, defs, note), "names as patterns: where the names are every file of the kind");
+    equal(entriesOf(c, "Sources") + " / " + entriesOf(c, "Headers"), "*.cpp / *.h", "names as patterns: each list is its pattern");
+    equal(note, "the project's lists of names are written as patterns, which give the same files - Sources: *.cpp; Headers: *.h", "names as patterns: Output's line");
+    check(!namesAsPatterns(c, fn, defs, note), "names as patterns: a project already written so is left as it is");
+}
+
 const char *toolchainForTests =
     "{\"languages\":{\"C\":{\"role\":\"cCompiler\",\"extensions\":[\".c\"]},\"C++\":{\"role\":\"cppCompiler\",\"extensions\":[\".cpp\"]},"
     "\"Assembly\":{\"role\":\"assembler\",\"extensions\":[\".s\"]},\"Unit\":{\"role\":\"unitCompiler\",\"extensions\":[\".u\"]}},\"headerExtensions\":[\".h\"],"
     "\"libraries\":{\"urt\":{\"kind\":\"unitRuntime\",\"target\":\"box\",\"directory\":\"lib\",\"marker\":\"urt.lib\",\"files\":{\"Debug\":\"urtd.lib\",\"Release\":\"urt.lib\"},\"when\":\"unit\"}},"
     "\"folders\":{\"output\":\"out/$(Config)/$(TargetFolder)\",\"objects\":\"obj/$(Config)/$(TargetFolder)\"},"
     "\"compilerOptions\":{\"options\":{"
-    "\"cc.opt\":{\"control\":\"choice\",\"default\":{\"Debug\":\"-O0\",\"Release\":\"-O2\"},\"flag\":\"$(Value)\",\"silent\":\"-O0\"},"
+    "\"cc.opt\":{\"control\":\"choice\",\"choices\":[\"-O0\",\"-O1\",\"-O2\"],\"default\":{\"Debug\":\"-O0\",\"Release\":\"-O2\"},\"flag\":\"$(Value)\",\"silent\":\"-O0\"},"
     "\"cc.g\":{\"control\":\"check\",\"default\":{\"Debug\":\"1\",\"Release\":\"0\"},\"flagOn\":\"-g\",\"needs\":\"lineTable\"},"
     "\"cc.defines\":{\"control\":\"text\",\"default\":{\"Debug\":\"_DEBUG=1\",\"Release\":\"NDEBUG=1\"},\"flagEach\":\"-D$(Item)\"},"
     "\"cc.tell\":{\"control\":\"check\",\"default\":\"0\",\"environment\":\"CC_TELL\"}}},"
@@ -296,6 +426,32 @@ std::string problemsOf(const Plan &p) {
     return join(r, " / ");
 }
 
+// the same through the workspace, as an outlook calls it: the entries it holds, not the .pro's
+void testEntriesHeld() {
+    Bench b;
+    b.fs.put("C:\\w\\demo.pro", "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}}");
+    b.fs.put("C:\\w\\main.c"); b.fs.put("C:\\w\\util.c"); b.fs.put("C:\\w\\obj\\Debug\\Box\\main.c");
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    ProjectEntries held;
+    held.groups.resize(1);
+    held.groups[0].name = "Sources";
+    held.groups[0].entries.push_back("*.c");
+    std::vector<Listed> listed = w.files("C:\\w\\demo.pro", held);
+    check(listed.size() == 1 && listed[0].pattern && words(listed[0].files) == "main.c|util.c", "workspace: the files of the entries held, the object folder left out");
+    EntriesChange gone = w.withoutFile("C:\\w\\demo.pro", held, "C:\\w\\util.c");
+    check(gone.changed && words(gone.entries.exclude) == "util.c" && words(gone.entries.groups[0].entries) == "*.c", "workspace: a file removed is excluded");
+    EntriesChange same1 = w.withFile("C:\\w\\demo.pro", held, "Sources", "C:\\w\\main.c");
+    check(!same1.changed && words(same1.entries.groups[0].entries) == "*.c", "workspace: nothing to write gives the entries back as they were");
+    ProjectEntries names;
+    names.groups.resize(1);
+    names.groups[0].name = "Sources";
+    names.groups[0].entries.push_back("main.c"); names.groups[0].entries.push_back("util.c");
+    EntriesChange compact = w.asPatterns("C:\\w\\demo.pro", names);
+    check(compact.changed && words(compact.entries.groups[0].entries) == "*.c", "workspace: names as patterns");
+    EntriesChange moved = w.renamed("C:\\w\\demo.pro", names, "C:\\w\\util.c", "C:\\w\\tools.c");
+    check(moved.changed && words(moved.entries.groups[0].entries) == "main.c|tools.c", "workspace: a renamed file's entry follows");
+}
+
 void testPlan() {
     Bench b;
     b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\util.c"); b.fs.put("C:\\p\\start.s"); b.fs.put("C:\\p\\a.h");
@@ -325,6 +481,17 @@ void testPlan() {
         check(own.steps[0].stamp != p.steps[0].stamp, "plan: a changed option changes the stamp");
     }
     check(p.steps[0].environment.empty(), "plan: an option that is off sets no variable");
+    // 1.4: an option's value is checked. A number and true, written by hand, are read; a choice the option does not list
+    // is said and its default built - "-O3" went to the compiler, which refused every file.
+    Plan hand = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"options\":{\"debug\":{\"cc.opt\":\"-O3\",\"cc.g\":0,\"cc.tell\":true}}}");
+    if (!hand.steps.empty()) {
+        equal(line(hand.steps[0]), "cc.exe -S C:\\p\\main.c -o C:\\p\\obj\\Debug\\Box\\main.s -arch box -D_DEBUG=1",
+              "plan: a tick written as the number 0 is off, and an unlisted choice is not passed on");
+        check(problemsOf(hand).find("warning: the project's option cc.opt is \"-O3\", which is not one of -O0, -O1, -O2") != std::string::npos,
+              "plan: the unlisted choice is said: " + problemsOf(hand));
+        check(hand.steps[0].environment.size() == 1, "plan: a tick written true is on");
+        check(hand.runnable(), "plan: and the project still builds");
+    } else check(false, "plan: a hand-written option value plans - " + problemsOf(hand));
 
     Plan cfg = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"configurations\":{\"Debug|Box\":{\"outDir\":\"bin\",\"objDir\":\"tmp/o\","
                       "\"includeDirs\":[\"$(ProjectDir)hdr\"],\"defines\":[\"MINE\"],\"libs\":[\"m\"],\"libDirs\":[\"L\"],\"compileFlags\":\"-x \\\"a b\\\"\",\"outputName\":\"prog\"}}}");
@@ -415,6 +582,22 @@ void testPlan() {
     check(!lost.runnable() && problemsOf(lost).find("as not found (looked in beside GRIDE.exe") != std::string::npos, "plan: a tool that is nowhere is an error naming the places: " + problemsOf(lost));
 }
 
+// G3 of the user trial of Setup 1.10.5: a key nothing reads is said, and a library target is refused by name
+void testProjectKeys() {
+    Bench b;
+    b.fs.put("C:\\p\\main.c");
+    Plan odd = b.plan("{\"name\":\"demo\",\"open\":\"main.c\",\"linkOptions\":\"/STACK:8000000\",\"groups\":{\"Sources\":[\"main.c\"]},"
+                      "\"build\":{\"target\":\"demo\",\"flags\":\"-O3\"}}");
+    const std::string said = problemsOf(odd);
+    check(odd.runnable(), "plan: an unknown key does not stop the build");
+    check(said.find("\"linkOptions\" is not a key GRIDE reads") != std::string::npos &&
+          said.find("\"build.flags\" is not a key GRIDE reads") != std::string::npos, "plan: unknown keys are warned of: " + said);
+    check(said.find("\"open\"") == std::string::npos, "plan: an outlook's own key is known");
+    Plan lib = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"build\":{\"target\":\"maths.lib\"}}");
+    check(!lib.runnable() && problemsOf(lib).find("names a library, and a project builds a program") != std::string::npos,
+          "plan: a library target is refused by name: " + problemsOf(lib));
+}
+
 void testLog() {
     Bench b;
     b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\util.c");
@@ -457,6 +640,47 @@ void testLog() {
     lines = second.end();
     check(lines.size() == 4 && startsWith(lines[0], "not run       [2/4] compile   util.c") && startsWith(lines[3], "failed        1 error, 0 warnings"),
           "log: a failed step ends the log with the steps that were not run named: " + join(lines, " / "));
+    // a compiler's three lines for a file compiled with nothing wrong - its (c) line, the file by its full name,
+    // "compilation completed successfully" - are one line of the log, the item's second, before the command
+    {
+        BuildLog clean(w, r, p, "Test 1.0", "t");
+        clean.begin();
+        lines = clean.finished(0, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\r\nC:\\p\\obj\\Debug\\Box\\main.s\r\ncc: compilation completed successfully - 0 errors\r\n", 0.1);
+        check(lines.size() == 3 && startsWith(lines[0], "[1/4] compile   main.c") && lines[1] == "      cc: obj\\Debug\\Box\\main.s - 0 errors" &&
+              startsWith(lines[2], "      cc.exe -S main.c"), "log: a clean compile is one line, before its command: " + join(lines, " / "));
+        lines = clean.finished(1, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nutil.c(3): warning: unused\nC:\\p\\obj\\Debug\\Box\\util.s\n"
+                                     "cc: compilation completed successfully - 0 errors, 1 file compiled without -O because it uses 'volatile'\n", 0.1);
+        check(lines.size() == 4 && lines[1] == "      cc: obj\\Debug\\Box\\util.s - 0 errors, 1 file compiled without -O because it uses 'volatile'" &&
+              startsWith(lines[2], "      cc.exe -S util.c") && lines[3] == "      util.c(3): warning: unused",
+              "log: what else the compiler wrote stays below the command: " + join(lines, " / "));
+        check(clean.warnings() == 1 && clean.errors() == 0, "log: and is counted as it was");
+        BuildLog failing(w, r, p, "Test 1.0", "t");
+        failing.begin();
+        lines = failing.finished(0, 1, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nmain.c(1): error: no\n", 0.1);
+        check(lines.size() == 5 && startsWith(lines[1], "      cc.exe -S main.c") && startsWith(lines[2], "      \xC2\xA9") && lines[3] == "      main.c(1): error: no",
+              "log: a compile that failed is told as it was: " + join(lines, " / "));
+        BuildLog other(w, r, p, "Test 1.0", "t");
+        other.begin();
+        lines = other.finished(0, 0, "main.c\n", 0.1);
+        check(lines.size() == 3 && lines[2] == "      main.c", "log: another compiler's lines are left alone: " + join(lines, " / "));
+    }
+    // G2 of the user trial of Setup 1.10.5: a step that failed without saying "error" - a linker's unresolved
+    // symbol, a crashed compiler - is one error, and a crash is said as one
+    {
+        BuildLog quiet(w, r, p, "Test 1.0", "t");
+        quiet.begin();
+        lines = quiet.finished(0, -1073741571, "", 60.0);
+        quiet.end();
+        check(quiet.errors() == 1, "log: a step that failed saying nothing is one error");
+        check(quiet.text().find("exit code -1073741571 (0xC00000FD: a stack overflow stopped the program - it crashed)") != std::string::npos,
+              "log: a crash is named\n" + quiet.text());
+        check(quiet.text().find("failed        1 error, 0 warnings") != std::string::npos, "log: and counted at the end");
+        BuildLog said(w, r, p, "Test 1.0", "t");
+        said.begin();
+        said.finished(0, 1, "main.c(1): error: one\nmain.c(2): error: two\n", 0.1);
+        said.end();
+        check(said.errors() == 2, "log: a step's own errors are counted, not one more for its exit code");
+    }
     // the dry run: the build as a script, and nothing touched
     {
         Fake before = b.fs;
@@ -653,8 +877,19 @@ int census(const std::string &baseline, const std::string &examples, const std::
         else { ++different; verdict = "DIFFERENT"; }
         if (!writtenFile.empty()) {
             ++linkFiles;
-            if (plan.files.size() == 1 && plan.files[0].second == written &&
-                samePath(plan.files[0].first, replaceAll(writtenFile, "<proj>", folder))) ++linkFilesSame;
+            // the third listed fix (G5, 2026-11-25): the C6747's command file gives the program room for its
+            // arguments, which sim6747 1.6 writes there - two lines Black's recording does not have
+            std::string planned = plan.files.size() == 1 ? plan.files[0].second : std::string();
+            bool argsFix = false;
+            if (planned != written) {
+                std::string without = replaceAll(replaceAll(planned, "--args=0x1000\r\n", ""), "    .args        > RAM\r\n", "");
+                if (without == written) { argsFix = true; ++removedTokens["ti-link.cmd: + --args, .args"]; planned = without; }
+            }
+            if (plan.files.size() == 1 && planned == written &&
+                samePath(plan.files[0].first, replaceAll(writtenFile, "<proj>", folder))) {
+                ++linkFilesSame;
+                if (argsFix && verdict == "same") { verdict = "same after the listed fixes"; --same_; ++fixed; }
+            }
             else if (verdict != "DIFFERENT") { verdict = "DIFFERENT (the written file)"; ++different; if (ours == theirs) --same_; else --fixed; }
         }
         if (verbose || startsWith(verdict, "DIFFERENT")) std::printf("%-58s %s\n", names[n].c_str(), verdict.c_str());
@@ -672,7 +907,7 @@ int census(const std::string &baseline, const std::string &examples, const std::
     std::printf("  %3d  the same commands\n  %3d  the same after the listed fixes\n  %3d  different\n", same_, fixed, different);
     std::printf("  %3d of %d linker command files the same text at the same place\n", linkFilesSame, linkFiles);
     for (std::map<std::string, int>::iterator it = removedTokens.begin(); it != removedTokens.end(); ++it)
-        std::printf("  fix: %-18s no longer given, %d times\n", it->first.c_str(), it->second);
+        std::printf("  fix: %-28s %s, %d times\n", it->first.c_str(), it->first.compare(0, 11, "ti-link.cmd") == 0 ? "given" : "no longer given", it->second);
     return different ? 1 : 0;
 }
 
@@ -766,8 +1001,12 @@ int main(int argc, char **argv) {
     testMerge();
     testSettings();
     testPatterns();
+    testCAsCpp();
+    testEntries();
+    testEntriesHeld();
     testPlan();
     testLog();
+    testProjectKeys();
     testStamps();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

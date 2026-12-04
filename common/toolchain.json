@@ -738,10 +738,11 @@
       "operations": {
         "link": {
           "description": "objects to a .out against RTS6x (or TI's runtime)",
-          "args": "-mv6740 --abi=eabi -i \"$(RuntimeDir)\" $(LibDirFlags) \"$(LinkerCmd)\" $(LinkFlags) $(Objects) $(LibFlags) -o \"$(Output)\"",
+          "args": "-mv6740 --abi=eabi -i \"$(RuntimeDir)\" $(LibDirFlags) \"$(LinkerCmd)\" $(LinkFlags) $(Objects) $(LibFlags) --map -o \"$(Output)\"",
           "output": "$(Output)",
           "arguments": {
             "-mv6740": "the C674x core",
+            "--map": "the link's map beside the .out, under its name: the memory and what is used of it, each section with what every object gave it, every global symbol with its address (-m name or --map_file=name to name it)",
             "--abi=eabi": "the ELF ABI",
             "-i": "a library search directory (the runtime's first)",
             "--heap_size= / --stack_size=": "the sizes a CCS project asks for",

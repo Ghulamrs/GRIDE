@@ -621,6 +621,14 @@ Plan Planner::run() {
             unitDone = true;
             for (size_t k = 0; k < unit.size(); ++k) { unitFiles.push_back(sources[unit[k]].file.path); unitNames.push_back(leaf(sources[unit[k]].file.path)); }
         }
+        // 1.7: an assembly source of the project's own, on the emulated target. The emulator runs the assembly in the
+        // objects' folder - the compilers' .s - and a file written by hand is not there: a line that brings it in is.
+        if (assembly && t_->emulated && r_.action != CompileFile) {
+            const std::string stub = combine(objDir_, leaf(s.file.path));
+            if (!samePath(stub, s.file.path))
+                plan_.files.push_back(std::make_pair(stub, "; written by GRIDE for the emulator, which runs the assembly in this folder: the project's own source\n"
+                                                           "        .copy \"" + s.file.path + "\"\n"));
+        }
         table_["Source"] = one(s.file.path);
         table_["Sources"] = inUnit ? unitFiles : one(s.file.path);
         table_["SourceDir"] = one(parent(s.file.path));
@@ -682,6 +690,13 @@ Plan Planner::run() {
             step.inputs = inUnit ? unitFiles : one(s.file.path);
             for (size_t k = 0; k < headers.size(); ++k) step.inputs.push_back(headers[k]);
             step.outputs = one(writesObject ? objFile : asmFile);
+            // 1.7, "Preprocess File": the outlook has set GRIDE_PREPROCESS_DIR for the compiler, which writes <name>.pp
+            // there and compiles on. The file is one more thing this step makes - and is not there yet - so the
+            // compile runs although what it compiled before is up to date.
+            if (r_.action == CompileFile) {
+                const std::string ppDir = cx_.env.variable("GRIDE_PREPROCESS_DIR");
+                if (!ppDir.empty()) step.outputs.push_back(combine(ppDir, stem(s.file.path) + ".pp"));
+            }
             step.wave = 0;
             optionEnvironment(*compiler, step);
             machineEnvironment(*compiler, step);

@@ -1733,6 +1733,20 @@ namespace Gride
                 u->Sources->Add(src);
                 bool writesObject = compilerId != nullptr && WritesObject(settings->GetTool(compilerId));
                 u->AsmFile = compilerId == nullptr ? src : Path::Combine(objDir, String::Concat(u->Stem, writesObject ? Str(".asm") : target->AsmExt));
+                // an assembly source of the project's own on the emulated target: the emulator runs the assembly in the
+                // objects' folder, and a file written by hand is not there - a line that brings it in is, as the block
+                // writes one (compile 1.7) and Black's planner does
+                if (compilerId == nullptr && target->Emulated)
+                {
+                    try
+                    {
+                        String^ stub = Path::Combine(objDir, Path::GetFileName(src));
+                        String^ text = String::Concat("; written by GRIDE for the emulator, which runs the assembly in this folder: the project's own source\r\n        .copy \"", Path::GetFullPath(src), "\"\r\n");
+                        if (String::Compare(Path::GetFullPath(stub), Path::GetFullPath(src), true) != 0 &&
+                            (!File::Exists(stub) || File::ReadAllText(stub) != text)) { Directory::CreateDirectory(objDir); File::WriteAllText(stub, text); }
+                    }
+                    catch (Exception^) { }
+                }
                 u->WritesObject = writesObject;
                 u->ObjFile = Path::Combine(objDir, String::Concat(u->Stem, target->ObjExt));
                 units->Add(u);

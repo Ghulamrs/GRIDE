@@ -437,7 +437,10 @@ bool C6xTarget::directive(Unit &u, const std::vector<Token> &t, size_t i)
         if (d == ".DWTAG" || d == ".DWENDTAG") u.dwTags += text + "\n";
         return true;
     }
-    if (d == ".CLINK" || d == ".RETAIN" || d == ".NOCMP" || d == ".COMPILER_OPTS" || d == ".FILE" ||
+    /* 1.5: .nocmp is the section's it is written in (SPRUI03, "Compressing C64x+ code"): read and dropped until then,
+       and the section compressed all the same */
+    if (d == ".NOCMP") { u.sections[(size_t)u.current].noCompress = true; return true; }
+    if (d == ".CLINK" || d == ".RETAIN" || d == ".COMPILER_OPTS" || d == ".FILE" ||
         d == ".LIST" || d == ".NOLIST" || d == ".TITLE" || d == ".OPTION" || d == ".LENGTH" || d == ".WIDTH")
         return true;
     #undef ITEM
@@ -1020,6 +1023,14 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
     std::vector<Operand> operands;
     if (m == "MVC") {
         if (!encode_mvc(u, t, cuts, n, un, e)) return;
+    } else if ((m == "B" || m == "RET") && n == 1 && cuts[1] - 1 == cuts[0] + 1 && t[cuts[0]].kind == T_NAME &&
+               (t[cuts[0]].text == "IRP" || t[cuts[0]].text == "NRP")) {
+        /* 1.5: B IRP and B NRP, how an interrupt service routine and the NMI's return (SPRUFE8 4.33, 4.34): on .S2,
+           with the control register in the place of a source. A name, not a symbol - read before the operands are,
+           as MVC's is - and in capitals, as it is written: a label may be called irp. */
+        if (!unit_is(u, m, un, 'S', 1, false)) return;
+        e.w = t[cuts[0]].text == "IRP" ? 0x001800E2ul : 0x001C00E2ul;
+        e.unit = 'S'; e.side = 1;
     } else {
         for (size_t k = 0; k < n; k++) {
             Operand x;

@@ -261,8 +261,11 @@ namespace Gride
         ToolStripMenuItem^ miBuild;
         ToolStripMenuItem^ miDryRun;         // Build > Dry Run: the build's commands in the Output pane, and nothing run
         ToolStripMenuItem^ miShowLog;        // Build > Show Build Log: the log the block kept of the last build
+        ToolStripMenuItem^ miShowMap;        // Build > Show Map File: the map lnk6x left beside a C6747 program
         ToolStripMenuItem^ tmDryRun;         // the same dry run, on the project tree's right-click menu
         ToolStripMenuItem^ miCompileFile;
+        ToolStripMenuItem^ miPreprocess;
+        String^ preprocessOpen;      // Build > Preprocess Current File: the .pp the compile under way is to leave, opened when it ends
         ToolStripMenuItem^ miEdit;
         bool checkingDisk;
         bool closing;
@@ -583,11 +586,13 @@ namespace Gride
             // ---- Build
             miBuild = AddItem(build, "&Build Project", GRIDE_EH(OnBuild), Keys::Control | Keys::Shift | Keys::B, nullptr);
             miCompileFile = AddItem(build, "Com&pile Current File", GRIDE_EH(OnCompileFile), Keys::Control | Keys::F7, nullptr);
+            miPreprocess = AddItem(build, "Preprocess Current &File (.pp)", GRIDE_EH(OnPreprocessFile), Keys::None, nullptr);
             miRebuild = AddItem(build, "&Rebuild Project", GRIDE_EH(OnRebuild), Keys::None, nullptr);
             miClean = AddItem(build, "&Clean Project", GRIDE_EH(OnClean), Keys::None, nullptr);
             // the build as a script, and nothing run: "DRY RUN ONLY", then every command of a full build (2026-11-13)
             miDryRun = AddItem(build, "&Dry Run Project (commands only)", GRIDE_EH(OnDryRun), Keys::None, nullptr);
             miShowLog = AddItem(build, "Show Build &Log", GRIDE_EH(OnShowBuildLog), Keys::None, nullptr);
+            miShowMap = AddItem(build, "Show &Map File (C6747)", GRIDE_EH(OnShowMapFile), Keys::None, nullptr);
             AddSep(build);
             miBuildStop = AddItem(build, "Cancel Build", GRIDE_EH(OnStop), Keys::Control | Keys::Cancel, "Ctrl+Break");
 
@@ -767,11 +772,13 @@ namespace Gride
             miCompileFile->Enabled = canBuild && ed != nullptr && ed->FilePath != nullptr &&
                                      TargetInfo::IsSource(Path::GetExtension(ed->FilePath), settings) &&
                                      (!hasProject || project->ContainsFile(ed->FilePath));
+            miPreprocess->Enabled = miCompileFile->Enabled && IsPreprocessed(ed->FilePath);
             miRebuild->Enabled = canBuild;
             miClean->Enabled = canBuild;
             miDryRun->Enabled = canBuild;
             tmDryRun->Enabled = canBuild;
             miShowLog->Enabled = canBuild;
+            miShowMap->Enabled = canBuild;
             // one program at a time; Stop ends a build or the running program (RIDE's Stop)
             bool programBusy = ProgramBusy();
             bool canRun = canBuild && !programBusy;
@@ -2589,6 +2596,42 @@ namespace Gride
 
         void OnBuild(Object^ sender, EventArgs^ e) { StartBuild(JobKind::Build); }
 
+        // **Build > Preprocess Current File** (2026-12-04; the user's "add a feature to generate a preprocessed file of some .cpp
+        // file", with CCS 7.4's --preproc_only for reference): the file as the compiler read it after its #includes and
+        // macros, written as <name>.pp in the objects' folder and opened. It is a Compile Current File with
+        // GRIDE_PREPROCESS_DIR set for the compiler, which writes the text and compiles on - so the options, the include
+        // folders and the defines are the project's own, whichever planner made the command. Black's is the same.
+        static bool IsPreprocessed(String^ file)
+        {
+            String^ ext = file == nullptr ? String::Empty : Path::GetExtension(file)->ToLowerInvariant();
+            return ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++";
+        }
+        void OnPreprocessFile(Object^ sender, EventArgs^ e)
+        {
+            CodeEditor^ ed = ActiveEditor();
+            GrideProject^ p = BuildProject();
+            if (ed == nullptr || ed->FilePath == nullptr || p == nullptr || !p->ContainsFile(ed->FilePath) || !IsPreprocessed(ed->FilePath))
+            {
+                Ui::Info(this, project != nullptr ? "Open a C or C++ source file of the project first." : NothingToBuild);
+                return;
+            }
+            if (!PrepareBuild()) return;
+            if (ed->IsDirty && !SaveEditor(ed, false)) return;
+            String^ dir = p->ObjectDirectory();
+            try
+            {
+                Directory::CreateDirectory(dir);
+                preprocessOpen = Path::Combine(dir, String::Concat(Path::GetFileNameWithoutExtension(ed->FilePath), ".pp"));
+                if (File::Exists(preprocessOpen)) File::Delete(preprocessOpen);
+            }
+            catch (Exception^ x) { preprocessOpen = nullptr; Ui::Info(this, String::Concat("The preprocessed file cannot be written in ", dir, ": ", x->Message)); return; }
+            Environment::SetEnvironmentVariable("GRIDE_PREPROCESS_DIR", dir);
+            BuildJob^ job = MakeJob(JobKind::CompileFile);
+            job->SingleFile = ed->FilePath;
+            SetStatus(String::Format("Preprocessing {0}...", ed->DisplayName));
+            StartJob(job, true);
+        }
+
         void OnCompileFile(Object^ sender, EventArgs^ e)
         {
             CodeEditor^ ed = ActiveEditor();
@@ -2619,6 +2662,19 @@ namespace Gride
         }
         // Build > Show Build Log: the log of the project's last build for the configuration and target chosen, as
         // the block kept it - every step, its whole command line, all its tool wrote - opened as a document
+        // **Build > Show Map File** (2026-12-04; the user's "Could we have provision to generate a map file of a tms6747
+        // project"): every link for the C6747 leaves <program>.map beside the .out - lnk6x --map, asked for by
+        // toolchain.json - with the memory and what is used of it, each section with what every object gave it, and
+        // every global symbol with its address. This opens it; Black's is the same.
+        void OnShowMapFile(Object^ sender, EventArgs^ e)
+        {
+            GrideProject^ p = BuildProject();
+            if (p == nullptr) { Ui::Info(this, NothingToBuild); return; }
+            if (!TargetInfo::Get(p->TargetValue)->Emulated) { Ui::Info(this, "A map file is written for a TMS320C6747 program, by its linker lnk6x - choose that target."); return; }
+            String^ map = Path::ChangeExtension(BuildEngine::OutputFileOf(p), ".map");
+            if (!File::Exists(map)) { Ui::Info(this, String::Concat("No link of ", p->Name, " has left a map yet - build the project:\n", map)); return; }
+            OpenFile(map);
+        }
         void OnShowBuildLog(Object^ sender, EventArgs^ e)
         {
             GrideProject^ p = BuildProject();
@@ -2909,6 +2965,15 @@ namespace Gride
                 return;
             }
             BuildJob^ job = dynamic_cast<BuildJob^>(e->Result);
+            if (preprocessOpen != nullptr)
+            {
+                // Preprocess Current File: the text is written before the compile reads it, so it is there after an error too
+                String^ pp = preprocessOpen;
+                preprocessOpen = nullptr;
+                Environment::SetEnvironmentVariable("GRIDE_PREPROCESS_DIR", nullptr);
+                if (File::Exists(pp)) OpenFile(pp);
+                else txtOutput->AppendText(String::Concat("no preprocessed file was written: ", pp, " - the compiler of this file does not write one (c90 and cpp11 do)\r\n"));
+            }
             if (job == nullptr) return;
 
             if (job->Result != nullptr && job->Result->DryRun) { SetStatus("Dry run only - nothing was built"); return; }
