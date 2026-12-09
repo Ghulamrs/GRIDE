@@ -35,7 +35,7 @@ POSIX box. The class names follow GRIDEd's, one GRIDEd file to one `.h` + `.cpp`
 ## Build
 
 ```
-Tools/build-toolchain.sh   # the eleven tools for this Mac, from GRIDE1's toolchain/ (the parent folder, or ../GRIDE1), into build/toolchain
+Tools/build-toolchain.sh   # the twelve tools for this Mac, from GRIDE1's toolchain/ (the parent folder, or ../GRIDE1), into build/toolchain
 make                       # build/libGRIDEm.a and build/GRIDEm.app (the tools copied into it)
 make run                   # build and open the app
 make tools                 # build/GRIDEm-build (headless builds) and build/GRIDEm-toolcheck

@@ -719,13 +719,13 @@ int Driver::run(const std::vector<std::string> &arguments) {
     std::string command;
     // -g on the link line too: on a Mac that is what makes clang run dsymutil, so the debug
     // information outlives the object the driver assembled and discarded.
-    const std::string gnuDebug = debugInfo_ ? " -g" : "";
+    const std::string gFlag = debugInfo_ ? " -g" : "";   // a string here: gnuDebug above is the -g that writes DWARF
     if (objectOnly_) {
-        command = "c++" + gnuDebug + " -c -o " + shellQuote(named ? output_ : output_ + ".o") + " " +
+        command = "c++" + gFlag + " -c -o " + shellQuote(named ? output_ : output_ + ".o") + " " +
                   shellQuote(assemblyPath);
     } else {
         // **-lm, named rather than relied upon:** a borrowed `sin` is a direct call to libm, which older glibc does not link without it - docs/FOREIGN.md.
-        command = "c++" + gnuDebug + " -o " + shellQuote(output_) + " " + shellQuote(assemblyPath);
+        command = "c++" + gFlag + " -o " + shellQuote(output_) + " " + shellQuote(assemblyPath);
         // Before the runtime, because a library may call into it and a linker
         // reads left to right.
         for (std::size_t i = 0; i < libraries_.size(); ++i)
