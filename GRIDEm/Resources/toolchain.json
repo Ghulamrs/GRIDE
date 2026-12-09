@@ -1,6 +1,9 @@
 // toolchain.json (GRIDEm, macOS) - the same toolchain definition GRIDEd reads, with the Mac as the
 // host: arm64-darwin is "host": true, "run": "program" (the program itself) and x86_64-windows is not
-// a host here ("run": "none"). Nothing else differs from GRIDEd's file - Tools/toolchain-diff.py
+// a host here ("run": "none"). Two more facts are the Mac's own, because GRIDEd links no macOS
+// program and its file has no word for them: the host's linker is the C++ driver (cxxLinker - C++
+// and Shalimar objects need the C++ runtime, which cc leaves out), and the Shalimar runtime for
+// arm64-darwin (shmrtDarwin). Nothing else differs from GRIDEd's file - Tools/toolchain-diff.py
 // checks that. The shipped copy lives in GRIDEm.app/Contents/Resources; the user's copy
 // (~/Library/Application Support/GRIDE/toolchain.json, or toolchain.user.json beside a portable
 // GRIDEm.app) overrides it field by field. Program names keep GRIDEd's ".exe"; GRIDEm also tries
@@ -192,7 +195,7 @@
       "emulatedProgramExtension": "",
       "libraryDirFlag": "-L",
       "libraryFlag": "-l",
-      "roles": { "cCompiler": "c90", "cppCompiler": "cpp11", "shalimarCompiler": "shalimar", "hostCompiler": "hostCxx", "assembler": "as", "linker": "cc", "debugger": "lldb" },
+      "roles": { "cCompiler": "c90", "cppCompiler": "cpp11", "shalimarCompiler": "shalimar", "hostCompiler": "hostCxx", "assembler": "as", "linker": "cxxLinker", "debugger": "lldb" },
       "runtime": "",
       "run": "program",
       "debug": "debugger",
@@ -694,6 +697,32 @@
         "link": { "description": "objects to a program", "args": "$(Objects) -o \"$(Output)\" $(LibDirFlags) $(LibFlags) -lm $(LinkFlags)", "output": "$(Output)", "arguments": { "-o": "the program to write", "-lm": "the maths library", "-L": "a library directory", "-l": "a library" } }
       }
     },
+    "cxxLinker": {
+      "name": "c++",
+      "description": "The C++ compiler driver of the Mac, as the host's linker: it brings the C++ runtime C++ and Shalimar objects need",
+      "role": "linker",
+      "languages": [],
+      "targets": ["arm64-darwin"],
+      "exe": "c++",
+      "aliases": ["clang++", "c++.exe"],
+      "words": [],
+      "lookup": { "env": "CXX", "installDir": "", "path": true, "vcvars": false },
+      "version": { "args": "--version" },
+      "outputEncoding": "utf-8",
+      "diagnostics": "gnu",
+      "environment": {},
+      "archFlag": "",
+      "includeFlag": "",
+      "defineFlag": "",
+      "installIncludeDirs": [],
+      "languageFlags": {},
+      "configFlags": { "Debug": "-g", "Release": "" },
+      "configFlagsByTarget": {},
+      "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "" },
+      "operations": {
+        "link": { "description": "objects to a program", "args": "$(Objects) -o \"$(Output)\" $(LibDirFlags) $(LibFlags) -lm $(LinkFlags)", "output": "$(Output)", "arguments": { "-o": "the program to write", "-lm": "the maths library", "-L": "a library directory", "-l": "a library" } }
+      }
+    },
     "asm6x": {
       "name": "asm6x",
       "description": "GRIDE's TMS320C6000 assembler, writing TI ELF objects",
@@ -1091,6 +1120,18 @@
   },
 
   "libraries": {
+    "shmrtDarwin": {
+      "name": "the Shalimar runtime (macOS)",
+      "description": "The Shalimar runtime for arm64-darwin, built by Tools/build-toolchain.sh",
+      "kind": "shalimarRuntime",
+      "target": "arm64-darwin",
+      "directory": "lib",
+      "directoryEnv": "",
+      "marker": "shmrt-arm64-darwin.a",
+      "files": { "Debug": "shmrt-arm64-darwin-debug.a", "Release": "shmrt-arm64-darwin.a" },
+      "aliases": ["shmrt-arm64-darwin.a", "shmrt-arm64-darwin-debug.a"],
+      "when": "shalimar"
+    },
     "rts6x": {
       "name": "RTS6x",
       "description": "GRIDE's C runtime for the C6747",

@@ -4,7 +4,7 @@
 #  into GRIDEm's own build folder (reference section 6). Nothing is written
 #  inside GRIDE1 or the tool repositories:
 #    - the sources are GRIDE1's toolchain/ (the copy GRIDEd and GRIDE 2.0 build), cpp11
-#      included - its copy there (1.61) is newer than any repository on this Mac -
+#      included - its copy there (1.97) is newer than any repository on this Mac -
 #      copied into $OUT/src with the same Compilers/ TI/ Windows/ include/ layout;
 #    - GRIDE1's copy leaves out the tools' Makefiles, so each comes from the tool's
 #      own repository under Developer/Claude (C++Optimize/, Compilers/, TI/, Windows/);

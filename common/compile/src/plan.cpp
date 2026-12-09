@@ -940,8 +940,16 @@ bool Planner::hostLibraries(const std::vector<Source> &sources, const std::strin
         if (!files.empty() && !dir.empty() && cx_.fs.isFile(combine(dir, files[0]))) libs.insert(libs.begin(), combine(dir, files[0]));
         else if (shm) warn(join(files, " ") + " is not beside GRIDE (" + shm->directory + ") - the link may miss the " + unit + " runtime");
     }
+    // A library named by its file - a path, as the .pro's "libraries" and the Shalimar runtime above are - goes to
+    // the linker as it is: a target's library flag (cc's -l) is for a name the linker looks up. Windows' flag is
+    // empty, so only a Linux or macOS host link (GRIDEm's) sees the difference.
     Words libFlags;
-    for (size_t i = 0; i < libs.size(); ++i) flagged(libFlags, t_->libraryFlag, libs[i]);
+    for (size_t i = 0; i < libs.size(); ++i) {
+        const std::string &l = libs[i];
+        bool file = l.find_first_of("\\/") != std::string::npos;
+        if (file) libFlags.push_back(l);
+        else flagged(libFlags, t_->libraryFlag, l);
+    }
     table_["LibFlags"] = libFlags;
     return true;
 }

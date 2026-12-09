@@ -56,6 +56,9 @@ namespace GRIDEm { namespace Settings {
         bool SaveBeforeBuild;
         bool JumpToFirstError;        // a failed build puts the caret on its first error (RIDE)
         bool AskNativeTools;          // RIDE's askNative: offer the vendor's assembler/linker when the project's own fail
+        bool ShowCommandLines;        // each tool's whole command line in the Output pane (the build's log has them always)
+        bool TreatCAsCpp;             // in a C++ project a .c file is a C++ source: cpp11 compiles it (GRIDEd, 2026-12-02)
+        bool StepIntoRuntime;         // a step into may stop in GRIDE's runtime's sources; off: stepped over
         bool RunInIde;                // Start Without Debugging runs in the Output pane (RIDE); off: Terminal
         int BuildJobs;                // files compiled at once: 0 one per processor, 1 one at a time
         std::string DefaultProjectLocation;
