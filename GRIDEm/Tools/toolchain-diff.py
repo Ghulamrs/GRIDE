@@ -4,15 +4,15 @@
 #  The two must say the same thing except which target is the host:
 #  targets.*.host and targets.*.run, and the header comment. Exit 0 when they
 #  agree, 1 (with the differences) when they do not.
-#    python3 Tools/toolchain-diff.py [path/to/GRIDEd/GRIDE/toolchain.json]
+#    python3 Tools/toolchain-diff.py [path/to/GRIDE1/common/toolchain.json]
 # =============================================================================
 import json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MINE = os.path.join(HERE, '..', 'Resources', 'toolchain.json')
-INSIDE = os.path.join(HERE, '..', '..', 'GRIDEd', 'GRIDE', 'toolchain.json')   # GRIDEm inside GRIDE1
+INSIDE = os.path.join(HERE, '..', '..', 'common', 'toolchain.json')   # GRIDEm inside GRIDE1: GRIDEd's file since it moved to common/
 THEIRS = sys.argv[1] if len(sys.argv) > 1 else (INSIDE if os.path.exists(INSIDE) else
-         os.path.join(HERE, '..', '..', 'GRIDE1', 'GRIDEd', 'GRIDE', 'toolchain.json'))
+         os.path.join(HERE, '..', '..', 'GRIDE1', 'common', 'toolchain.json'))
 
 def load(path):
     with open(path, encoding='utf-8') as f:
