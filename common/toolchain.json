@@ -204,7 +204,7 @@
       "emulatedProgramExtension": ".vm",
       "libraryDirFlag": "-i ",
       "libraryFlag": "-l ",
-      "roles": { "cCompiler": "c90", "cppCompiler": "cpp11", "shalimarCompiler": "shalimar", "assembler": "asm6x", "linker": "lnk6x", "nativeLinker": "tilnk6x", "simulator": "sim6747", "emulator": "vm6747", "debugger": "vm6747" },
+      "roles": { "cCompiler": "c90", "cppCompiler": "cpp11", "shalimarCompiler": "shalimar", "assembler": "asm6x", "linker": "lnk6x", "nativeLinker": "tilnk6x", "archiver": "ar6x", "simulator": "sim6747", "emulator": "vm6747", "debugger": "vm6747" },
       "runtime": "rts6x",
       "linkerCommandFile": "ti-link",
       "run": "simulator",
@@ -754,6 +754,37 @@
         }
       }
     },
+    "ar6x": {
+      "name": "ar6x",
+      "description": "GRIDE's TMS320C6000 archiver: TI ELF objects into a library lnk6x links",
+      "role": "archiver",
+      "languages": [],
+      "targets": ["tms6747"],
+      "exe": "ar6x.exe",
+      "aliases": ["ar6x"],
+      "words": [],
+      "lookup": { "env": "", "installDir": "bin", "path": false, "vcvars": false },
+      "version": { "args": "--version" },
+      "outputEncoding": "utf-8",
+      "diagnostics": "ti",
+      "environment": {},
+      "archFlag": "",
+      "includeFlag": "",
+      "defineFlag": "",
+      "installIncludeDirs": [],
+      "languageFlags": {},
+      "configFlags": { "Debug": "", "Release": "" },
+      "configFlagsByTarget": {},
+      "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "" },
+      "operations": {
+        "archive": {
+          "description": "a library project's objects into one library, written afresh",
+          "args": "-r \"$(Output)\" $(Objects)",
+          "output": "$(Output)",
+          "arguments": { "-r": "the library to write, then its objects" }
+        }
+      }
+    },
     "tilnk6x": {
       "name": "TI's lnk6x",
       "description": "Texas Instruments' C6000 linker from a CCS or ti-cgt-c6000 installation",
@@ -1177,6 +1208,9 @@
         "    .sysmem      > RAM",
         "    .args        > RAM",
         "    .vm6747.eh   > RAM",
+        "    .c6xabi.exidx > RAM",
+        "    .c6xabi.extab > RAM",
+        "    vectors      > RAM",
         "}"
       ]
     }

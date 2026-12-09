@@ -823,7 +823,7 @@ namespace Gride
             String^ title = AppInfo::Name;
             if (hasProject)
             {
-                String^ ro = project->IsImported ? String::Format(" [{0}, read-only]", CcsLabel(project)) : project->IsReadOnly ? gcnew String(" [CCS, read-only]") : String::Empty;
+                String^ ro = project->IsImported || project->IsCcs3 ? String::Format(" [{0}, read-only]", CcsLabel(project)) : project->IsReadOnly ? gcnew String(" [CCS, read-only]") : String::Empty;
                 title = String::Format("{0}{1} - {2}", project->Name, ro, AppInfo::Name);
             }
             if (ed != nullptr) title = String::Format("{0}{1} - {2}", ed->DisplayName, ed->IsDirty ? gcnew String("*") : String::Empty, title);
@@ -862,6 +862,7 @@ namespace Gride
         static String^ CcsLabel(GrideProject^ p)
         {
             if (p != nullptr && p->IsVs) return p->Vs->Label;
+            if (p != nullptr && p->IsCcs3) return "CCS 3.x";
             if (p == nullptr || !p->IsCcs) return "CCS";
             return p->Ccs->CcsVersion->Length == 0 ? Str("CCS 5.5") : String::Concat("CCS ", p->Ccs->CcsVersion->Length >= 3 ? p->Ccs->CcsVersion->Substring(0, 3) : p->Ccs->CcsVersion);
         }
@@ -899,7 +900,7 @@ namespace Gride
         {
             String^ name = Path::GetFileName(path);
             String^ ext = Path::GetExtension(path);
-            return String::Equals(ext, ".pro", StringComparison::OrdinalIgnoreCase) || CcsImporter::IsProjectFile(path) || VsImporter::IsVsFile(path);
+            return String::Equals(ext, ".pro", StringComparison::OrdinalIgnoreCase) || String::Equals(ext, ".pjt", StringComparison::OrdinalIgnoreCase) || CcsImporter::IsProjectFile(path) || VsImporter::IsVsFile(path);
         }
 
 
@@ -987,6 +988,13 @@ namespace Gride
                 for each (String^ line in project->CcsReportLines) EnqueueOutput(line);
                 if (project->CcsReportLines->Count > 0) ShowBottom(pageOutput);
                 SetStatus(String::Format("Opened CCS project '{0}' (read-only: built as GRIDE builds it, edited in CCS; {1} files)", project->Name, project->SourceFiles->Count));
+            }
+            else if (project->IsCcs3)
+            {
+                // what GRIDE does not honour of the .pjt, as the block read it
+                for each (String^ line in project->Ccs3Notes) EnqueueOutput(String::Concat(Path::GetFileName(project->FilePath), ": ", line));
+                if (project->Ccs3Notes->Count > 0) ShowBottom(pageOutput);
+                SetStatus(String::Format("Opened CCS 3.x project '{0}' (read-only: built as GRIDE builds it; {1} files)", project->Name, project->SourceFiles->Count));
             }
             else if (project->IsReadOnly)
                 SetStatus(String::Format("Imported CCS project '{0}' (read-only, {1} files)", project->Name, project->SourceFiles->Count));
@@ -1367,7 +1375,7 @@ namespace Gride
                 ShowException(String::Format("Could not open file:\n{0}", full), ex);
                 return nullptr;
             }
-            ed->IsReadOnly = project != nullptr && project->IsReadOnly && project->ContainsFile(full);
+            ed->IsReadOnly = project != nullptr && project->IsReadOnly && !project->IsCcs3 && project->ContainsFile(full);
             SortedSet<int>^ marks;
             if (breakpoints->TryGetValue(full, marks)) ed->Breakpoints = marks;
             AddEditorTab(ed);
@@ -1780,6 +1788,7 @@ namespace Gride
         {
             OpenFileDialog^ d = gcnew OpenFileDialog();
             d->Filter = "GRIDE project (*.pro)|*.pro|CCS 7.4 / 5.5 project (.project, .ccsproject, .cproject)|.project;.ccsproject;.cproject;*.project;*.ccsproject;*.cproject|"
+                        "CCS 3.x project (*.pjt)|*.pjt|"
                         "Visual Studio solution or C++ project (*.sln, *.vcxproj, *.vcproj)|*.sln;*.vcxproj;*.vcproj|All files (*.*)|*.*";
             d->InitialDirectory = DefaultFolder();
             try

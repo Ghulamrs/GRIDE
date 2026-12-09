@@ -40,7 +40,9 @@ struct Project {
     Json buildConfigurations;         // Grey's: a list of { name, defines, flags, linkFlags, outputDir }
     Words unknownKeys;                // keys no reader of a .pro knows, "build.linkOptions" for one under "build"
     Words cAsCpp;                     // the C++ extensions where "Treat .c as .cpp" holds for this project, else none
-    Project() : namesBuildGroups(false), emulateOnly(false) {}
+    Words readNotes;                  // what reading it found to say: a CCS 3.x project's options GRIDE does not honour
+    bool foreign;                     // read from another IDE's file (a CCS 3.x .pjt), which GRIDE never writes
+    Project() : namesBuildGroups(false), emulateOnly(false), foreign(false) {}
 
     std::string programName() const { return target.empty() ? name : target; }
     const Group *group(const std::string &name) const;
@@ -49,8 +51,14 @@ struct Project {
     std::string option(const Definitions &d, const std::string &config, const std::string &id) const;
 };
 
-// reads a .pro; false with `problem` said when it cannot be read
+// reads a .pro, or a CCS 3.x .pjt as the .pro it means; false with `problem` said when it cannot be read
 bool readProject(const std::string &file, FileSystem &fs, Project &into, std::string &problem);
+
+// ccs3.cpp: a Code Composer Studio 3.x project (.pjt). projectText gives a .pro's text as it is and a .pjt's as the
+// .pro it means, with what reading it found to say in `notes`.
+bool isCcs3Project(const std::string &file);
+bool ccs3AsPro(const std::string &pjt, const std::string &file, Json &pro, Words &notes, std::string &problem);
+bool projectText(const std::string &file, FileSystem &fs, std::string &text, Words &notes, std::string &problem);
 
 // ---- the files of a project (3.4) ----
 

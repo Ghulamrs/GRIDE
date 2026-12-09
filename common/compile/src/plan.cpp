@@ -22,6 +22,20 @@ std::string get(const Named &n, const std::string &key) {
     return it == n.end() ? std::string() : it->second;
 }
 
+// a header named as one of a compiler's own - the C library's, POSIX's commonest, the Windows SDK's master headers.
+// c90 and cpp11 search their own headers after every -I, so a project folder holding one would stand in front of it
+// for an #include <...> (1.8): cppparse lists its own string.h, time.h and windows.h, for the programs it compiles.
+bool standardHeaderName(const std::string &name) {
+    static const char *const names[] = {
+        "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h", "iso646.h", "limits.h",
+        "locale.h", "math.h", "setjmp.h", "signal.h", "stdalign.h", "stdarg.h", "stdatomic.h", "stdbool.h", "stddef.h",
+        "stdint.h", "stdio.h", "stdlib.h", "stdnoreturn.h", "string.h", "tgmath.h", "threads.h", "time.h", "uchar.h",
+        "wchar.h", "wctype.h", "unistd.h", "fcntl.h", "dirent.h", "pthread.h", "malloc.h", "memory.h", "io.h",
+        "process.h", "conio.h", "direct.h", "windows.h", "winnt.h", "windef.h", "winbase.h", "intrin.h", "excpt.h" };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) if (name == names[i]) return true;
+    return false;
+}
+
 // "-I" + dir is one word; "-l " + name is two (the flag ends in a blank)
 void flagged(Words &into, const std::string &flag, const std::string &value) {
     if (!flag.empty() && flag[flag.size() - 1] == ' ') { into.push_back(trim(flag)); into.push_back(value); }
@@ -114,6 +128,7 @@ private:
     bool debug_;
     Words linkReads_;                  // what the link reads beside the objects: the project's own linker command file
     Words projectCmds_;                // linker command files among the project's own files (1.5)
+    Words fileDirs_;                   // the folders of the project's sources and headers, in its order (1.8)
     std::string outDir_, objDir_;
     Named names_;                      // what a project's lists may use as $(NAME)
     Table table_;
@@ -364,6 +379,14 @@ Words Planner::includeFlags(const ToolDef &tool) {
     } else {
         for (size_t i = 0; i < own.size(); ++i) if (!contains(dirs, own[i])) dirs.push_back(own[i]);
     }
+    // the folders of the project's own files (1.8), last: after every folder the project, the settings and the
+    // installation name. c90 and cpp11 read their own headers after all of these, which is why a folder holding a
+    // header named as one of theirs is not among them (standardHeaderName)
+    for (size_t i = 0; i < fileDirs_.size(); ++i) {
+        bool named = false;
+        for (size_t k = 0; k < dirs.size() && !named; ++k) named = samePath(dirs[k], fileDirs_[i]);
+        if (!named) dirs.push_back(fileDirs_[i]);
+    }
     for (size_t i = 0; i < dirs.size(); ++i) flagged(r, tool.includeFlag, dirs[i]);
     return r;
 }
@@ -491,25 +514,35 @@ Plan Planner::run() {
     if (cx_.settings.newProjectOptions)
         note("the settings' \"compilerOptions\" are what an outlook gives a project it makes; this build takes " +
              leaf(p_.file) + "'s own options");
+    for (size_t i = 0; i < p_.readNotes.size(); ++i) note(leaf(p_.file) + ": " + p_.readNotes[i]);
     for (size_t i = 0; i < p_.unknownKeys.size(); ++i)
         warn(leaf(p_.file) + "'s \"" + p_.unknownKeys[i] + "\" is not a key GRIDE reads - it is left out of this build");
+    // A library project (its template says Library) on a target whose toolchain names an archiver (the C6747's ar6x,
+    // compile 1.10) packs its objects into a library: "target" names it - a file with .lib or .a where the project
+    // says, as CCS's archiver's -o; else <name>.lib among the outputs.
+    const bool library = p_.kind.find("Library") != std::string::npos;
+    const ToolDef *archiver = library ? d_.toolFor(*t_, "archiver") : 0;
     // **A project builds a program** (the manual's chapter 11): `"target": "x.lib"` was planned as x.lib.exe without a
     // word (the user trial of Setup 1.10.5, G3), and is refused by name.
-    {
+    if (!archiver) {
         const std::string low = lower(programName);
         const char *const libs[] = { ".lib", ".a", ".dll", ".so", ".dylib" };
         for (const char *ext : libs) {
             const std::string e = ext;
             if (low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0) {
-                error("\"target\": \"" + programName + "\" names a library, and a project builds a program - GRIDE does "
-                      "not make libraries yet; name the program, and give the library's sources to the projects that "
-                      "use it", p_.file);
+                error("\"target\": \"" + programName + "\" names a library, and a project builds a program - a library project (\"template\": \"Library\") "
+                      "makes one where the target's toolchain has an archiver, as the C6747's; else name the program, and give "
+                      "the library's sources to the projects that use it", p_.file);
                 return plan_;
             }
         }
+        plan_.program = combine(outDir_, programName + t_->programExtension);
     }
-    plan_.program = combine(outDir_, programName + t_->programExtension);
     makeNames();
+    if (archiver) {
+        const std::string e = extension(programName);
+        plan_.program = e == ".lib" || e == ".a" ? combine(p_.folder, filled(programName)) : combine(outDir_, programName + ".lib");
+    }
 
     if (r_.action == Clean || r_.action == Rebuild) {
         // Clean empties a folder, so the folder must lie strictly inside the project's
@@ -535,6 +568,46 @@ Plan Planner::run() {
 
     std::vector<Source> sources;
     Words headers;
+    // **The folder of every source and header the project lists is searched for its #includes** (1.8; the user's "Many
+    // include files are not being searched from all the paths of the source list!!"). A compiler finds a quoted header
+    // beside the file that includes it and nowhere else of the project's: a.c in src/x including "b.h" from src/y, or a
+    // board library's sources including the headers of its include folder, failed until each folder was typed into
+    // the configuration. The folders are those of the sources this build compiles and of every header the project
+    // lists, in the order they are listed, after the ones the project names. A folder holding a header named as a
+    // compiler's own (string.h, windows.h) is left out and said: the compiler reads its own headers after every -I, so
+    // the project's would stand in front of them - cppparse lists its own C library for the programs it compiles, and
+    // with them its build took platform\windows.h for <windows.h>. Two headers of one name in two folders are said.
+    fileDirs_.clear();
+    Words standardDirs;
+    std::map<std::string, std::string> headerByName;
+    for (size_t i = 0; i < all.files.size(); ++i) {
+        const ProjectFile &f = all.files[i];
+        if (f.missing) continue;
+        const bool header = d_.header(f.path) != 0;
+        if (!header && (!d_.languageOf(f.path) || !p_.builds(f.group) || excluded(p_.excludeFromBuild, f.relative))) continue;
+        addOnce(fileDirs_, parent(f.path));
+        if (!header) continue;
+        if (standardHeaderName(lower(leaf(f.path)))) addOnce(standardDirs, parent(f.path));
+        std::string &first = headerByName[lower(leaf(f.path))];
+        if (first.empty()) first = f.path;
+        else if (!samePath(parent(first), parent(f.path)))
+            warn("the project has two headers named " + leaf(f.path) + ": " + f.relative + " and " + relative(p_.folder, first) +
+                 " - an #include of the name finds the one in " + relative(p_.folder, parent(first)) + ", listed first");
+    }
+    // a project in one folder has nothing to add: the compiler looks beside the file it compiles, and its command
+    // lines - and so its stamps - stay as they were
+    if (!standardDirs.empty()) {
+        Words kept, said;
+        for (size_t i = 0; i < fileDirs_.size(); ++i) {
+            if (!contains(standardDirs, fileDirs_[i])) { kept.push_back(fileDirs_[i]); continue; }
+            std::string r = relative(p_.folder, fileDirs_[i]);
+            said.push_back(r.empty() ? std::string(".") : r);
+        }
+        fileDirs_ = kept;
+        note(join(said, ", ") + (said.size() == 1 ? " holds a header" : " hold headers") + " named as the compiler's own (string.h, windows.h ...): "
+             "not searched for the project's #includes, where an #include <...> would take it in front of the compiler's - name it in \"include\" to have it searched");
+    }
+    if (fileDirs_.size() < 2) fileDirs_.clear();
     for (size_t i = 0; i < all.files.size(); ++i) {
         const ProjectFile &f = all.files[i];
         if (d_.header(f.path)) { if (!f.missing) headers.push_back(f.path); continue; }
@@ -754,8 +827,26 @@ Plan Planner::run() {
               (p_.namesBuildGroups ? " in " + join(p_.buildGroups, ", ") + " (the \"build\" entry's groups)" : std::string()), p_.file);
         return plan_;
     }
-    if (p_.kind.find("Library") != std::string::npos) {
-        note("a library project: its objects are kept in " + relative(p_.folder, objDir_));
+    if (archiver) {
+        // the archive is written afresh from this build's objects, where the project says - over a library already
+        // there, as CCS's archiver writes it
+        bool ok;
+        table_["Objects"] = objects;
+        Step step = make("archive", *archiver, "archive", std::string(), ok);
+        if (!ok) return plan_;
+        step.shown = leaf(plan_.program);
+        step.why = "a library project: the target's archiver";
+        step.inputs = objects;
+        step.outputs = one(plan_.program);
+        step.wave = 2;
+        machineEnvironment(*archiver, step);
+        finish(step, *archiver);
+        plan_.steps.push_back(step);
+        note("a library project: its objects are packed into " + relative(p_.folder, plan_.program) + (cx_.fs.isFile(plan_.program) ? ", written afresh over the file there" : std::string()));
+        return plan_;
+    }
+    if (library) {
+        note("a library project: its objects are kept in " + relative(p_.folder, objDir_) + " - toolchain.json names no archiver for " + t_->arch);
         plan_.program.clear();
         return plan_;
     }

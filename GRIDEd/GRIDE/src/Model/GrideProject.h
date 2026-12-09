@@ -186,7 +186,7 @@ namespace Gride { namespace Model {
         property Language Lang;
         property bool CAsCpp;               // the project itself says its .c files are C++ (a CCS project's --cpp_default)
         property String^ Template;
-        property String^ Kind;                // "gride", "ccs7" or "vs"
+        property String^ Kind;                // "gride", "ccs7", "ccs3" or "vs"
         property bool IsReadOnly;
         property bool IsDirty;
         property CcsInfo^ Ccs;
@@ -258,6 +258,9 @@ namespace Gride { namespace Model {
         }
         property bool IsCcs { bool get() { return Kind == "ccs7"; } }
         property bool IsVs { bool get() { return Kind == "vs"; } }
+        // a CCS 3.x project (.pjt): the block reads it as the .pro it means and plans its builds; never written
+        property bool IsCcs3 { bool get() { return Kind == "ccs3"; } }
+        property List<String^>^ Ccs3Notes;    // what GRIDE does not honour of the .pjt, as the block said it
         // a project read from another IDE's files, shown and built but never written (CCS, Visual Studio)
         property bool IsImported { bool get() { return IsCcs || IsVs; } }
         // the report lines of an imported project, for the Output pane
@@ -265,6 +268,12 @@ namespace Gride { namespace Model {
         {
             if (IsCcs && Ccs != nullptr) return Ccs->ReportLines;
             if (IsVs && Vs != nullptr) return Vs->ReportLines;
+            if (IsCcs3 && Ccs3Notes != nullptr)
+            {
+                List<String^>^ r = gcnew List<String^>();
+                for each (String^ n in Ccs3Notes) r->Add(Name + ".pjt: " + n);
+                return r;
+            }
             return gcnew List<String^>();
         }
 
@@ -520,7 +529,17 @@ namespace Gride { namespace Model {
         // ---- load / save --------------------------------------------------------
         static GrideProject^ Load(String^ path)
         {
-            JsonValue^ j = JsonParser::ParseFile(path);
+            // a CCS 3.x project (.pjt) is read by the block as the .pro it means, and is opened read-only
+            List<String^>^ ccs3 = nullptr;
+            JsonValue^ j;
+            if (PathUtil::HasExtension(path, ".pjt"))
+            {
+                ccs3 = gcnew List<String^>();
+                String^ text = GrideBlock::Block::ProjectText(path, ccs3);
+                if (text == nullptr) throw gcnew IOException("a CCS 3.x project is read by compile.dll, which cannot be used: " + GrideBlock::Block::Problem);
+                j = JsonParser::Parse(text);
+            }
+            else j = JsonParser::ParseFile(path);
             GrideProject^ p = gcnew GrideProject();
             p->FilePath = Path::GetFullPath(path);
             p->raw = j;
@@ -592,6 +611,7 @@ namespace Gride { namespace Model {
                 p->BuildGroups->Add(p->FindFolder("Sources")->Name);
             }
             p->Options->FromJson(j->GetObject("options"));
+            if (ccs3 != nullptr) { p->Kind = "ccs3"; p->IsReadOnly = true; p->Ccs3Notes = ccs3; }
             JsonValue^ ft = j->GetObject("folderToolchains");
             if (ft != nullptr)
                 for each (String^ name in ft->KeyNames)

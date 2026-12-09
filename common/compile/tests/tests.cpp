@@ -243,6 +243,60 @@ std::string entriesOf(const Project &p, const std::string &group) {
     return g ? words(g->entries) : std::string("(no such group)");
 }
 
+// 1.9: a CCS 3.x project (.pjt) read as the .pro it means - the BSL of the EVM-C6747's LED test, as it came
+void testCcs3() {
+    const std::string led =
+        "; Code Composer Project File, Version 2.0 (do not modify or remove this line)\r\n\r\n"
+        "[Project Settings]\r\nProjectDir=\"$(Install_dir)\\boards\\evmc6747\\examples\\led\\\"\r\nProjectType=Executable\r\n"
+        "CPUFamily=TMS320C64XX\r\nTool=\"Compiler\"\r\nTool=\"Linker\"\r\nConfig=\"Debug\"\r\nConfig=\"Release\"\r\n\r\n"
+        "[Source Files]\r\nSource=\"led_test.c\"\r\nSource=\"main.c\"\r\nSource=\"linker.cmd\"\r\n\r\n"
+        "[\"Compiler\" Settings: \"Debug\"]\r\nOptions=-g -q -fr\".\\Debug\\\" -i\"..\\..\\include\\\" -d\"_DEBUG\" -mv6400+\r\n\r\n"
+        "[\"Compiler\" Settings: \"Release\"]\r\nOptions=-q -o3 -fr\".\\Release\\\" -i\"..\\..\\include\\\" -mv6400+\r\n\r\n"
+        "[\"Linker\" Settings: \"Debug\"]\r\nOptions=-q -c -heap 0x800 -m\".\\Debug\\led.map\" -o\".\\Debug\\led.out\" -x -l\"..\\..\\lib\\evmc6747bsl.lib\"\r\n\r\n"
+        "[\"main.c\" Settings: \"Release\"]\r\nExcludeFromBuild=true\r\n";
+    Json pro;
+    Words notes;
+    std::string problem;
+    check(ccs3AsPro(led, "C:\\bsl\\tests\\led\\led.pjt", pro, notes, problem), "ccs3: led.pjt reads: " + problem);
+    equal(pro.get("name").text(), "led", "ccs3: the project's name is the file's");
+    equal(pro.get("arch").text(), "tms6747", "ccs3: built for the C6747");
+    const Json &src = pro.get("groups").get("Sources");
+    check(src.size() == 3 && src.at(0).text() == "led_test.c" && src.at(2).text() == "linker.cmd", "ccs3: the Source lines are the sources, the .cmd among them");
+    const Json &dbg = pro.get("configurations").get("Debug|tms6747"), &rel = pro.get("configurations").get("Release|tms6747");
+    check(dbg.get("includeDirs").size() == 1 && dbg.get("includeDirs").at(0).text() == "..\\..\\include", "ccs3: -i\"..\\..\\include\\\" is an include folder, its last slash gone");
+    check(dbg.get("defines").size() == 1 && dbg.get("defines").at(0).text() == "_DEBUG" && !rel.has("defines"), "ccs3: -d is Debug's define, and Release has none");
+    equal(dbg.get("linkFlags").text(), "--rom_model --heap_size=0x800", "ccs3: -c and -heap in lnk6x's words");
+    check(dbg.get("libs").size() == 1 && dbg.get("libs").at(0).text() == "..\\..\\lib\\evmc6747bsl.lib", "ccs3: the linker's -l is a library");
+    std::string said = join(notes, " | ");
+    check(said.find("Release: CCS's -o3 not honoured") != std::string::npos, "ccs3: what is not honoured is said: " + said);
+    check(said.find("-mv6400+") == std::string::npos && said.find("-fr") == std::string::npos && said.find("-m") != 0, "ccs3: the folders and the C6000 variant pass without a word");
+    check(said.find("main.c is excluded from Release alone") != std::string::npos, "ccs3: a file one configuration excludes is said");
+    check(said.find("for the C64XX, built for the C6747") != std::string::npos, "ccs3: the family is said");
+    check(!ccs3AsPro("[Project Settings]\r\n", "x.pjt", pro, notes, problem) && problem.find("not a Code Composer Studio project") != std::string::npos,
+          "ccs3: a file without CCS's first line is refused: " + problem);
+    check(!ccs3AsPro("; Code Composer Project File, Version 2.0\r\n[Project Settings]\r\nCPUFamily=TMS320C28XX\r\n", "f.pjt", pro, notes, problem) &&
+          problem.find("C28XX") != std::string::npos, "ccs3: a project for another DSP is refused by name: " + problem);
+    // 1.10: a library project's Archiver -o is the library it writes, in each configuration
+    const std::string bsl =
+        "; Code Composer Project File, Version 2.0 (do not modify or remove this line)\r\n\r\n"
+        "[Project Settings]\r\nProjectType=Library\r\nCPUFamily=TMS320C64XX\r\nConfig=\"Debug\"\r\nConfig=\"Release\"\r\n\r\n"
+        "[Source Files]\r\nSource=\"evmc6747.c\"\r\n\r\n"
+        "[\"Archiver\" Settings: \"Debug\"]\r\nOptions=-r -o\"..\\evmc6747bsl.lib\"\r\n\r\n"
+        "[\"Archiver\" Settings: \"Release\"]\r\nOptions=-r -o\"..\\evmc6747bsl.lib\"\r\n";
+    Words libNotes;
+    check(ccs3AsPro(bsl, "C:\\bsl\\lib\\bsl\\evmc6747bsl.pjt", pro, libNotes, problem), "ccs3: a library .pjt reads: " + problem);
+    equal(pro.get("template").text(), "CCS 3.3 Library", "ccs3: a library project is one");
+    equal(pro.get("configurations").get("Release|tms6747").get("outputName").text(), "..\\evmc6747bsl.lib", "ccs3: the Archiver's -o is the library written");
+    check(join(libNotes, " | ").find("-r") == std::string::npos, "ccs3: -r passes without a word: " + join(libNotes, " | "));
+    // read through readProject, as the planner does
+    Fake fs;
+    fs.put("C:\\bsl\\tests\\led\\led.pjt", led);
+    Project p;
+    std::string why;
+    check(readProject("C:\\bsl\\tests\\led\\led.pjt", fs, p, why) && p.foreign && p.groups.size() == 1 && !p.readNotes.empty(),
+          "ccs3: readProject takes a .pjt: " + why);
+}
+
 // what an outlook writes (3.4): Add File, Remove from project, a file renamed, names as patterns
 // "Treat .c as .cpp" (1.3): where the settings say so, a C++ project's pattern of a C++ extension takes the .c files
 void testCAsCpp() {
@@ -380,7 +434,7 @@ const char *toolchainForTests =
     "\"cc.tell\":{\"control\":\"check\",\"default\":\"0\",\"environment\":\"CC_TELL\"}}},"
     "\"targets\":{\"box\":{\"ideTarget\":\"Box\",\"folder\":\"Box\",\"host\":true,\"debugInfo\":\"dwarf\",\"assemblyExtension\":\".s\",\"objectExtension\":\".o\","
     "\"programExtension\":\".exe\",\"libraryDirFlag\":\"-L\",\"libraryFlag\":\"-l \","
-    "\"roles\":{\"cCompiler\":\"cc\",\"cppCompiler\":\"cxx\",\"unitCompiler\":\"uc\",\"assembler\":\"as\",\"linker\":\"ld\"}},"
+    "\"roles\":{\"cCompiler\":\"cc\",\"cppCompiler\":\"cxx\",\"unitCompiler\":\"uc\",\"assembler\":\"as\",\"linker\":\"ld\",\"archiver\":\"ar\"}},"
     "\"far\":{\"ideTarget\":\"Far\",\"folder\":\"Far\",\"host\":false,\"assemblyExtension\":\".s\",\"objectExtension\":\".o\","
     "\"roles\":{\"cCompiler\":\"cc\",\"assembler\":\"as\",\"linker\":\"ld\"}}},"
     "\"tools\":{"
@@ -394,7 +448,8 @@ const char *toolchainForTests =
     "\"operations\":{\"compileToAssembly\":{\"args\":\"-S $(Sources) -o \\\"$(AsmFile)\\\"\"}}},"
     "\"as\":{\"role\":\"assembler\",\"exe\":\"as.exe\",\"lookup\":{\"installDir\":\"bin\"},\"operations\":{\"assemble\":{\"args\":\"\\\"$(AsmFile)\\\" -o \\\"$(ObjFile)\\\"\"}}},"
     "\"ld\":{\"role\":\"linker\",\"exe\":\"ld.exe\",\"lookup\":{\"installDir\":\"bin\"},\"linkFlags\":{\"Debug\":\"--debug\"},\"responseFile\":\"@$(File)\","
-    "\"operations\":{\"link\":{\"args\":\"$(Objects) -o \\\"$(Output)\\\" $(LibDirFlags) $(LibFlags) $(LinkFlags)\"}}}}}";
+    "\"operations\":{\"link\":{\"args\":\"$(Objects) -o \\\"$(Output)\\\" $(LibDirFlags) $(LibFlags) $(LinkFlags)\"}}},"
+    "\"ar\":{\"role\":\"archiver\",\"exe\":\"ar.exe\",\"lookup\":{\"installDir\":\"bin\"},\"operations\":{\"archive\":{\"args\":\"-r \\\"$(Output)\\\" $(Objects)\"}}}}}";
 
 struct Bench {
     Fake fs;
@@ -403,8 +458,8 @@ struct Bench {
         paths.programFolder = "C:\\gride";
         paths.shippedToolchain = "C:\\gride\\toolchain.json";
         fs.put(paths.shippedToolchain, toolchainForTests);
-        const char *tools[] = { "cc.exe", "cxx.exe", "as.exe", "ld.exe", "uc.exe", "lib\\urt.lib", "lib\\urtd.lib" };
-        for (int i = 0; i < 7; ++i) fs.put(std::string("C:\\gride\\") + tools[i]);
+        const char *tools[] = { "cc.exe", "cxx.exe", "as.exe", "ld.exe", "uc.exe", "ar.exe", "lib\\urt.lib", "lib\\urtd.lib" };
+        for (int i = 0; i < 8; ++i) fs.put(std::string("C:\\gride\\") + tools[i]);
     }
     Plan plan(const std::string &pro, const std::string &config = "Debug", const std::string &target = "box", Action action = Build, const std::string &file = "") {
         fs.put("C:\\p\\demo.pro", pro);
@@ -468,6 +523,34 @@ void testPlan() {
         check(p.steps[0].inputs.size() == 2 && p.steps[0].inputs[1] == "C:\\p\\a.h", "plan: the project's headers are inputs of every compile");
         check(p.steps[0].why.find("by extension (.c is C") != std::string::npos, "plan: the step says why its compiler was chosen: " + p.steps[0].why);
         check(!p.steps[0].stamp.empty() && p.steps[0].stamp != p.steps[1].stamp, "plan: every step has its own stamp");
+    }
+    // 1.8: the folders of the project's own files are include folders of its compiles, after the ones it names, in
+    // the order its files are listed - where its files are in more than one folder; and two headers of one name are said
+    {
+        Bench s;
+        s.fs.put("C:\\p\\src\\x\\a.c"); s.fs.put("C:\\p\\src\\y\\b.c"); s.fs.put("C:\\p\\include\\c.h"); s.fs.put("C:\\p\\src\\y\\c.h");
+        Plan spread = s.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"src/x/a.c\",\"src/y/b.c\"],\"Headers\":[\"include/c.h\",\"src/y/c.h\"]},\"include\":[\"inc\"]}");
+        if (spread.steps.size() >= 1)
+            equal(line(spread.steps[0]), "cc.exe -S C:\\p\\src\\x\\a.c -o C:\\p\\obj\\Debug\\Box\\a.s -arch box -g -D_DEBUG=1 -IC:\\p\\inc "
+                  "-IC:\\p\\src\\x -IC:\\p\\src\\y -IC:\\p\\include", "plan: the folders of the project's files are searched, after the ones it names");
+        else check(false, "plan: a project over three folders plans - " + problemsOf(spread));
+        check(problemsOf(spread).find("two headers named c.h: src/y/c.h and include") != std::string::npos,
+              "plan: two headers of one name are said: " + problemsOf(spread));
+    }
+    // 1.8: a source of a group the build does not compile gives no folder, and a folder holding a header named as a
+    // compiler's own (string.h) is left out and said - c90 and cpp11 read their own headers after every -I
+    {
+        Bench s;
+        s.fs.put("C:\\p\\src\\x\\a.c"); s.fs.put("C:\\p\\src\\y\\b.c"); s.fs.put("C:\\p\\libc\\string.h"); s.fs.put("C:\\p\\libc\\extra.h");
+        s.fs.put("C:\\p\\tools\\gen.c");
+        Plan stdh = s.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"src/x/a.c\",\"src/y/b.c\"],\"Libc\":[\"libc/*.h\"],\"Tools\":[\"tools/gen.c\"]},"
+                          "\"build\":{\"target\":\"demo\",\"groups\":[\"Sources\"]}}");
+        if (stdh.steps.size() >= 1)
+            equal(line(stdh.steps[0]), "cc.exe -S C:\\p\\src\\x\\a.c -o C:\\p\\obj\\Debug\\Box\\a.s -arch box -g -D_DEBUG=1 -IC:\\p\\src\\x -IC:\\p\\src\\y",
+                  "plan: no folder of a source not built, none holding a standard header's name");
+        else check(false, "plan: a project with its own string.h plans - " + problemsOf(stdh));
+        std::string notes = join(stdh.notes, " | ");
+        check(notes.find("libc holds a header named as the compiler's own") != std::string::npos, "plan: the folder left out is said: " + notes);
     }
     Plan rel = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}}", "Release");
     if (!rel.steps.empty()) equal(line(rel.steps[0]), "cc.exe -S C:\\p\\main.c -o C:\\p\\obj\\Release\\Box\\main.s -arch box -O2 -DNDEBUG=1", "plan: Release takes the options' Release defaults");
@@ -596,6 +679,15 @@ void testProjectKeys() {
     Plan lib = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"build\":{\"target\":\"maths.lib\"}}");
     check(!lib.runnable() && problemsOf(lib).find("names a library, and a project builds a program") != std::string::npos,
           "plan: a library target is refused by name: " + problemsOf(lib));
+    // 1.10: a library project on a target with an archiver packs its objects - where its target says, or <name>.lib
+    b.fs.put("C:\\p\\a.c"); b.fs.put("C:\\p\\b.c");
+    Plan packed = b.plan("{\"name\":\"demo\",\"template\":\"Library\",\"groups\":{\"Sources\":[\"a.c\",\"b.c\"]},\"build\":{\"target\":\"..\\\\lib\\\\maths.lib\"}}");
+    check(packed.runnable() && !packed.steps.empty() && packed.steps.back().kind == "archive", "plan: a library project ends in an archive step: " + problemsOf(packed));
+    if (!packed.steps.empty())
+        equal(line(packed.steps.back()), "ar.exe -r C:\\lib\\maths.lib C:\\p\\obj\\Debug\\Box\\a.o C:\\p\\obj\\Debug\\Box\\b.o", "plan: the archive is written where the target says, from every object");
+    equal(packed.program, "C:\\lib\\maths.lib", "plan: the library is what the build writes");
+    Plan named = b.plan("{\"name\":\"demo\",\"template\":\"Library\",\"groups\":{\"Sources\":[\"a.c\"]}}");
+    equal(named.program, "C:\\p\\out\\Debug\\Box\\demo.lib", "plan: a library project with no library named writes <name>.lib among the outputs");
 }
 
 void testLog() {
@@ -1002,6 +1094,7 @@ int main(int argc, char **argv) {
     testSettings();
     testPatterns();
     testCAsCpp();
+    testCcs3();
     testEntries();
     testEntriesHeld();
     testPlan();

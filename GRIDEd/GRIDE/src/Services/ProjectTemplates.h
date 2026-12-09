@@ -259,6 +259,12 @@ namespace Gride { namespace Services {
                 "    .sysmem   > SDRAM\r\n"
                 "    .far      > SDRAM\r\n"
                 "    .cio      > L2RAM\r\n"
+                "    .neardata > L2RAM\r\n"
+                "    .rodata   > L2RAM\r\n"
+                "    .init_array > L2RAM\r\n"
+                "    .fardata  > SDRAM\r\n"
+                "    .c6xabi.exidx > L2RAM\r\n"
+                "    .c6xabi.extab > L2RAM\r\n"
                 "}\r\n";
         }
     };

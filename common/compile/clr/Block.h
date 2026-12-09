@@ -120,7 +120,13 @@ namespace GrideBlock {
         static BlockEntries^ WithFile(String^ project, BlockEntries^ held, String^ group, String^ file);      // Add File
         static BlockEntries^ WithoutFile(String^ project, BlockEntries^ held, String^ file);                  // Remove from project
         static BlockEntries^ Renamed(String^ project, BlockEntries^ held, String^ from, String^ to);          // a file renamed on disk
-        static BlockEntries^ AsPatterns(String^ project, BlockEntries^ held);                                 // a list of names, on a save    private:
+        static BlockEntries^ AsPatterns(String^ project, BlockEntries^ held);                                 // a list of names, on a save
+
+        // A project's text as the block reads it: a .pro's as it is, a CCS 3.x .pjt's as the .pro it means, and what
+        // GRIDE does not honour of a .pjt added to `notes`. Null when the block cannot be used; an IOException when
+        // the file cannot be read as a project.
+        static String^ ProjectText(String^ project, List<String^>^ notes);
+    private:
         static String^ problem;
         static bool looked;
     };

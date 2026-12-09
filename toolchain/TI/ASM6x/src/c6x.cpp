@@ -764,7 +764,7 @@ bool encode_mvc(Unit &u, const std::vector<Token> &t, const std::vector<size_t> 
     static const struct { const char *name; unsigned code; } cregs[] = {
         { "AMR", 0 }, { "CSR", 1 }, { "IFR", 2 }, { "ISR", 2 }, { "ICR", 3 }, { "IER", 4 }, { "ISTP", 5 }, { "IRP", 6 },
         { "NRP", 7 }, { "TSCL", 10 }, { "TSCH", 11 }, { "ILC", 13 }, { "RILC", 14 }, { "REP", 15 }, { "PCE1", 16 },
-        { "DNUM", 17 }, { "SSR", 21 }, { "GPLYA", 22 }, { "GPLYB", 23 }, { "GFPGFR", 24 }, { "DIER", 25 }, { "TSR", 26 },
+        { "DNUM", 17 }, { "FADCR", 18 }, { "FAUCR", 19 }, { "FMCR", 20 }, { "SSR", 21 }, { "GPLYA", 22 }, { "GPLYB", 23 }, { "GFPGFR", 24 }, { "DIER", 25 }, { "TSR", 26 },
         { "ITSR", 27 }, { "NTSR", 28 }, { "EFR", 29 }, { "ECR", 29 }, { "IERR", 31 } };
     if (n != 2 || cuts[1] - 1 != cuts[0] + 1 || cuts[2] - 1 != cuts[1] + 1 ||
         t[cuts[0]].kind != T_NAME || t[cuts[1]].kind != T_NAME) { u.error("MVC takes a register and a control register"); return false; }
@@ -806,6 +806,15 @@ bool encode(Unit &u, std::string m, const UnitName &un, std::vector<Operand> &o,
     if (m == "SWE" || m == "IDLE") {
         if (n || un.letter) { u.error(m + " takes nothing"); return false; }
         e.w = m == "SWE" ? 0x10000000ul : 0x0001E000ul;
+        return true;
+    }
+    /* SWBP n, the software breakpoint (1.7): the debugger's stop, which TI's board libraries write
+       as asm(" SWBP 0"). Its word, read from TI's asm6x 8.2.2 for n of 0, 1, 7, 15 and 31:
+       0x1001E000 with n, five bits, at bit 18. */
+    if (m == "SWBP") {
+        if (n != 1 || !CST(0) || un.letter) { u.error("SWBP takes a number, 0 to 31"); return false; }
+        if (o[0].v < 0 || o[0].v > 31) { u.error("SWBP's number is 5 bits, 0 to 31"); return false; }
+        e.w = 0x1001E000ul | ((unsigned long)o[0].v << 18);
         return true;
     }
     if (m == "B" || m == "RET" || m == "CALLP" || m == "BNOP" || m == "RETNOP") return encode_branch(u, m, un, o, creg, e);
@@ -1040,7 +1049,7 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
         std::vector<Operand> o(operands);
         if (!encode(u, m, un, o, creg, e)) return;
     }
-    if (creg && (m == "NOP" || m == "SWE" || m == "IDLE")) { u.error(m + " cannot be predicated"); return; }
+    if (creg && (m == "NOP" || m == "SWE" || m == "IDLE" || m == "SWBP")) { u.error(m + " cannot be predicated"); return; }
     /* the unit the word takes, for a packet. When two instructions of one packet want one
        unit, asm6x moves one of them to a unit that is free and has a form for it: the later
        instruction if it can move, else an earlier one that can - read back from it in

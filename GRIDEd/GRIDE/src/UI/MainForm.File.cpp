@@ -80,7 +80,7 @@ namespace Gride { namespace UI {
                 OpenProjectEntry();
                 AddRecentWorkspace(path);
             }
-            else if (ext == ".pro")
+            else if (ext == ".pro" || ext == ".pjt")
             {
                 if (!CloseWorkspace()) return;
                 SetWorkspace(Workspace::ForSingleProject(GrideProject::Load(path)));
@@ -429,7 +429,7 @@ namespace Gride { namespace UI {
     {
         OpenFileDialog^ dlg = gcnew OpenFileDialog();
         dlg->Title = "Open Project / Workspace";
-        dlg->Filter = "GRIDE workspace or project (*.grws;*.pro)|*.grws;*.pro|CCS 7.4 / 5.5 project (.project;.ccsproject)|.project;.ccsproject|"
+        dlg->Filter = "GRIDE workspace or project (*.grws;*.pro)|*.grws;*.pro|CCS 7.4 / 5.5 project (.project;.ccsproject)|.project;.ccsproject|CCS 3.x project (*.pjt)|*.pjt|"
                       "Visual Studio solution or project (*.sln;*.vcxproj;*.vcproj)|*.sln;*.vcxproj;*.vcproj|All files (*.*)|*.*";
         if (dlg->ShowDialog(this) == WF::DialogResult::OK) OpenPath(dlg->FileName);
     }
@@ -452,7 +452,7 @@ namespace Gride { namespace UI {
         if (workspace == nullptr) return;
         ApplyCcsStates();
         for each (GrideProject^ p in workspace->Projects)
-            if (p->IsImported)
+            if (p->IsImported || p->IsCcs3)
                 for each (String^ line in p->ImportReportLines()) output->Append("Tools", line);
     }
 
@@ -862,11 +862,11 @@ namespace Gride { namespace UI {
     {
         OpenFileDialog^ dlg = gcnew OpenFileDialog();
         dlg->Title = "Add Project to Workspace";
-        dlg->Filter = "GRIDE project (*.pro)|*.pro|CCS 7.4 / 5.5 project (.project;.ccsproject)|.project;.ccsproject|Visual Studio project (*.vcxproj;*.vcproj)|*.vcxproj;*.vcproj";
+        dlg->Filter = "GRIDE project (*.pro)|*.pro|CCS 7.4 / 5.5 project (.project;.ccsproject)|.project;.ccsproject|CCS 3.x project (*.pjt)|*.pjt|Visual Studio project (*.vcxproj;*.vcproj)|*.vcxproj;*.vcproj";
         if (dlg->ShowDialog(this) != WF::DialogResult::OK) return;
         try
         {
-            GrideProject^ p = PathUtil::HasExtension(dlg->FileName, ".pro") ? GrideProject::Load(dlg->FileName)
+            GrideProject^ p = PathUtil::HasExtension(dlg->FileName, ".pro") || PathUtil::HasExtension(dlg->FileName, ".pjt") ? GrideProject::Load(dlg->FileName)
                             : VsProjectReader::IsVsProject(dlg->FileName) ? VsProjectReader::Read(dlg->FileName, workspace == nullptr ? nullptr : workspace->SolutionPath)
                             : CcsProjectReader::Read(dlg->FileName, settings->Env->CcsCompilerRoot());
             if (workspace == nullptr) { SetWorkspace(Workspace::ForSingleProject(p)); return; }

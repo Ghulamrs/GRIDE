@@ -640,7 +640,7 @@ namespace Gride
         // null when compile.dll plans this project's builds; else why not ("" for what needs no saying)
         String^ WhyNotBlock()
         {
-            if (project->IsImported || project->IsReadOnly) return String::Empty;
+            if (project->IsImported || (project->IsReadOnly && !project->IsCcs3)) return String::Empty;
             if (String::IsNullOrEmpty(project->FilePath) || !File::Exists(project->FilePath)) return String::Empty;
             if (!String::IsNullOrEmpty(System::Environment::GetEnvironmentVariable("GRIDE_OLD_PLANNER"))) return "GRIDE_OLD_PLANNER is set";
             if (GrideBlock::Block::Problem != nullptr) return GrideBlock::Block::Problem;
@@ -700,7 +700,7 @@ namespace Gride
             currentToolName = Path::GetFileNameWithoutExtension(step->Program);
             currentRegex = nullptr;
             currentDir = projectDir;
-            currentSource = step->Kind == "link" || String::IsNullOrEmpty(step->Source) ? nullptr : step->Source;
+            currentSource = step->Kind == "link" || step->Kind == "archive" || String::IsNullOrEmpty(step->Source) ? nullptr : step->Source;
             previousLine = nullptr;
             for each (String^ raw in text->Split(gcnew array<wchar_t>{ L'\n' }))
             {

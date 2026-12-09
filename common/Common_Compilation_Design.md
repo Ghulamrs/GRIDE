@@ -365,6 +365,26 @@ there. **Preprocess File** is Compile File with `GRIDE_PREPROCESS_DIR` set by th
 `<name>.pp` in that folder and compile on, and the step names the file among what it makes, so that it runs although
 the object is up to date.
 
+**The folders of the project's own files are include folders** (compile 1.8): those of the sources the build compiles
+and of every header the project lists, in any group, come after the folders the configuration, the `.pro`'s
+`include`, the settings and the installation name, in the order the files are listed - only where the files are in
+more than one folder, so a flat project's command lines and stamps are as they were. A folder holding a header named
+as a compiler's own (`string.h`, `windows.h` ...) is left out with a note: c90 and cpp11 search their own headers after
+every `-I`, so "last" is still in front of them, and cppparse, which lists its own C library for the programs it
+compiles, took `platform\windows.h` for `<windows.h>`. Two listed headers of one name in two folders are a warning.
+
+**A CCS 3.x project is read as the `.pro` it means** (compile 1.9): `readProject` takes a `.pjt` through
+`projectText` (`src/ccs3.cpp`) - an INI file of `[Project Settings]`, `[Source Files]` and a section a tool and
+configuration whose `Options` line is the tool's command line - and plans it as any project; what it does not honour
+is in the project's `readNotes`, said as notes. `projectAsPro`, exported, gives an outlook the same text, and a `.pjt`
+is never written: `writeAsPatterns` refuses it by name.
+
+**A library project is packed where the target has an archiver** (compile 1.10): a project whose template says
+Library ends, on a target whose `roles` name an `archiver` (the C6747's `ar6x`), in one `archive` step of wave 2 -
+the operation `archive` of that tool, `$(Output)` and `$(Objects)` filled as for a link - into its `"target"` or
+`outputName` when that ends in `.lib` or `.a`, relative to the project, else `<name>.lib` in the output folder. On any
+other target its objects are kept, as before.
+
 **A C6747 link leaves a map** (lnk6x 1.5): the link template of `toolchain.json` says `--map`, and lnk6x writes
 `<program>.map` beside the `.out`. The option names no file, so the block and each outlook's own planner - which
 fill the same template - need no word of their own for it; `-m name` and `--map_file=name` name one.

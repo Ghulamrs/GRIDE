@@ -1,8 +1,8 @@
-; vectors.asm - the interrupt vector table of the TMS320C6747, and the start of interrupts.
+; vectors.asm - the interrupt vector table of the TMS320C6747.
 ; TI's assembly, as a CCS project writes it: GRIDE's asm6x and CCS 7.4's assemble this file alike.
 
         .ref    timer_isr               ; main.c: the routine, declared interrupt
-        .def    vectors, interrupts_init
+        .def    vectors                 ; main.c puts its address in ISTP
 
 ; One slot of the table: eight words, which go to a routine with every register as it was.
 ; B0 carries the address and is put back in the branch's delay slots.
@@ -42,17 +42,4 @@ vectors:
         .text
 ; An interrupt nobody asked for stops here, where a debugger shows it.
 unused: B       unused
-        NOP     5
-
-; void interrupts_init(void): the table's address into ISTP, interrupt 4 and NMIE into IER, GIE into CSR.
-interrupts_init:
-        MVKL    vectors, B0
-        MVKH    vectors, B0
-        MVC     B0, ISTP
-        MVK     0x12, B0                ; IE4 | NMIE
-        MVC     B0, IER
-        MVC     CSR, B0
-        OR      1, B0, B0               ; GIE
-        MVC     B0, CSR
-        B       B3
         NOP     5

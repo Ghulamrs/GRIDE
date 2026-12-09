@@ -159,6 +159,7 @@ EntriesChange Workspace::writeAsPatterns(const std::string &project) const {
     Project p;
     std::string why, text;
     if (!readProject(project, fs, p, why)) { r.note = why; return r; }
+    if (p.foreign) { r.note = leaf(project) + " is a CCS 3.x project, which GRIDE reads and never writes - left as it is"; return r; }
     treatCAsCpp(p, data_->settings, data_->defs);
     fs.read(project, text);
     bool bom = text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0;

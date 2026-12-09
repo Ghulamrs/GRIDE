@@ -74,8 +74,8 @@ foreach ($c in $Choices) {
   Check ($rc -eq 0) "msiexec /i IDE=$c -> $rc"
   $dir = Join-Path $base $folders[$c]
   Check (Test-Path "$dir\GRIDE.exe") "$dir\GRIDE.exe"
-  $missing = @("c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "sim6747", "vm6747", "gride-dbg" | Where-Object { -not (Test-Path "$dir\$_.exe") })
-  Check ($missing.Count -eq 0) "the ten programs and gride-dbg beside it$(if ($missing) { ' - missing: ' + ($missing -join ', ') })"
+  $missing = @("c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg" | Where-Object { -not (Test-Path "$dir\$_.exe") })
+  Check ($missing.Count -eq 0) "the eleven programs and gride-dbg beside it$(if ($missing) { ' - missing: ' + ($missing -join ', ') })"
   Check ((Test-Path "$ex\projects") -and -not (Test-Path "$dir\examples")) "the examples in $ex, and none beside GRIDE.exe"
   # Black and Grey read toolchain.json, White the settings.json it ships beside it; all three install the one
   # examples folder - cppparse's .pro (the one GRIDE format) and its Visual Studio solution, the projects, the programs
@@ -142,7 +142,7 @@ foreach ($c in $Choices) {
   $imports = if (Test-Path "$t\hello.exe") { @(Get-Imports "$t\hello.exe") } else { @() }
   Check ("$said" -eq "hello from GRIDE's runtime" -and $LASTEXITCODE -eq 7 -and ($imports -join ',') -eq "KERNEL32.dll") "a C program linked with GRIDE's runtime alone runs: '$said', exit $LASTEXITCODE, imports $($imports -join ', ')"
   # the programs carry the static VC++ runtime: only GRIDE.exe (C++/CLI) needs the DLLs beside it
-  $dynamic = @("c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "sim6747", "vm6747", "gride-dbg" | Where-Object { (Test-Path "$dir\$_.exe") -and (@(Get-Imports "$dir\$_.exe") -match '^(?i)(vcruntime|msvcp|api-ms-win-crt)').Count -gt 0 })
+  $dynamic = @("c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg" | Where-Object { (Test-Path "$dir\$_.exe") -and (@(Get-Imports "$dir\$_.exe") -match '^(?i)(vcruntime|msvcp|api-ms-win-crt)').Count -gt 0 })
   Check ($dynamic.Count -eq 0) "the programs need no VC++ runtime DLL$(if ($dynamic) { ' - these do: ' + ($dynamic -join ', ') })"
   # the runtime's sources gride-dbg shows on a step into it (docs\Runtime_Design.md 9.3)
   Check ((Test-Path "$dir\src\runtime\RT\c\fmt\Print.cpp") -and (Test-Path "$dir\src\runtime\RT\win\heap.c") -and (Test-Path "$dir\src\runtime\RTS6x\stdio\Formatter.cpp") -and -not (Test-Path "$dir\src\runtime\RT\tests")) "GRIDE's runtime's sources under src\runtime (RT and RTS6x), without its tests"
@@ -160,12 +160,12 @@ foreach ($c in $Choices) {
   $rc = $LASTEXITCODE
   $v = "$($said | Select-Object -First 1)"
   Check ($rc -eq 0 -and $v -match "^cpp11 $([regex]::Escape($Cpp11Version)) - ") "cpp11 --version: $v (exit $rc)"
-  $odd = @(foreach ($t in "c90", "shalimar", "c2s", "masm", "link", "gride-dbg", "asm6x", "lnk6x", "sim6747", "vm6747") {
+  $odd = @(foreach ($t in "c90", "shalimar", "c2s", "masm", "link", "gride-dbg", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747") {
     $a = @(& "$dir\$t.exe" --version 2>&1)
     $code = $LASTEXITCODE
     if ($code -ne 0 -or $a.Count -lt 2 -or "$($a[0])" -notmatch "^$([regex]::Escape($t)) \d+(\.\d+)+ - \S" -or "$($a[1])" -notmatch 'G\. R\. Akhtar$') { "$t (exit $code): $($a | Select-Object -First 1)" }
   })
-  Check ($odd.Count -eq 0) "the other ten programs answer --version as 'name x.y - what it is' and the copyright$(if ($odd) { ' - not these: ' + ($odd -join '; ') })"
+  Check ($odd.Count -eq 0) "the other eleven programs answer --version as 'name x.y - what it is' and the copyright$(if ($odd) { ' - not these: ' + ($odd -join '; ') })"
   # the runtime libraries carry a string of the same shape, which Help > About reads out of them
   $latin = [System.Text.Encoding]::GetEncoding(28591)
   $unnamed = @(foreach ($l in @(@("grt", "lib\x86_64-windows\grtc.lib"), @("grt", "lib\x86_64-windows\grtcd.lib"), @("shmrt", "lib\x86_64-windows\shmrt.lib"), @("shmrt", "lib\x86_64-windows\shmrtd.lib"),

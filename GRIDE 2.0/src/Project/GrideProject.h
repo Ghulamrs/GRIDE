@@ -350,6 +350,10 @@ namespace Gride
         property Dictionary<String^, String^>^ Paths;
         property bool IsVs { bool get() { return Vs != nullptr; } }
         property bool IsImported { bool get() { return IsCcs || IsVs; } }   // read from another IDE: read-only, built, its state in the settings
+        // a CCS 3.x project (.pjt): the block reads it as the .pro it means and plans its builds; read-only, its
+        // sources edited here. What GRIDE does not honour of it, as the block said it; null for any other project.
+        property List<String^>^ Ccs3Notes;
+        property bool IsCcs3 { bool get() { return Ccs3Notes != nullptr; } }
         List<String^>^ ImportReportLines() { return IsVs ? Vs->ReportLines : CcsReportLines; }
 
         // where a CCS project's program goes: the temporary directory, never the CCS folder (RIDE's ride-ccs-<name>)
@@ -650,14 +654,25 @@ namespace Gride
 
         static GrideProject^ Load(String^ path)
         {
-            JsonValue^ j = JsonParser::ParseFile(path);
+            // a CCS 3.x project (.pjt) is read by the block as the .pro it means, and is opened read-only
+            List<String^>^ ccs3 = nullptr;
+            JsonValue^ j;
+            if (String::Equals(Path::GetExtension(path), ".pjt", StringComparison::OrdinalIgnoreCase))
+            {
+                ccs3 = gcnew List<String^>();
+                String^ text = GrideBlock::Block::ProjectText(path, ccs3);
+                if (text == nullptr) throw gcnew IOException(String::Concat("a CCS 3.x project is read by compile.dll, which cannot be used: ", GrideBlock::Block::Problem));
+                j = JsonParser::Parse(text);
+            }
+            else j = JsonParser::ParseFile(path);
             if (j == nullptr || !j->IsObject) throw gcnew InvalidDataException("The project file is empty.");
             // GRIDE 2.0's own form before the one format, and a .pro standing for a Visual Studio project
             GrideProject^ p = j->Has("formatVersion") && !j->Has("groups") ? JsonLoad<GrideProject>(path) : FromOneFormat(j, path);
             if (p == nullptr) throw gcnew InvalidDataException("The project file is empty.");
             p->raw = j;
             p->FilePath = Path::GetFullPath(path);
-            p->IsReadOnly = false;
+            p->IsReadOnly = ccs3 != nullptr;
+            p->Ccs3Notes = ccs3;
             p->ResolveFiles();           // what the entries give - the files - now that the folder is known (3.4)
             // The language of a project that says none is its files', and the files are known only now: read before,
             // a project of "*.cpp" was C90, and the next save wrote that into the .pro (the review of 2026-12-02).

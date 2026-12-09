@@ -92,7 +92,8 @@ std::string Project::option(const Definitions &d, const std::string &config, con
 
 bool readProject(const std::string &file, FileSystem &fs, Project &p, std::string &problem) {
     std::string text;
-    if (!fs.read(file, text)) { problem = "cannot read " + file; return false; }
+    Words notes;
+    if (!projectText(file, fs, text, notes, problem)) return false;
     if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
     std::string error;
     Json root = Json::parse(text, error);
@@ -102,6 +103,8 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
     }
     p = Project();
     p.file = tidy(file);
+    p.readNotes = notes;
+    p.foreign = isCcs3Project(file);
     p.folder = parent(p.file);
     p.name = root.get("name").text(stem(file));
     p.toolchain = trim(root.get("toolchain").text());

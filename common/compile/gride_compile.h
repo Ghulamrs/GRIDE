@@ -35,8 +35,17 @@
 // the option is read from the asking outlook's own key, so that an outlook's box says what its builds do.
 // 1.5 (2026-12-03): the review's open findings - a linker command file among a C6747 project's own files is the one
 // linked where the configuration names none (Grey adds it as a file); a second is said.
-#define GRIDE_COMPILE_MINOR 7
-#define GRIDE_COMPILE_NUMBER "1.7"
+// 1.8 (2026-12-07): the folders of the sources a build compiles and of every header the project lists are include
+// folders of its compiles, last, where the files are in more than one folder; a folder holding a header named as a
+// compiler's own (string.h, windows.h) is left out and said; two listed headers of one name in two folders are said.
+// 1.9 (2026-12-09): a Code Composer Studio 3.x project (.pjt) is read as the .pro it means - its Source lines, its
+// compiler's -i folders and -d defines and its linker's -l, -i, -heap, -stack, -c and -e for Debug and Release, a
+// library project's objects kept - and what GRIDE does not honour of it is said; a .pjt is never written.
+// 1.10 (2026-12-09): a library project for a target whose toolchain names an archiver (the C6747's ar6x) packs its
+// objects into a library - where its "target" or its configuration's outputName says when that ends in .lib or .a
+// (a .pjt's Archiver -o), else <name>.lib among the outputs; other targets keep their objects, as before.
+#define GRIDE_COMPILE_MINOR 10
+#define GRIDE_COMPILE_NUMBER "1.10"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -262,6 +271,11 @@ GRIDE_COMPILE_API const char *version();          // GRIDE_COMPILE_VERSION, as t
 // argv becomes text. splitCommandLine is its inverse.
 GRIDE_COMPILE_API std::string windowsCommandLine(const std::string &program, const std::vector<std::string> &argv);
 GRIDE_COMPILE_API std::vector<std::string> splitCommandLine(const std::string &line);
+
+// A project's text as the block reads it (1.9): a .pro's as it is; a Code Composer Studio 3.x project's (.pjt) as the
+// .pro it means, with what GRIDE does not honour of it in `notes`. False, with `problem` said, when it cannot be
+// read. An outlook opens a .pjt from this as a read-only project, and the block plans its builds from the .pjt.
+GRIDE_COMPILE_API bool projectAsPro(const std::string &file, std::string &text, std::vector<std::string> &notes, std::string &problem);
 
 }}
 

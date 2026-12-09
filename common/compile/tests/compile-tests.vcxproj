@@ -53,6 +53,7 @@
     <ClCompile Include="..\src\text.cpp" />
     <ClCompile Include="..\src\definitions.cpp" />
     <ClCompile Include="..\src\project.cpp" />
+    <ClCompile Include="..\src\ccs3.cpp" />
     <ClCompile Include="..\src\context.cpp" />
     <ClCompile Include="..\src\plan.cpp" />
     <ClCompile Include="..\src\log.cpp" />

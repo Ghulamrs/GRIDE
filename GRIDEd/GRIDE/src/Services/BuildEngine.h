@@ -1084,7 +1084,7 @@ namespace Gride { namespace Services {
         {
             if (r->Action != BuildAction::Build && r->Action != BuildAction::Rebuild && r->Action != BuildAction::Clean &&
                 r->Action != BuildAction::CompileFile) return String::Empty;
-            if (p->IsImported || p->IsReadOnly) return String::Empty;        // CCS, Visual Studio: the design's step 8
+            if (p->IsImported || (p->IsReadOnly && !p->IsCcs3)) return String::Empty;   // CCS 7.4, Visual Studio: the design's step 8
             if (String::IsNullOrEmpty(p->FilePath) || !File::Exists(p->FilePath)) return String::Empty;   // a lone file's project is never written
             if (!String::IsNullOrEmpty(Environment::GetEnvironmentVariable("GRIDE_OLD_PLANNER"))) return "GRIDE_OLD_PLANNER is set";
             if (Block::Problem != nullptr) return Block::Problem;
@@ -1164,7 +1164,7 @@ namespace Gride { namespace Services {
         // a step's own lines through the diagnostics reader, for the Error List and the counts
         bool ReadDiagnostics(BlockStep^ step, String^ text)
         {
-            String^ source = step->Kind == "link" || String::IsNullOrEmpty(step->Source) ? nullptr : step->Source;
+            String^ source = step->Kind == "link" || step->Kind == "archive" || String::IsNullOrEmpty(step->Source) ? nullptr : step->Source;
             DiagnosticReader^ r = gcnew DiagnosticReader(currentWorkDir, currentPattern, source, step->Tool);
             for each (String^ line in text->Split(gcnew array<wchar_t>{ L'\n' }))
             {

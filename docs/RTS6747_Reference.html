@@ -136,7 +136,8 @@ about 130 KB of it. The C6747's L2 is 256 KB: a program meant to run from L2 pri
 --args=0x1000                  4 KB for main's arguments
 MEMORY   { RAM : origin = 0xC0000000, length = 0x04000000 }      64 MB, all of it
 SECTIONS { .text .const .data .bss .far .fardata .neardata .rodata .cinit
-           .init_array .switch .cio .stack .sysmem .args .vm6747.eh   &gt; RAM }</pre>
+           .init_array .switch .cio .stack .sysmem .args .vm6747.eh
+           .c6xabi.exidx .c6xabi.extab vectors   &gt; RAM }</pre>
 <p>That is the simulator's world: one memory at the start of the C6747's external SDRAM window, and nothing in L2. A
 board needs its own map. A <code>.cmd</code> file in the project is linked instead of GRIDE's: Black's New Project writes
 <code>c6747.cmd</code> for every C6747 project, and Project &gt; Add New Item (<kbd>Ctrl+Shift+A</kbd>) offers a linker
@@ -151,6 +152,29 @@ command file. Both start from the C6747's memories:</p>
 program, and add <code>.args</code> to a memory if <code>main</code> reads its arguments under sim6747. lnk6x reads TI's
 command-file language; where it fails on a file and names no fault in the program, GRIDE offers TI's own linker
 when Tools &gt; Options names a TI compiler directory (<code>tools.tilnk6x</code> in <a href="Settings_Files.html">Settings Files</a>).</p>
+<p id="cmd-files"><b>A board's own command file</b> (lnk6x 1.7) - the ones TI and board makers ship - is read as TI's
+linker reads it:</p>
+<ul>
+  <li><b>The preprocessor runs first</b>: <code>#define</code>, <code>#undef</code>, <code>#if</code>, <code>#ifdef</code>,
+  <code>#ifndef</code>, <code>#elif</code>, <code>#else</code>, <code>#endif</code>, <code>#include "file"</code>,
+  <code>#error</code> and <code>#warn</code>. CCS's <code>OMAPL137.cmd</code> keeps the DSP's memories under
+  <code>#ifdef DSP_CORE</code>: give the name in the configuration's <code>"linkFlags": "--define=DSP_CORE=1"</code>.
+  A MEMORY origin or length may be an expression, <code>(BASE + 0x100000)</code>.</li>
+  <li><b><code>-l</code> and <code>-i</code> lines are linked</b>, and an object or library named on a line of its own: a
+  relative name from the project's folder, else beside the command file. TI's own runtime (<code>-l rts64plus.lib</code>,
+  <code>rts6740.lib</code>, <code>libc.a</code>) is left out with a note - RTS6x stands for it.</li>
+  <li><b>A library or object in TI COFF is refused by name</b> - what CCS 3.x and TI's compilers before EABI write, such
+  as a BSL's prebuilt <code>evmc6747bsl.lib</code>. Build the library from its sources: a library project packs them
+  with <code>ar6x</code> (the BSL's own <code>evmc6747bsl.pjt</code> writes the library over TI's, where CCS writes it), or
+  put the sources in the project and take the <code>-l</code> line out of the command file.</li>
+  <li><b>A section the file does not place is said.</b> Files written before EABI leave out <code>.neardata</code>,
+  <code>.data</code>, <code>.fardata</code>, <code>.rodata</code>, <code>.init_array</code> and <code>.c6xabi.exidx</code>: each goes
+  with its relative where the file places that one (1.7) - <code>.neardata</code>, <code>.data</code> and <code>.rodata</code> with
+  <code>.bss</code>, <code>.fardata</code> with <code>.far</code>, <code>.c6xabi.exidx</code> and <code>.c6xabi.extab</code> with
+  <code>.const</code>, <code>.init_array</code> with <code>.cinit</code> - and a note says so. Any other goes in the first memory
+  with room for it, which in a board's file is often the reset vectors or the ARM's RAM, with a warning; name it where
+  the warning says. A section sent to a memory MEMORY does not have, and a line lnk6x cannot read, are said as well.</li>
+</ul>
 <p>To place one object, TI's <code>#pragma DATA_SECTION</code> does nothing here (section 6): put such objects in a file of
 their own and map that file's sections in the command file. To align one, write <code>alignas(64)</code> on a static or
 global object in C++; it is honoured. On a local, an alignment above 8 is refused by name - the stack is kept
@@ -163,7 +187,12 @@ intrinsics undeclared functions. What happens to each, in cpp11 and c90 alike:</
   <tr><th>In code written for TI</th><th>GRIDE</th><th>Write instead</th></tr>
   <tr><td><code>interrupt void isr(void)</code>, <code>__interrupt</code>, <code>#pragma INTERRUPT(isr)</code>, <code>#pragma NMI_INTERRUPT(nmi)</code></td><td>taken since cpp11 1.93 and c90 1.10: the function is an interrupt service routine. At its name is an entry that saves every register a C function may change (A0-A9, A16-A31, B0-B9, B16-B31, ILC, RILC), calls the function's body and returns through <code>IRP</code> (<code>NRP</code> for the NMI's). cl6x saves only what a routine that calls nothing uses. The word is the specifier at file scope and a name everywhere else</td><td>-; the vector table and the control registers stay assembly, in a <code>.asm</code> file of the project (the examples <code>c6747-timer</code> and <code>c6747-timer-asm</code>)</td></tr>
   <tr><td><code>restrict</code></td><td>an error, and a note that it is C99's and TI's</td><td>leave it out: it only promises that two pointers do not alias</td></tr>
-  <tr><td><code>cregister</code>, <code>near</code>, <code>far</code></td><td>an error, and a note naming the keyword as TI's</td><td>control registers in assembly; <code>near</code> and <code>far</code> left out (scalars are near data, as cl6x makes them)</td></tr>
+  <tr><td><code>__cregister</code>, <code>cregister</code>; <code>#include &lt;c6x.h&gt;</code> for the control registers</td><td>taken since cpp11 1.94 and c90 1.11: <code>extern __cregister volatile unsigned int CSR;</code> makes <code>CSR</code> the control register, read and written by name (<code>CSR |= 1;</code>, <code>ISTP = (unsigned)vectors;</code>). GRIDE's own <code>c6x.h</code> declares the 29 of the C6740. A write of a read-only register (IFR, TSCH, PCE1, DNUM, EFR), a read of a write-only one (ISR, ICR, ECR) and the address of any are errors. The intrinsics and their types are not in GRIDE's <code>c6x.h</code></td><td>-</td></tr>
+  <tr><td><code>asm(" SWBP 0");</code>, <code>__asm</code>, <code>__asm__</code> - TI's asm statement, and its <code>SW_BREAKPOINT</code></td><td>taken since cpp11 1.96 and c90 1.12, for the C6747 alone (refused for Windows): the string is a line of the assembly where it stands, in a function or at file scope. A function holding one is not scheduled or inlined, as cl6x leaves it. asm6x 1.7 assembles <code>SWBP n</code>; sim6747 1.10 and vm6747 1.7 stop the program there, where a debugger would halt, and say so</td><td>-</td></tr>
+  <tr><td>A function called with no declaration before (C90's implicit <code>extern int f();</code>)</td><td>taken by c90 since 1.12, with a warning: no argument is checked. <code>printf</code>, <code>scanf</code>, <code>fprintf</code>, <code>fscanf</code>, <code>sprintf</code> and <code>sscanf</code> are called as <code>&lt;stdio.h&gt;</code> declares them - the C6000 passes a variadic function's arguments on the stack, where <code>int printf();</code> would put them in registers (cl6x 8.2.2 does, and its program reads no format). cpp11 refuses the call, as C++ does</td><td>declare the function, or include its header</td></tr>
+  <tr><td>A static pointer initialised with an address: <code>{ (UART_REGS *)0x01C42000 }</code></td><td>taken since cpp11 1.96 and c90 1.12: the object is initialised statically</td><td>-</td></tr>
+  <tr><td>A vendor's prebuilt <code>.lib</code> in TI COFF (CCS 3.x)</td><td>refused by name by lnk6x 1.6 (section 5)</td><td>its sources in the project</td></tr>
+  <tr><td><code>near</code>, <code>far</code></td><td>an error, and a note naming the keyword as TI's</td><td>left out (scalars are near data, as cl6x makes them)</td></tr>
   <tr><td>Intrinsics: <code>_sadd</code>, <code>_mpy2</code>, <code>_amem4</code>, <code>_itof</code> ...</td><td>an error (not declared), and a note that it is an intrinsic of TI's</td><td>what it does, in C: <code>_sadd</code> a saturating add, <code>_itof</code> a <code>memcpy</code> of the bits</td></tr>
   <tr><td><code>#pragma DATA_ALIGN</code></td><td>ignored, with a warning</td><td><code>alignas(N)</code> on the object, in C++</td></tr>
   <tr><td><code>#pragma DATA_SECTION</code>, <code>CODE_SECTION</code></td><td>ignored, with a warning</td><td>a file of its own and the linker command file (section 5)</td></tr>

@@ -64,7 +64,7 @@ PRODUCT=GRIDE
 APP_NAME=${APP_NAME:-GRIDE Editor $VER.app}
 RDIR=gride-$VER
 PKGID=com.ghulamrs.gride$COMPACT
-TOOLS="c90 cpp11 shalimar c2s vm6747 sim6747 asm6x masm link lnk6x"
+TOOLS="c90 cpp11 shalimar c2s vm6747 sim6747 asm6x masm link lnk6x ar6x"
 RTS_LIBS="rts6x.lib rts6xd.lib printf6x.lib printf6xd.lib shmrt6x.lib shmrt6xd.lib"
 TC=$ROOT/toolchain
 CPP=Compilers/C++Optimize
@@ -157,6 +157,8 @@ else
         rm -f "$B/lib/rts6x-tms6747/$lib.lib"
         "$B/obj/rts6x-bin/ar6x.exe" -r "$B/lib/rts6x-tms6747/$lib.lib" "$B/obj/$lib"/*.obj >>"$LOG" 2>&1 || die "ar6x $lib failed"
     done
+    # ar6x ships since compile 1.10: a C6747 library project is packed by it
+    cp -p "$B/obj/rts6x-bin/ar6x.exe" "$B/ar6x.exe"
     rm -rf "$B/obj"
 fi
 if [ "$APP_ONLY" = 0 ]; then

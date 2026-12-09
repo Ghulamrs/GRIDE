@@ -1032,7 +1032,8 @@ std::string tiLinkCmd() {
     "    .text        > RAM\n    .const       > RAM\n    .data        > RAM\n    .bss         > RAM\n"
     "    .far         > RAM\n    .fardata     > RAM\n    .neardata    > RAM\n    .rodata      > RAM\n"
     "    .cinit       > RAM\n    .init_array  > RAM\n    .switch      > RAM\n    .cio         > RAM\n"
-    "    .stack       > RAM\n    .sysmem      > RAM\n    .args        > RAM\n    .vm6747.eh   > RAM\n}\n";
+    "    .stack       > RAM\n    .sysmem      > RAM\n    .args        > RAM\n    .vm6747.eh   > RAM\n"
+    "    .c6xabi.exidx > RAM\n    .c6xabi.extab > RAM\n    vectors      > RAM\n}\n";
 }
 
 std::vector<std::string> assemblyIn(const std::string& dir) {
@@ -1209,6 +1210,9 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
         // The project's own, as Black and Grey link them; the shared lists are for host links (the bridge's toolFrom).
         for (size_t i = 0; i < tool.libraries.size(); ++i) link += " -l " + q(tool.libraries[i]);
     }
+    // the map beside the program, as Black, Grey and the block's links leave it (2026-12-07: a CCS project built here
+    // left none, where CCS writes ${ProjName}.map) - TI's spelling, which GRIDE's lnk6x takes too
+    link += " --map_file=" + q(out.substr(0, out.size() - 4) + ".map");
     link += " -o " + q(out);
     tell("$ lnk6x " + std::to_string(objects.size()) + " objects, " + (shmPacked ? shmLib + ", " : std::string()) + rts +
                     (given.given && !given.cmdFiles.empty() ? ", " + path::filename(given.cmdFiles[0]) : std::string()) +

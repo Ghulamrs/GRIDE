@@ -17,10 +17,12 @@ Two projects hold the same program, with the routine written in the two ways the
 | `c6747-timer`     | C, declared `interrupt` - TI's word. The compiler writes its entry: every register a C function may change is saved, the body runs, and the return is through `IRP` |
 | `c6747-timer-asm` | its entry in assembly (`vectors.asm`, `timer_isr`), which saves the registers, calls the C function `on_tick()` and returns through `IRP` |
 
-In both, `vectors.asm` holds what is assembly in a CCS project too: the interrupt vector table - sixteen slots of
-eight words, written with a macro - and `interrupts_init()`, which puts the table's address in `ISTP`, enables
-interrupt 4 in `IER` and sets `GIE` in `CSR`. `examples\projects\ccs\Timer` is `c6747-timer` as a CCS 7.4 project,
-and CCS 7.4's own compiler and linker make of these files a program that prints the same twelve lines.
+In both, `vectors.asm` holds what is assembly in a CCS project too: the interrupt vector table, sixteen slots of
+eight words written with a macro. The control registers that let the interrupt in - the table's address into
+`ISTP`, interrupt 4 into `IER`, `GIE` into `CSR` - are written in C in `c6747-timer`, by name: `<c6x.h>` declares
+them with TI's `__cregister`. In `c6747-timer-asm` they are written in assembly, by `interrupts_init()`.
+`examples\projects\ccs\Timer` is `c6747-timer` as a CCS 7.4 project, and CCS 7.4's own compiler and linker make of
+these files a program that prints the same twelve lines.
 
 ## Trying it
 

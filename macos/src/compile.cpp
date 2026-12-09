@@ -645,7 +645,8 @@ std::string tiLinkCmd() {
     "    .text        > RAM\n    .const       > RAM\n    .data        > RAM\n    .bss         > RAM\n"
     "    .far         > RAM\n    .fardata     > RAM\n    .neardata    > RAM\n    .rodata      > RAM\n"
     "    .cinit       > RAM\n    .init_array  > RAM\n    .switch      > RAM\n    .cio         > RAM\n"
-    "    .stack       > RAM\n    .sysmem      > RAM\n    .args        > RAM\n    .vm6747.eh   > RAM\n}\n";
+    "    .stack       > RAM\n    .sysmem      > RAM\n    .args        > RAM\n    .vm6747.eh   > RAM\n"
+    "    .c6xabi.exidx > RAM\n    .c6xabi.extab > RAM\n    vectors      > RAM\n}\n";
 }
 
 std::vector<std::string> assemblyIn(const std::string& dir) {

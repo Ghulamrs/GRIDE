@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.21",
+    [string]$Version = "1.10.24",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -125,11 +125,11 @@ $packageCode = "{" + [guid]::NewGuid().ToString().ToUpperInvariant() + "}"
 $upgradeCode = Get-HashGuid "upgrade|$codeName"
 $ides = @(
     [pscustomobject]@{ Feature = "Black"; Folder = "Black"; Source = "GRIDEd";    Title = "GRIDE - Black outlook"; Shortcut = "GRIDE"; Level = 1
-                       Description = "GRIDE in the Black outlook, with the eleven tools beside it" }
+                       Description = "GRIDE in the Black outlook, with the twelve tools beside it" }
     [pscustomobject]@{ Feature = "Grey";  Folder = "Grey";  Source = "GRIDE 2.0"; Title = "GRIDE - Grey outlook";  Shortcut = "GRIDE";  Level = 3
-                       Description = "GRIDE in the Grey outlook, with the eleven tools beside it" }
+                       Description = "GRIDE in the Grey outlook, with the twelve tools beside it" }
     [pscustomobject]@{ Feature = "White"; Folder = "White"; Source = "GRIDE 1.0"; Title = "GRIDE - White outlook, The Simple"; Shortcut = "GRIDE"; Level = 3
-                       Description = "GRIDE in the White outlook, The Simple - RIDE's window - with the eleven tools beside it" })
+                       Description = "GRIDE in the White outlook, The Simple - RIDE's window - with the twelve tools beside it" })
 
 # ---- the stage: <stage>\Black, <stage>\Grey and <stage>\White, each the solution's x64\Release --------
 $stage = Join-Path $OutDir "stage\$product-$Version"
@@ -145,8 +145,8 @@ Say "[1/5] Stage: $stage"
 foreach ($ide in $ides) {
     $rel = Join-Path $root "$($ide.Source)\x64\Release"
     if (-not (Test-Path "$rel\GRIDE.exe")) { throw "$rel has no GRIDE.exe - build GRIDE3.sln in Release | x64 first" }
-    foreach ($t in "c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "sim6747", "vm6747", "gride-dbg") {
-        if (-not (Test-Path "$rel\$t.exe")) { throw "$rel has no $t.exe - GRIDE3.sln builds all eleven tools and gride-dbg" }
+    foreach ($t in "c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg") {
+        if (-not (Test-Path "$rel\$t.exe")) { throw "$rel has no $t.exe - GRIDE3.sln builds all eleven tools, ar6x among them, and gride-dbg" }
     }
     # Black (Setup 1.7.0), Grey (1.8.0) and White (1.9.0) build through the block: compile.dll and its front end are
     # built with each and lie beside it, with the one toolchain.json the block reads
@@ -205,7 +205,7 @@ Say ("  {0,-10} {1,-10} {2,4} files, {3:N1} MB, for Documents\{4}\{0}" -f $examp
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "cleanup.ps1") -Destination (Join-Path $stage "cleanup.ps1")
 if ($sign) {
     # GRIDE's own programs only: the VC++ runtime DLLs carry Microsoft's signature already
-    $own = foreach ($ide in $ides) { foreach ($t in "GRIDE", "c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "sim6747", "vm6747", "gride-dbg") { Join-Path $stage "$($ide.Folder)\$t.exe" } }
+    $own = foreach ($ide in $ides) { foreach ($t in "GRIDE", "c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg") { Join-Path $stage "$($ide.Folder)\$t.exe" } }
     Invoke-Sign @($own) "GRIDE"
 }
 

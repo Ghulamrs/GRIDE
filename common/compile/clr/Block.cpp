@@ -225,6 +225,16 @@ namespace GrideBlock {
         return Answer(Loaded().asPatterns(Narrow(project), Held(held)));
     }
 
+    String^ Block::ProjectText(String^ project, List<String^>^ notes)
+    {
+        if (Problem != nullptr) return nullptr;
+        std::string text, problem;
+        std::vector<std::string> said;
+        if (!bc::projectAsPro(Narrow(project), text, said, problem)) throw gcnew IOException(Wide(problem));
+        if (notes != nullptr) notes->AddRange(Lines(said));
+        return Wide(text);
+    }
+
     BlockPlan::!BlockPlan()
     {
         delete static_cast<bc::Stamps *>(stamps); stamps = nullptr;

@@ -4,9 +4,11 @@
    main() where it is, runs timer_isr() and comes back. main() only watches the count the routine keeps.
 
    timer_isr is declared `interrupt`, TI's word: the compiler writes the routine so that every register
-   is as it was when it returns, and returns through IRP. The vector table that sends interrupt 4 to it,
-   and the three control registers that let the interrupt in, are assembly: vectors.asm. */
+   is as it was when it returns, and returns through IRP. The control registers that let the interrupt
+   in - ISTP, IER, CSR - are written here by name: <c6x.h> declares them `__cregister`, TI's word again.
+   Only the vector table that sends interrupt 4 to the routine is assembly: vectors.asm. */
 #include <stdio.h>
+#include <c6x.h>                            /* the control registers: ISTP, ICR, IER, CSR */
 
 #define REG(address)  (*(volatile unsigned *)(address))
 
@@ -23,7 +25,7 @@
 
 volatile int ticks;                         /* written by the routine, read by main: volatile */
 
-extern void interrupts_init(void);          /* vectors.asm: ISTP, IER and CSR */
+extern void vectors(void);                  /* vectors.asm: the interrupt vector table */
 
 interrupt void timer_isr(void)
 {
@@ -42,7 +44,10 @@ int main(void)
     TGCR = 0x05;
     PRD12 = PERIOD - 1;
     INTCTLSTAT = 1;
-    interrupts_init();
+    ISTP = (unsigned)vectors;               /* where the table is */
+    ICR = 0xFFF0;                           /* no interrupt left over from before */
+    IER |= 0x12;                            /* interrupt 4, and NMIE, without which none is taken */
+    CSR |= 1;                               /* GIE: interrupts on */
     TCR = 0x80;
 
     while (seen < TICKS)
