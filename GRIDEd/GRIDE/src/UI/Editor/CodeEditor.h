@@ -18,6 +18,7 @@
 #include "SyntaxHighlighter.h"
 #include "UndoManager.h"
 #include "CodeTextBox.h"
+#include "../../../../../common/Symbols.h"
 
 namespace Gride { namespace UI {
 
@@ -98,11 +99,16 @@ namespace Gride { namespace UI {
             recolorTimer = gcnew WF::Timer();
             recolorTimer->Interval = 100;
             recolorTimer->Tick += gcnew EventHandler(this, &CodeEditor::OnRecolorTick);
+            // the file's symbols, read after a longer pause than the colours wait for (common\Symbols.h)
+            symbolTimer = gcnew WF::Timer();
+            symbolTimer->Interval = GrideSymbols::ProjectSymbols::SymbolDelay;
+            symbolTimer->Tick += gcnew EventHandler(this, &CodeEditor::OnSymbolTick);
             burstTimer = gcnew WF::Timer();
             burstTimer->Interval = 700;
             burstTimer->Tick += gcnew EventHandler(this, &CodeEditor::OnBurstTick);
 
             box->TextChanged += gcnew EventHandler(this, &CodeEditor::OnBoxTextChanged);
+            box->MouseDoubleClick += gcnew MouseEventHandler(this, &CodeEditor::OnBoxDoubleClick);
             box->SelectionChanged += gcnew EventHandler(this, &CodeEditor::OnBoxSelectionChanged);
             box->VScroll += gcnew EventHandler(this, &CodeEditor::OnBoxScroll);
             box->Resize += gcnew EventHandler(this, &CodeEditor::OnBoxScroll);
@@ -156,11 +162,42 @@ namespace Gride { namespace UI {
             box->ContextMenuStrip = m;
         }
 
+        // **The project's symbols** (2026-12-11): a local, a global and a function are coloured as such where the
+        // editor knows its file (SymbolPath) and the project's symbols (Symbols, the window's, one for all editors).
+        // The file's own text is read again at each recolour, so a name declared a moment ago is known.
+        property GrideSymbols::ProjectSymbols^ Symbols;
+        property String^ SymbolPath;
+        // **Colour first, read later** (the review of 2026-12-11): the lines in view are coloured at once from what is
+        // known; the file is read again after SymbolDelay of quiet, and coloured again only when its names changed.
+        // An editor not in view is read when it is shown.
+        void RefreshSymbols()
+        {
+            if (!Visible) { symbolsStale = true; return; }
+            symbolsStale = false;
+            ReadSymbolsNow();
+            ScheduleRecolor();
+        }
+        bool ReadSymbolsNow()
+        {
+            if (closed || Symbols == nullptr || !GrideSymbols::ProjectSymbols::Readable(SymbolPath)) return false;
+            return Symbols->SetText(SymbolPath, box->CachedText);
+        }
+
+        // the line (1-based) and identifier at a character index of the text, for Go to Definition
+        String^ IdentifierAt(int index, int% line)
+        {
+            int start;
+            String^ w = GrideSymbols::ProjectSymbols::WordAt(box->CachedText, index, start);
+            line = w == nullptr ? 0 : box->SourceLineFromChar(start) + 1;
+            return w;
+        }
+
         // ---- setup ---------------------------------------------------------------------
         void SetLanguage(Language l, LanguageSettings^ settings)
         {
             lang = l;
             highlighter = gcnew SyntaxHighlighter(settings);
+            highlighter->Classifier = gcnew IdentifierClass(this, &CodeEditor::ClassifyIdentifier);
             commentLine = settings != nullptr ? settings->LineComment : String::Empty;
             commentStart = settings != nullptr ? settings->BlockCommentStart : String::Empty;
             commentEnd = settings != nullptr ? settings->BlockCommentEnd : String::Empty;
@@ -624,6 +661,10 @@ namespace Gride { namespace UI {
         SplitContainer^ split;
         UndoManager^ undo;
         SyntaxHighlighter^ highlighter;
+        String^ classifyText;   // the text being coloured, and how far into it the line count has come
+        WF::Timer^ symbolTimer;
+        bool symbolsStale;      // the symbols changed while this editor was not in view
+        int classifyAt, classifyLine;
         WF::Timer^ recolorTimer;
         WF::Timer^ burstTimer;
         System::Windows::Forms::ContextMenuStrip^ menu;
@@ -1011,7 +1052,15 @@ namespace Gride { namespace UI {
                 scanFrom = nl < 0 ? 0 : nl + 1;
             }
             bool inComment = highlighter->InBlockComment(text, scanFrom, visStart);
+            if (Symbols != nullptr && GrideSymbols::ProjectSymbols::Readable(SymbolPath))
+            {
+                classifyText = text;
+                classifyAt = visStart;
+                classifyLine = box->SourceLineFromChar(visStart);
+            }
+            else classifyText = nullptr;
             List<Token>^ tokens = highlighter->Tokenize(text, visStart, visEnd, inComment);
+            classifyText = nullptr;
             Theme^ t = ThemeManager::Current;
 
             int selStart = target->SelectionStart, selLen = target->SelectionLength;
@@ -1036,6 +1085,48 @@ namespace Gride { namespace UI {
             finally { NativeMethods::SetRedraw(target->Handle, true); }
         }
 
+        // a plain identifier of the text being coloured: what the project's symbols say it is on its line
+        TokenKind ClassifyIdentifier(String^ word, int index)
+        {
+            if (classifyText == nullptr || Symbols == nullptr) return TokenKind::Plain;
+            if (index < classifyAt) { classifyAt = 0; classifyLine = 0; }
+            for (; classifyAt < index && classifyAt < classifyText->Length; ++classifyAt)
+                if (classifyText[classifyAt] == L'\n') ++classifyLine;
+            switch (Symbols->ColourOf(classifyText, index, word, SymbolPath, classifyLine + 1))
+            {
+            case GrideSymbols::SymbolClass::Local:    return TokenKind::Local;
+            case GrideSymbols::SymbolClass::Global:   return TokenKind::Global;
+            case GrideSymbols::SymbolClass::Function: return TokenKind::Function;
+            default:                                  return TokenKind::Plain;
+            }
+        }
+
+        // a double-click selects the whole name under it, `set_motor_speed` with its underscores (2026-12-14): the box's
+        // own word stops at '_'
+        void OnBoxDoubleClick(Object^ sender, MouseEventArgs^ e)
+        {
+            if (e->Button != WF::MouseButtons::Left) return;
+            String^ text = box->CachedText;
+            int i = box->GetCharIndexFromPosition(e->Location), start, length;
+            if (i > 0 && i <= text->Length && (i == text->Length || !GrideSymbols::ProjectSymbols::IdentChar(text[i])) &&
+                GrideSymbols::ProjectSymbols::IdentChar(text[i - 1])) --i;
+            if (GrideSymbols::ProjectSymbols::NameSpan(text, i, start, length)) box->Select(start, length);
+        }
+
+        void OnSymbolTick(Object^ sender, EventArgs^ e)
+        {
+            symbolTimer->Stop();
+            if (ReadSymbolsNow()) ScheduleRecolor();
+        }
+
+    protected:
+        virtual void OnVisibleChanged(EventArgs^ e) override
+        {
+            UserControl::OnVisibleChanged(e);
+            if (Visible && symbolsStale) RefreshSymbols();
+        }
+
+    private:
         // the mirror gets the plain text again only after the text changed
         void SyncMirror(String^ text)
         {
@@ -1125,6 +1216,7 @@ namespace Gride { namespace UI {
             textVersion++;
             Modified = true;
             if (!inAtomic) { burstTimer->Stop(); burstTimer->Start(); }
+            if (Symbols != nullptr) { symbolTimer->Stop(); symbolTimer->Start(); }
             // the folds are checked once RichEdit has finished the edit, not inside its notification
             if (box->HasHidden && !foldSyncPending && IsHandleCreated)
             {

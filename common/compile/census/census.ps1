@@ -401,10 +401,26 @@ function Invoke-Run([string]$o, $info, [string]$cfg, [string]$tgt) {
                     # an imported project's configuration is kept in the settings: CcsProjects, by its folder
                     $settings = Join-Path $SettingsLive.APPDATA_GRIDE "settings.json"
                     $text = [IO.File]::ReadAllText($settings)
-                    if ($text -match '"CcsProjects"') { throw "the settings already hold CcsProjects: not edited by this script" }
                     $key = $proj.TrimEnd('\').Replace('\', '/').ToLowerInvariant()
-                    $at = $text.IndexOf('{')
-                    Write-Utf8 $settings ($text.Substring(0, $at + 1) + "`r`n  `"CcsProjects`": { `"$key`": { `"configuration`": `"$cfg`" } }," + $text.Substring($at + 1))
+                    $mine = "`"$key`": { `"configuration`": `"$cfg`" }"
+                    $m = [regex]::Match($text, '"CcsProjects"\s*:\s*\{')
+                    if (-not $m.Success) {
+                        $at = $text.IndexOf('{')
+                        $text = $text.Substring(0, $at + 1) + "`r`n  `"CcsProjects`": { $mine }," + $text.Substring($at + 1)
+                    } else {
+                        # Grey keeps what it was last told for every folder it imported, this one too after its Debug
+                        # case, and writes / as \/: this folder's entry goes, and the census's is put first.
+                        $k = '"' + [regex]::Escape($key).Replace('/', '\\?/') + '"\s*:\s*\{[^{}]*\}'
+                        foreach ($p in @("$k\s*,\s*", ",\s*$k", $k)) {
+                            $r = [regex]::new($p, 'IgnoreCase')
+                            if ($r.IsMatch($text, $m.Index)) { $text = $r.Replace($text, '', 1, $m.Index); break }
+                        }
+                        $m = [regex]::Match($text, '"CcsProjects"\s*:\s*\{(\s*\})?')
+                        $sep = ","; if ($m.Groups[1].Success) { $sep = "" }
+                        $at = $m.Index + $m.Value.IndexOf('{') + 1
+                        $text = $text.Substring(0, $at) + " $mine$sep" + $text.Substring($at)
+                    }
+                    Write-Utf8 $settings $text
                 }
             } else {
                 # Debug for Windows is what a .pro that says neither means: such a file is left as it is
@@ -445,7 +461,29 @@ function Invoke-Run([string]$o, $info, [string]$cfg, [string]$tgt) {
         }
         if ($mainH -eq [IntPtr]::Zero) { throw "no main window in 150 s" }
         Say "main window 0x$($mainH.ToString('X')), pid $($p.Id)"
-        Start-Sleep -Milliseconds 1500
+        # The first window an outlook shows need not be its main window for good: on a desktop of the census's own,
+        # Black and Grey were seen (2026-12-09) to put up their main window again under a new handle a moment after
+        # the first, and the census then took the new one for a dialog and closed it. The main window is the one the
+        # process still names after 1.5 s of no change.
+        $steady = 0
+        for ($i = 0; $i -lt 60 -and $steady -lt 3; $i++) {
+            Start-Sleep -Milliseconds 500
+            $p.Refresh()
+            if ($p.HasExited) { throw "the outlook left at once with $($p.ExitCode)" }
+            $h = $p.MainWindowHandle
+            if ($h -ne [IntPtr]::Zero -and $h -eq $mainH) { $steady++ }
+            elseif ($h -ne [IntPtr]::Zero) { Say "main window now 0x$($h.ToString('X'))"; $mainH = $h; $steady = 0 }
+        }
+        # And the handle .NET names is not always the main window: on that desktop it named Windows' own
+        # UAC_InputIndicatorOverlayWnd in Black's and Grey's process, while the one holding the editor and the panes - the same title - was taken for a dialog. The
+        # main window is the captioned window of the process with the most child windows.
+        $best = $mainH; $most = -1
+        foreach ($w in [CensusWin]::Windows($p.Id)) {
+            if (-not [CensusWin]::HasCaption($w)) { continue }
+            $n = @([CensusWin]::Children($w)).Count
+            if ($n -gt $most) { $most = $n; $best = $w }
+        }
+        if ($best -ne $mainH) { Say "main window 0x$($best.ToString('X')) ($most child windows; .NET named 0x$($mainH.ToString('X')), [$([CensusWin]::Class($mainH))])"; $mainH = $best }
         $meta.dialogs += @(Resolve-Dialogs $p.Id $mainH)
 
         # ---- the build (or the item asked for: -Item)
@@ -519,11 +557,12 @@ function Invoke-Run([string]$o, $info, [string]$cfg, [string]$tgt) {
         Remove-Item Env:\GRIDE_CENSUS_LOG -ErrorAction SilentlyContinue
         if ($p -and -not $p.HasExited) {
             $p.Refresh()
-            if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
-                [void][CensusWin]::PostMessage($p.MainWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+            $closeH = $mainH; if ($closeH -eq [IntPtr]::Zero) { $closeH = $p.MainWindowHandle }
+            if ($closeH -ne [IntPtr]::Zero) {
+                [void][CensusWin]::PostMessage($closeH, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
                 for ($i = 0; $i -lt 40 -and -not $p.HasExited; $i++) {
                     Start-Sleep -Milliseconds 250
-                    if ($i % 4 -eq 3) { $meta.dialogs += @(Resolve-Dialogs $p.Id $p.MainWindowHandle) }
+                    if ($i % 4 -eq 3) { $meta.dialogs += @(Resolve-Dialogs $p.Id $closeH) }
                 }
             }
             if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch { }; $meta.notes += "the outlook did not close on WM_CLOSE in 10 s and was ended"; Say "killed" }

@@ -34,6 +34,7 @@ struct Config {
     std::vector<std::string> excluded;   // project-relative, as .cproject spells them
     // What GRIDE cannot honour and what it decides for itself, each as cl6x would have been given it.
     std::vector<std::string> unsupported;
+    std::vector<std::string> missing;    // include and library folders read and kept, that are not on this machine
     std::vector<std::string> ownInstead;
     // One line per mapped option, "cl6x -O3 -> cpp11 -O2", for the read-only dialog.
     std::vector<std::string> mapped;
@@ -50,6 +51,10 @@ struct Reading {
     std::string ccsVersion;   // 7.4.0, or "" for 5.5
     std::string cgtVersion;   // 8.2.2, 7.4.4
     std::string cgToolRoot;   // ${CG_TOOL_ROOT} as resolved here, or ""
+    std::string ccsInstall;   // ${CCS_INSTALL_ROOT}: the CCS installation (C:/ti/ccsv7), or ""
+    // settings.json's "paths", filled in (compile 1.13, block::userNames): a product CCS found under C:\ti and named -
+    // ${PDK_INSTALL_PATH}, ${COM_TI_..._INSTALL_DIR} - is named there once, for every project
+    std::map<std::string, std::string> userNames;
     bool elf;
     std::vector<Config> configs;          // Debug first where there is one, then Release
     std::vector<std::string> linked;      // linked resources' absolute paths, files only

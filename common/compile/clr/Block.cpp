@@ -219,6 +219,15 @@ namespace GrideBlock {
         return Answer(Loaded().renamed(Narrow(project), Held(held), Narrow(from), Narrow(to)));
     }
 
+    System::Collections::Generic::Dictionary<String^, String^>^ Block::UserNames()
+    {
+        System::Collections::Generic::Dictionary<String^, String^>^ r = gcnew System::Collections::Generic::Dictionary<String^, String^>();
+        if (Problem != nullptr) return r;
+        std::map<std::string, std::string> names = Loaded().userNames();
+        for (std::map<std::string, std::string>::const_iterator it = names.begin(); it != names.end(); ++it) r[Wide(it->first)] = Wide(it->second);
+        return r;
+    }
+
     BlockEntries^ Block::AsPatterns(String^ project, BlockEntries^ held)
     {
         if (Problem != nullptr) return nullptr;

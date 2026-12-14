@@ -68,7 +68,7 @@ namespace Gride
                 // LINK : fatal error LNK1104: cannot open file 'x.lib'   (the blanks before the colon go to the file, trimmed after)
                 gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]*):\s*(?<sev>fatal error|error|warning)\s+(?<code>[A-Za-z]+\d+)\s*:\s*(?<msg>.*)$)RX", o),
                 // RIDE's masm:   bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's   a.s: line 4: warning: the constant ...
-                gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+\.(?:s|asm|S)):\s+line\s+(?<line>\d+):\s*(?:(?<sev>warning|error):\s*)?(?<msg>.*)$)RX", RegexOptions::CultureInvariant),
+                gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+\.(?:s|asm)):\s+line\s+(?<line>\d+):\s*(?:(?<sev>warning|error):\s*)?(?<msg>.*)$)RX", o),
                 // error: something / warning #10247-D: something
                 gcnew Regex(R"RX(^(?>\s*>*\s*)(?<sev>fatal error|error|warning)\s*(?<code>#?[\w-]*)\s*:\s*(?<msg>.*)$)RX", o)
             };

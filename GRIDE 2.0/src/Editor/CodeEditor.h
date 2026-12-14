@@ -7,6 +7,7 @@
 //  find / replace / go to line, change-on-disk detection support.
 // ============================================================================
 #include "Syntax.h"
+#include "../../../common/Symbols.h"
 
 using namespace System::Drawing;
 using namespace System::Windows::Forms;
@@ -40,7 +41,23 @@ namespace Gride
         event EventHandler^ Scrolled;
         Func<Keys, bool>^ CommandHandler;
 
+        // **Where the right button was last pressed**, and when: the right-click menu acts there, and the menu key or
+        // Shift+F10 at the caret - the mouse pointer resting over the text is not a click (the review of 2026-12-11)
+        int RightClickIndex = -1;
+        int RightClickTick = 0;
+        int MenuIndex()
+        {
+            if (RightClickIndex >= 0 && Environment::TickCount - RightClickTick < 1500) return RightClickIndex;
+            return SelectionStart;
+        }
+
     protected:
+        virtual void OnMouseDown(MouseEventArgs^ e) override
+        {
+            if (e->Button == System::Windows::Forms::MouseButtons::Right) { RightClickIndex = GetCharIndexFromPosition(e->Location); RightClickTick = Environment::TickCount; }
+            RichTextBox::OnMouseDown(e);
+        }
+
         virtual void OnHandleCreated(EventArgs^ e) override
         {
             RichTextBox::OnHandleCreated(e);
@@ -64,6 +81,11 @@ namespace Gride
     };
 
     public delegate void LineHandler(int line);
+    // Open Document: the window finds the header an #include names, from the file that names it (null: not found)
+    public delegate String^ IncludeFinder(String^ fromFile, String^ name);
+    public delegate void PathHandler(String^ path);
+    // Go to Definition: the window opens the file at the line (1-based) and column (0-based)
+    public delegate void PlaceHandler(String^ file, int line, int column);
 
     public ref class CodeEditor : public UserControl
     {
@@ -72,6 +94,69 @@ namespace Gride
         event EventHandler^ CaretChanged;
         // a click in the gutter's mark column (R10): the window toggles a breakpoint on that 1-based line
         event LineHandler^ BreakpointClicked;
+        // the right-click menu's Open Document "hello.h": the window finds the header and opens it
+        IncludeFinder^ FindInclude;
+        event PathHandler^ OpenRequested;
+        // **The project's symbols** (2026-12-11, common\Symbols.h): the window's, one for every editor. A local, a
+        // global and a function of the project are coloured as such, and Go to Definition (F12, the right-click menu)
+        // asks the window to open the place it finds; what it could not find is said on the status line.
+        property GrideSymbols::ProjectSymbols^ Symbols;
+        event PlaceHandler^ GoToPlaceRequested;
+        event PathHandler^ StatusRequested;
+
+        // **Colour first, read later** (the review of 2026-12-11): the lines in view are coloured at once from what is
+        // known; the file is read again after SymbolDelay of quiet, and coloured again only when its names changed.
+        // An editor not in view is read when it is shown.
+        void RefreshSymbols()
+        {
+            if (!Visible) { symbolsStale = true; return; }
+            symbolsStale = false;
+            ReadSymbolsNow();
+            ScheduleHighlight();
+        }
+        bool ReadSymbolsNow()
+        {
+            if (Symbols == nullptr || !GrideSymbols::ProjectSymbols::Readable(FilePath)) return false;
+            return Symbols->SetText(FilePath, box->Text);
+        }
+
+        void GoToDefinition() { GoToNamed(false); }
+        // **Go to Declaration** (Ctrl+F12, 2026-12-14): a function's prototype, a global's extern - and on one, its definition
+        void GoToDeclaration() { GoToNamed(true); }
+
+        void GoToNamed(bool declaration)
+        {
+            if (Symbols == nullptr) { StatusRequested("Go to Definition: no project's names are known"); return; }
+            String^ file; String^ message; int line, column;
+            if (!Symbols->GoTo(box->Text, box->SelectionStart, FilePath, declaration, file, line, column, message))
+            {
+                StatusRequested(message);
+                return;
+            }
+            GoToPlaceRequested(file, line, column);
+            StatusRequested(message);
+        }
+
+        // the header an #include line names (#include "hello.h", #include <stdio.h>), or a selection that is a file name
+        static String^ IncludedName(String^ text)
+        {
+            if (text == nullptr) return String::Empty;
+            String^ s = text->Trim();
+            if (s->StartsWith("#"))
+            {
+                String^ rest = s->Substring(1)->TrimStart();
+                if (!rest->StartsWith("include")) return String::Empty;
+                rest = rest->Substring(7)->TrimStart();
+                if (rest->Length < 2 || (rest[0] != L'"' && rest[0] != L'<')) return String::Empty;
+                int end = rest->IndexOf(rest[0] == L'"' ? L'"' : L'>', 1);
+                return end > 1 ? rest->Substring(1, end - 1)->Trim() : String::Empty;
+            }
+            if (s->Length >= 2 && ((s[0] == L'"' && s[s->Length - 1] == L'"') || (s[0] == L'<' && s[s->Length - 1] == L'>')))
+                s = s->Substring(1, s->Length - 2);
+            if (s->Length == 0 || s->Length >= 260 || s->IndexOfAny(gcnew array<wchar_t>{ L' ', L'\t', L'\r', L'\n', L'"', L'<', L'>', L';', L'(', L')', L'{', L'}' }) >= 0)
+                return String::Empty;
+            return s;
+        }
 
         literal int MarkWidth = 14;          // the gutter's column for the breakpoint and stop marks
 
@@ -108,6 +193,7 @@ namespace Gride
             box->MaxLength = Int32::MaxValue;
             box->CommandHandler = gcnew Func<Keys, bool>(this, &CodeEditor::HandleKey);
             box->TextChanged += gcnew EventHandler(this, &CodeEditor::OnBoxTextChanged);
+            box->MouseDoubleClick += gcnew MouseEventHandler(this, &CodeEditor::OnBoxDoubleClick);
             box->SelectionChanged += gcnew EventHandler(this, &CodeEditor::OnBoxSelectionChanged);
             box->Scrolled += gcnew EventHandler(this, &CodeEditor::OnBoxScrolled);
             box->VScroll += gcnew EventHandler(this, &CodeEditor::OnBoxScrolled);
@@ -127,6 +213,11 @@ namespace Gride
             highlightTimer = gcnew System::Windows::Forms::Timer();
             highlightTimer->Interval = 60;
             highlightTimer->Tick += gcnew EventHandler(this, &CodeEditor::OnHighlightTick);
+
+            // the file's symbols, read after a longer pause than the colours wait for (common\Symbols.h)
+            symbolTimer = gcnew System::Windows::Forms::Timer();
+            symbolTimer->Interval = GrideSymbols::ProjectSymbols::SymbolDelay;
+            symbolTimer->Tick += gcnew EventHandler(this, &CodeEditor::OnSymbolTick);
 
             burstTimer = gcnew System::Windows::Forms::Timer();
             burstTimer->Interval = 700;
@@ -183,7 +274,7 @@ namespace Gride
             void set(EditorMode m)
             {
                 mode = m;
-                highlighter = gcnew SyntaxHighlighter(m, settings);
+                highlighter = MakeHighlighter(m);
                 FullRecolor();
             }
         }
@@ -242,7 +333,7 @@ namespace Gride
             try { f = gcnew System::Drawing::Font(s->EditorFontName, s->EditorFontSize); }
             catch (Exception^) { f = gcnew System::Drawing::Font(FontFamily::GenericMonospace, 10.0f); }
 
-            palette = gcnew array<Color>(7);
+            palette = gcnew array<Color>(10);
             palette[(int)TokenKind::Text]         = ParseColor(s->ColorText, Color::Black);
             palette[(int)TokenKind::Keyword]      = ParseColor(s->ColorKeyword, Color::Blue);
             palette[(int)TokenKind::Type]         = ParseColor(s->ColorType, Color::Teal);
@@ -250,6 +341,9 @@ namespace Gride
             palette[(int)TokenKind::StringLit]    = ParseColor(s->ColorString, Color::Brown);
             palette[(int)TokenKind::Number]       = ParseColor(s->ColorNumber, Color::DarkGreen);
             palette[(int)TokenKind::Preprocessor] = ParseColor(s->ColorPreprocessor, Color::Gray);
+            palette[(int)TokenKind::Function]     = ParseColor(s->ColorFunction, Color::SaddleBrown);
+            palette[(int)TokenKind::Local]        = ParseColor(s->ColorLocal, Color::Navy);
+            palette[(int)TokenKind::Global]       = ParseColor(s->ColorGlobal, Color::DarkMagenta);
             background = ParseColor(s->ColorBackground, Color::White);
 
             System::Drawing::Font^ old = editorFont;
@@ -265,8 +359,31 @@ namespace Gride
             gutterDigits = -1;
             UpdateGutterWidth();
 
-            highlighter = gcnew SyntaxHighlighter(mode, settings);
+            highlighter = MakeHighlighter(mode);
             FullRecolor();
+        }
+
+        SyntaxHighlighter^ MakeHighlighter(EditorMode m)
+        {
+            SyntaxHighlighter^ h = gcnew SyntaxHighlighter(m, settings);
+            h->Classifier = gcnew IdentifierClass(this, &CodeEditor::ClassifyIdentifier);
+            return h;
+        }
+
+        // an identifier of the text being coloured: what the project's symbols say it is on its line
+        TokenKind ClassifyIdentifier(String^ word, int index)
+        {
+            if (classifyText == nullptr || Symbols == nullptr) return TokenKind::Text;
+            if (index < classifyAt) { classifyAt = 0; classifyLine = 0; }
+            for (; classifyAt < index && classifyAt < classifyText->Length; ++classifyAt)
+                if (classifyText[classifyAt] == L'\n') ++classifyLine;
+            switch (Symbols->ColourOf(classifyText, index, word, FilePath, classifyLine + 1))
+            {
+            case GrideSymbols::SymbolClass::Local:    return TokenKind::Local;
+            case GrideSymbols::SymbolClass::Global:   return TokenKind::Global;
+            case GrideSymbols::SymbolClass::Function: return TokenKind::Function;
+            default:                                  return TokenKind::Text;
+            }
         }
 
         // ------------------------------------------------------------ file I/O
@@ -474,6 +591,10 @@ namespace Gride
         System::Windows::Forms::Timer^ highlightTimer;
         System::Windows::Forms::Timer^ burstTimer;
         SyntaxHighlighter^ highlighter;
+        String^ classifyText;    // the text being coloured, and how far into it the line count has come
+        System::Windows::Forms::Timer^ symbolTimer;
+        bool symbolsStale;       // the symbols changed while this editor was not in view
+        int classifyAt, classifyLine;
         EditorMode mode;
         array<Color>^ palette;
         Color background;
@@ -594,6 +715,7 @@ namespace Gride
             }
             burstTimer->Stop();
             burstTimer->Start();
+            if (Symbols != nullptr) { symbolTimer->Stop(); symbolTimer->Start(); }
             // changed only when the text differs from the saved text: RichEdit raises TextChanged again as
             // its window is made after LoadFile, which left a fresh file marked changed until the burst ended
             // (a close in that time asked to save it); the lengths first, so typing stays cheap
@@ -656,6 +778,13 @@ namespace Gride
         void BuildContextMenu()
         {
             System::Windows::Forms::ContextMenuStrip^ cm = gcnew System::Windows::Forms::ContextMenuStrip();
+            // first, and only on an #include line: Open Document "hello.h"
+            cmOpenIncluded = AddMenu(cm, "Open Document", nullptr, gcnew EventHandler(this, &CodeEditor::OnMenuOpenIncluded));
+            cmOpenIncludedSep = gcnew ToolStripSeparator();
+            cm->Items->Add(cmOpenIncludedSep);
+            cmGoToDefinition = AddMenu(cm, "Go To Definition", "F12", gcnew EventHandler(this, &CodeEditor::OnMenuGoToDefinition));
+            cmGoToDeclaration = AddMenu(cm, "Go To Declaration", "Ctrl+F12", gcnew EventHandler(this, &CodeEditor::OnMenuGoToDeclaration));
+            cm->Items->Add(gcnew ToolStripSeparator());
             cmUndo = AddMenu(cm, "Undo", "Ctrl+Z", gcnew EventHandler(this, &CodeEditor::OnMenuUndo));
             cmRedo = AddMenu(cm, "Redo", "Ctrl+Y", gcnew EventHandler(this, &CodeEditor::OnMenuRedo));
             cm->Items->Add(gcnew ToolStripSeparator());
@@ -681,6 +810,10 @@ namespace Gride
         ToolStripMenuItem^ cmCut;
         ToolStripMenuItem^ cmCopy;
         ToolStripMenuItem^ cmPaste;
+        ToolStripMenuItem^ cmOpenIncluded;
+        ToolStripMenuItem^ cmGoToDefinition;
+        ToolStripMenuItem^ cmGoToDeclaration;
+        ToolStripSeparator^ cmOpenIncludedSep;
 
         void OnMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e)
         {
@@ -692,8 +825,78 @@ namespace Gride
             bool hasText = false;
             try { hasText = Clipboard::ContainsText(); } catch (ExternalException^) {}
             cmPaste->Enabled = !box->ReadOnly && hasText;
+            // a right-click away from the selection puts the caret where it was made: Go to Definition acts on the name
+            int at = box->MenuIndex();
+            if (at < box->SelectionStart || at > box->SelectionStart + box->SelectionLength) box->Select(at, 0);
+            int start;
+            cmGoToDefinition->Enabled = Symbols != nullptr && GrideSymbols::ProjectSymbols::WordAt(box->Text, box->SelectionStart, start) != nullptr;
+            cmGoToDeclaration->Enabled = cmGoToDefinition->Enabled;
+            ShowOpenIncluded();
         }
 
+        // the line right-clicked (the caret's when the menu came from the keyboard); a selection there is taken as a name
+        void ShowOpenIncluded()
+        {
+            cmOpenIncluded->Visible = false;
+            cmOpenIncludedSep->Visible = false;
+            int at = box->MenuIndex();
+            String^ name = String::Empty;
+            if (box->SelectionLength > 0 && at >= box->SelectionStart && at <= box->SelectionStart + box->SelectionLength)
+                name = IncludedName(box->SelectedText);
+            if (name->Length == 0)
+            {
+                int line = box->GetLineFromCharIndex(at);
+                int from = box->GetFirstCharIndexFromLine(line);
+                int to = box->GetFirstCharIndexFromLine(line + 1);
+                String^ all = box->Text;
+                if (to < 0 || to > all->Length) to = all->Length;
+                if (from >= 0 && from <= to) name = IncludedName(all->Substring(from, to - from));
+            }
+            if (name->Length == 0) return;
+            // looked for when it is chosen, not as the menu opens: an include folder on a network share that does not
+            // answer held the menu back (the review of 2026-12-11)
+            cmOpenIncluded->Tag = name;
+            cmOpenIncluded->Enabled = FindInclude != nullptr;
+            cmOpenIncluded->Text = "Open Document \"" + name + "\"";
+            cmOpenIncluded->ToolTipText = nullptr;
+            cmOpenIncluded->Visible = true;
+            cmOpenIncludedSep->Visible = true;
+        }
+
+        void OnMenuOpenIncluded(Object^ s, EventArgs^ e)
+        {
+            String^ name = dynamic_cast<String^>(cmOpenIncluded->Tag);
+            if (String::IsNullOrEmpty(name) || FindInclude == nullptr) return;
+            String^ found = FindInclude(FilePath, name);
+            if (found == nullptr) { StatusRequested("\"" + name + "\" is not in any include folder"); return; }
+            OpenRequested(found);
+        }
+
+        void OnMenuGoToDefinition(Object^ s, EventArgs^ e) { GoToDefinition(); }
+        void OnMenuGoToDeclaration(Object^ s, EventArgs^ e) { GoToDeclaration(); }
+        // a double-click selects the whole name under it, `set_motor_speed` with its underscores (2026-12-14): the box's
+        // own word stops at '_'
+        void OnBoxDoubleClick(Object^ s, MouseEventArgs^ e)
+        {
+            if (e->Button != System::Windows::Forms::MouseButtons::Left) return;
+            String^ text = box->Text;
+            int i = box->GetCharIndexFromPosition(e->Location), start, length;
+            if (i > 0 && i <= text->Length && (i == text->Length || !GrideSymbols::ProjectSymbols::IdentChar(text[i])) &&
+                GrideSymbols::ProjectSymbols::IdentChar(text[i - 1])) --i;
+            if (GrideSymbols::ProjectSymbols::NameSpan(text, i, start, length)) box->Select(start, length);
+        }
+        void OnSymbolTick(Object^ s, EventArgs^ e)
+        {
+            symbolTimer->Stop();
+            if (ReadSymbolsNow()) ScheduleHighlight();
+        }
+    protected:
+        virtual void OnVisibleChanged(EventArgs^ e) override
+        {
+            UserControl::OnVisibleChanged(e);
+            if (Visible && symbolsStale) RefreshSymbols();
+        }
+    private:
         void OnMenuUndo(Object^ s, EventArgs^ e) { Undo(); }
         void OnMenuRedo(Object^ s, EventArgs^ e) { Redo(); }
         void OnMenuCut(Object^ s, EventArgs^ e) { Cut(); }
@@ -953,7 +1156,15 @@ namespace Gride
                 }
             }
 
+            classifyText = nullptr;
+            if (Symbols != nullptr && highlighter->IsC && GrideSymbols::ProjectSymbols::Readable(FilePath))
+            {
+                classifyText = text;
+                classifyAt = tokStart;
+                classifyLine = box->GetLineFromCharIndex(tokStart);
+            }
             List<TokenSpan>^ spans = highlighter->Tokenize(text->Substring(tokStart, visEnd - tokStart), tokStart);
+            classifyText = nullptr;
 
             int selStart = box->SelectionStart, selLen = box->SelectionLength;
             IntPtr scroll = Marshal::AllocHGlobal(8);

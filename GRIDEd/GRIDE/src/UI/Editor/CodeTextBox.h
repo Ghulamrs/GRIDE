@@ -370,8 +370,23 @@ namespace Gride { namespace UI {
             if (ShowWhitespace && IsHandleCreated && !Recolouring) InvalidateSelectionBand();
         }
 
+    public:
+        // **Where the right button was last pressed**, and when: the right-click menu acts there, and the menu key or
+        // Shift+F10 at the caret - the mouse pointer resting over the text is not a click (the review of 2026-12-11)
+        int RightClickIndex = -1;
+        int RightClickTick = 0;
+
+        // the place a menu opening now was asked for: the right-click's, made a moment ago, else the caret's
+        int MenuIndex()
+        {
+            if (RightClickIndex >= 0 && Environment::TickCount - RightClickTick < 1500) return RightClickIndex;
+            return SelectionStart;
+        }
+
+    protected:
         virtual void OnMouseDown(MouseEventArgs^ e) override
         {
+            if (e->Button == WF::MouseButtons::Right) { RightClickIndex = GetCharIndexFromPosition(e->Location); RightClickTick = Environment::TickCount; }
             if (hidden->Count > 0 && e->Button == WF::MouseButtons::Left)
                 for each (FoldSpan s in hidden)
                     if (!IsHiddenChar(s.End) && FoldMarkRect(s).Contains(e->Location))

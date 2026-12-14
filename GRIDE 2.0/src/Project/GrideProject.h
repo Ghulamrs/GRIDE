@@ -340,7 +340,9 @@ namespace Gride
         // "Treat .c as .cpp": a .c file of a C++ project is a C++ source where the project or Options (`option`) says so
         bool TakesCAsCpp(String^ path, bool option)
         {
-            if (!(CAsCpp || option) || LanguageValue != LanguageKind::Cpp11 || String::IsNullOrEmpty(path) ||
+            // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++
+            const bool cppFiles = SourceFiles != nullptr && LanguageOfFiles(SourceFiles) == LanguageKind::Cpp11;
+            if (!(CAsCpp || option || cppFiles) || (LanguageValue != LanguageKind::Cpp11 && !cppFiles) || String::IsNullOrEmpty(path) ||
                 !String::Equals(Path::GetExtension(path), ".c", StringComparison::OrdinalIgnoreCase)) return false;
             // a file its group, or the project, gives to c90 by name is C
             return !String::Equals(ToolWords::ToolOfWord(ToolchainFor(path)), ToolIds::CompilerC90);

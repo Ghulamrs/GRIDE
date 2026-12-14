@@ -260,7 +260,7 @@ namespace Gride { namespace Model {
             Name = String::Empty; IsDebug = true; Opt = String::Empty; Debug = false; DebugSaid = false;
             Defines = gcnew List<String^>(); Undefines = gcnew List<String^>(); Includes = gcnew List<String^>(); NoCompress = false;
             Link = gcnew CcsLink(); Sources = gcnew List<String^>(); Excluded = gcnew List<String^>();
-            Unsupported = gcnew List<String^>(); OwnInstead = gcnew List<String^>(); Mapped = gcnew List<String^>();
+            Unsupported = gcnew List<String^>(); OwnInstead = gcnew List<String^>(); Mapped = gcnew List<String^>(); Missing = gcnew List<String^>();
             Prebuild = String::Empty; Postbuild = String::Empty;
         }
         property String^ Name;                 // CCS's: Debug, Release
@@ -277,6 +277,7 @@ namespace Gride { namespace Model {
         property List<String^>^ Sources;       // absolute, exclusions applied, .cmd files apart
         property List<String^>^ Excluded;      // project-relative, as .cproject spells them
         property List<String^>^ Unsupported;   // as cl6x would have been given them
+        property List<String^>^ Missing;       // include and library folders read and kept, that are not on this machine
         property List<String^>^ OwnInstead;
         property List<String^>^ Mapped;        // "cl6x -O3 -> cpp11 -O2", for the read-only dialog
         property String^ Prebuild;
@@ -493,7 +494,7 @@ namespace Gride { namespace Model {
         CcsReading()
         {
             Dir = String::Empty; Name = String::Empty; Device = String::Empty; Family = String::Empty; CcsVersion = String::Empty;
-            CgtVersion = String::Empty; CgToolRoot = String::Empty; Elf = true;
+            CgtVersion = String::Empty; CgToolRoot = String::Empty; CcsInstall = String::Empty; Elf = true;
             Configs = gcnew List<CcsConfig^>(); Linked = gcnew List<String^>(); NotBuilt = gcnew List<String^>();
             Headers = gcnew List<String^>(); Notes = gcnew List<String^>(); Refusals = gcnew List<String^>();
             Macros = gcnew Dictionary<String^, String^>(); Workspace = String::Empty;
@@ -507,6 +508,10 @@ namespace Gride { namespace Model {
         property String^ CcsVersion;      // 7.4.0, or "" for 5.5
         property String^ CgtVersion;      // 8.2.2, 7.4.4
         property String^ CgToolRoot;      // ${CG_TOOL_ROOT} as resolved here, or ""
+        property String^ CcsInstall;      // ${CCS_INSTALL_ROOT}: the CCS installation (C:/ti/ccsv7), or ""
+        // **Names of the user's own**, settings.json's "paths" (compile 1.13, Block::UserNames): a product CCS found under
+        // C:\ti and named - ${PDK_INSTALL_PATH}, ${COM_TI_..._INSTALL_DIR} - is named there once, for every project
+        static property Dictionary<String^, String^>^ UserNames;
         property bool Elf;
         property List<CcsConfig^>^ Configs;     // Debug first where there is one, then Release
         property List<String^>^ Linked;         // linked resources' absolute paths, files only
@@ -530,7 +535,7 @@ namespace Gride { namespace Model {
         static bool IsProject(String^ dir) { return CcsWorkspace::IsProjectDir(dir); }
         static bool IsProjectFile(String^ file)
         {
-            String^ leaf = Path::GetFileName(file);
+            String^ leaf = Path::GetFileName(file)->ToLowerInvariant();   // .PROJECT as .project
             return leaf == ".project" || leaf == ".ccsproject" || leaf == ".cproject";
         }
 
@@ -552,6 +557,56 @@ namespace Gride { namespace Model {
             }
             catch (Exception^) { }
             return false;
+        }
+
+        // ${CCS_INSTALL_ROOT}: the folder above tools/compiler of ${CG_TOOL_ROOT}, else the CCS root named in the settings
+        static String^ CcsInstallFor(String^ ccsRoot, String^ cgToolRoot)
+        {
+            String^ tool = String::IsNullOrEmpty(cgToolRoot) ? String::Empty : CcsWorkspace::WithSlashes(cgToolRoot);
+            int at = tool->IndexOf("/tools/compiler/", StringComparison::OrdinalIgnoreCase);
+            if (at > 0) return tool->Substring(0, at);
+            if (String::IsNullOrWhiteSpace(ccsRoot)) return String::Empty;
+            String^ root = CcsWorkspace::WithSlashes(ccsRoot->Trim())->TrimEnd(L'/');
+            at = root->IndexOf("/tools/compiler", StringComparison::OrdinalIgnoreCase);
+            return at > 0 ? root->Substring(0, at) : root;
+        }
+
+        // **CCS's own names** (the user's "which standard path definition be ported to the new GRIDE environment from
+        // CCS74", 2026-12-14), as CCS 7 defines them from where it is installed; null for a name it does not define
+        String^ StandardName(String^ macro)
+        {
+            if (CcsInstall->Length > 0)
+            {
+                if (macro == "CCS_INSTALL_ROOT" || macro == "CCS_INSTALL_DIR") return CcsInstall;
+                if (macro == "CCS_BASE_ROOT") return CcsInstall + "/ccs_base";
+                if (macro == "CCS_UTILS_DIR") return CcsInstall + "/utils";
+                if (macro == "TI_PRODUCTS_DIR")
+                {
+                    String^ parent = Path::GetDirectoryName(CcsInstall->Replace(L'/', L'\\'));
+                    return parent == nullptr ? nullptr : CcsWorkspace::WithSlashes(parent);
+                }
+            }
+            if (CgToolRoot->Length > 0)
+            {
+                if (macro == "CG_TOOL_BIN") return CgToolRoot + "/bin";
+                if (macro == "CG_TOOL_INCLUDE") return CgToolRoot + "/include";
+                if (macro == "CG_TOOL_LIB") return CgToolRoot + "/lib";
+            }
+            return nullptr;
+        }
+
+        // the first ${NAME} of a text that is still there after reading: what to name under "paths"
+        static String^ UnknownName(String^ resolved)
+        {
+            int a = resolved->IndexOf("${");
+            int b = a < 0 ? -1 : resolved->IndexOf(L'}', a);
+            return a < 0 || b < 0 ? resolved : resolved->Substring(a + 2, b - a - 2);
+        }
+        static String^ NotKnown(String^ what, String^ raw, String^ resolved)
+        {
+            String^ name = UnknownName(resolved);
+            return what + " " + raw + " - ${" + name + "} is a name GRIDE does not know: name it under \"paths\" in " +
+                   "%APPDATA%\\GRIDE\\settings.json (\"" + name + "\": \"C:/ti/...\"), and open the project again";
         }
 
         // ${CG_TOOL_ROOT}: under the CCS root, the compiler directory of that version; a compiler directory named outright as it is; "" for none
@@ -626,7 +681,14 @@ namespace Gride { namespace Model {
                     else if (Projects->TryGetValue(first, member)) value = slash < 0 ? member : member + "/" + rest->Substring(slash + 1);
                     else value = WorkspaceDir() + "/" + rest;
                 }
-                else { String^ v; if (Macros->TryGetValue(macro, v)) value = v; }
+                else
+                {
+                    String^ v;
+                    if (Macros->TryGetValue(macro, v)) value = v;
+                    else if (PathVariables->TryGetValue(macro, v)) value = v;
+                    else if (UserNames != nullptr && UserNames->TryGetValue(macro, v)) value = v;
+                    else value = StandardName(macro);
+                }
                 if (value == nullptr) { out->Append("${" + macro + "}"); i = close + 1; continue; }
                 out->Append(value);
                 i = close + 1;
@@ -689,6 +751,7 @@ namespace Gride { namespace Model {
             if (endianness == "big") out->Refusals->Add(out->Name + " is big-endian, and GRIDE's C6000 toolchain is little-endian only");
 
             out->CgToolRoot = CgToolRootFor(ccsRootSetting, out->CgtVersion);
+            out->CcsInstall = CcsInstallFor(ccsRootSetting, out->CgToolRoot);
             CcsOptionDefs^ defs = gcnew CcsOptionDefs();
             String^ why;
             if (!defs->Load(out->CgtVersion, why)) out->Notes->Add(why + "; options CCS left unstored take GRIDE's defaults");
@@ -814,6 +877,10 @@ namespace Gride { namespace Model {
                          : String::Format("{0} {1} not supported, using GRIDE's defaults: {2}", config->Unsupported->Count,
                                           config->Unsupported->Count == 1 ? "option" : "options", String::Join(", ", config->Unsupported));
             if (config->OwnInstead->Count > 0) said += "; GRIDE's own instead of: " + String::Join(", ", config->OwnInstead);
+            if (config->Missing->Count > 0)
+                said += String::Format("; WARNING - {0} {1} not on this machine, and what {2} hold will not be found: {3}", config->Missing->Count,
+                                       config->Missing->Count == 1 ? "folder is" : "folders are", config->Missing->Count == 1 ? "it would" : "they would",
+                                       String::Join(", ", config->Missing));
             return head + said;
         }
 
@@ -836,6 +903,14 @@ namespace Gride { namespace Model {
             StringBuilder^ text = gcnew StringBuilder();
             text->Append("CCS project " + Name + ", read from " + Dir + "\n");
             text->Append("device " + Device + ", compiler " + CgtVersion + (CcsVersion->Length == 0 ? " (CCS 5.5)" : " (CCS " + CcsVersion + ")") + "\n");
+            text->Append("${CCS_INSTALL_ROOT} = " + (CcsInstall->Length == 0 ? "(no CCS installation named in GRIDE's settings)" : CcsInstall) +
+                         ", ${CG_TOOL_ROOT} = " + (CgToolRoot->Length == 0 ? "(none)" : CgToolRoot) + "\n");
+            if (UserNames != nullptr && UserNames->Count > 0)
+            {
+                List<String^>^ shown = gcnew List<String^>();
+                for each (KeyValuePair<String^, String^> kv in UserNames) shown->Add("${" + kv.Key + "} = " + kv.Value);
+                text->Append("names of settings.json's \"paths\": " + String::Join(", ", shown) + "\n");
+            }
             for each (String^ r in Refusals) text->Append("GRIDE would refuse this project: " + r + "\n");
             if (config == nullptr) return text->ToString() + "no " + (debug ? "Debug" : "Release") + " configuration\n";
             text->Append("\n" + config->Name + " - what CCS set, and what GRIDE builds with:\n");
@@ -843,6 +918,11 @@ namespace Gride { namespace Model {
             if (config->Link->CmdFiles->Count > 0) text->Append("  linker command file: " + String::Join(", ", config->Link->CmdFiles) + "\n");
             // lnk6x reads one command file, where TI's linker reads them all: said, not left to be found out
             if (config->Link->CmdFiles->Count > 1) text->Append("  [only " + System::IO::Path::GetFileName(config->Link->CmdFiles[0]) + " is linked: lnk6x reads one command file - put the MEMORY and SECTIONS of the others into it]\n");
+            if (config->Missing->Count > 0)
+            {
+                text->Append("\nnot on this machine - kept, but what they would hold will not be found:\n");
+                for each (String^ m in config->Missing) text->Append("  " + m + "\n");
+            }
             if (config->Unsupported->Count > 0)
             {
                 text->Append("\nnot supported, GRIDE's defaults instead:\n");
@@ -1010,7 +1090,7 @@ namespace Gride { namespace Model {
                 if (isDir[name])
                 {
                     if (relative->Length == 0 && skip->Contains(name)) continue;
-                    if (name->EndsWith(".vm")) continue;
+                    if (name->EndsWith(".vm", StringComparison::OrdinalIgnoreCase)) continue;
                     Walk(Path::Combine(dir, name), rel, skip, into);
                 }
                 else into->Add(rel);
@@ -1098,13 +1178,14 @@ namespace Gride { namespace Model {
                     List<String^>^ dropped = gcnew List<String^>();
                     for each (String^ i in o->Items)
                     {
-                        String^ raw = Unquoted(i);
+                        String^ raw = Unquoted(i)->Replace("${CG_TOOL_INCLUDE}", "${CG_TOOL_ROOT}/include")->Replace("${CG_TOOL_LIB}", "${CG_TOOL_ROOT}/lib");
                         if (raw->StartsWith(CgToolRootMacro)) { dropped->Add(raw); continue; }
                         // a name GRIDE does not know (an environment variable, a product's macro) is said, not handed to the
                         // compiler as a folder called ${X} under the configuration's
                         String^ resolved = CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name));
-                        if (resolved->Contains("${")) { out->Unsupported->Add("the include path " + raw + " - it uses a name GRIDE does not know, and is not searched"); continue; }
+                        if (resolved->Contains("${")) { out->Unsupported->Add(NotKnown("the include path", raw, resolved) + " - not searched"); continue; }
                         String^ d = SearchDir(resolved, out->Name);
+                        if (!Directory::Exists(d->Replace(L'/', L'\\'))) out->Missing->Add("the include path " + raw + (raw == d ? String::Empty : " = " + d));
                         AddUnique(out->Includes, d);
                     }
                     out->Mapped->Add(flag + " -> -I" + String::Join(" -I", out->Includes) +
@@ -1163,11 +1244,12 @@ namespace Gride { namespace Model {
                     List<String^>^ dropped = gcnew List<String^>();
                     for each (String^ i in o->Items)
                     {
-                        String^ raw = Unquoted(i);
+                        String^ raw = Unquoted(i)->Replace("${CG_TOOL_INCLUDE}", "${CG_TOOL_ROOT}/include")->Replace("${CG_TOOL_LIB}", "${CG_TOOL_ROOT}/lib");
                         if (raw->StartsWith(CgToolRootMacro)) { dropped->Add(raw); continue; }
                         String^ resolved = CcsWorkspace::WithSlashes(ResolveMacros(raw, out->Name));
-                        if (resolved->Contains("${")) { out->Unsupported->Add("the library search path " + raw + " - it uses a name GRIDE does not know, and is not searched"); continue; }
+                        if (resolved->Contains("${")) { out->Unsupported->Add(NotKnown("the library search path", raw, resolved) + " - not searched"); continue; }
                         String^ d = SearchDir(resolved, out->Name);
+                        if (!Directory::Exists(d->Replace(L'/', L'\\'))) out->Missing->Add("the library search path " + raw + (raw == d ? String::Empty : " = " + d));
                         AddUnique(out->Link->SearchPaths, d);
                     }
                     out->Mapped->Add(flag + " -> -i " + String::Join(" -i ", out->Link->SearchPaths) +

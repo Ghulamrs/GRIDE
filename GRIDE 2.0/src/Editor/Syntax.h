@@ -8,8 +8,12 @@ namespace Gride
 {
     public enum class EditorMode { PlainText, C90, Cpp11, Shalimar, AsmMasm, AsmC6x, AsmGnu, Json };
 
-    // Order matters: it indexes the colour palette in CodeEditor.
-    public enum class TokenKind { Text = 0, Keyword, Type, Comment, StringLit, Number, Preprocessor };
+    // Order matters: it indexes the colour palette in CodeEditor. Function, Local and Global (2026-12-11): a name the
+    // project declares, as common\Symbols.h says through Classifier, and in C and C++ any name called.
+    public enum class TokenKind { Text = 0, Keyword, Type, Comment, StringLit, Number, Preprocessor, Function, Local, Global };
+
+    // what an identifier at a character index of the document is: Text where nothing is known of it
+    public delegate TokenKind IdentifierClass(String^ word, int index);
 
     public value struct TokenSpan
     {
@@ -209,6 +213,9 @@ namespace Gride
         }
 
         property bool Enabled { bool get() { return regex != nullptr; } }
+        // asked of each identifier of C or C++ that is not a keyword or type
+        property IdentifierClass^ Classifier;
+        property bool IsC { bool get() { return mode == EditorMode::C90 || mode == EditorMode::Cpp11; } }
         property bool HasBlockComments { bool get() { return hasBlockComments; } }
 
         // chunk = text starting at a line start; offset = its index in the document
@@ -228,7 +235,18 @@ namespace Gride
                     String^ w = m->Value;
                     if (keywords->Contains(w))   k = TokenKind::Keyword;
                     else if (types->Contains(w)) k = TokenKind::Type;
-                    else continue;
+                    else if (!IsC) continue;
+                    else
+                    {
+                        k = Classifier != nullptr ? Classifier(w, offset + m->Index) : TokenKind::Text;
+                        if (k == TokenKind::Text)
+                        {
+                            int j = m->Index + m->Length;
+                            while (j < chunk->Length && (chunk[j] == L' ' || chunk[j] == L'\t')) j++;
+                            if (j < chunk->Length && chunk[j] == L'(') k = TokenKind::Function;
+                            else continue;
+                        }
+                    }
                 }
                 else continue;
 

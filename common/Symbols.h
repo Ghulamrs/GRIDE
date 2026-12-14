@@ -1,0 +1,408 @@
+#pragma once
+
+// common\Symbols.h - a project's symbols for the three outlooks' editors (the user, 2026-12-11: "the variables
+// (local/global), functions/methods, differently colored as well as - show a right-click option 'Goto definition',
+// which on clicking take the user to the file and location where the variable/function is declared or defined in
+// the project in all GRIDE Outlooks").
+//
+// The reading itself is common\SymbolScan.h, native and tested on its own (common\tests\symbols). This is what an
+// editor holds: one ProjectSymbols for the open project, its sources and headers read from disk when the project
+// opens, a file as saved, and the file being edited read again from its text after a pause in typing, so a local
+// named a moment ago is coloured as one. Two questions: Classify (a name's colour) and Definition (where it is).
+//
+// **Nothing of it keeps the user waiting** (the user: "the main issue would be efficiency ... where to color first
+// and where it could be done later to avoid any delay"; the review of 2026-12-11):
+//   - the editors colour the lines in view at once, from what is known; the file being edited is read again only
+//     after a longer pause (SymbolDelay), only when its text changed, and they colour again only when its symbols
+//     did (SetText says so);
+//   - a project's files are read on a thread of their own (ReadFilesInBackground) into an index of their own, which
+//     takes the place of the old one when it is whole; a file larger than MaxFileLength is not read;
+//   - the index is kept a file at a time, not gathered again after each edit (SymbolScan.h);
+//   - text goes to the scanner one byte a character, not as UTF-8: one pass, and a name's column is the editor's
+//     column (a character that is not ASCII is one byte the scanner does not read as a name).
+//
+// C++/CLI, header only, plain ASCII: each outlook includes it by relative path, as common\AboutBox.h. Every name is
+// qualified, because the three open different namespaces around it and White has <windows.h> beside it.
+
+// the scanner as native code, not .NET's: it reads a file at each pause in typing, and native code reads it several times
+// faster (the user: "the main issue would be efficiency of doing the new job")
+#include <vcclr.h>            // PtrToStringChars: a string's characters, read without a copy
+#pragma managed(push, off)
+#include "SymbolScan.h"
+#pragma managed(pop)
+
+namespace GrideSymbols {
+
+    // how the outlook finds the header an #include names, from the file that names it: its path, or null (each outlook
+    // has one for Open Document: the file's folder, the project's include folders, the shared ones)
+    public delegate System::String^ IncludeResolver(System::String^ fromFile, System::String^ name);
+
+    // what a name is, for its colour; None leaves the editor's own colour (a keyword's, a call's)
+    public enum class SymbolClass { None, Local, Global, Function, Type, Macro, Field, Enumerator };
+
+    public ref class ProjectSymbols
+    {
+    public:
+        ProjectSymbols() : index_(new gride::symbols::Index()), generation_(0), changes_(0)
+        {
+            lastText_ = gcnew System::Collections::Generic::Dictionary<System::String^, int>(System::StringComparer::OrdinalIgnoreCase);
+            projectFiles_ = gcnew System::Collections::Generic::Dictionary<System::String^, bool>(System::StringComparer::OrdinalIgnoreCase);
+            pathCache_ = new std::string();
+        }
+        ~ProjectSymbols() { this->!ProjectSymbols(); }
+        !ProjectSymbols() { delete index_; index_ = 0; delete pathCache_; pathCache_ = 0; }
+
+        literal int SymbolDelay = 400;                       // ms of quiet before the file being edited is read again
+        literal int MaxTypedLength = 1024 * 1024;            // larger: read when saved, not as typed
+        literal int MaxFileLength = 4 * 1024 * 1024;         // larger: not read at all (a generated table, a dump)
+
+        // a source or header of C or C++: what is read for symbols (not .inc: an assembler's include as often)
+        static bool Readable(System::String^ path)
+        {
+            if (System::String::IsNullOrEmpty(path)) return false;
+            System::String^ ext;
+            try { ext = System::IO::Path::GetExtension(path)->ToLowerInvariant(); }
+            catch (System::ArgumentException^) { return false; }
+            return ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++" || ext == ".h" ||
+                   ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".inl";
+        }
+
+        // the outlook's header finder: Go to Definition reads the headers a file includes that the project does not list
+        // (a board's, a library's in an include folder), when the name is not found in the project's own files
+        IncludeResolver^ FindInclude;
+
+        // what changes when the editors should colour again: a file's symbols, a project read, a file taken out
+        property int Changes { int get() { return changes_; } }
+
+        void Clear() { ++generation_; ++changes_; index_->clear(); lastText_->Clear(); projectFiles_->Clear(); }
+
+        // **A project's files, read on a thread of their own**: done runs on the window's thread once they are in (not
+        // when a later read, or Clear, has been asked for meanwhile); until then the index answers as it did.
+        void ReadFilesInBackground(System::Collections::Generic::IEnumerable<System::String^>^ paths,
+                                   System::Windows::Forms::Control^ ui, System::Action^ done)
+        {
+            Reader^ r = gcnew Reader();
+            r->owner = this;
+            r->generation = ++generation_;
+            r->paths = gcnew System::Collections::Generic::List<System::String^>();
+            projectFiles_->Clear();
+            if (paths != nullptr)
+                for each (System::String^ p in paths)
+                    if (Readable(p)) { r->paths->Add(p); projectFiles_[p] = true; }
+            r->ui = ui;
+            r->done = done;
+            System::Threading::Thread^ t = gcnew System::Threading::Thread(gcnew System::Threading::ThreadStart(r, &Reader::Run));
+            t->IsBackground = true;
+            t->Priority = System::Threading::ThreadPriority::BelowNormal;
+            t->Start();
+        }
+
+        // a file as it is on disk
+        void ReadFile(System::String^ path)
+        {
+            if (!Readable(path)) return;
+            System::String^ text;
+            try
+            {
+                if ((gcnew System::IO::FileInfo(path))->Length > MaxFileLength) { Remove(path); return; }
+                text = System::IO::File::ReadAllText(path);
+            }
+            catch (System::Exception^) { Remove(path); return; }
+            SetText(path, text);
+        }
+
+        // **A file's editor closes**: a file of the project is its disk's again (what was typed and not saved goes);
+        // any other is forgotten, so its names do not colour the project nor draw Go to Definition
+        void Closed(System::String^ path)
+        {
+            if (System::String::IsNullOrEmpty(path)) return;
+            if (projectFiles_->ContainsKey(path)) ReadFile(path);
+            else Remove(path);
+        }
+
+        // the file being edited, as typed: true when its symbols changed, and the editor should colour again
+        bool SetText(System::String^ path, System::String^ text)
+        {
+            if (System::String::IsNullOrEmpty(path) || text == nullptr || !Readable(path)) return false;
+            if (text->Length > MaxTypedLength && Has(path)) return false;
+            int stamp = text->GetHashCode() ^ (text->Length * 31);
+            int was;
+            if (lastText_->TryGetValue(path, was) && was == stamp && Has(path)) return false;
+            lastText_[path] = stamp;
+            if (!index_->set(Utf8(path), Narrow(text))) return false;
+            ++changes_;
+            return true;
+        }
+
+        bool Has(System::String^ path) { return !System::String::IsNullOrEmpty(path) && index_->has(PathOf(path)); }
+
+        void Remove(System::String^ path)
+        {
+            if (System::String::IsNullOrEmpty(path)) return;
+            lastText_->Remove(path);
+            if (index_->has(PathOf(path))) { index_->remove(PathOf(path)); ++changes_; }
+        }
+
+        property int Files { int get() { return static_cast<int>(index_->files()); } }
+
+        // `name` on `line` (1-based) of `path`; `member`: it follows `.` or `->` (AfterMember)
+        SymbolClass Classify(System::String^ name, System::String^ path, int line, bool member)
+        {
+            if (System::String::IsNullOrEmpty(name) || System::String::IsNullOrEmpty(path)) return SymbolClass::None;
+            return static_cast<SymbolClass>(index_->classify(Narrow(name), PathOf(path), line, member));
+        }
+        SymbolClass Classify(System::String^ name, System::String^ path, int line) { return Classify(name, path, line, false); }
+
+        // **What a name of a line is coloured as**, the same in the three outlooks: `text` is the line or the
+        // document, `start` the name's first character in it. A local, a global and a function of the project; a
+        // member after `.` or `->` only as a method; and a name called - `printf(` - as a function.
+        SymbolClass ColourOf(System::String^ text, int start, System::String^ name, System::String^ path, int line)
+        {
+            const bool member = AfterMember(text, start);
+            SymbolClass k = Classify(name, path, line, member);
+            if (k == SymbolClass::Local || k == SymbolClass::Global || k == SymbolClass::Function) return k;
+            int n = start + name->Length;
+            while (n < text->Length && (text[n] == L' ' || text[n] == L'\t')) ++n;
+            return n < text->Length && text[n] == L'(' ? SymbolClass::Function : SymbolClass::None;
+        }
+
+        // where `name`, met on `line` (1-based) of `path`, is defined or declared: its file, line (1-based) and column (0-based)
+        bool Definition(System::String^ name, System::String^ path, int line, bool member,
+                        System::String^% file, int% atLine, int% atColumn, System::String^% what)
+        {
+            return Definition(name, path, line, member, false, file, atLine, atColumn, what);
+        }
+        bool Definition(System::String^ name, System::String^ path, int line, bool member, bool declaration,
+                        System::String^% file, int% atLine, int% atColumn, System::String^% what)
+        {
+            file = nullptr; atLine = 0; atColumn = 0; what = nullptr;
+            if (System::String::IsNullOrEmpty(name) || System::String::IsNullOrEmpty(path)) return false;
+            gride::symbols::Place p;
+            if (!index_->definition(Narrow(name), PathOf(path), line, p, member, declaration)) return false;
+            file = FromUtf8(p.file);
+            atLine = p.symbol.line;
+            atColumn = p.symbol.column;
+            static const char *const kinds[] = { "function", "global", "local", "parameter", "member", "type", "enumerator", "macro" };
+            what = gcnew System::String(kinds[p.symbol.kind]);
+            if (!p.symbol.definition) what = what + " (declaration)";
+            return true;
+        }
+
+        // **Go to Definition, as the three outlooks ask it**: the name at `index` of `text` (the editor's), whose
+        // line is `line` (1-based). False with `message` saying why where there is no place to go.
+        bool GoToDefinition(System::String^ text, int index, System::String^ path,
+                            System::String^% file, int% atLine, int% atColumn, System::String^% message)
+        {
+            return GoTo(text, index, path, false, file, atLine, atColumn, message);
+        }
+        // **Go to Declaration** (Ctrl+F12): a function's prototype, a global's extern, before a definition
+        bool GoToDeclaration(System::String^ text, int index, System::String^ path,
+                             System::String^% file, int% atLine, int% atColumn, System::String^% message)
+        {
+            return GoTo(text, index, path, true, file, atLine, atColumn, message);
+        }
+        bool GoTo(System::String^ text, int index, System::String^ path, bool declaration,
+                  System::String^% file, int% atLine, int% atColumn, System::String^% message)
+        {
+            const char *verb = declaration ? "Go to Declaration" : "Go to Definition";
+            file = nullptr; atLine = 0; atColumn = 0;
+            int start;
+            System::String^ name = WordAt(text, index, start);
+            if (name == nullptr) { message = gcnew System::String(verb) + ": no name at the cursor"; return false; }
+            if (!Readable(path)) { message = gcnew System::String(verb) + ": this is not a saved C or C++ file"; return false; }
+            SetText(path, text);
+            int line = 1;
+            for (int i = 0; i < start; ++i) if (text[i] == L'\n') ++line;
+            System::String^ what;
+            const bool member = AfterMember(text, start);
+            // not in the project's own files: the headers this file includes, and theirs, read and asked again
+            if (!Definition(name, path, line, member, declaration, file, atLine, atColumn, what) &&
+                (ReadIncludes(path, text, 2) == 0 || !Definition(name, path, line, member, declaration, file, atLine, atColumn, what)))
+            {
+                message = gcnew System::String(verb) + ": " + name + " is not declared in the project's files, nor in the headers they include";
+                return false;
+            }
+            message = name + ": " + what + ", " + System::IO::Path::GetFileName(file) + " line " + atLine;
+            return true;
+        }
+
+        // **The headers a file includes**, found as the outlook finds them, read in - to `depth` levels, 64 at most; how
+        // many were new. Only when a name is not found, so nothing of it is paid as a file is typed.
+        int ReadIncludes(System::String^ path, System::String^ text, int depth)
+        {
+            if (FindInclude == nullptr || text == nullptr || depth <= 0) return 0;
+            int added = 0;
+            System::Collections::Generic::List<System::String^>^ found = gcnew System::Collections::Generic::List<System::String^>();
+            for each (System::Text::RegularExpressions::Match^ m in IncludeLine->Matches(text))
+            {
+                System::String^ header;
+                try { header = FindInclude(path, m->Groups[1]->Value->Trim()); }
+                catch (System::Exception^) { continue; }
+                if (header == nullptr || !Readable(header) || Has(header)) continue;
+                ReadFile(header);
+                if (Has(header)) { found->Add(header); if (++added >= 64) break; }
+            }
+            for each (System::String^ h in found)
+            {
+                System::String^ inner;
+                try { inner = System::IO::File::ReadAllText(h); }
+                catch (System::Exception^) { continue; }
+                added += ReadIncludes(h, inner, depth - 1);
+            }
+            return added;
+        }
+
+        // **A double-click selects a whole name** (the user, 2026-12-14: "On double-click on such a name must select the
+        // whole function name even across the 'under-scores'"): the text box's own word stops at '_'. The name's first
+        // character and length at `index`, or false where no name is there.
+        static bool NameSpan(System::String^ text, int index, int% start, int% length)
+        {
+            start = 0; length = 0;
+            if (text == nullptr || index < 0 || index >= text->Length || !IdentChar(text[index])) return false;
+            int a = index, b = index;
+            while (a > 0 && IdentChar(text[a - 1])) --a;
+            while (b < text->Length && IdentChar(text[b])) ++b;
+            start = a;
+            length = b - a;
+            return true;
+        }
+
+        // the identifier at `index` of `text` (on it, or just after it), or null
+        static System::String^ WordAt(System::String^ text, int index, int% start)
+        {
+            start = -1;
+            if (text == nullptr || text->Length == 0) return nullptr;
+            if (index >= text->Length) index = text->Length - 1;
+            if (index < 0) return nullptr;
+            if (!IdentChar(text[index]) && index > 0 && IdentChar(text[index - 1])) --index;
+            if (!IdentChar(text[index])) return nullptr;
+            int a = index, b = index;
+            while (a > 0 && IdentChar(text[a - 1])) --a;
+            while (b < text->Length && IdentChar(text[b])) ++b;
+            if (System::Char::IsDigit(text[a])) return nullptr;
+            start = a;
+            return text->Substring(a, b - a);
+        }
+
+        // the name at `start` follows `.` or `->`: a member's (the review: `n->count` was the global count)
+        static bool AfterMember(System::String^ text, int start)
+        {
+            int i = start - 1;
+            while (i >= 0 && (text[i] == L' ' || text[i] == L'\t')) --i;
+            if (i < 0) return false;
+            if (text[i] == L'.') return i == 0 || !System::Char::IsDigit(text[i - 1]);
+            return text[i] == L'>' && i > 0 && text[i - 1] == L'-';
+        }
+
+        static initonly System::Text::RegularExpressions::Regex^ IncludeLine =
+            gcnew System::Text::RegularExpressions::Regex("^[ \\t]*#[ \\t]*include[ \\t]*[<\"]([^>\"\\r\\n]+)[>\"]", System::Text::RegularExpressions::RegexOptions::Multiline);
+
+        static bool IdentChar(wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_'; }
+
+    private:
+        gride::symbols::Index *index_;
+        System::Collections::Generic::Dictionary<System::String^, int>^ lastText_;
+        System::Collections::Generic::Dictionary<System::String^, bool>^ projectFiles_;   // (a set: HashSet needs System.Core)
+        int generation_;
+        int changes_;
+        System::String^ lastPath_;     // the path asked about last, and its UTF-8: a line's names are of one file
+        std::string *pathCache_;
+
+        const std::string &PathOf(System::String^ path)
+        {
+            if (!System::Object::ReferenceEquals(path, lastPath_) && !System::String::Equals(path, lastPath_))
+            {
+                *pathCache_ = Utf8(path);
+                lastPath_ = path;
+            }
+            return *pathCache_;
+        }
+
+        // one background read: its own index, handed over on the window's thread
+        ref class Reader
+        {
+        public:
+            ProjectSymbols^ owner;
+            int generation;
+            System::Collections::Generic::List<System::String^>^ paths;
+            System::Windows::Forms::Control^ ui;
+            System::Action^ done;
+            gride::symbols::Index *fresh;
+
+            void Run()
+            {
+                fresh = new gride::symbols::Index();
+                for each (System::String^ p in paths)
+                {
+                    if (generation != owner->generation_) break;
+                    try
+                    {
+                        if ((gcnew System::IO::FileInfo(p))->Length > MaxFileLength) continue;
+                        fresh->set(Utf8(p), Narrow(System::IO::File::ReadAllText(p)));
+                    }
+                    catch (System::Exception^) { }        // unreadable, or no memory for it: the file is left out
+                }
+                // a project opened while the window is being built (White's, named at start) is read before the window
+                // has a handle to hand it over on: it waits for one, a minute at most
+                for (int waited = 0; ui != nullptr && !ui->IsDisposed && !ui->IsHandleCreated && waited < 600; ++waited)
+                    System::Threading::Thread::Sleep(100);
+                try
+                {
+                    if (ui != nullptr && !ui->IsDisposed && ui->IsHandleCreated)
+                    {
+                        ui->BeginInvoke(gcnew System::Action(this, &Reader::HandOver));
+                        return;
+                    }
+                }
+                catch (System::Exception^) { }
+                delete fresh;
+                fresh = 0;
+            }
+            void HandOver()
+            {
+                if (generation == owner->generation_ && fresh != 0)
+                {
+                    owner->Swap(fresh);
+                    fresh = 0;
+                    if (done != nullptr) done();
+                }
+                delete fresh;
+                fresh = 0;
+            }
+        };
+
+        void Swap(gride::symbols::Index *fresh)
+        {
+            delete index_;
+            index_ = fresh;
+            lastPath_ = nullptr;
+            lastText_->Clear();          // the editors' texts go in again when they are next read
+            ++changes_;
+        }
+
+        // the text one byte a character: ASCII as it is, anything else a byte that is no part of a name
+        static std::string Narrow(System::String^ s)
+        {
+            std::string r;
+            if (s == nullptr || s->Length == 0) return r;
+            r.resize(static_cast<std::size_t>(s->Length));
+            pin_ptr<const wchar_t> p = PtrToStringChars(s);
+            for (int i = 0; i < s->Length; ++i) r[static_cast<std::size_t>(i)] = p[i] < 0x80 ? static_cast<char>(p[i]) : '\x80';
+            return r;
+        }
+        static std::string Utf8(System::String^ s)
+        {
+            array<unsigned char>^ b = System::Text::Encoding::UTF8->GetBytes(s);
+            if (b->Length == 0) return std::string();
+            pin_ptr<unsigned char> p = &b[0];
+            return std::string(reinterpret_cast<const char *>(p), static_cast<std::size_t>(b->Length));
+        }
+        static System::String^ FromUtf8(const std::string &s)
+        {
+            if (s.empty()) return System::String::Empty;
+            array<unsigned char>^ b = gcnew array<unsigned char>(static_cast<int>(s.size()));
+            System::Runtime::InteropServices::Marshal::Copy(System::IntPtr(const_cast<char *>(s.data())), b, 0, b->Length);
+            return System::Text::Encoding::UTF8->GetString(b);
+        }
+    };
+}

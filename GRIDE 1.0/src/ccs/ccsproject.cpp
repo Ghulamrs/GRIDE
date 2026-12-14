@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "../block.h"
 #include "../path.h"
 #include "../settings.h"
 #include "ccsoptions.h"
@@ -33,7 +34,7 @@ std::string asTheShellReads(const std::string& s) {
 }
 
 bool endsWith(const std::string& s, const std::string& tail) {
-    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+    return path::endsIn(s, tail.c_str());   // in either case
 }
 
 bool rooted(const std::string& p) {
@@ -82,7 +83,10 @@ Kind kindOf(const std::string& name) {
     for (size_t i = 0; i < ext.size(); ++i) if (ext[i] >= 'A' && ext[i] <= 'Z') ext[i] = static_cast<char>(ext[i] - 'A' + 'a');
     if (ext == "c" || ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "C" || ext == "c++") return Compiled;
     if (ext == "cmd") return Command;
-    if (ext == "asm" || ext == "s" || ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return NotBuilt;
+    // an assembly source is built (2026-12-09, as Grey's reader since 2026-12-04): asm6x 1.5 reads TI's macros, which
+    // a vectors.asm is written in, and ccs\Timer's link here lacked its vectors. Linear assembly (.sa) is cl6x's alone.
+    if (ext == "asm" || ext == "s") return Compiled;
+    if (ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return NotBuilt;
     if (ext == "h" || ext == "hpp" || ext == "hh" || ext == "hxx") return Header;
     return Other;
 }
@@ -224,7 +228,7 @@ bool isProject(const std::string& dir) {
 }
 
 bool isProjectFile(const std::string& file) {
-    std::string leaf = path::filename(file);
+    std::string leaf = path::lower(path::filename(file));
     return leaf == ".project" || leaf == ".ccsproject" || leaf == ".cproject";
 }
 
@@ -241,6 +245,58 @@ std::string cgToolRootFor(const std::string& ccsRoot, const std::string& version
     if (!found.empty()) return found;
     long major = std::strtol(version.c_str(), 0, 10);
     return path::join(compilers, (major >= 8 ? "ti-cgt-c6000_" : "c6000_") + version);
+}
+
+// ${CCS_INSTALL_ROOT}: the folder above tools/compiler of ${CG_TOOL_ROOT}, else the CCS root of the settings
+std::string ccsInstallFor(const std::string& ccsRoot, const std::string& cgToolRoot) {
+    const std::string tool = path::withSlashes(cgToolRoot);
+    size_t at = path::lower(tool).find("/tools/compiler/");
+    if (at != std::string::npos && at > 0) return tool.substr(0, at);
+    if (ccsRoot.empty()) return std::string();
+    std::string root = path::withSlashes(ccsRoot);
+    while (!root.empty() && root[root.size() - 1] == '/') root.erase(root.size() - 1);
+    at = path::lower(root).find("/tools/compiler");
+    return at != std::string::npos && at > 0 ? root.substr(0, at) : root;
+}
+
+// **CCS's own names** (the user's "which standard path definition be ported to the new GRIDE environment from CCS74",
+// 2026-12-14), as CCS 7 defines them from where it is installed; false for a name it does not define
+bool standardName(const std::string& macro, const Reading& reading, std::string& value) {
+    const std::string& ccs = reading.ccsInstall;
+    const std::string& cg = reading.cgToolRoot;
+    if (!ccs.empty()) {
+        if (macro == "CCS_INSTALL_ROOT" || macro == "CCS_INSTALL_DIR") { value = ccs; return true; }
+        if (macro == "CCS_BASE_ROOT") { value = ccs + "/ccs_base"; return true; }
+        if (macro == "CCS_UTILS_DIR") { value = ccs + "/utils"; return true; }
+        if (macro == "TI_PRODUCTS_DIR") {
+            size_t slash = ccs.find_last_of('/');
+            if (slash == std::string::npos || slash == 0) return false;
+            value = ccs.substr(0, slash);
+            return true;
+        }
+    }
+    if (!cg.empty()) {
+        if (macro == "CG_TOOL_BIN") { value = cg + "/bin"; return true; }
+        if (macro == "CG_TOOL_INCLUDE") { value = cg + "/include"; return true; }
+        if (macro == "CG_TOOL_LIB") { value = cg + "/lib"; return true; }
+    }
+    return false;
+}
+
+// an include or library entry whose ${NAME} is still there after reading: the name, and where to give it
+std::string notKnown(const std::string& what, const std::string& raw, const std::string& resolved) {
+    size_t a = resolved.find("${"), b = a == std::string::npos ? a : resolved.find('}', a);
+    const std::string name = a == std::string::npos || b == std::string::npos ? resolved : resolved.substr(a + 2, b - a - 2);
+    return what + " " + raw + " - ${" + name + "} is a name GRIDE does not know: name it under \"paths\" in " +
+           "%APPDATA%\\GRIDE\\settings.json (\"" + name + "\": \"C:/ti/...\"), and open the project again";
+}
+
+// the compiler's own folders by CCS's other names: as ${CG_TOOL_ROOT}/include and /lib are
+std::string ownFolderSpelled(std::string raw) {
+    const std::string inc = "${CG_TOOL_INCLUDE}", lib = "${CG_TOOL_LIB}";
+    if (raw.compare(0, inc.size(), inc) == 0) raw = "${CG_TOOL_ROOT}/include" + raw.substr(inc.size());
+    else if (raw.compare(0, lib.size(), lib) == 0) raw = "${CG_TOOL_ROOT}/lib" + raw.substr(lib.size());
+    return raw;
 }
 
 // The macros of a name are read first: "${workspace_loc:/${ProjName}/Drivers/inc}" is how CCS itself writes a folder
@@ -285,8 +341,12 @@ std::string resolveMacros(const std::string& text, const Reading& reading, const
             else value = path::join(workspaceDir(reading), rest);
         } else {
             std::map<std::string, std::string>::const_iterator it = reading.macros.find(macro);
+            std::map<std::string, std::string>::const_iterator pv = reading.pathVariables.find(macro);
+            std::map<std::string, std::string>::const_iterator un = reading.userNames.find(macro);
             if (it != reading.macros.end()) value = it->second;
-            else known = false;
+            else if (pv != reading.pathVariables.end()) value = pv->second;
+            else if (un != reading.userNames.end()) value = un->second;
+            else known = standardName(macro, reading, value);
         }
         if (!known) { out += "${" + macro + "}"; i = close + 1; continue; }
         out += value;
@@ -331,13 +391,14 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
         } else if (t == "compilerID.INCLUDE_PATH") {
             std::vector<std::string> dropped;
             for (size_t k = 0; k < o.items.size(); ++k) {
-                std::string raw = unquoted(o.items[k]);
+                std::string raw = ownFolderSpelled(unquoted(o.items[k]));
                 if (raw.compare(0, std::char_traits<char>::length(kCgToolRootMacro), kCgToolRootMacro) == 0) { dropped.push_back(raw); continue; }
                 // a name GRIDE does not know (an environment variable, a product's macro) is said, not handed to the
                 // compiler as a folder called ${X} under the configuration's
                 const std::string resolved = path::withSlashes(resolveMacros(raw, reading, out.name));
-                if (resolved.find("${") != std::string::npos) { out.unsupported.push_back("the include path " + raw + " - it uses a name GRIDE does not know, and is not searched"); continue; }
+                if (resolved.find("${") != std::string::npos) { out.unsupported.push_back(notKnown("the include path", raw, resolved) + " - not searched"); continue; }
                 std::string dir = searchDir(resolved, reading.dir, out.name);
+                if (!path::isDirectory(dir)) out.missing.push_back("the include path " + raw + (raw == dir ? std::string() : " = " + dir));
                 addUnique(out.includes, dir);
             }
             out.mapped.push_back(flag + " -> -I" + joinedList(out.includes, " -I") +
@@ -391,9 +452,12 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
         else if (t == "linkerID.SEARCH_PATH") {
             std::vector<std::string> dropped;
             for (size_t k = 0; k < o.items.size(); ++k) {
-                std::string raw = unquoted(o.items[k]);
+                std::string raw = ownFolderSpelled(unquoted(o.items[k]));
                 if (raw.compare(0, std::char_traits<char>::length(kCgToolRootMacro), kCgToolRootMacro) == 0) { dropped.push_back(raw); continue; }
-                std::string dir = searchDir(path::withSlashes(resolveMacros(raw, reading, out.name)), reading.dir, out.name);
+                const std::string resolved = path::withSlashes(resolveMacros(raw, reading, out.name));
+                if (resolved.find("${") != std::string::npos) { out.unsupported.push_back(notKnown("the library search path", raw, resolved) + " - not searched"); continue; }
+                std::string dir = searchDir(resolved, reading.dir, out.name);
+                if (!path::isDirectory(dir)) out.missing.push_back("the library search path " + raw + (raw == dir ? std::string() : " = " + dir));
                 addUnique(out.link.searchPaths, dir);
             }
             out.mapped.push_back(flag + " -> -i " + joinedList(out.link.searchPaths, " -i ") +
@@ -518,6 +582,8 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     if (endianness == "big") { error = out.name + " is big-endian, and GRIDE's C6000 toolchain is little-endian only"; return false; }
 
     out.cgToolRoot = path::withSlashes(cgToolRootFor(settings::ccsRoot(), out.cgtVersion));
+    out.ccsInstall = ccsInstallFor(settings::ccsRoot(), out.cgToolRoot);
+    out.userNames = block::userNames();      // settings.json's "paths", read again for each project
 
     OptionDefs defs;
     std::string why;
@@ -659,6 +725,9 @@ std::string report(const Reading& reading, Configuration which) {
     else said = std::to_string(config->unsupported.size()) + (config->unsupported.size() == 1 ? " option" : " options") +
                 " not supported, using GRIDE's defaults: " + joinedList(config->unsupported);
     if (!config->ownInstead.empty()) said += "; GRIDE's own instead of: " + joinedList(config->ownInstead);
+    if (!config->missing.empty())
+        said += "; WARNING - " + std::to_string(config->missing.size()) + (config->missing.size() == 1 ? " folder is" : " folders are") +
+                " not on this machine, and what " + (config->missing.size() == 1 ? "it" : "they") + " would hold will not be found: " + joinedList(config->missing);
     return head + said;
 }
 
@@ -677,12 +746,24 @@ std::string mappingText(const Reading& reading, Configuration which) {
     const Config* config = reading.config(which);
     std::string text = "CCS project " + reading.name + ", read from " + reading.dir + "\n";
     text += "device " + reading.device + ", compiler " + reading.cgtVersion + (reading.ccsVersion.empty() ? " (CCS 5.5)" : " (CCS " + reading.ccsVersion + ")") + "\n";
+    text += "${CCS_INSTALL_ROOT} = " + (reading.ccsInstall.empty() ? std::string("(no CCS installation named in GRIDE's settings)") : reading.ccsInstall) +
+            ", ${CG_TOOL_ROOT} = " + (reading.cgToolRoot.empty() ? std::string("(none)") : reading.cgToolRoot) + "\n";
+    if (!reading.userNames.empty()) {
+        text += "names of settings.json's \"paths\":";
+        for (std::map<std::string, std::string>::const_iterator it = reading.userNames.begin(); it != reading.userNames.end(); ++it)
+            text += (it == reading.userNames.begin() ? " ${" : ", ${") + it->first + "} = " + it->second;
+        text += "\n";
+    }
     if (!config) return text + "no " + configName(which) + " configuration\n";
     text += "\n" + config->name + " - what CCS set, and what GRIDE builds with:\n";
     for (size_t i = 0; i < config->mapped.size(); ++i) text += "  " + config->mapped[i] + "\n";
     if (!config->link.cmdFiles.empty()) text += "  linker command file: " + joinedList(config->link.cmdFiles) + "\n";
     // lnk6x reads one command file, where TI's linker reads them all: said, not left to be found out
     if (config->link.cmdFiles.size() > 1) text += "  [only " + path::filename(config->link.cmdFiles[0]) + " is linked: lnk6x reads one command file - put the MEMORY and SECTIONS of the others into it]\n";
+    if (!config->missing.empty()) {
+        text += "\nnot on this machine - kept, but what they would hold will not be found:\n";
+        for (size_t i = 0; i < config->missing.size(); ++i) text += "  " + config->missing[i] + "\n";
+    }
     if (!config->unsupported.empty()) {
         text += "\nnot supported, GRIDE's defaults instead:\n";
         for (size_t i = 0; i < config->unsupported.size(); ++i) text += "  " + config->unsupported[i] + "\n";

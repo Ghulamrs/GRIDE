@@ -337,7 +337,7 @@ bool isEmulated(const std::string& arch) { return arch == "tms6747"; }
 
 // cpp11 goes by a file's name unless told: a .c handed to it (Treat .c as .cpp, CCS's --cpp_default) is said to be C++
 static std::string asCppFlag(ToolchainKind kind, const std::string& source) {
-    return kind == ToolCxx1 && source.size() > 2 && source.compare(source.size() - 2, 2, ".c") == 0 ? " -xc++" : "";
+    return kind == ToolCxx1 && source.size() > 2 && path::endsIn(source, ".c") ? " -xc++" : "";
 }
 static std::string asCppFlag(ToolchainKind kind, const std::vector<std::string>& sources) {
     for (size_t i = 0; i < sources.size(); ++i) if (!asCppFlag(kind, sources[i]).empty()) return " -xc++";
@@ -363,8 +363,8 @@ std::string simulatorProgram() {
 bool isEmulatedProgram(const std::string& program) {
     std::string leaf = path::filename(program);
     while (!leaf.empty() && (leaf.back() == '/' || leaf.back() == '\\')) leaf.pop_back();
-    return (leaf.size() > 2 && leaf.compare(leaf.size() - 2, 2, ".s") == 0) ||
-           (leaf.size() > 3 && leaf.compare(leaf.size() - 3, 3, ".vm") == 0);
+    return (leaf.size() > 2 && path::endsIn(leaf, ".s")) ||
+           (leaf.size() > 3 && path::endsIn(leaf, ".vm"));
 }
 
 std::string tiProgramOf(const std::string& program) {
@@ -373,7 +373,7 @@ std::string tiProgramOf(const std::string& program) {
     const char* ends[] = {".vm", ".exe", ".s", ".out"};
     for (const char* e : ends) {
         const size_t n = std::strlen(e);
-        if (stem.size() > n && stem.compare(stem.size() - n, n, e) == 0) { stem.resize(stem.size() - n); break; }
+        if (stem.size() > n && path::endsIn(stem, e)) { stem.resize(stem.size() - n); break; }
     }
     return stem + ".out";
 }
@@ -413,7 +413,7 @@ std::string c6xAssemblerMissing() {
 
 std::string emulatedProgram(const std::string& program) {
     std::string name = program;
-    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".exe") == 0) name.resize(name.size() - 4);
+    if (name.size() > 4 && path::endsIn(name, ".exe")) name.resize(name.size() - 4);
     return name + ".vm";
 }
 
@@ -457,8 +457,8 @@ std::string rts6xRuntimeDir() {
 std::string launchCommand(const std::string& program, bool shalimar,
                           const std::vector<std::string>& args) {
     std::string leaf = path::filename(program);
-    bool assembly = leaf.size() > 2 && leaf.compare(leaf.size() - 2, 2, ".s") == 0;
-    bool directory = leaf.size() > 3 && leaf.compare(leaf.size() - 3, 3, ".vm") == 0;
+    bool assembly = leaf.size() > 2 && path::endsIn(leaf, ".s");
+    bool directory = leaf.size() > 3 && path::endsIn(leaf, ".vm");
     std::string command;
     if (assembly || directory) {
         command = quote(emulatorProgram()) + " " + quote(program);

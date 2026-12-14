@@ -148,6 +148,19 @@ void testSettings() {
     equal(readBuildSettings(s, "Black").windowsRuntime, "msvc", "settings: the runtime word in lower case");
     Json b = Json::parse("{\"build\":{\"include\":\"new\"},\"GrideIncludeDir\":\"gi\"}", e);
     equal(readBuildSettings(b, "Grey").include, "new", "settings: build.<key> wins over every old key");
+
+    // 1.11: a folder the settings name relative to the installation names nothing where there is none - not a folder
+    // of that name in the current one (White's "lib", which gave its compiles "-Ilib" and the other outlooks' not)
+    {
+        Fake fs;
+        fs.put("lib\\stdio.h"); fs.put("C:\\shared\\inc\\a.h");
+        WorkspaceData w;
+        w.fs = &fs; w.env = &fs;
+        w.settings.lib = "lib";
+        Context cx(w);
+        equal(cx.installDir("lib", "lib"), "", "settings: a relative folder with no installation names nothing");
+        equal(cx.installDir("lib", "C:\\shared\\inc"), "C:\\shared\\inc", "settings: an absolute folder is taken as it is");
+    }
 }
 
 extern const char *toolchainForTests;
@@ -505,6 +518,44 @@ void testEntriesHeld() {
     check(compact.changed && words(compact.entries.groups[0].entries) == "*.c", "workspace: names as patterns");
     EntriesChange moved = w.renamed("C:\\w\\demo.pro", names, "C:\\w\\util.c", "C:\\w\\tools.c");
     check(moved.changed && words(moved.entries.groups[0].entries) == "main.c|tools.c", "workspace: a renamed file's entry follows");
+}
+
+// One compiler to a project (1.12): a project with a C++ file in it compiles its .c files as C++, where the C++
+// compiler can be told so; a project of .c files, .h headers and assembly stays the C compiler's.
+void testOneCompiler() {
+    Bench b;
+    std::string tc = toolchainForTests;
+    const std::string cxx = "\"cxx\":{\"role\":\"cppCompiler\",\"languages\":[\"C++\"],";
+    tc.replace(tc.find(cxx), cxx.size(), cxx + "\"asLanguageFlags\":{\"C++\":\"-xc++\"},");
+    b.fs.put(b.paths.shippedToolchain, tc);
+    b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\util.c"); b.fs.put("C:\\p\\a.h"); b.fs.put("C:\\p\\x.cpp");
+    b.fs.put("C:\\p\\b.hpp"); b.fs.put("C:\\p\\start.s"); b.fs.put("C:\\p\\CRC.C");
+
+    Plan c = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"util.c\",\"CRC.C\",\"start.s\"],\"Headers\":[\"a.h\"]}}");
+    bool allCc = c.runnable() && c.steps.size() >= 3;
+    for (size_t i = 0; i < 3 && i < c.steps.size(); ++i) allCc = allCc && c.steps[i].tool == "cc" && line(c.steps[i]).find("-xc++") == std::string::npos;
+    check(allCc, "one compiler: .c files (CRC.C too), a .h and assembly are a C project, all to the C compiler: " + problemsOf(c));
+
+    Plan m = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"x.cpp\"],\"Headers\":[\"a.h\"]}}");
+    check(m.runnable() && m.steps.size() >= 2 && m.steps[0].tool == "cxx" && m.steps[1].tool == "cxx",
+          "one compiler: a .cpp makes it a C++ project, and main.c goes to the C++ compiler: " + problemsOf(m));
+    if (m.steps.size() >= 2) {
+        equal(line(m.steps[0]), "cxx.exe -S C:\\p\\main.c -o C:\\p\\obj\\Debug\\Box\\main.s -g -xc++", "one compiler: told it is C++");
+        check(m.steps[0].why.find("a C++ project (x.cpp is C++)") != std::string::npos, "one compiler: the step says which file made it C++: " + m.steps[0].why);
+        check(line(m.steps[1]).find("-xc++") == std::string::npos, "one compiler: a .cpp needs no telling");
+    }
+
+    Plan h = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"],\"Headers\":[\"b.hpp\"]}}");
+    check(h.runnable() && !h.steps.empty() && h.steps[0].tool == "cxx" && h.steps[0].why.find("b.hpp") != std::string::npos,
+          "one compiler: a C++ header makes it a C++ project too: " + problemsOf(h));
+
+    Plan n = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\"],\"C\":{\"files\":[\"main.c\"],\"toolchain\":\"cc\"}}}");
+    bool kept = false;
+    for (size_t i = 0; i < n.steps.size(); ++i) if (line(n.steps[i]).find("main.c ") != std::string::npos) kept = n.steps[i].tool == "cc";
+    check(n.runnable() && kept, "one compiler: a group that names the C compiler keeps its files C: " + problemsOf(n));
+
+    Plan one = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"x.cpp\"]}}", "Debug", "box", CompileFile, "C:\\p\\main.c");
+    check(one.runnable() && !one.steps.empty() && one.steps[0].tool == "cxx", "one compiler: Compile on a .c of a C++ project is the C++ compiler's too: " + problemsOf(one));
 }
 
 void testPlan() {
@@ -1098,6 +1149,7 @@ int main(int argc, char **argv) {
     testEntries();
     testEntriesHeld();
     testPlan();
+    testOneCompiler();
     testLog();
     testProjectKeys();
     testStamps();

@@ -161,6 +161,7 @@ namespace Gride
         String^ settingsWarning;
         String^ blockProblem;            // why compile.dll cannot be used, found at start-up; nullptr when it can
         GrideProject^ project;
+        GrideSymbols::ProjectSymbols^ symbols;   // the project's sources and headers, one for every editor (2026-12-11)
         GrideProject^ lone;                 // a source built with no project open: its own one-file program (BuildProject)
         DateTime projectDiskTime;           // last write time of the .pro we know about
         array<String^>^ startupArgs;
@@ -282,6 +283,9 @@ namespace Gride
         ToolStripMenuItem^ miViewExplorer;
         ToolStripMenuItem^ miViewProps;
         ToolStripMenuItem^ miViewBottom;
+        ToolStripMenuItem^ miLineNumbers;       // View > Line Numbers, as Black's and White's
+        ToolStripMenuItem^ miRename;            // Project > Rename, as Black's and White's
+        ToolStripMenuItem^ miConfiguration;     // Build > Configuration, the toolbar's Config on a menu
         ToolStripButton^ tbSave;
         ToolStripButton^ tbSaveAll;
         ToolStripButton^ tbBuild;
@@ -558,6 +562,8 @@ namespace Gride
             AddItem(edit, "R&eplace...", GRIDE_EH(OnReplace), Keys::Control | Keys::H, nullptr);
             AddItem(edit, "Find &Next", GRIDE_EH(OnFindNext), Keys::F3, nullptr);
             AddItem(edit, "&Go To Line...", GRIDE_EH(OnGoToLine), Keys::Control | Keys::G, nullptr);
+            AddItem(edit, "Go To &Definition", GRIDE_EH(OnGoToDefinition), Keys::F12, nullptr);
+            AddItem(edit, "Go To Dec&laration", GRIDE_EH(OnGoToDeclaration), Keys::Control | Keys::F12, nullptr);
             AddItem(edit, "Find in F&iles...", GRIDE_EH(OnFindInFiles), Keys::Control | Keys::Shift | Keys::F, nullptr);
             AddSep(edit);
             AddItem(edit, "Next Document", GRIDE_EH(OnNextDocument), Keys::None, "Ctrl+Tab");
@@ -573,11 +579,17 @@ namespace Gride
             miViewExplorer->Checked = true;
             miViewProps->Checked = true;
             miViewBottom->Checked = true;
+            AddSep(view);
+            miLineNumbers = AddItem(view, "&Line Numbers", GRIDE_EH(OnToggleLineNumbers), Keys::None, nullptr);
+            miLineNumbers->Checked = settings == nullptr || settings->ShowLineNumbers;
 
             // ---- Project
             miAddNew = AddItem(proj, "Add &New File...", GRIDE_EH(OnAddNewFile), Keys::Control | Keys::Shift | Keys::A, nullptr);
             miAddExisting = AddItem(proj, "Add &Existing File...", GRIDE_EH(OnAddExistingFile), Keys::Shift | Keys::Alt | Keys::A, nullptr);
             miRemove = AddItem(proj, "&Remove from Project", GRIDE_EH(OnRemoveFile), Keys::None, nullptr);
+            // F2 renames in the Solution Explorer while it has the focus (OnTreeKeyDown); the menu shows the key
+            miRename = AddItem(proj, "Re&name...", GRIDE_EH(OnRenameFile), Keys::None, "F2");
+            proj->DropDownOpening += GRIDE_EH(OnProjectMenuOpening);
             AddSep(proj);
             miProjProps = AddItem(proj, "&Properties...", GRIDE_EH(OnProjectProperties), Keys::Alt | Keys::F7, nullptr);
             miCompilerOptions = AddItem(proj, "&Compiler Options...", GRIDE_EH(OnCompilerOptions), Keys::None, nullptr);
@@ -593,6 +605,10 @@ namespace Gride
             miDryRun = AddItem(build, "&Dry Run Project (commands only)", GRIDE_EH(OnDryRun), Keys::None, nullptr);
             miShowLog = AddItem(build, "Show Build &Log", GRIDE_EH(OnShowBuildLog), Keys::None, nullptr);
             miShowMap = AddItem(build, "Show &Map File (C6747)", GRIDE_EH(OnShowMapFile), Keys::None, nullptr);
+            AddSep(build);
+            miConfiguration = AddItem(build, "Con&figuration", nullptr, Keys::None, nullptr);
+            miConfiguration->DropDownItems->Add("(none)");
+            miConfiguration->DropDownOpening += GRIDE_EH(OnConfigurationMenuOpening);
             AddSep(build);
             miBuildStop = AddItem(build, "Cancel Build", GRIDE_EH(OnStop), Keys::Control | Keys::Cancel, "Ctrl+Break");
 
@@ -970,6 +986,7 @@ namespace Gride
             project = p;
             lone = nullptr;
             RememberProjectTime();
+            ReadProjectSymbols();
             settings->AddRecentProject(p->IsVs && p->Vs->StateFile->Length == 0 ? p->FilePath : full);     // a Visual Studio project by its project file (its solution is found again); one a .pro stands for by the .pro
             SaveSettings();
             RefreshTree();
@@ -1041,6 +1058,7 @@ namespace Gride
             if (project == nullptr) return true;
             if (!CloseAllDocuments(nullptr)) return false;
             project = nullptr;
+            if (symbols != nullptr) symbols->Clear();
             props->SelectedObject = nullptr;
             ClearLowerWindows();
             RefreshTree();
@@ -1321,7 +1339,120 @@ namespace Gride
             ed->DirtyChanged += GRIDE_EH(OnEditorDirtyChanged);
             ed->CaretChanged += GRIDE_EH(OnEditorCaretChanged);
             ed->BreakpointClicked += gcnew LineHandler(this, &MainForm::OnGutterBreakpoint);
+            ed->FindInclude = gcnew IncludeFinder(this, &MainForm::FindIncluded);
+            ed->OpenRequested += gcnew PathHandler(this, &MainForm::OnOpenIncluded);
+            ed->Symbols = Symbols();
+            ed->GoToPlaceRequested += gcnew PlaceHandler(this, &MainForm::OnGoToPlace);
+            ed->StatusRequested += gcnew PathHandler(this, &MainForm::SetStatus);
             return ed;
+        }
+
+        // Open Document (the editor's right-click on #include "hello.h"): the header, looked for where a compile of
+        // the file looks - its own folder, the project's folder and include folders, the shared includes, GRIDE's own
+        // headers - then among the project's files by name; null when it is nowhere
+        String^ FindIncluded(String^ fromFile, String^ name)
+        {
+            if (String::IsNullOrEmpty(name)) return nullptr;
+            List<String^>^ places = gcnew List<String^>();
+            if (!String::IsNullOrEmpty(fromFile)) places->Add(Path::GetDirectoryName(fromFile));
+            if (project != nullptr)
+            {
+                places->Add(project->ProjectDir);
+                List<String^>^ own = gcnew List<String^>();
+                if (project->IncludePaths != nullptr) own->AddRange(project->IncludePaths);
+                if (project->ActiveConfig() != nullptr && project->ActiveConfig()->IncludePathsHere != nullptr) own->AddRange(project->ActiveConfig()->IncludePathsHere);
+                for each (String^ d in own)
+                    if (!String::IsNullOrWhiteSpace(d) && d->IndexOf("$(") < 0 && d->IndexOf("${") < 0) places->Add(project->ResolvePath(d->Trim()));
+            }
+            for each (String^ d in settings->SharedIncludes)
+                if (!String::IsNullOrWhiteSpace(d) && d->IndexOf("$(") < 0) places->Add(d->Trim());
+            for each (String^ role in gcnew array<String^>{ "cppCompiler", "cCompiler" })
+                for each (String^ d in IdeSettingsPaths::InstallIncludeDirs(ToolchainFile::Current->ToolByRole(role))) places->Add(d);
+            // GRIDE's own headers beside GRIDE.exe, whether or not the settings name an installation: a C file's first
+            String^ home = Application::StartupPath;
+            bool cFile = !String::IsNullOrEmpty(fromFile) && String::Compare(Path::GetExtension(fromFile), ".c", true) == 0;
+            for each (String^ sub in cFile ? gcnew array<String^>{ "include\\c", "include\\win", "lib", "include" }
+                                           : gcnew array<String^>{ "include", "include\\c++", "include\\c", "include\\win", "lib" })
+                places->Add(Path::Combine(home, sub));
+            String^ relative = name->Replace(L'/', Path::DirectorySeparatorChar);
+            for each (String^ dir in places)
+            {
+                if (String::IsNullOrEmpty(dir)) continue;
+                try
+                {
+                    String^ there = Path::GetFullPath(Path::Combine(dir, relative));
+                    if (File::Exists(there)) return there;
+                }
+                catch (Exception^) {}
+            }
+            // a header the project lists in a folder of its own
+            if (project != nullptr && project->SourceFiles != nullptr)
+            {
+                String^ leaf = Path::GetFileName(relative);
+                for each (String^ f in project->SourceFiles)
+                {
+                    if (String::IsNullOrWhiteSpace(f) || f->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) >= 0) continue;
+                    String^ full = project->ResolvePath(f);
+                    if (String::Compare(Path::GetFileName(full), leaf, true) == 0 && File::Exists(full)) return full;
+                }
+            }
+            return nullptr;
+        }
+
+        void OnOpenIncluded(String^ path) { OpenFile(path); }
+
+        // Go to Definition's place: the file opened (or its tab chosen), the caret on the name
+        void OnGoToPlace(String^ file, int line, int column)
+        {
+            CodeEditor^ ed = OpenFile(file);
+            if (ed != nullptr) ed->GoToLineColumn(line, column + 1);
+        }
+
+        void OnGoToDeclaration(Object^ sender, EventArgs^ e)
+        {
+            CodeEditor^ ed = ActiveEditor();
+            if (ed != nullptr) ed->GoToDeclaration();
+        }
+
+        // the symbols, made once, with the header finder Open Document has
+        GrideSymbols::ProjectSymbols^ Symbols()
+        {
+            if (symbols == nullptr)
+            {
+                symbols = gcnew GrideSymbols::ProjectSymbols();
+                symbols->FindInclude = gcnew GrideSymbols::IncludeResolver(this, &MainForm::FindIncluded);
+            }
+            return symbols;
+        }
+
+        void OnGoToDefinition(Object^ sender, EventArgs^ e)
+        {
+            CodeEditor^ ed = ActiveEditor();
+            if (ed != nullptr) ed->GoToDefinition();
+        }
+
+        // the project's sources and headers, read on a thread of their own when it opens or is read again; the
+        // editors colour the names when they are in
+        void ReadProjectSymbols()
+        {
+            Symbols();
+            List<String^>^ files = gcnew List<String^>();
+            if (project != nullptr)
+                for each (String^ f in project->SourceFiles)
+                {
+                    if (f->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) >= 0) continue;
+                    try { files->Add(project->ResolvePath(f)); } catch (Exception^) { }
+                }
+            symbols->ReadFilesInBackground(files, this, gcnew Action(this, &MainForm::OnSymbolsRead));
+        }
+
+        void OnSymbolsRead()
+        {
+            for each (TabPage^ page in docs->TabPages)
+            {
+                CodeEditor^ ed = dynamic_cast<CodeEditor^>(page->Tag);
+                if (ed != nullptr) ed->RefreshSymbols();
+            }
         }
 
         TabPage^ AddEditorTab(CodeEditor^ ed)
@@ -1402,6 +1533,7 @@ namespace Gride
             if (ed == nullptr) return true;
             if (ed->IsReadOnly && !saveAs) return true;
             String^ path = ed->FilePath;
+            String^ before = path;          // a Save As: the old name's symbols are its disk's again, or forgotten
             if (saveAs || path == nullptr)
             {
                 SaveFileDialog^ d = gcnew SaveFileDialog();
@@ -1426,6 +1558,11 @@ namespace Gride
                     ed->Mode = LanguageDefs::ModeForFile(path, settings, project);
                 }
                 settings->AddRecentFile(ed->FilePath);
+                if (symbols != nullptr)
+                {
+                    if (before != nullptr && !PathUtil::SamePath(before, ed->FilePath)) symbols->Closed(before);
+                    ed->RefreshSymbols();              // the editor's text: what was saved
+                }
                 UpdateTabText(ed);
                 SetStatus(String::Format("Saved {0}", ed->FilePath));
                 // Saving the open project's .pro from the editor: reload it.
@@ -1453,6 +1590,7 @@ namespace Gride
                 GrideProject^ p = GrideProject::Load(project->FilePath);
                 project = p;
                 RememberProjectTime();
+                ReadProjectSymbols();
                 RefreshTree();
                 RefreshCombos();
             }
@@ -1482,10 +1620,18 @@ namespace Gride
                 if (r == System::Windows::Forms::DialogResult::Cancel) return false;
                 if (r == System::Windows::Forms::DialogResult::Yes && !SaveEditor(ed, false)) return false;
             }
+            ForgetSymbols(page);
             docs->TabPages->Remove(page);
             delete page;          // disposes the editor too
             UpdateUi();
             return true;
+        }
+
+        // a closed editor's symbols: a project file's are its disk's again, any other's forgotten (the review of 2026-12-11)
+        void ForgetSymbols(TabPage^ page)
+        {
+            CodeEditor^ ed = dynamic_cast<CodeEditor^>(page->Tag);
+            if (ed != nullptr && symbols != nullptr && ed->FilePath != nullptr) symbols->Closed(ed->FilePath);
         }
 
         // Closes every tab except 'keep'. Returns false if cancelled.
@@ -1513,6 +1659,7 @@ namespace Gride
             {
                 TabPage^ p = docs->TabPages[i];
                 if (p == keep) continue;
+                ForgetSymbols(p);
                 docs->TabPages->RemoveAt(i);
                 delete p;
             }
@@ -1992,6 +2139,7 @@ namespace Gride
                 if (!project->AddFile(f)) SetStatus("The file is already in the project");
                 SaveProject();
                 RefreshTree();
+                ReadProjectSymbols();
                 OpenFile(f);
             }
             catch (Exception^ ex) { ShowException("Could not add the file.", ex); }
@@ -2026,6 +2174,7 @@ namespace Gride
                 for each (String^ f in d->FileNames) if (project->AddFile(f)) added++;
                 SaveProject();
                 RefreshTree();
+                ReadProjectSymbols();
                 SetStatus(String::Format("{0} file(s) added", added));
             }
             finally { delete d; }
@@ -2045,6 +2194,7 @@ namespace Gride
             project->RemoveFile(f);
             SaveProject();
             RefreshTree();
+            ReadProjectSymbols();
         }
 
         void OnRenameFile(Object^ sender, EventArgs^ e)
@@ -2143,6 +2293,44 @@ namespace Gride
                 EditorMode m = LanguageDefs::ModeForFile(name, settings, project);
                 if (m != ed->Mode) ed->Mode = m;
             }
+        }
+
+        // View > Line Numbers: the setting Tools > Options > Editor holds, kept and given to every open editor
+        void OnToggleLineNumbers(Object^ sender, EventArgs^ e)
+        {
+            settings->ShowLineNumbers = !settings->ShowLineNumbers;
+            miLineNumbers->Checked = settings->ShowLineNumbers;
+            SaveSettings();
+            for each (TabPage^ p in docs->TabPages)
+            {
+                CodeEditor^ ed = dynamic_cast<CodeEditor^>(p->Tag);
+                if (ed != nullptr) ed->ApplySettings(settings);
+            }
+        }
+
+        void OnProjectMenuOpening(Object^ sender, EventArgs^ e)
+        {
+            miRename->Enabled = project != nullptr && !project->IsReadOnly && !busy && SelectedFile() != nullptr;
+        }
+
+        // Build > Configuration: the toolbar's Config list, one item each, the active one checked
+        void OnConfigurationMenuOpening(Object^ sender, EventArgs^ e)
+        {
+            miConfiguration->DropDownItems->Clear();
+            for each (Object^ o in cboConfig->Items)
+            {
+                ToolStripMenuItem^ mi = gcnew ToolStripMenuItem(safe_cast<String^>(o));
+                mi->Checked = o->Equals(cboConfig->SelectedItem);
+                mi->Enabled = cboConfig->Enabled && !busy;
+                mi->Click += GRIDE_EH(OnConfigurationChosen);
+                miConfiguration->DropDownItems->Add(mi);
+            }
+            if (miConfiguration->DropDownItems->Count == 0) miConfiguration->DropDownItems->Add("(no project)")->Enabled = false;
+        }
+
+        void OnConfigurationChosen(Object^ sender, EventArgs^ e)
+        {
+            cboConfig->SelectedItem = safe_cast<ToolStripMenuItem^>(sender)->Text;   // OnConfigChanged keeps it
         }
 
         void OnConfigChanged(Object^ sender, EventArgs^ e)
@@ -3290,6 +3478,7 @@ namespace Gride
                 s->LastProject = settings->LastProject;
                 settings = s;
                 SaveSettings();
+                miLineNumbers->Checked = settings->ShowLineNumbers;
                 for each (TabPage^ p in docs->TabPages)
                 {
                     CodeEditor^ ed = dynamic_cast<CodeEditor^>(p->Tag);

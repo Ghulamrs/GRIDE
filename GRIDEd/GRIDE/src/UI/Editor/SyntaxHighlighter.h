@@ -14,7 +14,11 @@ namespace Gride { namespace UI {
     using namespace Gride::Core;
     using namespace Gride::Settings;
 
-    public enum class TokenKind { Plain, Keyword, Type, String, Number, Comment, Preprocessor, Function };
+    // Local and Global (2026-12-11): a name the project declares, as common\Symbols.h says, through Classifier
+    public enum class TokenKind { Plain, Keyword, Type, String, Number, Comment, Preprocessor, Function, Local, Global };
+
+    // what a plain identifier at a character index of the text is: Plain where nothing is known of it
+    public delegate TokenKind IdentifierClass(String^ word, int index);
 
     public value struct Token
     {
@@ -43,6 +47,9 @@ namespace Gride { namespace UI {
         }
 
         property bool IsPlain { bool get() { return lang == nullptr; } }
+
+        // asked of each identifier that is not a keyword or type: a local, a global, a function of the project
+        property IdentifierClass^ Classifier;
 
         // true when position pos lies inside a /* block comment */, scanning from
         // 'from' (which must not itself be inside a comment, e.g. a line start
@@ -172,6 +179,8 @@ namespace Gride { namespace UI {
                     else if (types->Contains(word)) r->Add(Token(i, j - i, TokenKind::Type));
                     else if (!dotIdents)
                     {
+                        TokenKind known = Classifier != nullptr ? Classifier(word, i) : TokenKind::Plain;
+                        if (known != TokenKind::Plain) { r->Add(Token(i, j - i, known)); i = j; continue; }
                         int k = j;
                         while (k < end && (text[k] == L' ' || text[k] == L'\t')) k++;
                         if (k < end && text[k] == L'(') r->Add(Token(i, j - i, TokenKind::Function));
@@ -194,6 +203,8 @@ namespace Gride { namespace UI {
             case TokenKind::Comment:      return t->Comment;
             case TokenKind::Preprocessor: return t->Preprocessor;
             case TokenKind::Function:     return t->Function;
+            case TokenKind::Local:        return t->LocalVar;
+            case TokenKind::Global:       return t->GlobalVar;
             default:                      return t->EditorText;
             }
         }

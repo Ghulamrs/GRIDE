@@ -1043,7 +1043,7 @@ std::vector<std::string> assemblyIn(const std::string& dir) {
         const std::string& n = all[i].name;
         // a name with a blank in it is a file like any other - every command line here quotes its names; "my util.c"
         // was compiled and then left out of the assembly, and the link missed what it defines (the review of 2026-12-02)
-        if (!all[i].directory && n.size() > 2 && n.compare(n.size() - 2, 2, ".s") == 0)
+        if (!all[i].directory && n.size() > 2 && path::endsIn(n, ".s"))
             found.push_back(path::join(dir, n));
     }
     return found;
@@ -1114,6 +1114,28 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     std::vector<std::string> objects;
     for (size_t i = 0; i < sources.size(); ++i)
         objects.push_back(sources[i].substr(0, sources[i].size() - 2) + ".obj");
+    // A CCS project's own assembly (a vectors.asm): each assembled where it is, its object put here beside the others,
+    // as Black and Grey do it - never beside the source, in the CCS folder.
+    const std::vector<std::string>& own = tool.tiLink.assembly;
+    for (size_t i = 0; i < own.size(); ++i) {
+        std::string leaf = path::filename(own[i]);
+        size_t dot = leaf.find_last_of('.');
+        std::string obj = path::join(dir, (dot == std::string::npos ? leaf : leaf.substr(0, dot)) + ".obj");
+        if (std::find(objects.begin(), objects.end(), obj) != objects.end())
+            obj = path::join(dir, leaf + ".obj");                   // main.c and main.asm: both kept
+        std::string one = q(as);
+        if (command.find(" --no_compress") != std::string::npos) one += " --no_compress";
+        one += " " + q(own[i]) + " -o " + q(obj);
+        tell("$ asm6x " + leaf);
+        if (runCaptured(one, result.output, sink, context) != 0) {
+            result.ok = false;
+            std::string hint = "asm6x refused " + leaf + " - see its messages above";
+            result.output += hint + "\n";
+            if (sink) sink(context, hint);
+            return;
+        }
+        objects.push_back(obj);
+    }
 
     // **RTS6x unless TI's own compiler directory is named under Tools** (5.1): GRIDE's lnk6x against
     // rts6x.lib beside the editor, so nothing of TI's is on the link line; a CCS found, not named, does not count.
@@ -1171,7 +1193,7 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     const std::string ours6x = config == ConfigDebug && !ccsMemory ? "rts6xd.lib" : "rts6x.lib";
     std::string rts = rts6x ? ours6x : eh ? "rts6740_elf_eh.lib" : "rts6740_elf.lib";
     std::string out = program;
-    if (out.size() > 4 && out.compare(out.size() - 4, 4, ".exe") == 0) out.resize(out.size() - 4);
+    if (out.size() > 4 && path::endsIn(out, ".exe")) out.resize(out.size() - 4);
     out += ".out";
     std::string link = q(lnk) + " -mv6740 --abi=eabi -i " + q(lib) + (extra.empty() ? std::string() : " -i " + q(extra));
     for (size_t i = 0; i < given.searchPaths.size(); ++i) {
@@ -1691,7 +1713,7 @@ std::vector<std::string> cleanBuilt(const std::string& program, bool itsFolder) 
     };
     if (!program.empty()) {
         std::string stem = program;
-        if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".exe") == 0) stem.resize(stem.size() - 4);
+        if (stem.size() > 4 && path::endsIn(stem, ".exe")) stem.resize(stem.size() - 4);
         gone(program, false);
         gone(program + ".dSYM", true);
         gone(stem + ".pdb", false);

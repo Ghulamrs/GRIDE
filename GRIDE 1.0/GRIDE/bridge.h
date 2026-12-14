@@ -350,13 +350,19 @@ void gride_build_free(GRIDEBuild* built);
    gride_project_build_log: where the log of the project's builds is kept, "" where compile.dll does not plan
    them; gride_free it.
    gride_project_clean_for: Build > Clean for a configuration and target - the folders compile.dll's build writes,
-   then what gride_project_clean removes; one full path a line. */
+   then what gride_project_clean removes; one full path a line.
+   gride_compile_file_next: the next gride_build_target compiles this source of the project alone (Build >
+   Preprocess File, with GRIDE_PREPROCESS_DIR set), "" or null for the whole build; taken by it.
+   gride_project_outputs: the program a build writes (the .out on the C6747), a newline, and the folder of its
+   objects - compile.dll's plan, or White's own program and no folder where it plans; gride_free it. */
 const char* gride_block_problem(void);
 const char* gride_block_expected(void);
 const char* gride_project_block_why_not(GRIDEProject* project, const char* arch);
 void gride_rebuild_next(int rebuild);
 char* gride_project_dry_run(GRIDEProject* project, const char* arch, int config);
 char* gride_project_build_log(GRIDEProject* project, const char* arch, int config);
+void gride_compile_file_next(const char* source);
+char* gride_project_outputs(GRIDEProject* project, const char* arch, int config);
 const char* gride_project_clean_for(GRIDEProject* project, const char* arch, int config);
 
 int gride_build_ok(GRIDEBuild* built);

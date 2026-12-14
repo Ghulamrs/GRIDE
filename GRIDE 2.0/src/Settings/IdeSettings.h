@@ -774,6 +774,10 @@ namespace Gride
         [DataMember(Order = 21)] property String^ ColorNumber;
         [DataMember(Order = 22)] property String^ ColorPreprocessor;
         [DataMember(Order = 23)] property String^ ColorBackground;
+        // a function, a local and a global of the project, as common\Symbols.h reads them (2026-12-11)
+        [DataMember(Order = 24)] property String^ ColorFunction;
+        [DataMember(Order = 25)] property String^ ColorLocal;
+        [DataMember(Order = 26)] property String^ ColorGlobal;
         // ---- Languages
         [DataMember(Order = 30)] property String^ ShalimarExtensions;     // e.g. ".shl;.sml"
         [DataMember(Order = 31)] property List<String^>^ ShalimarKeywords;
@@ -839,6 +843,9 @@ namespace Gride
             ColorNumber = "#098658";
             ColorPreprocessor = "#808080";
             ColorBackground = "#FFFFFF";
+            ColorFunction = "#74531F";
+            ColorLocal = "#1F377F";
+            ColorGlobal = "#A31574";         // as Black's Light and White's
             ShalimarExtensions = ".shl";
             ShalimarKeywords = DefaultShalimarKeywords();
             WinX = 0; WinY = 0; WinW = 0; WinH = 0;
@@ -898,6 +905,9 @@ namespace Gride
             if (String::IsNullOrWhiteSpace(ColorNumber)) ColorNumber = d->ColorNumber;
             if (String::IsNullOrWhiteSpace(ColorPreprocessor)) ColorPreprocessor = d->ColorPreprocessor;
             if (String::IsNullOrWhiteSpace(ColorBackground)) ColorBackground = d->ColorBackground;
+            if (String::IsNullOrWhiteSpace(ColorFunction)) ColorFunction = d->ColorFunction;
+            if (String::IsNullOrWhiteSpace(ColorLocal)) ColorLocal = d->ColorLocal;
+            if (String::IsNullOrWhiteSpace(ColorGlobal)) ColorGlobal = d->ColorGlobal;
             if (String::IsNullOrWhiteSpace(ShalimarExtensions)) ShalimarExtensions = d->ShalimarExtensions;
             if (ShalimarKeywords == nullptr) ShalimarKeywords = d->ShalimarKeywords;
             if (ExplorerWidth < 80) ExplorerWidth = d->ExplorerWidth;

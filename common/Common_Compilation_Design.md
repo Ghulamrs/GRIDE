@@ -385,6 +385,13 @@ the operation `archive` of that tool, `$(Output)` and `$(Objects)` filled as for
 `outputName` when that ends in `.lib` or `.a`, relative to the project, else `<name>.lib` in the output folder. On any
 other target its objects are kept, as before.
 
+**A relative include or library folder in the settings names nothing without an installation** (compile 1.11):
+`Context::installDir` joined a relative `lib` or `include` of `settings.json` to the installation's folder, and with
+none found (no RIDE installation, no `root`) it was left relative - so it was read against the outlook's working
+folder. White, which stays in its own folder, passed `-Ilib`, and Black and Grey, which move into the project's, did
+not: the same settings planned two builds. A relative name with no installation to stand on is now no folder at all;
+an absolute one is taken as it is. Found by the three-outlook gate of 2026-12-09.
+
 **A C6747 link leaves a map** (lnk6x 1.5): the link template of `toolchain.json` says `--map`, and lnk6x writes
 `<program>.map` beside the `.out`. The option names no file, so the block and each outlook's own planner - which
 fill the same template - need no word of their own for it; `-m name` and `--map_file=name` name one.
@@ -660,6 +667,15 @@ before it is agreed done.
 Steps 0 and 1 change almost nothing a user sees and are worth doing whatever is decided about the rest.
 A rough measure, not a promise: steps 0-1 a day; step 2 the largest; each of 3-5 smaller than 2; 6 about the size
 of one of them.
+
+**The three-outlook gate of 2026-12-09** (the user's "Run the full gate on all the three Outlooks"): the census of
+every example in Black, Grey and White, Debug and Release, Windows and the C6747 - 120 cases in each - compared case
+by case as sets of commands. 112 were the same in the three once compile 1.11 took White's stray `-Ilib` out. All
+120 build and link in the three once White's own CCS planner assembled a CCS project's `.asm` (ccs\Timer's vectors,
+which Black and Grey have built since 2026-12-04). The 8 CCS cases still differ in form, as C8 says and step 8 is
+for: where the objects go, the include folders Grey's and White's planners add for c90, `--map` against
+`--map_file=`, and the runtime by name or by path. The tools, the flags of the configuration and the link's command
+file, sizes and model are the same.
 
 ## 10. What was checked, and what differs from the study
 

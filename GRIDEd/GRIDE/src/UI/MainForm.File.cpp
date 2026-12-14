@@ -218,6 +218,7 @@ namespace Gride { namespace UI {
             d->Editor->ShareBreakpoints(bp);
             AddRecentFile(d->FilePath);
         }
+        AttachSymbols(d);
         if (line > 0) d->Editor->GoToLine(line);
         return d;
     }
@@ -234,6 +235,7 @@ namespace Gride { namespace UI {
     {
         explorer->SetWorkspace(workspace);
         classView->Scan(workspace);
+        ReadProjectSymbols();
         UpdateTitle();
     }
 
@@ -326,11 +328,20 @@ namespace Gride { namespace UI {
         UpdateTitle();
         // a document was just saved: Class View reads the files again - once for a Save All
         EditorDocument^ d = dynamic_cast<EditorDocument^>(sender);
+        // and its symbols are the file as saved, under the name it was saved as
+        if (d != nullptr && !d->IsDirty && !d->IsUntitled) AttachSymbols(d);     // the editor's text: what was saved
         if (d != nullptr && !d->IsDirty && !d->IsUntitled && !classViewRescanQueued)
         {
             classViewRescanQueued = true;
             BeginInvoke(gcnew MethodInvoker(this, &MainForm::RescanClassView));
         }
+    }
+
+    // a closed document's symbols: a project file's are its disk's again, any other's forgotten
+    void MainForm::OnDocumentClosed(Object^ sender, EventArgs^ e)
+    {
+        EditorDocument^ d = dynamic_cast<EditorDocument^>(sender);
+        if (d != nullptr && !d->IsUntitled) symbols->Closed(d->FilePath);
     }
 
     void MainForm::RescanClassView()

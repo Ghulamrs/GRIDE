@@ -261,8 +261,8 @@ bool cdbOwn(const std::string& line) {
         std::isxdigit(static_cast<unsigned char>(bare[0]))) return true;
 
     if (endsWith(bare, ')') &&
-        (bare.find(".c(") != std::string::npos || bare.find(".cpp(") != std::string::npos ||
-         bare.find(".h(") != std::string::npos)) return true;
+        (path::lower(bare).find(".c(") != std::string::npos || path::lower(bare).find(".cpp(") != std::string::npos ||
+         path::lower(bare).find(".h(") != std::string::npos)) return true;
     // ln's place for any source ("matrix.shl(12)", "list.hpp(40)", "...\include\string(40)")
     if (endsWith(bare, ')') && cdbPlace(bare)) return true;
     return false;
@@ -579,7 +579,7 @@ std::string dbg_shalimarRuntime(const std::string& assembly) {
     while (!first.empty() && first[first.size() - 1] == '\n') first.erase(first.size() - 1);
     while (!first.empty() && (first[first.size() - 1] == '\r' || first[first.size() - 1] == ' ')) first.erase(first.size() - 1);
     if (first.size() < 6 || first.compare(0, 2, "; ") != 0) return std::string();
-    const std::string ext = first.substr(first.size() - 4);
+    const std::string ext = path::lower(first.substr(first.size() - 4));
     if (ext != ".shl" && ext != ".shm") return std::string();
     const std::string runtime = shalimarRuntimeDir(ConfigDebug);
     return runtime.empty() ? std::string() : " " + quoted(runtime);

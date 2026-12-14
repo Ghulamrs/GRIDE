@@ -2045,6 +2045,8 @@ namespace Gride { namespace Services {
         Language SourceLanguage(GrideProject^ p, String^ src)
         {
             Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
+            // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++
+            if (lang == Language::C90 && PathUtil::HasExtension(src, ".c") && p->Folders != nullptr && GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11) lang = Language::Cpp11;
             if (lang == Language::Cpp11 && PathUtil::HasExtension(src, ".c") &&
                 RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))) == RideTool::C90) lang = Language::C90;
             return lang;
