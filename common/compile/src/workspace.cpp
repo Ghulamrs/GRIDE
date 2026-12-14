@@ -188,6 +188,26 @@ EntriesChange Workspace::writeAsPatterns(const std::string &project) const {
     return r;
 }
 
+std::map<std::string, std::string> Workspace::userNames() const {
+    std::map<std::string, std::string> names(data_->settings.paths.begin(), data_->settings.paths.end());
+    Context cx(*data_);
+    for (int round = 0; round < 8; ++round) {               // $(TI_PATH)/pdk: a name of another
+        bool changed = false;
+        for (std::map<std::string, std::string>::iterator it = names.begin(); it != names.end(); ++it) {
+            Words used = namesIn(it->second);
+            for (size_t i = 0; i < used.size(); ++i) {
+                std::map<std::string, std::string>::const_iterator by = names.find(used[i]);
+                if (by == names.end() || by == it) continue;
+                it->second = replaceAll(it->second, "$(" + used[i] + ")", by->second);
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    for (std::map<std::string, std::string>::iterator it = names.begin(); it != names.end(); ++it) it->second = cx.expand(it->second);
+    return names;
+}
+
 std::string Workspace::describe() const {
     return std::string("compile ") + GRIDE_COMPILE_NUMBER + ", toolchain.json " +
            (data_->defs.userChanges ? "with the user's changes" : "as shipped") + "; from " + tidy(data_->paths.programFolder);

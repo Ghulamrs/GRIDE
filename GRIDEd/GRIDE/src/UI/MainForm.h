@@ -128,6 +128,7 @@ namespace Gride { namespace UI {
         bool fullScreen;
         FormWindowState savedState;
         bool autoHidden;
+        bool bottomHidden;          // View > Output / Error Panel folded it (Grey's and White's toggle)
         bool updatingCombos;
         bool checkingDisk;
 
@@ -256,6 +257,7 @@ namespace Gride { namespace UI {
         bool IsLineNumbers();
         bool IsWhitespace();
         bool IsStatusBar();
+        bool IsBottomShown();
         bool IsSplit();
         bool IsFullScreen();
         bool IsSelectedExcluded();
@@ -286,8 +288,10 @@ namespace Gride { namespace UI {
         void OnDocumentActivated(Object^ sender, EventArgs^ e);
         void OnDocumentCaret(Object^ sender, EventArgs^ e);
         void OnDocumentDirty(Object^ sender, EventArgs^ e);
+        void OnDocumentClosed(Object^ sender, EventArgs^ e);
         void RescanClassView();
         bool classViewRescanQueued;
+        GrideSymbols::ProjectSymbols^ symbols;   // the workspace's sources and headers, one for every editor
         void OnPrintPage(Object^ sender, System::Drawing::Printing::PrintPageEventArgs^ e);
         // File menu
         void FileNewProject();
@@ -344,6 +348,20 @@ namespace Gride { namespace UI {
         void EditDelete();
         void EditSelectAll();
         void EditFind();
+        void EditFindNext();
+        // the editor's right-click "Open Document": the header an #include line names, found as the compiler finds it
+        static String^ IncludedName(String^ text);
+        String^ FindIncluded(String^ name, String^ fromFile);
+        void OnEditorMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e);
+        void OnOpenIncluded(Object^ sender, EventArgs^ e);
+        // Go to Definition (F12) and the symbols that colour locals, globals and functions (common\Symbols.h)
+        void EditGoToDefinition();
+        void EditGoToDeclaration();
+        void GoToNamed(bool declaration);
+        String^ ResolveInclude(String^ fromFile, String^ name) { return FindIncluded(name, fromFile); }
+        void AttachSymbols(EditorDocument^ d);
+        void ReadProjectSymbols();
+        void OnSymbolsRead();
         void EditReplace();
         void EditFindInFiles();
         void EditGoToLine();
@@ -363,6 +381,7 @@ namespace Gride { namespace UI {
         List<String^>^ FilesInScope(FindScope scope);
         // View
         void ViewStatusBar();
+        void ViewBottomPanel();
         void ViewFullScreen();
         void ViewZoomIn();
         void ViewZoomOut();

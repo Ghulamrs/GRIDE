@@ -779,7 +779,7 @@ std::string projectEntry(const std::string& where) {
     std::string leaf = where;
     const size_t slash = leaf.find_last_of("/\\");
     if (slash != std::string::npos) leaf.erase(0, slash + 1);
-    if ((leaf == ".project" || leaf == ".cproject" || leaf == ".ccsproject") && slash != std::string::npos)
+    if ((path::lower(leaf) == ".project" || path::lower(leaf) == ".cproject" || path::lower(leaf) == ".ccsproject") && slash != std::string::npos)
         return where.substr(0, slash);
     return where;
 }

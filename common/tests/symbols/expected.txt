@@ -1,0 +1,199 @@
+== cases\calc.c
+   4:8   macro      LIMIT          def
+   5:8   macro      SQUARE         def
+   7:4   variable   total          def
+   7:16  variable   cursor         def
+   8:14  variable   scale          def static
+   9:11  variable   shared         decl
+  10:12  variable   names          def
+  11:7   type       point          def
+  11:19  field      x              def of point
+  11:26  field      y              def of point
+  11:31  variable   origin         def
+  12:24  field      re             def
+  12:28  field      im             def
+  12:34  type       complex_t      def
+  13:21  type       u32            def
+  14:14  type       handler        def
+  15:5   type       colour         def
+  15:14  enumerator RED            def of colour
+  15:19  enumerator GREEN          def of colour
+  15:30  enumerator BLUE           def of colour
+  16:14  variable   hook           def static
+  18:4   function   add            def
+  18:12  parameter  a              def [18-23]
+  18:19  parameter  b              def [18-23]
+  20:8   local      sum            def [20-23]
+  25:14  function   mean           def static
+  25:30  parameter  values         def [25-35]
+  25:42  parameter  count          def [25-35]
+  27:11  local      acc            def [27-35]
+  28:8   local      i              def [28-35]
+  30:12  local      v              def [30-32]
+  33:13  local      k              def [33-35]
+  37:4   function   old_style      def
+  37:14  parameter  a              def [37-43]
+  37:17  parameter  b              def [37-43]
+  41:17  local      n              def [41-43]
+  45:4   function   main           def
+  47:17  local      p              def [47-55]
+  48:14  local      z              def [48-55]
+  49:8   local      flags          def [49-55]
+  50:16  local      c              def [50-55]
+  51:9   local      p2             def [51-55]
+  51:22  local      q              def [51-55]
+== cases\calc.h
+   2:8   macro      CALC_H         def
+   4:11  variable   total          decl
+   5:4   function   add            decl
+   6:7   function   average        decl
+== cases\shapes.cpp
+   7:6   type       Shape          def
+   9:4   function   Shape          def of Shape
+   9:29  parameter  name           def [9-9]
+  10:13  function   ~Shape         def of Shape
+  11:19  function   area           decl of Shape
+  12:23  function   name           def of Shape
+  14:16  field      name_          def of Shape
+  15:8   field      id_            def of Shape
+  18:6   type       Circle         def
+  20:13  function   Circle         decl of Circle
+  21:11  function   area           decl of Circle
+  23:11  field      radius_        def of Circle
+  26:8   function   Circle         def of Circle
+  26:22  parameter  r              def [26-26]
+  28:15  function   area           def of Circle
+  30:17  local      pi             def [30-32]
+  36:33  variable   registry       def static
+  37:4   variable   counter        def
+  40:2   function   largest        def
+  40:32  parameter  items          def [40-46]
+  42:6   local      best           def [42-46]
+  43:21  local      i              def [43-46]
+  48:4   function   main           def
+  50:16  local      c              def [50-62]
+  51:24  local      sizes          def [51-62]
+  53:11  local      big            def [53-62]
+  54:9   local      count          def [54-62]
+  58:35  local      e              def [58-60]
+== cases\review.c
+   2:8   macro      GLOB           def
+   3:7   type       node           def
+   3:18  field      count          def of node
+   3:38  field      next           def of node
+   4:4   variable   cfg            def
+   5:11  variable   hidden_here    def static
+   7:13  function   find           def
+   7:31  parameter  head           def [7-13]
+   7:41  parameter  k              def [7-13]
+   9:17  local      p              def [9-13]
+  15:5   type       colour         def
+  15:14  enumerator RED            def of colour
+  15:19  enumerator GREEN          def of colour
+  16:12  function   next_colour    def
+  16:36  parameter  c              def [16-16]
+  16:53  local      step           def [16-16]
+  18:4   function   main           def
+  18:13  parameter  argc           def [18-23]
+  18:25  parameter  argv           def [18-23]
+  20:9   local      c              def [20-23]
+  21:8   local      after          def [21-23]
+  26:5   function   twin           def
+  26:14  parameter  a              def [26-31]
+  26:21  parameter  b              def [26-31]
+  30:8   local      inside         def [30-31]
+  32:4   variable   g_after        def
+  37:4   variable   chosen         def
+  40:19  field      a              def
+  40:22  field      b              def
+  40:25  field      c              def
+  40:30  variable   table          def
+  43:4   variable   after_table    def
+  45:11  function   helper         def static
+  45:22  parameter  v              def [45-45]
+== cases\review.cpp
+   5:6   type       Stack          def
+   7:9   function   push           def of Stack
+   7:23  parameter  v              def [7-7]
+   8:9   function   operator==     def of Stack
+   8:33  parameter  other          def [8-8]
+   8:53  local      same           def [8-8]
+   9:4   function   operator bool  def of Stack
+   9:33  local      any            def [9-9]
+  10:5   function   ~Stack         def of Stack
+  10:19  local      gone           def [10-10]
+  12:19  field      items          def of Stack
+  15:6   type       W              def
+  17:4   function   W              def of W
+  17:10  parameter  x              def [17-17]
+  17:34  local      ctorlocal      def [17-17]
+  19:8   field      a_             def of W
+  20:8   field      b_             def of W
+  23:26  function   exported       def
+  23:39  parameter  z              def [23-23]
+  23:48  local      inner          def [23-23]
+  25:4   variable   g2             def
+  26:17  variable   gv             def
+  28:4   function   sum            def
+  28:32  parameter  v              def [28-35]
+  30:8   local      x              def [30-35]
+  31:15  local      e              def [31-35]
+  32:8   local      big            def [32-35]
+  33:8   local      later          def [33-35]
+== queries
+cases\calc.c:21 sum          local      -> cases\calc.c:20:8 local
+cases\calc.c:21 total        global     -> cases\calc.c:7:4 variable
+cases\calc.c:21 a            local      -> cases\calc.c:18:12 parameter
+cases\calc.c:53 add          function   -> cases\calc.c:18:4 function
+cases\calc.c:52 mean         function   -> cases\calc.c:25:14 function
+cases\calc.c:53 flags        local      -> cases\calc.c:49:8 local
+cases\calc.c:49 LIMIT        macro      -> cases\calc.c:4:8 macro
+cases\calc.c:50 GREEN        enumerator -> cases\calc.c:15:19 enumerator
+cases\calc.c:31 v            local      -> cases\calc.c:30:12 local
+cases\calc.c:33 k            local      -> cases\calc.c:33:13 local
+cases\calc.c:33 acc          local      -> cases\calc.c:27:11 local
+cases\calc.c:42 n            local      -> cases\calc.c:41:17 local
+cases\calc.c:42 a            local      -> cases\calc.c:37:14 parameter
+cases\calc.c:18 add          function   -> cases\calc.h:5:4 function
+cases\calc.h:5 add          function   -> cases\calc.c:18:4 function
+cases\calc.c:48 complex_t    type       -> cases\calc.c:12:34 type
+cases\calc.c:53 printf       none       -> not found
+cases\calc.c:7 total        global     -> cases\calc.h:4:11 variable
+cases\calc.c:53 p            local      -> cases\calc.c:47:17 local
+cases\calc.c:53 x            field      -> cases\calc.c:11:19 field
+cases\shapes.cpp:31 radius_      field      -> cases\shapes.cpp:23:11 field
+cases\shapes.cpp:31 pi           local      -> cases\shapes.cpp:30:17 local
+cases\shapes.cpp:52 c            local      -> cases\shapes.cpp:50:16 local
+cases\shapes.cpp:53 largest      function   -> cases\shapes.cpp:40:2 function
+cases\shapes.cpp:57 counter      global     -> cases\shapes.cpp:37:4 variable
+cases\shapes.cpp:59 e            local      -> cases\shapes.cpp:58:35 local
+cases\shapes.cpp:57 e            none       -> not found
+cases\shapes.cpp:45 best         local      -> cases\shapes.cpp:42:6 local
+cases\shapes.cpp:44 i            local      -> cases\shapes.cpp:43:21 local
+cases\shapes.cpp:52 area         function   -> cases\shapes.cpp:28:15 function
+cases\shapes.cpp:50 Circle       type       -> cases\shapes.cpp:18:6 type
+cases\review.c:10 head         local      -> cases\review.c:7:31 parameter
+cases\review.c:11 p            local      -> cases\review.c:9:17 local
+cases\review.c:10 cfg          global     -> cases\review.c:4:4 variable
+cases\review.c:12 .count       field      -> cases\review.c:3:18 field
+cases\review.c:12 k            local      -> cases\review.c:7:41 parameter
+cases\review.c:16 step         local      -> cases\review.c:16:53 local
+cases\review.c:22 argv         local      -> cases\review.c:18:25 parameter
+cases\review.c:22 after        local      -> cases\review.c:21:8 local
+cases\review.c:30 inside       local      -> cases\review.c:30:8 local
+cases\review.c:32 g_after      global     -> cases\review.c:32:4 variable
+cases\review.c:37 chosen       global     -> cases\review.c:37:4 variable
+cases\review.c:43 after_table  global     -> cases\review.c:43:4 variable
+cases\review.c:46 helper       function   -> cases\review.c:45:11 function
+cases\calc.c:21 hidden_here  none       -> not found
+cases\review.c:5 hidden_here  global     -> cases\review.c:5:11 variable
+cases\review.cpp:8 same         local      -> cases\review.cpp:8:53 local
+cases\review.cpp:9 any          local      -> cases\review.cpp:9:33 local
+cases\review.cpp:17 ctorlocal    local      -> cases\review.cpp:17:34 local
+cases\review.cpp:23 inner        local      -> cases\review.cpp:23:48 local
+cases\review.cpp:23 z            local      -> cases\review.cpp:23:39 parameter
+cases\review.cpp:30 Stack        type       -> cases\review.cpp:5:6 type
+cases\review.cpp:31 e            local      -> cases\review.cpp:31:15 local
+cases\review.cpp:33 later        local      -> cases\review.cpp:33:8 local
+cases\review.cpp:25 g2           global     -> cases\review.cpp:25:4 variable
+cases\review.cpp:7 .push_back   none       -> not found

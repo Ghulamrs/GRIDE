@@ -346,6 +346,9 @@ std::atomic<int> nextRunner{GRIDE_RUN_PROGRAM};
 std::atomic<bool> builtEmulateOnly{false};
 // Whether the next gride_build_target is a Rebuild (bridge.h): taken by it and reset.
 std::atomic<bool> rebuildNext{false};
+// The source the next gride_build_target compiles alone (bridge.h): set on the window's thread before the job starts.
+// a function's own, made at its first call: a global std::string here stopped White before main (2026-12-10)
+std::string& compileFileNext() { static std::string* next = new std::string(); return *next; }
 
 // **Which builds compile.dll plans** (block.h; the design's step 5): a GRIDE project's, for Windows and the
 // C6747. Empty when it plans this one; else why the build is White's own planner's.
@@ -1968,6 +1971,7 @@ GRIDEBuild* gride_build_target(GRIDEProject* project, const char* cc1, const cha
     if (whyNotBlock(project, arch).empty()) {
         editor::block::Asked asked = askedOf(project, arch, config);
         asked.rebuild = rebuild;
+        asked.file.swap(compileFileNext());
         asked.emulating = nextRunner.load() == GRIDE_RUN_EMULATOR;
         builtEmulateOnly = project->project.emulateOnly();
 
@@ -2014,6 +2018,24 @@ const char* gride_project_block_why_not(GRIDEProject* project, const char* arch)
 }
 
 void gride_rebuild_next(int rebuild) { rebuildNext = rebuild != 0; }
+
+void gride_compile_file_next(const char* source) { compileFileNext() = source ? source : ""; }
+
+char* gride_project_outputs(GRIDEProject* project, const char* arch, int config) {
+    if (!project) return give(std::string());
+    std::string program, objects;
+    if (whyNotBlock(project, arch).empty()) {
+        editor::block::outputs(askedOf(project, arch, config), program, objects);
+        return give(program + "\n" + objects);
+    }
+    // White's own planner: the program it names; on the C6747 the .out beside it (compile.cpp, makeTiProgram)
+    program = project->program.empty() ? project->project.targetProgram() : project->program;
+    if (arch && std::string(arch) == "tms6747") {
+        if (program.size() > 4 && _stricmp(program.c_str() + program.size() - 4, ".exe") == 0) program.resize(program.size() - 4);
+        program += ".out";
+    }
+    return give(program + "\n");
+}
 
 char* gride_project_dry_run(GRIDEProject* project, const char* arch, int config) {
     if (!whyNotBlock(project, arch).empty()) return give(std::string());

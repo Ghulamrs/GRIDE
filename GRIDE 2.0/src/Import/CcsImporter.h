@@ -40,6 +40,8 @@ namespace Gride
             CcsWorkspace^ ws = nullptr;
             String^ wsDir = CcsWorkspace::WorkspaceOf(dir);
             if (wsDir->Length > 0) { String^ error; ws = CcsWorkspace::Read(wsDir, error); }
+            // settings.json's "paths", read again for each project: a name added there is taken at the next open
+            try { CcsReading::UserNames = GrideBlock::Block::UserNames(); } catch (Exception^) { CcsReading::UserNames = nullptr; }
             CcsReading^ r = CcsReading::Read(dir, CompilerRoot(), ws);
             return FromReading(r);
         }
@@ -133,6 +135,7 @@ namespace Gride
                 shown->Name = c->Name;
                 shown->Options->AddRange(c->Mapped);
                 for each (String^ cmd in c->Link->CmdFiles) shown->Options->Add("linker command file: " + cmd);
+                for each (String^ m in c->Missing) shown->Options->Add("WARNING, not on this machine: " + m);
                 for each (String^ u in c->Unsupported) shown->Options->Add("not supported, GRIDE's default instead: " + u);
                 for each (String^ o in c->OwnInstead) shown->Options->Add("GRIDE's own instead of: " + o);
                 for each (String^ e in c->Excluded) shown->Options->Add("excluded from the build: " + e);

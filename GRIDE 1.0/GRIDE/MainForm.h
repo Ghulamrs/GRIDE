@@ -7,6 +7,7 @@
 #include "DebugView.h"
 #include "ErrorList.h"
 #include "../../common/AboutBox.h"
+#include "../../common/Symbols.h"
 #include <cstring>
 #include <msclr/auto_handle.h>
 
@@ -668,6 +669,104 @@ public:
     }
 };
 
+// **The Properties pane** (View > Properties, as Black's and Grey's): what the project pane's selection is, read
+// only - a file's name, place, size, age and language, or the project's settings. A project's are changed where
+// White changes them: Project > Properties names the editors.
+public ref class FileFacts {
+    String^ name_; String^ full_; String^ relative_; String^ modified_; String^ language_; String^ group_;
+    bool exists_; Int64 size_;
+public:
+    FileFacts(String^ full, String^ root, String^ group) {
+        full_ = full;
+        name_ = System::IO::Path::GetFileName(full);
+        relative_ = root != nullptr && full->StartsWith(root, StringComparison::OrdinalIgnoreCase)
+                        ? full->Substring(root->Length)->TrimStart('\\', '/') : full;
+        group_ = group;
+        exists_ = System::IO::File::Exists(full);
+        size_ = exists_ ? (gcnew System::IO::FileInfo(full))->Length : 0;
+        modified_ = exists_ ? System::IO::File::GetLastWriteTime(full).ToString("yyyy-MM-dd HH:mm:ss") : "";
+        String^ ext = System::IO::Path::GetExtension(full)->ToLowerInvariant();
+        language_ = ext == ".c" ? "C" : ext == ".cpp" || ext == ".cc" || ext == ".cxx" ? "C++" : ext == ".shl" ? "Shalimar"
+                  : ext == ".h" || ext == ".hpp" || ext == ".hh" || ext == ".hxx" ? "header" : ext == ".s" || ext == ".asm" ? "assembly"
+                  : ext == ".cmd" ? "linker command file" : ext == ".json" || ext == ".pro" ? "JSON" : "other";
+    }
+    [System::ComponentModel::Category("File")] property String^ FileName { String^ get() { return name_; } }
+    [System::ComponentModel::Category("File")] property String^ FullPath { String^ get() { return full_; } }
+    [System::ComponentModel::Category("File")] property String^ RelativePath { String^ get() { return relative_; } }
+    [System::ComponentModel::Category("File")] property bool Exists { bool get() { return exists_; } }
+    [System::ComponentModel::Category("File")] property Int64 SizeBytes { Int64 get() { return size_; } }
+    [System::ComponentModel::Category("File")] property String^ Modified { String^ get() { return modified_; } }
+    [System::ComponentModel::Category("Build")] property String^ Group { String^ get() { return group_; } }
+    [System::ComponentModel::Category("Build")] property String^ Language { String^ get() { return language_; } }
+};
+
+public ref class ProjectFacts {
+public:
+    String^ name_; String^ folder_; String^ kind_; String^ target_; String^ configuration_; String^ toolchain_;
+    String^ includes_; String^ libraries_; String^ program_; String^ arguments_; String^ planner_;
+    [System::ComponentModel::Category("General")] property String^ Name { String^ get() { return name_; } }
+    [System::ComponentModel::Category("General")] property String^ Folder { String^ get() { return folder_; } }
+    [System::ComponentModel::Category("General")] property String^ Kind { String^ get() { return kind_; } }
+    [System::ComponentModel::Category("General"), System::ComponentModel::Description("The Target menu.")]
+    property String^ Target { String^ get() { return target_; } }
+    [System::ComponentModel::Category("General"), System::ComponentModel::Description("The project's toolchain word; Tools names a compiler for the file in front.")]
+    property String^ Toolchain { String^ get() { return toolchain_; } }
+    [System::ComponentModel::Category("Active Configuration"), System::ComponentModel::Description("Build > Configuration.")]
+    property String^ Configuration { String^ get() { return configuration_; } }
+    [System::ComponentModel::Category("Paths"), System::ComponentModel::Description("Project > Include Paths.")]
+    property String^ IncludePaths { String^ get() { return includes_; } }
+    [System::ComponentModel::Category("Paths"), System::ComponentModel::Description("Project > Libraries.")]
+    property String^ Libraries { String^ get() { return libraries_; } }
+    [System::ComponentModel::Category("Output")] property String^ Program { String^ get() { return program_; } }
+    [System::ComponentModel::Category("Run"), System::ComponentModel::Description("Build > Command-line arguments.")]
+    property String^ ProgramArguments { String^ get() { return arguments_; } }
+    [System::ComponentModel::Category("Build"), System::ComponentModel::Description("compile.dll's plan, or White's own planner and why.")]
+    property String^ Planner { String^ get() { return planner_; } }
+};
+
+// **Project > Properties** (Alt+F7, as Black's and Grey's): the project's settings, and a button for each of White's
+// editors of them; the one chosen opens when this closes.
+public ref class ProjectPropertiesDialog : public Form {
+public:
+    String^ chosen;
+    ProjectPropertiesDialog(ProjectFacts^ facts, bool ccs) {
+        Text = "Project Properties - " + facts->Name;
+        FormBorderStyle = System::Windows::Forms::FormBorderStyle::Sizable;
+        StartPosition = FormStartPosition::CenterParent;
+        MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
+        ClientSize = System::Drawing::Size(560, 460);
+        PropertyGrid^ grid = gcnew PropertyGrid();
+        grid->SetBounds(8, 8, 544, 400);
+        grid->Anchor = AnchorStyles::Top | AnchorStyles::Bottom | AnchorStyles::Left | AnchorStyles::Right;
+        grid->ToolbarVisible = false;
+        grid->SelectedObject = facts;
+        Controls->Add(grid);
+        array<String^>^ labels = gcnew array<String^>{ "Include Paths...", "Libraries...", ccs ? "CCS Mapping..." : "Compiler Options..." };
+        for (int i = 0; i < labels->Length; ++i) {
+            Button^ b = gcnew Button();
+            b->Text = labels[i];
+            b->Tag = labels[i];
+            b->SetBounds(8 + i * 128, 420, 120, 28);
+            b->Anchor = AnchorStyles::Bottom | AnchorStyles::Left;
+            b->Enabled = !ccs || i == 2;
+            b->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::Choose);
+            Controls->Add(b);
+        }
+        Button^ close = gcnew Button();
+        close->Text = "Close";
+        close->DialogResult = System::Windows::Forms::DialogResult::Cancel;
+        close->SetBounds(472, 420, 80, 28);
+        close->Anchor = AnchorStyles::Bottom | AnchorStyles::Right;
+        Controls->Add(close);
+        CancelButton = close;
+    }
+private:
+    void Choose(Object^ sender, EventArgs^) {
+        chosen = safe_cast<String^>(safe_cast<Button^>(sender)->Tag);
+        DialogResult = System::Windows::Forms::DialogResult::OK;
+    }
+};
+
 public ref class MainForm : public Form {
 public:
     MainForm() { Start(nullptr, nullptr); }
@@ -684,7 +783,7 @@ protected:
         // The files the project's patterns give are looked up again when the window comes forward (the design's 3.4):
         // a file another program put into the project's folder, or took out of it, is then in the tree without
         // the .pro being touched.
-        if (started_ && project_ != nullptr && gride_project_refresh_files(project_)) FillTree();
+        if (started_ && project_ != nullptr && gride_project_refresh_files(project_)) { FillTree(); ReadProjectSymbols(); }
     }
 
     virtual void OnResize(EventArgs^ e) override {
@@ -927,6 +1026,10 @@ private:
 
     String^ path_;
     String^ projectDirectory_;
+    // the project's sources and headers, for the colours of locals, globals and functions and Go to definition
+    // (common\Symbols.h, 2026-12-11)
+    GrideSymbols::ProjectSymbols^ symbols_;
+    bool namesOn_;      // the file in front is C or C++: its names are coloured from the symbols
     String^ needle_;
     bool colouring_;
 
@@ -1186,6 +1289,9 @@ private:
         live_->Add(save);
         saveAsItem_ = gcnew ToolStripMenuItem("Save as...", nullptr, gcnew EventHandler(this, &MainForm::OnSaveAs));
         file->DropDownItems->Add(saveAsItem_);
+        ToolStripMenuItem^ saveAll = Item("Save all", Keys::Control | Keys::Shift | Keys::S, gcnew EventHandler(this, &MainForm::OnSaveAll));
+        file->DropDownItems->Add(saveAll);
+        live_->Add(saveAll);
         file->DropDownItems->Add(gcnew ToolStripSeparator());
         ToolStripMenuItem^ exit = Item("Exit", Keys::Control | Keys::Q, gcnew EventHandler(this, &MainForm::OnExit));
         file->DropDownItems->Add(exit);
@@ -1210,6 +1316,9 @@ private:
         // The last of the Find group: every file under a folder, or the files by name, the hits in the Console.
         edit->DropDownItems->Add(Item("Find in Files...", Keys::Control | Keys::Shift | Keys::F,
                                       gcnew EventHandler(this, &MainForm::OnFindInFiles)));
+        edit->DropDownItems->Add(Item("Go to line...", Keys::Control | Keys::G, gcnew EventHandler(this, &MainForm::OnGoToLine)));
+        edit->DropDownItems->Add(Item("Go to definition", Keys::F12, gcnew EventHandler(this, &MainForm::OnGoToDefinition)));
+        edit->DropDownItems->Add(Item("Go to declaration", Keys::Control | Keys::F12, gcnew EventHandler(this, &MainForm::OnGoToDeclaration)));
         edit->DropDownItems->Add(gcnew ToolStripSeparator());
         edit->DropDownItems->Add(
             Item("Re-indent", Keys::Control | Keys::L, gcnew EventHandler(this, &MainForm::OnLayOut)));
@@ -1233,6 +1342,7 @@ private:
             recentMenu_->DropDownItems->Add(one);
         }
         project->DropDownItems->Add(recentMenu_);
+        project->DropDownItems->Add("Import CCS project...", nullptr, gcnew EventHandler(this, &MainForm::OnImportCcs));
         projSaveAs_ = gcnew ToolStripMenuItem("Save As...", nullptr,
                                               gcnew EventHandler(this, &MainForm::OnSaveProjectAs));
         project->DropDownItems->Add(projSaveAs_);
@@ -1263,6 +1373,10 @@ private:
         projLibraries_ = gcnew ToolStripMenuItem("Libraries...", nullptr,
                                                  gcnew EventHandler(this, &MainForm::OnProjectLibraries));
         project->DropDownItems->Add(projLibraries_);
+        ccsMappingItem_ = gcnew ToolStripMenuItem("CCS Mapping...", nullptr, gcnew EventHandler(this, &MainForm::OnCcsMapping));
+        project->DropDownItems->Add(ccsMappingItem_);
+        project->DropDownItems->Add(gcnew ToolStripSeparator());
+        project->DropDownItems->Add(Item("Properties...", Keys::Alt | Keys::F7, gcnew EventHandler(this, &MainForm::OnProjectProperties)));
         project->DropDownOpening += gcnew EventHandler(this, &MainForm::OnProjectMenuOpening);
 
         ToolStripMenuItem^ build = gcnew ToolStripMenuItem("&Build");
@@ -1340,6 +1454,8 @@ private:
         buildLogItem_ = gcnew ToolStripMenuItem("Show build log", nullptr,
                                                 gcnew EventHandler(this, &MainForm::OnShowBuildLog));
         build->DropDownItems->Add(buildLogItem_);
+        build->DropDownItems->Add("Show map file (C6747)", nullptr, gcnew EventHandler(this, &MainForm::OnShowMapFile));
+        build->DropDownItems->Add("Preprocess file (.pp)", nullptr, gcnew EventHandler(this, &MainForm::OnPreprocess));
 
         ToolStripMenuItem^ debug = gcnew ToolStripMenuItem("&Debug");
         debugItem_ = Item("Start / continue", Keys::F8, gcnew EventHandler(this, &MainForm::OnDebug));
@@ -1404,6 +1520,9 @@ private:
                          gcnew EventHandler(this, &MainForm::OnTogglePane));
         paneItem_->Checked = true;
         view->DropDownItems->Add(paneItem_);
+        // F4 stays Build project, RIDE's key; Black and Grey give it to this pane.
+        propsItem_ = Item("Show properties", Keys::None, gcnew EventHandler(this, &MainForm::OnToggleProps));
+        view->DropDownItems->Add(propsItem_);
 
         panelItem_ = Item("Show bottom panel", Keys::Control | Keys::E,
                           gcnew EventHandler(this, &MainForm::OnTogglePanel));
@@ -1665,7 +1784,21 @@ private:
         treeMenu_->Items->Add(treeShow_);
         treeMenu_->Opening += gcnew System::ComponentModel::CancelEventHandler(this, &MainForm::OnTreeMenuOpening);
         tree_->ContextMenuStrip = treeMenu_;
-        upper->Panel1->Controls->Add(tree_);
+        // the project pane over the Properties pane (View > Show properties), which starts folded
+        side_ = gcnew SplitContainer();
+        side_->Dock = DockStyle::Fill;
+        side_->Orientation = Orientation::Horizontal;
+        side_->SplitterWidth = 7;
+        side_->BackColor = System::Drawing::SystemColors::Control;
+        side_->Panel1->Controls->Add(tree_);
+        props_ = gcnew PropertyGrid();
+        props_->Dock = DockStyle::Fill;
+        props_->ToolbarVisible = false;
+        props_->HelpVisible = true;
+        side_->Panel2->Controls->Add(props_);
+        side_->Panel2Collapsed = true;
+        tree_->AfterSelect += gcnew TreeViewEventHandler(this, &MainForm::OnTreeSelected);
+        upper->Panel1->Controls->Add(side_);
 
         sheets_ = gcnew System::Collections::Generic::List<Sheet^>();
         files_ = gcnew ClosableTabControl();
@@ -2232,21 +2365,57 @@ private:
     System::Windows::Forms::ContextMenuStrip^ EditMenuFor(RichTextBox^ box) {
         System::Windows::Forms::ContextMenuStrip^ menu = gcnew System::Windows::Forms::ContextMenuStrip();
         // First, where it is looked for: a header the line or the selection names, opened as a compiler finds it.
-        menu->Items->Add("Open header", nullptr, gcnew EventHandler(this, &MainForm::OnOpenHeader));
+        menu->Items->Add("Open header", nullptr, gcnew EventHandler(this, &MainForm::OnOpenHeader))->Name = "open";
+        ToolStripSeparator^ openBar = gcnew ToolStripSeparator();
+        openBar->Name = "openBar";
+        menu->Items->Add(openBar);
+        // Go to definition (F12): the name right-clicked, where the project declares it
+        ToolStripMenuItem^ definition = safe_cast<ToolStripMenuItem^>(menu->Items->Add("Go to definition", nullptr, gcnew EventHandler(this, &MainForm::OnGoToDefinition)));
+        definition->Name = "definition";
+        definition->ShortcutKeyDisplayString = "F12";
+        ToolStripMenuItem^ declaration = safe_cast<ToolStripMenuItem^>(menu->Items->Add("Go to declaration", nullptr, gcnew EventHandler(this, &MainForm::OnGoToDeclaration)));
+        declaration->Name = "declaration";
+        declaration->ShortcutKeyDisplayString = "Ctrl+F12";
         menu->Items->Add(gcnew ToolStripSeparator());
-        menu->Items->Add("Undo", nullptr, gcnew EventHandler(this, &MainForm::OnUndo));
-        menu->Items->Add("Redo", nullptr, gcnew EventHandler(this, &MainForm::OnRedo));
+        menu->Items->Add("Undo", nullptr, gcnew EventHandler(this, &MainForm::OnUndo))->Name = "undo";
+        menu->Items->Add("Redo", nullptr, gcnew EventHandler(this, &MainForm::OnRedo))->Name = "redo";
         menu->Items->Add(gcnew ToolStripSeparator());
-        menu->Items->Add("Cut", nullptr, gcnew EventHandler(this, &MainForm::OnCut));
-        menu->Items->Add("Copy", nullptr, gcnew EventHandler(this, &MainForm::OnCopy));
-        menu->Items->Add("Paste", nullptr, gcnew EventHandler(this, &MainForm::OnPaste));
+        menu->Items->Add("Cut", nullptr, gcnew EventHandler(this, &MainForm::OnCut))->Name = "cut";
+        menu->Items->Add("Copy", nullptr, gcnew EventHandler(this, &MainForm::OnCopy))->Name = "copy";
+        menu->Items->Add("Paste", nullptr, gcnew EventHandler(this, &MainForm::OnPaste))->Name = "paste";
         menu->Items->Add(gcnew ToolStripSeparator());
-        menu->Items->Add("Select all", nullptr, gcnew EventHandler(this, &MainForm::OnSelectAll));
+        menu->Items->Add("Select all", nullptr, gcnew EventHandler(this, &MainForm::OnSelectAll))->Name = "all";
         // Before it opens: Cut and Copy want a selection, Paste text on the
         // clipboard, Undo and Redo something to undo or redo.
         menu->Opening += gcnew System::ComponentModel::CancelEventHandler(this, &MainForm::OnEditMenuOpening);
         menu->Tag = box;
+        box->MouseDown += gcnew MouseEventHandler(this, &MainForm::OnEditorMouseDown);
+        box->MouseDoubleClick += gcnew MouseEventHandler(this, &MainForm::OnEditorDoubleClick);
         return menu;
+    }
+
+    // **Where the right button was last pressed**, and when: the menu acts there, and the menu key or Shift+F10 at the
+    // caret - the mouse pointer resting over the text is not a click (the review of 2026-12-11)
+    RichTextBox^ rightBox_;
+    int rightIndex_;
+    int rightTick_;
+    void OnEditorMouseDown(Object^ sender, MouseEventArgs^ e) {
+        if (e->Button != System::Windows::Forms::MouseButtons::Right) return;
+        rightBox_ = safe_cast<RichTextBox^>(sender);
+        rightIndex_ = rightBox_->GetCharIndexFromPosition(e->Location);
+        rightTick_ = Environment::TickCount;
+    }
+
+    // a double-click selects the whole name under it, `set_motor_speed` with its underscores (2026-12-14): the box's
+    // own word stops at '_'
+    void OnEditorDoubleClick(Object^ sender, MouseEventArgs^ e) {
+        if (e->Button != System::Windows::Forms::MouseButtons::Left) return;
+        RichTextBox^ box = safe_cast<RichTextBox^>(sender);
+        String^ text = box->Text;
+        int i = box->GetCharIndexFromPosition(e->Location), start, length;
+        if (i > 0 && i <= text->Length && (i == text->Length || !GrideSymbols::ProjectSymbols::IdentChar(text[i])) &&
+            GrideSymbols::ProjectSymbols::IdentChar(text[i - 1])) --i;
+        if (GrideSymbols::ProjectSymbols::NameSpan(text, i, start, length)) box->Select(start, length);
     }
 
     void OnEditMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^) {
@@ -2254,18 +2423,25 @@ private:
             safe_cast<System::Windows::Forms::ContextMenuStrip^>(sender);
         RichTextBox^ box = safe_cast<RichTextBox^>(menu->Tag);
         bool selected = box->SelectionLength > 0;
-        // Open header and its separator are items 0 and 1; the editing ones follow.
-        menu->Items[2]->Enabled = box->CanUndo;
-        menu->Items[3]->Enabled = box->CanRedo;
-        menu->Items[5]->Enabled = selected;
-        menu->Items[6]->Enabled = selected;
-        menu->Items[7]->Enabled = Clipboard::ContainsText();
-        menu->Items[9]->Enabled = box->TextLength > 0;
+        // the items by name: Open header and its bar first, then Go to definition, then the editing ones
+        menu->Items["undo"]->Enabled = box->CanUndo;
+        menu->Items["redo"]->Enabled = box->CanRedo;
+        menu->Items["cut"]->Enabled = selected;
+        menu->Items["copy"]->Enabled = selected;
+        menu->Items["paste"]->Enabled = Clipboard::ContainsText();
+        menu->Items["all"]->Enabled = box->TextLength > 0;
 
-        // The selection when there is one, else the line the caret is on.
-        String^ text = box->SelectedText;
+        // The line right-clicked (the caret's when the menu came from the keyboard); a selection there is taken as a name.
+        int at = rightBox_ == box && Environment::TickCount - rightTick_ < 1500 ? rightIndex_ : box->SelectionStart;
+        // a right-click away from the selection puts the caret where it was made: Go to definition acts on the name
+        if (at < box->SelectionStart || at > box->SelectionStart + box->SelectionLength) box->Select(at, 0);
+        int wordStart;
+        menu->Items["definition"]->Enabled = GrideSymbols::ProjectSymbols::WordAt(box->Text, box->SelectionStart, wordStart) != nullptr;
+        menu->Items["declaration"]->Enabled = menu->Items["definition"]->Enabled;
+        bool inSelection = box->SelectionLength > 0 && at >= box->SelectionStart && at <= box->SelectionStart + box->SelectionLength;
+        String^ text = inSelection ? box->SelectedText : String::Empty;
         if (String::IsNullOrEmpty(text)) {
-            int line = box->GetLineFromCharIndex(box->SelectionStart);
+            int line = box->GetLineFromCharIndex(at);
             int from = box->GetFirstCharIndexFromLine(line);
             int to = box->GetFirstCharIndexFromLine(line + 1);
             if (to < 0) to = box->TextLength;
@@ -2273,22 +2449,83 @@ private:
         }
         Utf8 said(text);
         String^ name = FromUtf8(gride_header_named(said.c()));
-        ToolStripItem^ open = menu->Items[0];
-        menu->Items[1]->Visible = name->Length > 0;
+        ToolStripItem^ open = menu->Items["open"];
+        menu->Items["openBar"]->Visible = name->Length > 0;
         open->Visible = name->Length > 0;
         if (name->Length == 0) return;
+        // looked for when it is chosen, not as the menu opens: an include folder on a network share that does not
+        // answer held the menu back (the review of 2026-12-11)
+        open->Tag = name;
+        open->Enabled = true;
+        open->Text = "Open document \"" + name + "\"";
+        open->ToolTipText = nullptr;
+    }
+
+    // the symbols, made once, with the header finder Open header has
+    void EnsureSymbols() {
+        if (symbols_ != nullptr) return;
+        symbols_ = gcnew GrideSymbols::ProjectSymbols();
+        symbols_->FindInclude = gcnew GrideSymbols::IncludeResolver(this, &MainForm::ResolveInclude);
+    }
+    String^ ResolveInclude(String^ from, String^ name) {
+        Utf8 wanted(name);
+        Utf8 at(from == nullptr ? String::Empty : from);
+        String^ found = FromUtf8(gride_find_header(project_, at.c(), wanted.c()));
+        return found->Length > 0 ? found : nullptr;
+    }
+
+    // **Go to declaration** (Ctrl+F12, 2026-12-14): a function's prototype, a global's extern - and on one, its definition
+    void OnGoToDeclaration(Object^, EventArgs^) { GoToNamed(true); }
+
+    // **Go to definition** (F12, and the right-click menu; the user, 2026-12-11): the name at the caret, among the
+    // function's locals and parameters first, then in the project's sources and headers - a definition before a
+    // declaration, and on a function's definition its prototype (common\SymbolScan.h).
+    void OnGoToDefinition(Object^, EventArgs^) { GoToNamed(false); }
+
+    void GoToNamed(bool declaration) {
+        if (text_ == nullptr) return;
+        EnsureSymbols();
+        String^ file; String^ message; int line, column;
+        if (!symbols_->GoTo(text_->Text, text_->SelectionStart, path_, declaration, file, line, column, message)) {
+            what_->Text = message;
+            return;
+        }
+        if (!SamePath(path_, file)) OpenPath(file);
+        if (SamePath(path_, file)) {
+            GoTo(line, 1);
+            // the column is a character's, where GoTo's is a compiler's byte: the caret put there by characters
+            int at = text_->GetFirstCharIndexFromLine(line - 1);
+            if (at >= 0) { text_->Select(Math::Min(at + column, text_->TextLength), 0); text_->ScrollToCaret(); }
+        }
+        what_->Text = message;
+    }
+
+    // the project's sources and headers, read on a thread of their own; the names are coloured when they are in
+    void ReadProjectSymbols() {
+        EnsureSymbols();
+        System::Collections::Generic::List<String^>^ files = gcnew System::Collections::Generic::List<String^>();
+        if (project_ != nullptr && gride_project_loaded(project_) != 0) {
+            int groups = gride_project_groups(project_);
+            for (int group = 0; group < groups; ++group) {
+                int count = gride_project_files(project_, group);
+                for (int file = 0; file < count; ++file) {
+                    Utf8 rel(FromUtf8(gride_project_file(project_, group, file)));
+                    files->Add(FromUtf8(gride_project_absolute(project_, rel.c())));
+                }
+            }
+        }
+        symbols_->ReadFilesInBackground(files, this, gcnew Action(this, &MainForm::OnSymbolsRead));
+    }
+
+    void OnSymbolsRead() { Recolour(); }
+
+    void OnOpenHeader(Object^ sender, EventArgs^) {
+        String^ name = safe_cast<String^>(safe_cast<ToolStripItem^>(sender)->Tag);
+        if (name == nullptr || name->Length == 0) return;
         Utf8 wanted(name);
         Utf8 from(path_ == nullptr ? String::Empty : path_);
         String^ found = FromUtf8(gride_find_header(project_, from.c(), wanted.c()));
-        open->Tag = found->Length > 0 ? found : nullptr;
-        open->Enabled = found->Length > 0;
-        open->Text = found->Length > 0 ? "Open \"" + name + "\"" : "\"" + name + "\" is not in any include folder";
-        open->ToolTipText = found;
-    }
-
-    void OnOpenHeader(Object^ sender, EventArgs^) {
-        String^ found = safe_cast<String^>(safe_cast<ToolStripItem^>(sender)->Tag);
-        if (found == nullptr || found->Length == 0) return;
+        if (found->Length == 0) { what_->Text = "\"" + name + "\" is not in any include folder"; return; }
         OpenPath(found);
         what_->Text = found;
     }
@@ -2347,6 +2584,8 @@ private:
     // than whenever the finalizer gets round to them; the stopped-line highlight goes if it was here.
     void DropSheet(Sheet^ sheet) {
         if (highlightSheet_ == sheet) { highlightSheet_ = nullptr; highlightRow_ = -1; }
+        // its symbols: a project file's are its disk's again, any other's forgotten (the review of 2026-12-11)
+        if (symbols_ != nullptr && sheet->path != nullptr) symbols_->Closed(sheet->path);
         sheets_->Remove(sheet);
         files_->TabPages->Remove(sheet->page);
         System::Windows::Forms::ContextMenuStrip^ menu = sheet->box->ContextMenuStrip;
@@ -2794,10 +3033,13 @@ private:
         stopBar_->BringToFront();
     }
 
-    // Colours one line's runs from the lexer's kinds, starting at character at.
-    void ColourRuns(int at, array<Byte>^ bytes, array<Byte>^ kinds, int howMany) {
+    // Colours one line's runs from the lexer's kinds, starting at character at; row is the line's (0-based), and a
+    // plain run's names are coloured as the project's symbols say - a local, a global, a function - in C and C++.
+    void ColourRuns(int at, int row, array<Byte>^ bytes, array<Byte>^ kinds, int howMany) {
         int column = 0;
         int byte = 0;
+        bool names = namesOn_ && symbols_ != nullptr;
+        String^ line = names ? System::Text::Encoding::UTF8->GetString(bytes, 0, howMany) : nullptr;
         while (byte < howMany) {
             Byte kind = kinds[byte];
             int end = byte;
@@ -2807,6 +3049,8 @@ private:
             if (width > 0 && kind != GRIDE_KIND_NORMAL) {
                 text_->Select(at + column, width);
                 text_->SelectionColor = ColourOf(kind);
+            } else if (width > 0 && names) {
+                ColourNames(at, row, line, column, column + width);
             }
             column += width;
             byte = end;
@@ -2835,6 +3079,13 @@ private:
         try {
             array<String^>^ all = text_->Lines;
             int language = LanguageNow();
+            // the file's names: read when it is first coloured, then after a pause in typing (OnSettled) - not at
+            // each scroll's recolour (the review of 2026-12-11)
+            namesOn_ = path_ != nullptr && GrideSymbols::ProjectSymbols::Readable(path_);
+            if (namesOn_) {
+                EnsureSymbols();
+                if (!symbols_->Has(path_)) symbols_->SetText(path_, text_->Text);
+            }
 
             int top = text_->GetLineFromCharIndex(
                 text_->GetCharIndexFromPosition(System::Drawing::Point(1, 1)));
@@ -2872,7 +3123,7 @@ private:
                 array<Byte>^ kinds = Lex(all[row], language, state, bytes, howMany);
                 int at = text_->GetFirstCharIndexFromLine(row);
                 if (at < 0) break;
-                ColourRuns(at, bytes, kinds, howMany);
+                ColourRuns(at, row, bytes, kinds, howMany);
             }
 
             text_->Select(caret, length);
@@ -2887,6 +3138,7 @@ private:
 
     void OnSettled(Object^, EventArgs^) {
         settle_->Stop();
+        if (symbols_ != nullptr && text_ != nullptr && path_ != nullptr) symbols_->SetText(path_, text_->Text);
         Recolour();
     }
 
@@ -2897,6 +3149,7 @@ private:
         BeginColouring();
         try {
             int language = LanguageNow();
+            namesOn_ = path_ != nullptr && GrideSymbols::ProjectSymbols::Readable(path_);
             array<Byte>^ bytes;
             int howMany = 0;
 
@@ -2923,7 +3176,7 @@ private:
                 text_->Select(at, line->Length);
                 text_->SelectionColor = System::Drawing::Color::Black;
                 array<Byte>^ kinds = Lex(line, language, state, bytes, howMany);
-                ColourRuns(at, bytes, kinds, howMany);
+                ColourRuns(at, row, bytes, kinds, howMany);
             }
 
             text_->Select(caret, length);
@@ -2931,6 +3184,31 @@ private:
             text_->Modified = touched;
         } finally {
             EndColouring();
+        }
+    }
+
+    // the names in [from, to) of a line: a local, a global or a function of the project, and any name called
+    void ColourNames(int at, int row, String^ line, int from, int to) {
+        int i = from;
+        while (i < to) {
+            wchar_t c = line[i];
+            if (!GrideSymbols::ProjectSymbols::IdentChar(c) || (c >= L'0' && c <= L'9')) {
+                // a number's digits and letters (0x1F, 10u) are not a name
+                if (c >= L'0' && c <= L'9') while (i < to && GrideSymbols::ProjectSymbols::IdentChar(line[i])) ++i;
+                else ++i;
+                continue;
+            }
+            int j = i;
+            while (j < to && GrideSymbols::ProjectSymbols::IdentChar(line[j])) ++j;
+            String^ word = line->Substring(i, j - i);
+            GrideSymbols::SymbolClass k = symbols_->ColourOf(line, i, word, path_, row + 1);
+            if (k == GrideSymbols::SymbolClass::Local || k == GrideSymbols::SymbolClass::Global || k == GrideSymbols::SymbolClass::Function) {
+                text_->Select(at + i, j - i);
+                text_->SelectionColor = k == GrideSymbols::SymbolClass::Local ? System::Drawing::Color::FromArgb(0x1F, 0x37, 0x7F)
+                                      : k == GrideSymbols::SymbolClass::Global ? System::Drawing::Color::FromArgb(0xA3, 0x15, 0x74)
+                                      : System::Drawing::Color::FromArgb(0x74, 0x53, 0x1F);
+            }
+            i = j;
         }
     }
 
@@ -3213,6 +3491,7 @@ private:
         project_ = trying;
         projectDirectory_ = directory;
         FillTree();
+        ReadProjectSymbols();
         TakeProjectSettings();
 
         Utf8 remembered(said != nullptr ? where : directory);
@@ -4004,6 +4283,7 @@ private:
         projRename_->Enabled = mode && held && idle;
         projDelete_->Enabled = mode && held && idle;
         projIncludes_->Enabled = project && !ccs && idle;
+        if (ccsMappingItem_ != nullptr) ccsMappingItem_->Enabled = ccs;
         projLibraries_->Enabled = project && !ccs && idle;
         bool any = false;
         // Available, not Visible: an item of a submenu never shown reads not visible whatever it was set to.
@@ -4197,7 +4477,7 @@ private:
             return;
         }
         String^ chosen = pick->FileName;
-        String^ leaf = System::IO::Path::GetFileName(chosen);
+        String^ leaf = System::IO::Path::GetFileName(chosen)->ToLowerInvariant();   // .PROJECT as .project
         String^ folder = System::IO::Path::GetDirectoryName(chosen);
         // A CCS project's three files stand for its folder; any other file of a CCS workspace for the
         // workspace, which asks which of its projects. A .pro is always itself.
@@ -4525,6 +4805,7 @@ private:
             return false;
         }
         sheet->box->Modified = false;
+        if (symbols_ != nullptr) symbols_->SetText(where, sheet->box->Text);      // the editor's text: what was written
         Settle(sheet, where);
         MarkTab(sheet);
         what_->Text = System::IO::Path::GetFileName(where) + " written" + (note == nullptr ? "" : " - " + note);
@@ -4573,7 +4854,9 @@ private:
         }
 
         // Written first: the tab takes the new name only once there is a file by that name.
+        String^ before = sheet->path;
         if (!WriteSheet(sheet, pick->FileName)) return;
+        if (symbols_ != nullptr && before != nullptr && !SamePath(before, pick->FileName)) symbols_->Closed(before);
         sheet->path = pick->FileName;
         path_ = pick->FileName;
         MarkTab(sheet);
@@ -5238,6 +5521,154 @@ private:
     }
 
     // **Build > Show build log**: obj\<Config>\<Target>\<project>.build.log, which compile.dll keeps of the last build.
+    // ---- the items Black and Grey have and White lacked (the three-outlook gate, 2026-12-10)
+    PropertyGrid^ props_;
+    SplitContainer^ side_;
+    ToolStripMenuItem^ propsItem_;
+    ToolStripMenuItem^ ccsMappingItem_;
+
+    // File > Save all: every tab with a name and a change; an unnamed one is said, not asked for a name.
+    void OnSaveAll(Object^, EventArgs^) {
+        int saved = 0, unnamed = 0;
+        for (int i = 0; i < sheets_->Count; ++i) {
+            Sheet^ s = sheets_[i];
+            if (!s->box->Modified) continue;
+            if (s->path == nullptr || s->path->Length == 0) { ++unnamed; continue; }
+            if (WriteSheet(s, s->path)) ++saved;
+        }
+        what_->Text = (saved == 0 ? "nothing to save" : saved == 1 ? "1 file saved" : saved + " files saved") +
+                      (unnamed > 0 ? " - " + unnamed + (unnamed == 1 ? " new file has" : " new files have") + " no name yet: Save as" : "");
+    }
+
+    // Edit > Go to line: the line asked for, in the file in front.
+    void OnGoToLine(Object^, EventArgs^) {
+        if (text_ == nullptr) { what_->Text = "no file is open"; return; }
+        String^ said = Ask("Go to line (1 - " + LineCount(text_) + ")", (CaretRow() + 1).ToString());
+        int line = 0;
+        if (said == nullptr || !Int32::TryParse(said->Trim(), line) || line < 1) { what_->Text = "no line gone to"; return; }
+        GoTo(line, 1);
+        what_->Text = "line " + Math::Min(line, LineCount(text_));
+    }
+
+    // View > Properties: the pane under the project pane, the selection's facts.
+    void OnToggleProps(Object^, EventArgs^) {
+        bool hidden = !side_->Panel2Collapsed;
+        side_->Panel2Collapsed = hidden;
+        propsItem_->Checked = !hidden;
+        if (!hidden) ShowProps();
+        what_->Text = hidden ? "properties hidden" : "properties showing";
+    }
+
+    void OnTreeSelected(Object^, TreeViewEventArgs^) { if (!side_->Panel2Collapsed) ShowProps(); }
+
+    void ShowProps() {
+        bool loaded = project_ != nullptr && gride_project_loaded(project_) != 0;
+        TreeNode^ node = tree_->SelectedNode;
+        if (node != nullptr && node->Tag != nullptr) {
+            String^ full = safe_cast<String^>(node->Tag);
+            props_->SelectedObject = gcnew FileFacts(full, loaded ? FromUtf8(gride_project_root(project_)) : nullptr,
+                                                     node->Parent != nullptr ? node->Parent->Text : "");
+            return;
+        }
+        props_->SelectedObject = loaded ? FactsOfProject() : nullptr;
+    }
+
+    ProjectFacts^ FactsOfProject() {
+        ProjectFacts^ f = gcnew ProjectFacts();
+        f->name_ = FromUtf8(gride_project_name(project_));
+        f->folder_ = FromUtf8(gride_project_root(project_));
+        f->kind_ = gride_project_is_ccs(project_) != 0 ? "CCS project, read-only" : "GRIDE project";
+        f->target_ = arch_;
+        f->configuration_ = config_ == GRIDE_CONFIG_RELEASE ? "Release" : "Debug";
+        f->toolchain_ = FromUtf8(gride_toolchain_name(gride_project_toolchain(project_)));
+        f->includes_ = FromUtf8(gride_project_includes(project_));
+        f->libraries_ = FromUtf8(gride_project_libraries(project_));
+        Utf8 arch(arch_);
+        array<String^>^ out = TakeUtf8(gride_project_outputs(project_, arch.c(), config_))->Split('\n');
+        f->program_ = out[0];
+        f->arguments_ = TakeUtf8(gride_project_arguments(project_));
+        String^ why = WhyNotBlock();
+        f->planner_ = why->Length == 0 ? "compile.dll" : "White's own: " + why;
+        return f;
+    }
+
+    // Project > Properties: the project's settings, and the editor of the one to change.
+    void OnProjectProperties(Object^, EventArgs^) {
+        if (project_ == nullptr || gride_project_loaded(project_) == 0) { what_->Text = "no project is open"; return; }
+        bool ccs = gride_project_is_ccs(project_) != 0;
+        msclr::auto_handle<ProjectPropertiesDialog> d(gcnew ProjectPropertiesDialog(FactsOfProject(), ccs));
+        if (d->ShowDialog(this) != System::Windows::Forms::DialogResult::OK || d->chosen == nullptr) return;
+        if (d->chosen->StartsWith("Include")) OnProjectIncludes(nullptr, nullptr);
+        else if (d->chosen->StartsWith("Libraries")) OnProjectLibraries(nullptr, nullptr);
+        else OnCompilerOptions(nullptr, nullptr);
+    }
+
+    // Project > CCS Mapping: what was read from a CCS project and where each option went - the Compiler options
+    // dialog's first page for such a project, which is read, not edited.
+    void OnCcsMapping(Object^, EventArgs^) {
+        if (project_ == nullptr || gride_project_is_ccs(project_) == 0) { what_->Text = "the open project is not a CCS project"; return; }
+        OnCompilerOptions(nullptr, nullptr);
+    }
+
+    // Project > Import CCS project: a CCS project's folder, or a workspace's, opened read-only as Open does it.
+    void OnImportCcs(Object^, EventArgs^) {
+        msclr::auto_handle<FolderBrowserDialog> pick(gcnew FolderBrowserDialog());
+        pick->Description = "The folder of a CCS 7.4 / 5.5 project (its .project, .cproject and .ccsproject), or of a CCS workspace";
+        pick->SelectedPath = ProjectsDir();
+        if (pick->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) { what_->Text = "no project imported"; return; }
+        String^ folder = pick->SelectedPath;
+        Utf8 dir(folder);
+        if (!System::IO::File::Exists(System::IO::Path::Combine(folder, ".project")) && gride_ccs_is_workspace(dir.c()) == 0) {
+            what_->Text = "no CCS project here: " + folder + " has no .project and is no CCS workspace";
+            return;
+        }
+        LoadProject(folder);
+    }
+
+    // Build > Preprocess file: the source in front, compiled alone with GRIDE_PREPROCESS_DIR set, so the compiler
+    // leaves <name>.pp in the objects' folder; then the .pp opened. compile.dll's single-file compile, as Black's
+    // and Grey's.
+    void OnPreprocess(Object^, EventArgs^) {
+        if (!InProjectMode()) return;
+        String^ ext = path_ == nullptr ? "" : System::IO::Path::GetExtension(path_)->ToLowerInvariant();
+        if (ext != ".c" && ext != ".cpp" && ext != ".cc" && ext != ".cxx") { what_->Text = "Preprocess File takes a C or C++ source of the project - open one first"; return; }
+        String^ why = WhyNotBlock();
+        if (why->Length > 0) { what_->Text = "Preprocess File is compile.dll's, and White's own planner builds this project: " + why; return; }
+        if (!SaveEveryDirty()) return;
+        Utf8 arch(arch_);
+        array<String^>^ out = TakeUtf8(gride_project_outputs(project_, arch.c(), config_))->Split('\n');
+        String^ dir = out->Length > 1 ? out[1] : "";
+        if (dir->Length == 0) { what_->Text = "compile.dll gave no folder for the objects"; return; }
+        String^ pp = System::IO::Path::Combine(dir, System::IO::Path::GetFileNameWithoutExtension(path_) + ".pp");
+        try {
+            System::IO::Directory::CreateDirectory(dir);
+            if (System::IO::File::Exists(pp)) System::IO::File::Delete(pp);
+        } catch (Exception^ x) { what_->Text = "the .pp cannot be written in " + dir + ": " + x->Message; return; }
+        String^ source = path_;
+        Environment::SetEnvironmentVariable("GRIDE_PREPROCESS_DIR", dir);
+        Utf8 file(source);
+        gride_compile_file_next(file.c());
+        try { BuildProject(false); }
+        finally {
+            gride_compile_file_next(nullptr);
+            Environment::SetEnvironmentVariable("GRIDE_PREPROCESS_DIR", nullptr);
+        }
+        if (System::IO::File::Exists(pp)) { OpenPath(pp); what_->Text = "preprocessed: " + pp; }
+        else what_->Text = "no .pp was written - see the Output";
+    }
+
+    // Build > Show map file: the map lnk6x leaves beside the program of a C6747 build.
+    void OnShowMapFile(Object^, EventArgs^) {
+        if (project_ == nullptr || gride_project_loaded(project_) == 0) { what_->Text = "no project is open"; return; }
+        if (arch_ != "tms6747") { what_->Text = "a map file is written for a TMS320C6747 program, by its linker lnk6x - choose that target"; return; }
+        Utf8 arch(arch_);
+        String^ program = TakeUtf8(gride_project_outputs(project_, arch.c(), config_))->Split('\n')[0];
+        if (program->Length == 0) { what_->Text = "this project names no program"; return; }
+        String^ map = System::IO::Path::ChangeExtension(program, ".map");
+        if (!System::IO::File::Exists(map)) { what_->Text = "no link has left a map yet - build the project (" + map + ")"; return; }
+        OpenPath(map);
+    }
+
     void OnShowBuildLog(Object^, EventArgs^) {
         if (!InProjectMode()) return;
         Utf8 arch(arch_);

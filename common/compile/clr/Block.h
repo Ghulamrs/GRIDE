@@ -121,6 +121,8 @@ namespace GrideBlock {
         static BlockEntries^ WithoutFile(String^ project, BlockEntries^ held, String^ file);                  // Remove from project
         static BlockEntries^ Renamed(String^ project, BlockEntries^ held, String^ from, String^ to);          // a file renamed on disk
         static BlockEntries^ AsPatterns(String^ project, BlockEntries^ held);                                 // a list of names, on a save
+        // settings.json's "paths", filled in (compile 1.13): what a CCS project's ${NAME} is looked up in; empty, never null
+        static System::Collections::Generic::Dictionary<String^, String^>^ UserNames();
 
         // A project's text as the block reads it: a .pro's as it is, a CCS 3.x .pjt's as the .pro it means, and what
         // GRIDE does not honour of a .pjt added to `notes`. Null when the block cannot be used; an IOException when

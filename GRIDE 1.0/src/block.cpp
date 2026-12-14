@@ -51,7 +51,7 @@ std::string native(const std::string& path) {
 
 bool endsWith(const std::string& s, const char* end) {
     const size_t n = std::strlen(end);
-    return s.size() >= n && s.compare(s.size() - n, n, end) == 0;
+    return s.size() >= n && path::endsIn(s, end);   // in either case
 }
 
 // what a tool wrote in the machine's OEM code page, as the UTF-8 the rest of White keeps its text in
@@ -93,6 +93,7 @@ bc::Request requestOf(const Asked& asked, bc::Action action, bool nativeTools) {
     request.target = asked.arch;
     request.action = action;
     request.native = nativeTools;
+    if (action == bc::CompileFile) request.file = native(asked.file);
     return request;
 }
 
@@ -254,7 +255,8 @@ Built buildOnce(const Asked& asked, bool nativeTools, LineSink sink, void* conte
     ownTool = false;
 
     bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
-    const bc::Request request = requestOf(asked, asked.rebuild ? bc::Rebuild : bc::Build, nativeTools);
+    const bc::Request request = requestOf(asked, !asked.file.empty() ? bc::CompileFile : asked.rebuild ? bc::Rebuild : bc::Build,
+                                          nativeTools);
     const bc::Plan plan = workspace.plan(request);
     bc::BuildLog log(workspace, request, plan, outlook(), now());
     // The console shows each step's line and what its tool wrote; a step that fails shows its command, and the
@@ -388,6 +390,12 @@ Built build(const Asked& asked, LineSink sink, void* context) {
     return second;
 }
 
+std::map<std::string, std::string> userNames() {
+    if (!problem().empty()) return std::map<std::string, std::string>();
+    bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
+    return workspace.userNames();
+}
+
 std::string dryRun(const Asked& asked) {
     bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
     const bc::Request request = requestOf(asked, bc::Build, false);
@@ -402,6 +410,14 @@ std::string logFile(const Asked& asked) {
     const bc::Plan plan = workspace.plan(request);
     bc::BuildLog log(workspace, request, plan, outlook(), now());
     return log.file();
+}
+
+bool outputs(const Asked& asked, std::string& program, std::string& objectFolder) {
+    bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
+    const bc::Plan plan = workspace.plan(requestOf(asked, bc::Build, false));
+    program = plan.program;
+    objectFolder = plan.objectFolder;
+    return !program.empty() || !objectFolder.empty();
 }
 
 std::vector<std::string> clean(const Asked& asked) {
@@ -501,6 +517,7 @@ const char* expected() { return ""; }
 Built build(const Asked&, LineSink, void*) { return Built(); }
 std::string dryRun(const Asked&) { return std::string(); }
 std::string logFile(const Asked&) { return std::string(); }
+bool outputs(const Asked&, std::string&, std::string&) { return false; }
 std::vector<std::string> clean(const Asked&) { return std::vector<std::string>(); }
 bool files(const std::string&, const Entries&, std::vector<std::vector<std::string> >&) { return false; }
 bool withFile(const std::string&, const Entries&, const std::string&, const std::string&, Entries&) { return false; }

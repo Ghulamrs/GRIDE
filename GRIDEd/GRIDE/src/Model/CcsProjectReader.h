@@ -53,6 +53,8 @@ namespace Gride { namespace Model {
             CcsWorkspace^ ws = nullptr;
             String^ wsDir = CcsWorkspace::WorkspaceOf(dir);
             if (wsDir->Length > 0) { String^ error; ws = CcsWorkspace::Read(wsDir, error); }
+            // settings.json's "paths", read again for each project: a name added there is taken at the next open
+            try { CcsReading::UserNames = GrideBlock::Block::UserNames(); } catch (Exception^) { CcsReading::UserNames = nullptr; }
             CcsReading^ r = CcsReading::Read(dir, cgToolRoot, ws);
 
             GrideProject^ p = gcnew GrideProject();

@@ -56,8 +56,11 @@ namespace Gride { namespace UI {
         Cmd("Edit.SelectAll", "Select &All", "Ctrl+A", nullptr, DO(EditSelectAll))->SetDisplayOnly();
         Cmd("Edit.Find", "&Find...", "Ctrl+F", "find", DO(EditFind));
         Cmd("Edit.Replace", "&Replace...", "Ctrl+H", nullptr, DO(EditReplace));
+        Cmd("Edit.FindNext", "Find &Next", "F3", nullptr, DO(EditFindNext));
         Cmd("Edit.FindInFiles", "Find in F&iles...", "Ctrl+Shift+F", "find", DO(EditFindInFiles));
         c = Cmd("Edit.GoToLine", "&Go To Line...", "Ctrl+G", nullptr, DO(EditGoToLine)); c->CanExecute = WHEN(HasDocument);
+        c = Cmd("Edit.GoToDefinition", "Go To &Definition", "F12", nullptr, DO(EditGoToDefinition)); c->CanExecute = WHEN(HasDocument);
+        c = Cmd("Edit.GoToDeclaration", "Go To Dec&laration", "Ctrl+F12", nullptr, DO(EditGoToDeclaration)); c->CanExecute = WHEN(HasDocument);
         c = Cmd("Edit.Comment", "Comment Selection", "Ctrl+K,C", "comment", DO(EditComment)); c->CanExecute = WHEN(HasDocument);
         c = Cmd("Edit.Uncomment", "Uncomment Selection", "Ctrl+K,U", "uncomment", DO(EditUncomment)); c->CanExecute = WHEN(HasDocument);
         c = Cmd("Edit.Format", "Format Document", "Ctrl+K,D", nullptr, DO(EditFormat)); c->CanExecute = WHEN(HasDocument);
@@ -83,6 +86,7 @@ namespace Gride { namespace UI {
             c = Cmd(viewIds[i], viewPanes[i]->Title, viewKeys[i], viewPanes[i]->IconName, gcnew Action(pt, &PaneToggle::Run));
             c->IsChecked = gcnew Func<bool>(pt, &PaneToggle::IsShown);
         }
+        c = Cmd("View.BottomPanel", "Output / &Error Panel", nullptr, nullptr, DO(ViewBottomPanel)); c->IsChecked = WHEN(IsBottomShown);
         c = Cmd("View.StatusBar", "Status &Bar", nullptr, nullptr, DO(ViewStatusBar)); c->IsChecked = WHEN(IsStatusBar);
         c = Cmd("View.FullScreen", "F&ull Screen", "Shift+Alt+Enter", nullptr, DO(ViewFullScreen)); c->IsChecked = WHEN(IsFullScreen);
         for each (String^ name in Theme::Names())
@@ -264,7 +268,7 @@ namespace Gride { namespace UI {
         // ---- Edit
         ToolStripMenuItem^ edit = TopMenu("&Edit");
         AddItems(edit, gcnew array<String^>{ "Edit.Undo", "Edit.Redo", "-", "Edit.Cut", "Edit.Copy", "Edit.Paste", "Edit.Delete",
-                                             "Edit.SelectAll", "-", "Edit.Find", "Edit.Replace", "Edit.FindInFiles", "Edit.GoToLine", "-" });
+                                             "Edit.SelectAll", "-", "Edit.Find", "Edit.FindNext", "Edit.Replace", "Edit.FindInFiles", "Edit.GoToLine", "Edit.GoToDefinition", "Edit.GoToDeclaration", "-" });
         AddItems(SubMenu(edit, "Ad&vanced"), gcnew array<String^>{ "Edit.Comment", "Edit.Uncomment", "Edit.Format", "-",
                                                                    "Edit.Upper", "Edit.Lower", "Edit.Tabify", "-", "Edit.Indent", "Edit.Outdent" });
         AddItems(SubMenu(edit, "&Bookmarks"), gcnew array<String^>{ "Edit.ToggleBookmark", "Edit.NextBookmark", "Edit.PrevBookmark", "Edit.ClearBookmarks" });
@@ -272,7 +276,7 @@ namespace Gride { namespace UI {
         // ---- View
         ToolStripMenuItem^ view = TopMenu("&View");
         AddItems(view, gcnew array<String^>{ "View.ProjectExplorer", "View.ClassView", "View.Files", "View.Properties", "View.Output",
-                                             "View.ErrorList", "View.FindResults", "View.Terminal", "-" });
+                                             "View.ErrorList", "View.FindResults", "View.Terminal", "-", "View.BottomPanel", "-" });
         ToolStripMenuItem^ bars = SubMenu(view, "&Toolbars");
         AddItems(view, gcnew array<String^>{ "View.StatusBar", "View.FullScreen", "-" });
         ToolStripMenuItem^ themes = SubMenu(view, "T&heme");
@@ -457,8 +461,17 @@ namespace Gride { namespace UI {
     // one per editor (DocumentManager asks for it); the editor disposes it
     System::Windows::Forms::ContextMenuStrip^ MainForm::MakeEditorMenu()
     {
-        return MakeContextMenu(gcnew array<String^>{ "Edit.Undo", "Edit.Redo", "-", "Edit.Cut", "Edit.Copy", "Edit.Paste", "-",
+        System::Windows::Forms::ContextMenuStrip^ m = MakeContextMenu(gcnew array<String^>{ "Edit.GoToDefinition", "Edit.GoToDeclaration", "-", "Edit.Undo", "Edit.Redo", "-", "Edit.Cut", "Edit.Copy", "Edit.Paste", "-",
             "Edit.SelectAll", "-", "Debug.ToggleBreakpoint", "Edit.ToggleBookmark", "-", "Debug.RunToCursor" });
+        // first, and only on an #include line: Open Document "hello.h" (OnEditorMenuOpening names it and finds it)
+        ToolStripMenuItem^ open = gcnew ToolStripMenuItem("Open Document", nullptr, gcnew EventHandler(this, &MainForm::OnOpenIncluded));
+        open->Name = "mi_OpenIncluded";
+        ToolStripSeparator^ sep = gcnew ToolStripSeparator();
+        sep->Name = "sep_OpenIncluded";
+        m->Items->Insert(0, sep);
+        m->Items->Insert(0, open);
+        m->Opening += gcnew System::ComponentModel::CancelEventHandler(this, &MainForm::OnEditorMenuOpening);
+        return m;
     }
 
     // =========================================================================

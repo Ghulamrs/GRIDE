@@ -21,6 +21,10 @@ bool same(const std::string& one, const std::string& other);
 
 std::string parent(const std::string& path);
 std::string filename(const std::string& path);
+// A name's ending, in either case: a Windows name is the same file in both, so MAIN.EXE ends in ".exe" and
+// X.PROJECT is a CCS project file (the user's 2026-12-10 "any such small/CAPS alternation ... taken care of").
+bool endsIn(const std::string& name, const char* ending);
+std::string lower(const std::string& text);
 std::string join(const std::string& directory, const std::string& leaf);
 
 bool exists(const std::string& path);

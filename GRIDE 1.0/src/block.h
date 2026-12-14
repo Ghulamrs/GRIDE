@@ -9,6 +9,7 @@
 // block.cpp is the one file of White that includes the DLL's header. The DLL is delay-loaded, so White starts
 // without it: problem() says why it cannot be used, and nothing here touches it while it does.
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -28,8 +29,13 @@ struct Asked {
     std::string arch;           // x86_64-windows or tms6747
     bool rebuild;               // every step runs, whatever is up to date
     bool emulating;             // an Emulate asked for this build: it stands on its assembly alone (R5)
+    std::string file;           // a source of the project: its compile alone (Preprocess File), not the build
     Asked() : config(ConfigDebug), rebuild(false), emulating(false) {}
 };
+
+// What a build of this configuration and target writes: the program the link makes (for the C6747 the .out, its
+// map beside it) and the folder of its objects, where Preprocess File leaves a .pp. False when there is no plan.
+bool outputs(const Asked& asked, std::string& program, std::string& objectFolder);
 
 // The build: the plan's steps wave by wave, each asked first whether it is up to date. What comes back is what
 // White's own planner gives - the program made (for the C6747 the <name>.vm of its assembly, with <name>.out
@@ -68,6 +74,9 @@ bool withoutFile(const std::string& project, const Entries& held, const std::str
 bool renamed(const std::string& project, const Entries& held, const std::string& from, const std::string& to, Entries& answer);
 // A list of names, on a save: written as patterns where nothing is lost by it.
 bool asPatterns(const std::string& project, const Entries& held, Entries& answer);
+
+// settings.json's "paths", filled in (compile 1.13): what a CCS project's ${NAME} is looked up in
+std::map<std::string, std::string> userNames();
 
 }
 }

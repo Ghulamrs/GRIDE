@@ -28,6 +28,179 @@ namespace Gride { namespace UI {
     //  Edit: clipboard and undo go to the focused control
     //  (the code editor, or any text box in a pane)
     // =========================================================================
+    //  Open Document: right-click on #include "hello.h" (or <stdio.h>) opens the header,
+    //  looked for where a compile of this file looks: its own folder, its project's folder
+    //  and include folders, the shared includes, GRIDE's own headers; then any file of the
+    //  workspace's projects by that name. A selection that is a file name is taken too.
+    // =========================================================================
+    String^ MainForm::IncludedName(String^ text)
+    {
+        if (text == nullptr) return String::Empty;
+        String^ s = text->Trim();
+        if (s->StartsWith("#"))
+        {
+            String^ rest = s->Substring(1)->TrimStart();
+            if (!rest->StartsWith("include")) return String::Empty;
+            rest = rest->Substring(7)->TrimStart();
+            if (rest->Length < 2 || (rest[0] != L'"' && rest[0] != L'<')) return String::Empty;
+            int end = rest->IndexOf(rest[0] == L'"' ? L'"' : L'>', 1);
+            return end > 1 ? rest->Substring(1, end - 1)->Trim() : String::Empty;
+        }
+        if (s->Length >= 2 && ((s[0] == L'"' && s[s->Length - 1] == L'"') || (s[0] == L'<' && s[s->Length - 1] == L'>')))
+            s = s->Substring(1, s->Length - 2);
+        if (s->Length == 0 || s->Length >= 260 || s->IndexOfAny(gcnew array<wchar_t>{ L' ', L'\t', L'\r', L'\n', L'"', L'<', L'>', L';', L'(', L')', L'{', L'}' }) >= 0)
+            return String::Empty;
+        return s;
+    }
+
+    String^ MainForm::FindIncluded(String^ name, String^ fromFile)
+    {
+        if (String::IsNullOrEmpty(name)) return nullptr;
+        List<String^>^ places = gcnew List<String^>();
+        if (!String::IsNullOrEmpty(fromFile)) places->Add(Path::GetDirectoryName(fromFile));
+        GrideProject^ p = nullptr;
+        if (workspace != nullptr && !String::IsNullOrEmpty(fromFile)) p = workspace->FindProjectForFile(fromFile);
+        if (p != nullptr)
+        {
+            places->Add(p->ProjectDir);
+            // the configuration on the toolbar, without making one the project does not have
+            String^ key = ConfigName::Make(CurrentConfig(), CurrentTarget());
+            for each (BuildConfiguration^ c in p->Configurations)
+                if (String::Compare(c->Key, key, true) == 0)
+                    for each (String^ d in c->IncludeDirs) if (!String::IsNullOrWhiteSpace(d)) places->Add(p->ToAbsolute(d->Trim()));
+            for each (String^ d in p->Includes) if (!String::IsNullOrWhiteSpace(d)) places->Add(p->ToAbsolute(d->Trim()));
+        }
+        for each (String^ d in settings->Env->SharedIncludes)
+            if (!String::IsNullOrWhiteSpace(d) && d->IndexOf("$(") < 0) places->Add(d->Trim());
+        for each (RideTool t in gcnew array<RideTool>{ RideTool::Cpp11, RideTool::C90 })
+            for each (String^ d in RideToolchain::InstallIncludeDirs(t, ToolchainSettings::RideRoot, settings->Env->RideIncludeDir, settings->Env->RideLibDir))
+                places->Add(d);
+        // GRIDE's own headers beside GRIDE.exe, whether or not the settings name an installation: a C file's first
+        String^ home = Application::StartupPath;
+        bool cFile = !String::IsNullOrEmpty(fromFile) && String::Compare(Path::GetExtension(fromFile), ".c", true) == 0;
+        for each (String^ sub in cFile ? gcnew array<String^>{ "include\\c", "include\\win", "lib", "include" }
+                                       : gcnew array<String^>{ "include", "include\\c++", "include\\c", "include\\win", "lib" })
+            places->Add(Path::Combine(home, sub));
+        String^ relative = name->Replace(L'/', Path::DirectorySeparatorChar);
+        for each (String^ dir in places)
+        {
+            if (String::IsNullOrEmpty(dir)) continue;
+            try
+            {
+                String^ there = Path::GetFullPath(Path::Combine(dir, relative));
+                if (File::Exists(there)) return there;
+            }
+            catch (Exception^) {}
+        }
+        // a header the project lists in a folder of its own
+        if (workspace != nullptr)
+        {
+            String^ leaf = Path::GetFileName(relative);
+            List<GrideProject^>^ order = gcnew List<GrideProject^>();
+            if (p != nullptr) order->Add(p);
+            for each (GrideProject^ q in workspace->Projects) if (q != p) order->Add(q);
+            for each (GrideProject^ q in order)
+                for each (String^ f in q->AllFiles())
+                    if (String::Compare(Path::GetFileName(f), leaf, true) == 0 && File::Exists(f)) return f;
+        }
+        return nullptr;
+    }
+
+    void MainForm::OnEditorMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e)
+    {
+        System::Windows::Forms::ContextMenuStrip^ cm = dynamic_cast<System::Windows::Forms::ContextMenuStrip^>(sender);
+        if (cm == nullptr) return;
+        ToolStripItem^ open = cm->Items["mi_OpenIncluded"];
+        ToolStripItem^ sep = cm->Items["sep_OpenIncluded"];
+        if (open == nullptr || sep == nullptr) return;
+        open->Visible = false;
+        sep->Visible = false;
+        CodeTextBox^ box = dynamic_cast<CodeTextBox^>(cm->SourceControl);
+        if (box == nullptr) return;
+        // the line right-clicked (the caret's when the menu came from the keyboard); a selection there is taken as a name
+        int at = box->MenuIndex();
+        // a right-click away from the selection puts the caret where it was made: Go to Definition, Toggle
+        // Breakpoint and Run to Cursor act on the name and line clicked (2026-12-11)
+        if (at < box->SelectionStart || at > box->SelectionStart + box->SelectionLength) box->Select(at, 0);
+        String^ name = String::Empty;
+        if (box->SelectionLength > 0 && at >= box->SelectionStart && at <= box->SelectionStart + box->SelectionLength)
+            name = IncludedName(box->SelectedText);
+        if (name->Length == 0) name = IncludedName(box->LineText(box->SourceLineFromChar(at)));
+        if (name->Length == 0) return;
+        String^ from = nullptr;
+        for each (EditorDocument^ d in docs->Documents)
+            if (d->Editor != nullptr && d->Editor->Box == box) { if (!d->IsUntitled) from = d->FilePath; break; }
+        // looked for when it is chosen, not as the menu opens: an include folder on a network share that does not
+        // answer held the menu back (the review of 2026-12-11)
+        open->Tag = gcnew array<String^>{ name, from };
+        open->Enabled = true;
+        open->Text = "Open Document \"" + name + "\"";
+        open->ToolTipText = nullptr;
+        open->Visible = true;
+        sep->Visible = true;
+    }
+
+    void MainForm::OnOpenIncluded(Object^ sender, EventArgs^ e)
+    {
+        array<String^>^ asked = dynamic_cast<array<String^>^>(safe_cast<ToolStripItem^>(sender)->Tag);
+        if (asked == nullptr) return;
+        String^ found = FindIncluded(asked[0], asked[1]);
+        if (found == nullptr) { SetStatus("\"" + asked[0] + "\" is not in any include folder"); return; }
+        OpenDocument(found, 0);
+    }
+
+    // **Go to Definition** (F12, and the editor's right-click menu; the user, 2026-12-11): the name at the caret, found
+    // among the function's locals and parameters first, then in the workspace's sources and headers - a definition
+    // before a declaration, and on a function's definition its prototype (common\SymbolScan.h).
+    void MainForm::EditGoToDefinition() { GoToNamed(false); }
+    // **Go to Declaration** (Ctrl+F12, 2026-12-14): a function's prototype, a global's extern - and on one, its definition
+    void MainForm::EditGoToDeclaration() { GoToNamed(true); }
+
+    void MainForm::GoToNamed(bool declaration)
+    {
+        EditorDocument^ d = docs->Active;
+        if (d == nullptr || d->Editor == nullptr) return;
+        CodeEditor^ ed = d->Editor;
+        String^ file; String^ message; int at, column;
+        if (!symbols->GoTo(ed->Box->CachedText, ed->Box->SelectionStart, d->IsUntitled ? nullptr : d->FilePath, declaration, file, at, column, message))
+        {
+            SetStatus(message);
+            return;
+        }
+        OnNavigateTo(file, at, column + 1);
+        SetStatus(message);
+    }
+
+    // an editor is given the symbols, and its file, once it has a name
+    void MainForm::AttachSymbols(EditorDocument^ d)
+    {
+        if (d == nullptr || d->Editor == nullptr) return;
+        String^ path = d->IsUntitled ? nullptr : d->FilePath;
+        // saved under another name: the old name's symbols are its disk's again, or forgotten
+        String^ was = d->Editor->SymbolPath;
+        if (!String::IsNullOrEmpty(was) && !String::Equals(was, path, StringComparison::OrdinalIgnoreCase)) symbols->Closed(was);
+        d->Editor->Symbols = symbols;
+        d->Editor->SymbolPath = path;
+        d->Editor->RefreshSymbols();
+    }
+
+    // every source and header of the workspace's projects, read again when the workspace is opened or changed - on a
+    // thread of their own, so the workspace opens at once; the editors colour the names when they are in
+    void MainForm::ReadProjectSymbols()
+    {
+        List<String^>^ files = gcnew List<String^>();
+        if (workspace != nullptr)
+            for each (GrideProject^ p in workspace->Projects) files->AddRange(p->AllFiles());
+        for each (EditorDocument^ d in docs->Documents) AttachSymbols(d);
+        symbols->ReadFilesInBackground(files, this, gcnew Action(this, &MainForm::OnSymbolsRead));
+    }
+
+    void MainForm::OnSymbolsRead()
+    {
+        for each (EditorDocument^ d in docs->Documents) if (d->Editor != nullptr) d->Editor->RefreshSymbols();
+    }
+
+    // =========================================================================
     void MainForm::EditUndo()
     {
         TextBoxBase^ tb = FocusedTextBox();
@@ -89,6 +262,18 @@ namespace Gride { namespace UI {
     {
         CodeEditor^ ed = ActiveEditor();
         findDialog->ShowMode(this, 0, ed != nullptr ? ed->SelectedText : String::Empty);
+    }
+
+    // Edit > Find Next (F3, as Grey's and White's): what the Find box holds, again, from the caret on; the box
+    // itself when it holds nothing yet
+    void MainForm::EditFindNext()
+    {
+        FindRequest^ r = findDialog->Again();
+        if (r == nullptr) { EditFind(); return; }
+        CodeEditor^ ed = ActiveEditor();
+        if (ed == nullptr) { SetStatus("No document is open."); return; }
+        if (ed->Find(r->Pattern, r->Options)) SetStatus(String::Empty);
+        else SetStatus(String::Format("\"{0}\" was not found.", r->Pattern));
     }
 
     void MainForm::EditReplace()

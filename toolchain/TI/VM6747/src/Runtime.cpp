@@ -759,7 +759,7 @@ std::vector<std::string> Runtime::names() {
         "__cxa_begin_catch", "__cxa_end_catch", "__cxa_get_exception_ptr", "_Unwind_Resume", "__cxa_end_cleanup",
         "__gxx_personality_v0", "__cxa_bad_cast", "__cxa_bad_typeid", "_ZSt9terminatev",
         "_ZSt18uncaught_exceptionv",
-        // RTS6x's TI interrupt intrinsics as functions (src\misc\Interrupts.cpp)
+        // RTS6x's TI interrupt intrinsics as functions (src\misc\interrupts.cpp)
         "_disable_interrupts", "_enable_interrupts", "_restore_interrupts",
         "_ZNKSt9type_infoeqERKS_", "_ZNKSt9type_infoneERKS_", "_ZNKSt9type_info4nameEv",
         "_ZNKSt9type_info6beforeERKS_",
@@ -1505,7 +1505,7 @@ bool Runtime::call(const std::string &n, Cpu &c) {
         ret(c, any ? 1u : 0u);
         return true;
     }
-    // CSR as it was, GIE (bit 0) then cleared, set, or put back from the argument - as RTS6x's Interrupts.cpp.
+    // CSR as it was, GIE (bit 0) cleared or set, or CSR put back whole from the argument - as RTS6x's interrupts.cpp.
     if (n == "_disable_interrupts" || n == "_enable_interrupts") {
         uint32_t old = c.reg(Cpu::CSR);
         c.setReg(Cpu::CSR, n[1] == 'd' ? (old & ~1u) : (old | 1u));
@@ -1513,7 +1513,7 @@ bool Runtime::call(const std::string &n, Cpu &c) {
         return true;
     }
     if (n == "_restore_interrupts") {
-        c.setReg(Cpu::CSR, (c.reg(Cpu::CSR) & ~1u) | (arg(c, 0) & 1u));
+        c.setReg(Cpu::CSR, arg(c, 0));
         return true;
     }
     if (n == "__gxx_personality_v0") c.fault("'__gxx_personality_v0' reached: the unwinder here is the runtime's own");

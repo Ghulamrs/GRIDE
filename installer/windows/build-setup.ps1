@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.24",
+    [string]$Version = "1.10.28",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -77,6 +77,12 @@ if (Test-Path -LiteralPath $helpPage) {
     foreach ($said in @("These are the versions of Setup $Version.", "<tr><td>GRIDE Setup</td><td>$Version</td>")) {
         if (-not $helpText.Contains($said)) { throw "docs\GRIDE_Help.html does not say '$said' - move its table of versions to Setup $Version" }
     }
+}
+# Help > About of an outlook run from its build folder names the Setup its source makes (common\SetupVersion.h,
+# compiled into the three): a Setup of another number would pack outlooks that name the wrong one.
+$setupHeader = Join-Path $root "common\SetupVersion.h"
+if (-not ([IO.File]::ReadAllText($setupHeader)).Contains("#define GRIDE_SETUP_VERSION ""$Version""")) {
+    throw "common\SetupVersion.h does not say GRIDE_SETUP_VERSION ""$Version"" - move it to Setup $Version and rebuild the outlooks"
 }
 if (-not $OutDir) { $OutDir = Join-Path $root "installer\dist" }
 $OutDir = [IO.Path]::GetFullPath($OutDir)

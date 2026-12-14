@@ -23,6 +23,7 @@ namespace Gride { namespace UI {
         pendingChord = Keys::None;
         fullScreen = false;
         autoHidden = false;
+        bottomHidden = false;
         updatingCombos = false;
         checkingDisk = false;
 
@@ -146,6 +147,7 @@ namespace Gride { namespace UI {
         docs->ActiveChanged += gcnew EventHandler(this, &MainForm::OnDocumentActivated);
         docs->CaretMoved += gcnew EventHandler(this, &MainForm::OnDocumentCaret);
         docs->DirtyChanged += gcnew EventHandler(this, &MainForm::OnDocumentDirty);
+        docs->DocumentClosed += gcnew EventHandler(this, &MainForm::OnDocumentClosed);
         docs->BreakpointToggled += gcnew DocumentLineHandler(this, &MainForm::OnBreakpointToggled);
         docs->Start->CommandRequested += gcnew PathHandler(this, &MainForm::OnStartPageCommand);
         docs->Start->RecentRequested += gcnew PathHandler(this, &MainForm::OnStartPageRecent);
@@ -181,6 +183,8 @@ namespace Gride { namespace UI {
         explorer->RenameRequested += gcnew RenameHandler(this, &MainForm::OnRenameRequested);
         explorer->RemoveRequested += gcnew EventHandler(this, &MainForm::OnExplorerRemove);
         classView = gcnew ClassViewPane();
+        symbols = gcnew GrideSymbols::ProjectSymbols();
+        symbols->FindInclude = gcnew GrideSymbols::IncludeResolver(this, &MainForm::ResolveInclude);   // headers, as Open Document finds them
         classView->Navigate += gcnew NavigateHandler(this, &MainForm::OnNavigate);
         filesPane = gcnew FilesPane();
         filesPane->FileActivated += gcnew FileActivatedHandler(this, &MainForm::OnExplorerFileActivated);
@@ -330,8 +334,19 @@ namespace Gride { namespace UI {
         if (autoHidden) return;
         splitMain->Panel1Collapsed = !leftArea->HasVisiblePanes;
         splitRight->Panel2Collapsed = !rightArea->HasVisiblePanes;
-        splitCenter->Panel2Collapsed = !bottomArea->HasVisiblePanes;
+        splitCenter->Panel2Collapsed = bottomHidden || !bottomArea->HasVisiblePanes;
     }
+
+    // View > Output / Error Panel (Grey's Ctrl+Alt+O, White's Ctrl+E): the bottom area folded away or back, its panes
+    // as they were; with none shown, the Output
+    void MainForm::ViewBottomPanel()
+    {
+        bottomHidden = IsBottomShown();
+        if (!bottomHidden && !bottomArea->HasVisiblePanes) bottomArea->ShowPane(output);
+        OnAreaVisibilityChanged(nullptr, EventArgs::Empty);
+    }
+
+    bool MainForm::IsBottomShown() { return !bottomHidden && bottomArea->HasVisiblePanes; }
 
     // =========================================================================
     //  theme / settings

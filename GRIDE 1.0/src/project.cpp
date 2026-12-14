@@ -158,7 +158,8 @@ bool definesMain(const std::string& line, Language lang) {
 bool Project::treatsCAsCpp() const {
     if (ccs_)
         for (size_t c = 0; c < ccsReading_.configs.size(); ++c) if (ccsReading_.configs[c].cppDefault) return true;
-    if (!settings::cAsCpp()) return false;
+    // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ source makes its .c files C++ with
+    // the setting or without it
     for (size_t i = 0; i < groups_.size(); ++i)
         for (size_t j = 0; j < groups_[i].files.size(); ++j)
             if (sourceLanguageFor(groups_[i].files[j]) == LangCpp) return true;
@@ -1068,7 +1069,7 @@ std::string Project::targetProgram() const {
     std::string name = target_.name.empty() ? name_ : target_.name;
     if (name.empty()) name = "program";
 #ifdef _WIN32
-    if (name.size() < 4 || name.compare(name.size() - 4, 4, ".exe") != 0) name += ".exe";
+    if (name.size() < 4 || !path::endsIn(name, ".exe")) name += ".exe";
 #endif
     // Never into a CCS folder: the .vm of assembly GRIDE would leave there is a directory of .s
     // files, which CCS's next build would take for assembly sources of the project.
@@ -1208,7 +1209,16 @@ std::string Project::ccsMapping(Configuration config) const {
 
 TiLink Project::tiLink(Configuration config) const {
     const ccs::Config* one = ccs_ ? ccsReading_.config(config) : 0;
-    return one ? one->link : TiLink();
+    if (!one) return TiLink();
+    TiLink link = one->link;
+    // the configuration's assembly sources, which no compiler part takes (sourceLanguageFor): the link assembles them
+    for (size_t i = 0; i < one->sources.size(); ++i) {
+        std::string s = one->sources[i];
+        for (size_t k = 0; k < s.size(); ++k) if (s[k] >= 'A' && s[k] <= 'Z') s[k] = static_cast<char>(s[k] - 'A' + 'a');
+        if (s.size() > 4 && s.compare(s.size() - 4, 4, ".asm") == 0) link.assembly.push_back(one->sources[i]);
+        else if (s.size() > 2 && s.compare(s.size() - 2, 2, ".s") == 0) link.assembly.push_back(one->sources[i]);
+    }
+    return link;
 }
 
 int Project::ccsConfiguration() const {

@@ -218,6 +218,17 @@ std::string filename(const std::string& path) {
     return (slash == std::string::npos) ? here : here.substr(slash + 1);
 }
 
+bool endsIn(const std::string& name, const char* ending) {
+    const size_t n = std::string(ending).size();
+    return name.size() >= n && lower(name.substr(name.size() - n)) == lower(ending);
+}
+
+std::string lower(const std::string& text) {
+    std::string s = text;
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
 std::string join(const std::string& directory, const std::string& leaf) {
     if (directory.empty()) return withSlashes(leaf);
     if (leaf.empty()) return withSlashes(directory);

@@ -38,6 +38,8 @@ namespace Gride { namespace UI {
         event EventHandler^ ActiveChanged;
         event EventHandler^ CaretMoved;
         event EventHandler^ DirtyChanged;
+        // a document is closed: its symbols are its disk's again, or forgotten (the sender is the document)
+        event EventHandler^ DocumentClosed;
         event DocumentLineHandler^ BreakpointToggled;
 
         // creates the right-click menu of each new editor (MainForm builds it from its commands)
@@ -172,6 +174,7 @@ namespace Gride { namespace UI {
             host->Controls->Remove(d->Editor);
             tabs->Remove(d->Tab);
             delete d->Editor;
+            DocumentClosed(d, EventArgs::Empty);
             ShowActive();
             return true;
         }

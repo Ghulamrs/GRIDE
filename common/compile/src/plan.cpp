@@ -129,6 +129,7 @@ private:
     Words linkReads_;                  // what the link reads beside the objects: the project's own linker command file
     Words projectCmds_;                // linker command files among the project's own files (1.5)
     Words fileDirs_;                   // the folders of the project's sources and headers, in its order (1.8)
+    std::string cppFile_;              // the project's first C++ file, which makes it a C++ project; empty in a C one (1.12)
     std::string outDir_, objDir_;
     Named names_;                      // what a project's lists may use as $(NAME)
     Table table_;
@@ -154,8 +155,15 @@ private:
     Words configFlags(const ToolDef &tool, bool lineTable);
     // "Treat .c as .cpp" for this file - not where its group, the project or the settings name a compiler of C alone:
     // files given to c90 by name are C (1.4; with the option on such a group was refused, "c90 does not compile C++")
+    // And without the option, in a C++ project (1.12): one C++ file among its sources and headers makes every .c of it
+    // C++, where its C++ compiler can be told so (cpp11's -xc++) - one compiler to a project, the user's rule.
+    bool cppProject() const {
+        if (cppFile_.empty() || !t_) return false;
+        const ToolDef *cpp = d_.toolFor(*t_, "cppCompiler");
+        return cpp && !get(cpp->asLanguageFlags, "C++").empty();
+    }
     bool asCpp(const std::string &path, const std::string &group) const {
-        if (p_.cAsCpp.empty() || !same(extension(path), ".c") || d_.language("C++") == 0) return false;
+        if ((p_.cAsCpp.empty() && !cppProject()) || !same(extension(path), ".c") || d_.language("C++") == 0) return false;
         const Group *g = p_.group(group);
         std::string word;
         if (g && !g->toolchain.empty() && !same(g->toolchain, "auto")) word = g->toolchain;
@@ -430,7 +438,8 @@ const ToolDef *Planner::choose(Source &s) {
         }
         s.why = "by extension (" + ext + " is " + lang.name + "; " + named->name + ", which " + from.substr(0, from.find(" names ")) + " names, does not take it)";
     } else {
-        s.why = s.asCpp ? "Treat .c as .cpp is set, and this is a C++ project: " + ext + " is " + lang.name
+        s.why = s.asCpp && p_.cAsCpp.empty() ? "a C++ project (" + cppFile_ + " is C++), so its " + ext + " files are C++ too"
+              : s.asCpp ? "Treat .c as .cpp is set, and this is a C++ project: " + ext + " is " + lang.name
               : "by extension (" + ext + " is " + lang.name + "; " +
                 (p_.toolchain.empty() ? "the project names no compiler" : "the project says " + p_.toolchain) + ")";
     }
@@ -608,6 +617,21 @@ Plan Planner::run() {
              "not searched for the project's #includes, where an #include <...> would take it in front of the compiler's - name it in \"include\" to have it searched");
     }
     if (fileDirs_.size() < 2) fileDirs_.clear();
+    // C or C++ (1.12): the first C++ source the build takes, or C++ header the project lists, makes it a C++ project.
+    // A .h is either language's, and assembly neither's; a header of C++'s own spelling is C++'s.
+    cppFile_.clear();
+    {
+        const LanguageDef *cpp = d_.language("C++");
+        static const char *const cppHeaders[] = { ".hpp", ".hh", ".hxx", ".h++" };
+        for (size_t i = 0; cpp && cppFile_.empty() && i < all.files.size(); ++i) {
+            const ProjectFile &f = all.files[i];
+            const std::string ext = extension(f.path);
+            bool is = false;
+            for (size_t k = 0; k < sizeof cppHeaders / sizeof *cppHeaders; ++k) if (same(ext, cppHeaders[k])) is = true;
+            if (!is && d_.languageOf(f.path) == cpp && p_.builds(f.group) && !excluded(p_.excludeFromBuild, f.relative)) is = true;
+            if (is) cppFile_ = f.relative;
+        }
+    }
     for (size_t i = 0; i < all.files.size(); ++i) {
         const ProjectFile &f = all.files[i];
         if (d_.header(f.path)) { if (!f.missing) headers.push_back(f.path); continue; }

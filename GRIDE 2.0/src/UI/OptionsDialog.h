@@ -177,7 +177,7 @@ namespace Gride
             lstColors->Location = Point(110, 124);
             lstColors->Size = System::Drawing::Size(200, 150);
             lstColors->Items->AddRange(gcnew array<Object^>{
-                "Text", "Keyword", "Type", "Comment", "String", "Number", "Preprocessor", "Background" });
+                "Text", "Keyword", "Type", "Comment", "String", "Number", "Preprocessor", "Function", "Local variable", "Global variable", "Background" });
             lstColors->SelectedIndexChanged += gcnew EventHandler(this, &OptionsDialog::OnColorSelected);
             p->Controls->Add(lstColors);
             pnlSwatch = gcnew Panel();
@@ -683,6 +683,9 @@ namespace Gride
             case 4: return work->ColorString;
             case 5: return work->ColorNumber;
             case 6: return work->ColorPreprocessor;
+            case 7: return work->ColorFunction;
+            case 8: return work->ColorLocal;
+            case 9: return work->ColorGlobal;
             default: return work->ColorBackground;
             }
         }
@@ -698,6 +701,9 @@ namespace Gride
             case 4: work->ColorString = v; break;
             case 5: work->ColorNumber = v; break;
             case 6: work->ColorPreprocessor = v; break;
+            case 7: work->ColorFunction = v; break;
+            case 8: work->ColorLocal = v; break;
+            case 9: work->ColorGlobal = v; break;
             default: work->ColorBackground = v; break;
             }
         }
@@ -734,6 +740,7 @@ namespace Gride
             work->ColorText = d->ColorText; work->ColorKeyword = d->ColorKeyword; work->ColorType = d->ColorType;
             work->ColorComment = d->ColorComment; work->ColorString = d->ColorString; work->ColorNumber = d->ColorNumber;
             work->ColorPreprocessor = d->ColorPreprocessor; work->ColorBackground = d->ColorBackground;
+            work->ColorFunction = d->ColorFunction; work->ColorLocal = d->ColorLocal; work->ColorGlobal = d->ColorGlobal;
             OnColorSelected(nullptr, nullptr);
         }
 

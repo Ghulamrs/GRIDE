@@ -6,14 +6,12 @@
 // every control register of the C6740 family (SPRUI04 tables 7-4 and 7-5), declared as TI declares it. A program
 // that includes <c6x.h> for CSR, IER, ISTP or TSCL compiles with either compiler.
 //
-// The intrinsics and their types are not here, but for three: _disable_interrupts, _enable_interrupts and
-// _restore_interrupts, written at the end in C over CSR. GRIDE's compilers do not have the others: an intrinsic
-// used after this header is an undeclared function, and the compiler says of each that it is TI's. What it does
-// is written in C, or the file is built with TI's cl6x.
+// The intrinsics and their types are not here. GRIDE's compilers do not have them: an intrinsic used after this
+// header is an undeclared function, and the compiler says of each that it is TI's. What it does is written in C,
+// or the file is built with TI's cl6x. Three are here, as functions of RTS6x 1.10 rather than in-place code (2026-12-14):
+// _disable_interrupts, _enable_interrupts and _restore_interrupts, at the end.
 #ifndef _GRIDE_C6X_H
 #define _GRIDE_C6X_H
-
-#include "_gride.h"
 
 #if !defined(__TMS320C6X__)
 #error "<c6x.h>: the control registers are the TMS320C6000's, and this code is for another machine"
@@ -53,27 +51,17 @@ extern __cregister volatile unsigned int FADCR;     // floating-point adder conf
 extern __cregister volatile unsigned int FAUCR;     // floating-point auxiliary configuration
 extern __cregister volatile unsigned int FMCR;      // floating-point multiplier configuration
 
-// TI's three interrupt intrinsics, as functions: each returns CSR as it was before (GIE is its bit 0), and
-// _restore_interrupts puts back the GIE that value holds, leaving CSR's other bits as they are. TI's cl6x makes
-// them DINT and RINT, one instruction each; here CSR is read and then written, so an interrupt can be taken
-// between the two - harmless for _disable_interrupts, whose write turns them off either way.
-_GRIDE_STATIC_INLINE unsigned int _disable_interrupts(void)
-{
-    unsigned int old = CSR;
-    CSR = old & ~1u;
-    return old;
+// **The global interrupt enable** (GIE, bit 0 of CSR), as TI's intrinsics of these names: each returns CSR as it was,
+// so `unsigned int old = _disable_interrupts(); ... _restore_interrupts(old);` puts it back as it was found.
+// Functions in RTS6x (src\misc\interrupts.cpp), where cl6x compiles them in place: a call each, the same effect.
+#ifdef __cplusplus
+extern "C" {
+#endif
+unsigned int _disable_interrupts(void);    // GIE off; the CSR it was
+unsigned int _enable_interrupts(void);     // GIE on; the CSR it was
+void _restore_interrupts(unsigned int csr); // CSR as one of these two returned it
+#ifdef __cplusplus
 }
-
-_GRIDE_STATIC_INLINE unsigned int _enable_interrupts(void)
-{
-    unsigned int old = CSR;
-    CSR = old | 1u;
-    return old;
-}
-
-_GRIDE_STATIC_INLINE void _restore_interrupts(unsigned int old)
-{
-    CSR = (CSR & ~1u) | (old & 1u);
-}
+#endif
 
 #endif

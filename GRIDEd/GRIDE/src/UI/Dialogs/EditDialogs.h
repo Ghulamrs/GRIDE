@@ -90,6 +90,22 @@ namespace Gride { namespace UI {
 
         void SetStatus(String^ s) { status->Text = s; }
 
+        // Find Next from the menu: the box's text and options as a forward find, or nullptr when it holds nothing
+        FindRequest^ Again()
+        {
+            if (findBox->Text->Length == 0) return nullptr;
+            FindRequest^ r = gcnew FindRequest();
+            r->Pattern = findBox->Text;
+            r->Options = gcnew FindOptions();
+            r->Options->MatchCase = matchCase->Checked;
+            r->Options->WholeWord = wholeWord->Checked;
+            r->Options->UseRegex = useRegex->Checked;
+            r->Options->Forward = true;
+            r->Action = FindAction::FindNext;
+            r->Scope = FindScope::CurrentDocument;
+            return r;
+        }
+
     protected:
         virtual void OnFormClosing(FormClosingEventArgs^ e) override
         {

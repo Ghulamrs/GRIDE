@@ -80,7 +80,11 @@ std::string Context::installDir(const std::string &which, const std::string &nam
     std::string root = installRoot();
     if (!namedInSettings.empty()) {
         std::string n = expand(namedInSettings);
-        std::string dir = absolute(n) || root.empty() ? tidy(n) : combine(root, n);
+        // 1.11: a relative name with no installation to stand on names nothing. It was once looked up against the
+        // process's current folder, which is the outlook's own folder in White and the project's in Black and Grey:
+        // White gave c90 "-Ilib" - its own lib, named relative, read by c90 in the project's folder - and the others not
+        if (!absolute(n) && root.empty()) return std::string();
+        std::string dir = absolute(n) ? tidy(n) : combine(root, n);
         return fs.isDirectory(dir) ? dir : std::string();
     }
     if (root.empty() || which.empty()) return std::string();

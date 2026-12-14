@@ -22,6 +22,7 @@
 // ASCII throughout: the three compile it in different code pages.
 
 #include "Editors.h"
+#include "SetupVersion.h"
 
 namespace GrideAbout {
 
@@ -229,7 +230,7 @@ namespace GrideAbout {
     {
     public:
         System::String^ Product;     // "GRIDE"
-        System::String^ Outlook;     // "Black outlook", with ", Setup 1.6.3" where a Setup installed it
+        System::String^ Outlook;     // "Black outlook, Setup 1.6.3" where a Setup installed it, else "Black outlook, built for Setup 1.6.3"
         System::String^ Owner;
         System::Collections::Generic::List<AboutPart^>^ Parts;   // Compilers; Other tools; Runtime, library, debug; Editors
         System::Collections::Generic::List<AboutSlot^>^ Slots;   // the lines still to be asked, "name ..." until then
@@ -260,6 +261,8 @@ namespace GrideAbout {
             AboutText^ t = gcnew AboutText();
             t->Product = "GRIDE";
             System::String^ setup = SetupLine();
+            // run from its build folder: the Setup this source makes (SetupVersion.h), so every box names one
+            if (setup == nullptr) setup = "built for Setup " + gcnew System::String(GRIDE_SETUP_VERSION);
             t->Outlook = info->Outlook + " outlook" + (setup == nullptr ? System::String::Empty : ", " + setup);
             // the copyright sign by its number, 169: this file is read in whatever code page each outlook compiles in
             t->Owner = System::Char::ToString(static_cast<wchar_t>(169)) + "2026 G. R. Akhtar, Islamabad, Pakistan";

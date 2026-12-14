@@ -671,7 +671,7 @@ namespace Gride { namespace Services {
             if (bare->Contains("!") && bare->EndsWith(":")) return true;
             if (bare->StartsWith("(") && bare->Contains("!")) return true;
             if (bare->Contains("`") && bare->Length > 0 && IsHex(bare[0])) return true;
-            if (bare->EndsWith(")") && (bare->Contains(".c(") || bare->Contains(".cpp(") || bare->Contains(".h("))) return true;
+            if (bare->EndsWith(")") && (bare->ToLowerInvariant()->Contains(".c(") || bare->ToLowerInvariant()->Contains(".cpp(") || bare->ToLowerInvariant()->Contains(".h("))) return true;   // MAIN.C(12) as main.c(12)
             // ln's place for any source ("matrix.shl(12)", "list.hpp(40)"): a path with an extension and a line number
             int open = bare->LastIndexOf(L'(');
             if (open > 0 && bare->EndsWith(")") && Digits(bare->Substring(open + 1, bare->Length - open - 2)) &&
