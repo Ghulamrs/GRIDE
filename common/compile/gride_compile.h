@@ -36,6 +36,9 @@
 // the option is read from the asking outlook's own key, so that an outlook's box says what its builds do.
 // 1.5 (2026-12-03): the review's open findings - a linker command file among a C6747 project's own files is the one
 // linked where the configuration names none (Grey adds it as a file); a second is said.
+// 1.6 and 1.7 (2026-12-04): the C6747's interrupt projects and the .asm and .s inputs - their entries are in
+// common\Common_Compilation_Design.md, section 10.
+//
 // 1.8 (2026-12-07): the folders of the sources a build compiles and of every header the project lists are include
 // folders of its compiles, last, where the files are in more than one folder; a folder holding a header named as a
 // compiler's own (string.h, windows.h) is left out and said; two listed headers of one name in two folders are said.
@@ -59,8 +62,13 @@
 // 1.13 (2026-12-14): Workspace::userNames(), the names of settings.json's "paths" with their $(NAME)s and %NAME%s
 // filled in - for the outlooks' CCS import, which looks a ${NAME} up there before it gives an include folder up (the
 // user's "which standard path definition be ported to the new GRIDE environment from CCS74 be taken care of").
-#define GRIDE_COMPILE_MINOR 13
-#define GRIDE_COMPILE_NUMBER "1.13"
+//
+// 1.14 (2026-12-14, Fable 5.2's review of everything since Setup 1.10.23): "one compiler to a project" was four rules -
+// the block's and the three outlooks' own planners each had its own list of C++ files. Now one: Definitions::makesCpp,
+// asked by the plan and given to the outlooks as Workspace::cppFileOf. A CCS 3.x project (.pjt) is compiled as CCS
+// compiled it, each file by its name, as the outlooks' CCS 7.4 imports follow the project's --cpp_default.
+#define GRIDE_COMPILE_MINOR 14
+#define GRIDE_COMPILE_NUMBER "1.14"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -221,6 +229,9 @@ public:
     std::string describe() const;                          // "compile 1.1, toolchain.json as shipped; from <folder>"
     // settings.json's "paths" (or "build"."paths"), each value with the others' $(NAME)s and %NAME%s filled in (1.13)
     std::map<std::string, std::string> userNames() const;
+    // the first of `files` that makes a project C++ - a C++ source by toolchain.json, or a .hpp .hh .hxx .h++ header -
+    // or "" (1.14): the one rule the outlooks' own planners ask, as the block's plan does
+    std::string cppFileOf(const std::vector<std::string> &files) const;
     // steps 6 to 8 of the design add here: settings(), compilerOptions(), tools(), change()
     Workspace(const Workspace &);
     Workspace &operator=(const Workspace &);

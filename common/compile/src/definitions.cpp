@@ -111,6 +111,15 @@ const OptionDef *Definitions::option(const std::string &id) const {
     return 0;
 }
 
+bool Definitions::makesCpp(const std::string &path) const {
+    const LanguageDef *cpp = language("C++");
+    if (!cpp) return false;
+    static const char *const headers[] = { ".hpp", ".hh", ".hxx", ".h++" };
+    const std::string ext = extension(path);
+    for (size_t k = 0; k < sizeof headers / sizeof *headers; ++k) if (same(ext, headers[k])) return true;
+    return languageOf(path) == cpp;
+}
+
 const LanguageDef *Definitions::languageOf(const std::string &path) const {
     std::string e = extension(path);
     if (e.empty()) return 0;

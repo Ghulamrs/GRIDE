@@ -78,6 +78,9 @@ bool asPatterns(const std::string& project, const Entries& held, Entries& answer
 // settings.json's "paths", filled in (compile 1.13): what a CCS project's ${NAME} is looked up in
 std::map<std::string, std::string> userNames();
 
+// the first of the files that makes a project C++, or "" (compile 1.14): the one rule of the three planners
+std::string cppFileOf(const std::vector<std::string>& files);
+
 }
 }
 

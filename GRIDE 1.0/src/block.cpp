@@ -396,6 +396,12 @@ std::map<std::string, std::string> userNames() {
     return workspace.userNames();
 }
 
+std::string cppFileOf(const std::vector<std::string>& files) {
+    if (!problem().empty()) return std::string();
+    bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
+    return workspace.cppFileOf(files);
+}
+
 std::string dryRun(const Asked& asked) {
     bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
     const bc::Request request = requestOf(asked, bc::Build, false);

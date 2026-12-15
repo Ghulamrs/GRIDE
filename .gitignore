@@ -30,5 +30,3 @@ installer/dist/
 /examples/projects/cppparse/sandbox/*
 !/examples/projects/cppparse/sandbox/*.ps1
 !/examples/projects/cppparse/sandbox/scripts/
-.DS_Store
-__pycache__/

@@ -340,8 +340,9 @@ namespace Gride
         // "Treat .c as .cpp": a .c file of a C++ project is a C++ source where the project or Options (`option`) says so
         bool TakesCAsCpp(String^ path, bool option)
         {
-            // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++
-            const bool cppFiles = SourceFiles != nullptr && LanguageOfFiles(SourceFiles) == LanguageKind::Cpp11;
+            // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++;
+            // not a CCS project, which is compiled as CCS compiles it - its .c files C unless its --cpp_default says C++
+            const bool cppFiles = !IsCcs && !IsCcs3 && SourceFiles != nullptr && MakesCpp(SourceFiles);
             if (!(CAsCpp || option || cppFiles) || (LanguageValue != LanguageKind::Cpp11 && !cppFiles) || String::IsNullOrEmpty(path) ||
                 !String::Equals(Path::GetExtension(path), ".c", StringComparison::OrdinalIgnoreCase)) return false;
             // a file its group, or the project, gives to c90 by name is C
@@ -939,16 +940,26 @@ namespace Gride
             return k == TargetKind::TMS6747 ? Str("tms6747") : k == TargetKind::Linux ? Str("x86_64-linux") : k == TargetKind::macOS ? Str("arm64-darwin") : Str("x86_64-windows");
         }
         // the language of a project that does not say one: C++ when a file is C++, else Shalimar when one is, else C
-        static LanguageKind LanguageOfFiles(List<String^>^ files)
+
+        // **One rule for "a C++ project"** (compile 1.14, the review of 2026-12-14): the block's - a C++ source by
+        // toolchain.json, or a .hpp .hh .hxx .h++ header - and, where compile.dll cannot be used, the same list here
+        static bool MakesCpp(System::Collections::Generic::IEnumerable<String^>^ files)
         {
-            bool shalimar = false;
+            if (files == nullptr) return false;
+            if (String::IsNullOrEmpty(GrideBlock::Block::Problem)) return GrideBlock::Block::CppFileOf(files) != nullptr;
             for each (String^ f in files)
             {
                 String^ e = Path::GetExtension(f)->ToLowerInvariant();
-                if (e == ".cpp" || e == ".cc" || e == ".cxx" || e == ".hpp" || e == ".hh") return LanguageKind::Cpp11;
-                if (e == ".shl") shalimar = true;
+                if (e == ".cpp" || e == ".cc" || e == ".cxx" || e == ".c++" || e == ".hpp" || e == ".hh" || e == ".hxx" || e == ".h++") return true;
             }
-            return shalimar ? LanguageKind::Shalimar : LanguageKind::C90;
+            return false;
+        }
+
+        static LanguageKind LanguageOfFiles(List<String^>^ files)
+        {
+            if (MakesCpp(files)) return LanguageKind::Cpp11;
+            for each (String^ f in files) if (Path::GetExtension(f)->ToLowerInvariant() == ".shl") return LanguageKind::Shalimar;
+            return LanguageKind::C90;
         }
 
     private:

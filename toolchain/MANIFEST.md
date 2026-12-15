@@ -47,7 +47,7 @@ Not copied: the tool trees' tests\, docs\, examples\, demo\, review probes, orac
 check-vs.cmd / generate.py, RTS6x's build.cmd (its steps are Toolchain.targets now), README / CLAUDE.md of the
 tool repositories, .git*, and every build output (build\, x64\, obj\).
 
-## Versions (2026-11-12)
+## Versions (2026-12-14)
 
 Every program answers `--version` in one shape: its name, its number and what it is in four words on the first line,
 the copyright on the second (cpp11 adds its seal date and build time). Every runtime library holds a line of the same
@@ -56,8 +56,8 @@ they are answered, so the words are written once, in the tool.
 
 | component | number | where the number is written | the line |
 |---|---|---|---|
-| cpp11 | 2.0 | Compilers\C++Optimize\src\Version.h | `cpp11 2.0 - C++03 with C++11 extensions` |
-| c90 | 1.13 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.13 - ISO C 90 compiler` |
+| cpp11 | 2.2 | Compilers\C++Optimize\src\Version.h | `cpp11 2.2 - C++03 with C++11 extensions` |
+| c90 | 1.15 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.15 - ISO C 90 compiler` |
 | shalimar, shmrt | 1.3 | Compilers\Compiler-Si\runtime\ShalimarVersion.h | `shalimar 1.3 - the Shalimar language compiler`, `shmrt 1.3 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.2 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.2 - C and Shalimar converter` |
 | masm | 1.0 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.0 - x64 assembler, MASM syntax` |

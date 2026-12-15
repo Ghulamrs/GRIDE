@@ -558,6 +558,31 @@ void testOneCompiler() {
     check(one.runnable() && !one.steps.empty() && one.steps[0].tool == "cxx", "one compiler: Compile on a .c of a C++ project is the C++ compiler's too: " + problemsOf(one));
 }
 
+// compile 1.13 and 1.14 (the review of 2026-12-14): the settings' own names, filled in, and the one C++-project rule the
+// outlooks' planners ask
+void testNamesAndCppRule() {
+    Bench b;
+    b.paths.settings = "C:\\u\\settings.json";
+    b.fs.put(b.paths.settings, "{\"paths\":{\"TI\":\"C:/ti\",\"PDK\":\"$(TI)/pdk_1\",\"HOMEDIR\":\"%GTEST%/x\",\"LOOP\":\"$(LOOP)/a\"}}");
+    b.fs.vars["GTEST"] = "D:/home";
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    std::map<std::string, std::string> n = w.userNames();
+    equal(n["TI"], "C:/ti", "userNames: a name as written");
+    equal(n["PDK"], "C:/ti/pdk_1", "userNames: a name of another filled in");
+    equal(n["HOMEDIR"], "D:/home/x", "userNames: %NAME% from the environment");
+    check(n.count("LOOP") == 1, "userNames: a name of itself is left, not looped on");
+
+    std::vector<std::string> c1; c1.push_back("main.c"); c1.push_back("a.h"); c1.push_back("start.s");
+    equal(w.cppFileOf(c1), "", "cppFileOf: .c, .h and assembly are no C++ project");
+    std::vector<std::string> c2; c2.push_back("main.c"); c2.push_back("x.CPP");
+    equal(w.cppFileOf(c2), "x.CPP", "cppFileOf: a C++ source by toolchain.json, in any case");
+    const char *headers[] = { "u.hpp", "u.hh", "u.HXX", "u.h++" };
+    for (int i = 0; i < 4; ++i) {
+        std::vector<std::string> c3; c3.push_back("main.c"); c3.push_back(headers[i]);
+        equal(w.cppFileOf(c3), headers[i], std::string("cppFileOf: a header of C++'s own spelling - ") + headers[i]);
+    }
+}
+
 void testPlan() {
     Bench b;
     b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\util.c"); b.fs.put("C:\\p\\start.s"); b.fs.put("C:\\p\\a.h");
@@ -1150,6 +1175,7 @@ int main(int argc, char **argv) {
     testEntriesHeld();
     testPlan();
     testOneCompiler();
+    testNamesAndCppRule();
     testLog();
     testProjectKeys();
     testStamps();

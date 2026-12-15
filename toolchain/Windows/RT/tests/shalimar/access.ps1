@@ -28,7 +28,7 @@ $linkCommands = Join-Path $Out 'ti-link.cmd'
   'SECTIONS', '{', '    .text        > RAM', '    .const       > RAM', '    .data        > RAM', '    .bss         > RAM',
   '    .far         > RAM', '    .fardata     > RAM', '    .neardata    > RAM', '    .rodata      > RAM', '    .cinit       > RAM',
   '    .init_array  > RAM', '    .switch      > RAM', '    .cio         > RAM', '    .stack       > RAM', '    .sysmem      > RAM',
-  '    .vm6747.eh   > RAM', '}') | Set-Content -Encoding ASCII $linkCommands
+  '    .vm6747.eh   > RAM', '    .c6xabi.exidx > RAM', '    .c6xabi.extab > RAM', '    vectors      > RAM', '}') | Set-Content -Encoding ASCII $linkCommands
 
 function Run([string]$exe, [string[]]$arguments, [string]$lib = $null) {
     $line = ($arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + $_ + '"' } else { $_ } }) -join ' '

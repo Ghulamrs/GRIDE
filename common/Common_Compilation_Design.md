@@ -283,6 +283,20 @@ tool, so the outlook can show *why* (section 6, the Build Plan page).
    Visual Studio's folders - in the order the tool's `lookup` gives. A tool not found stays in the plan under its
    name with a problem saying every place looked in.
 
+**One compiler to a project** (compile 1.12; one table since 1.14). A project whose sources are all C is c90's; one
+C++ file - a C++ source by the list of step 2, or a `.hpp .hh .hxx .h++` header - makes it a C++ project, and its `.c`
+files go to the C++ compiler as C++ (cpp11 `-xc++`), where that compiler can be told so (`asLanguageFlags`). The
+compile line says which file decided: *chosen: a C++ project (x.cpp is C++), so its .c files are C++ too*. A file its
+group, the project or the settings give to c90 by name stays C. The table is `Definitions::makesCpp`, and the
+outlooks' own planners - Black's `BuildEngine::SourceLanguage`, Grey's `GrideProject::TakesCAsCpp`, White's
+`Project::treatsCAsCpp` - ask the block for it (`Workspace::cppFileOf`), so the four cannot drift apart again (Fable
+5.2's review of 2026-12-14 found four lists). A CCS project is compiled as CCS compiles it, each file by its name
+unless its `--cpp_default` says C++ - a CCS 3.x `.pjt` in the block, a CCS 7.4 project in the outlooks.
+
+**Names of the user's own** (compile 1.13). `Workspace::userNames()` gives settings.json's `"paths"` with their
+`$(NAME)`s and `%NAME%`s filled in, for the outlooks' CCS import, which looks a `${NAME}` up there after the
+project's own and before CCS's standard names (`${CCS_BASE_ROOT}`, `${TI_PRODUCTS_DIR}` ...).
+
 ## 5. What a build writes, and where
 
 One rule, from `toolchain.json`'s new `folders` entry (decision D3):

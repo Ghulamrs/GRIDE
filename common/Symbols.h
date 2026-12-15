@@ -226,11 +226,16 @@ namespace GrideSymbols {
             return true;
         }
 
-        // **The headers a file includes**, found as the outlook finds them, read in - to `depth` levels, 64 at most; how
+        // **The headers a file includes**, found as the outlook finds them, read in - to `depth` levels, 64 in all; how
         // many were new. Only when a name is not found, so nothing of it is paid as a file is typed.
         int ReadIncludes(System::String^ path, System::String^ text, int depth)
         {
-            if (FindInclude == nullptr || text == nullptr || depth <= 0) return 0;
+            int budget = 64;
+            return ReadIncludes(path, text, depth, budget);
+        }
+        int ReadIncludes(System::String^ path, System::String^ text, int depth, int% budget)
+        {
+            if (FindInclude == nullptr || text == nullptr || depth <= 0 || budget <= 0) return 0;
             int added = 0;
             System::Collections::Generic::List<System::String^>^ found = gcnew System::Collections::Generic::List<System::String^>();
             for each (System::Text::RegularExpressions::Match^ m in IncludeLine->Matches(text))
@@ -240,14 +245,14 @@ namespace GrideSymbols {
                 catch (System::Exception^) { continue; }
                 if (header == nullptr || !Readable(header) || Has(header)) continue;
                 ReadFile(header);
-                if (Has(header)) { found->Add(header); if (++added >= 64) break; }
+                if (Has(header)) { found->Add(header); ++added; if (--budget <= 0) break; }
             }
             for each (System::String^ h in found)
             {
                 System::String^ inner;
                 try { inner = System::IO::File::ReadAllText(h); }
                 catch (System::Exception^) { continue; }
-                added += ReadIncludes(h, inner, depth - 1);
+                added += ReadIncludes(h, inner, depth - 1, budget);
             }
             return added;
         }
@@ -297,7 +302,8 @@ namespace GrideSymbols {
         static initonly System::Text::RegularExpressions::Regex^ IncludeLine =
             gcnew System::Text::RegularExpressions::Regex("^[ \\t]*#[ \\t]*include[ \\t]*[<\"]([^>\"\\r\\n]+)[>\"]", System::Text::RegularExpressions::RegexOptions::Multiline);
 
-        static bool IdentChar(wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_'; }
+        // a name's character, as the scanner reads one (SymbolScan.h's identChar): `$` too, as TI's compilers take it
+        static bool IdentChar(wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'$'; }
 
     private:
         gride::symbols::Index *index_;

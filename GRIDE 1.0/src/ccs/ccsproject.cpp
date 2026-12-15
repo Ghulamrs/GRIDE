@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 
 #include "../block.h"
 #include "../path.h"
@@ -293,9 +294,12 @@ std::string notKnown(const std::string& what, const std::string& raw, const std:
 
 // the compiler's own folders by CCS's other names: as ${CG_TOOL_ROOT}/include and /lib are
 std::string ownFolderSpelled(std::string raw) {
-    const std::string inc = "${CG_TOOL_INCLUDE}", lib = "${CG_TOOL_LIB}";
-    if (raw.compare(0, inc.size(), inc) == 0) raw = "${CG_TOOL_ROOT}/include" + raw.substr(inc.size());
-    else if (raw.compare(0, lib.size(), lib) == 0) raw = "${CG_TOOL_ROOT}/lib" + raw.substr(lib.size());
+    // wherever it is written, as Black's and Grey's readers replace it (the review of 2026-12-14)
+    const char* const from[] = { "${CG_TOOL_INCLUDE}", "${CG_TOOL_LIB}" };
+    const char* const to[] = { "${CG_TOOL_ROOT}/include", "${CG_TOOL_ROOT}/lib" };
+    for (int k = 0; k < 2; ++k)
+        for (size_t at = raw.find(from[k]); at != std::string::npos; at = raw.find(from[k], at + std::strlen(to[k])))
+            raw.replace(at, std::strlen(from[k]), to[k]);
     return raw;
 }
 
