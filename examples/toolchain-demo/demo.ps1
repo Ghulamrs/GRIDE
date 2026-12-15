@@ -91,7 +91,7 @@ $shapes = Join-Path $here 'shapes.cpp'
   'SECTIONS', '{', '    .text        > RAM', '    .const       > RAM', '    .data        > RAM', '    .bss         > RAM',
   '    .far         > RAM', '    .fardata     > RAM', '    .neardata    > RAM', '    .rodata      > RAM', '    .cinit       > RAM',
   '    .init_array  > RAM', '    .switch      > RAM', '    .cio         > RAM', '    .stack       > RAM', '    .sysmem      > RAM',
-  '    .vm6747.eh   > RAM', '}') | Set-Content -Encoding ASCII (Join-Path $out 'ti-link.cmd')
+  '    .vm6747.eh   > RAM', '    .c6xabi.exidx > RAM', '    .c6xabi.extab > RAM', '    vectors      > RAM', '}') | Set-Content -Encoding ASCII (Join-Path $out 'ti-link.cmd')
 $c6x = if ($debug) { 'rts6xd.lib' } else { 'rts6x.lib' }
 $shm6x = if ($debug) { 'shmrt6xd.lib' } else { 'shmrt6x.lib' }
 

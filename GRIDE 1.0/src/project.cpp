@@ -156,13 +156,20 @@ bool definesMain(const std::string& line, Language lang) {
 // "Treat .c as .cpp": a C++ project's .c files are C++ where the settings say so, or the project itself does (a CCS
 // project's --cpp_default, which needs no .cpp beside it). A C++ project is one that holds a C++ source.
 bool Project::treatsCAsCpp() const {
-    if (ccs_)
+    // a CCS project is compiled as CCS compiles it: its .c files C unless its --cpp_default says C++ (the review of
+    // 2026-12-14 - a .cpp beside them made them C++, where the mapping said "a .c file is C, for c90")
+    if (ccs_) {
         for (size_t c = 0; c < ccsReading_.configs.size(); ++c) if (ccsReading_.configs[c].cppDefault) return true;
-    // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ source makes its .c files C++ with
-    // the setting or without it
-    for (size_t i = 0; i < groups_.size(); ++i)
-        for (size_t j = 0; j < groups_[i].files.size(); ++j)
-            if (sourceLanguageFor(groups_[i].files[j]) == LangCpp) return true;
+        return false;
+    }
+    // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file makes its .c files C++, with
+    // the setting or without it - the block's one rule (compile 1.14): a C++ source, or a .hpp .hh .hxx .h++ header
+    std::vector<std::string> all;
+    for (size_t i = 0; i < groups_.size(); ++i) all.insert(all.end(), groups_[i].files.begin(), groups_[i].files.end());
+    if (block::problem().empty()) return !block::cppFileOf(all).empty();
+    static const char* const cpp[] = { ".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++" };
+    for (size_t i = 0; i < all.size(); ++i)
+        for (size_t k = 0; k < sizeof cpp / sizeof *cpp; ++k) if (path::endsIn(all[i], cpp[k])) return true;
     return false;
 }
 

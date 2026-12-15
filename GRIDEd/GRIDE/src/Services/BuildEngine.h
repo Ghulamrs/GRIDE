@@ -350,7 +350,7 @@ namespace Gride { namespace Services {
                     int start = i;
                     while (i < text->Length && text[i] != '"' && text[i] != ' ' && text[i] > ' ') i++;
                     String^ name = text->Substring(start, i - start);
-                    if (name->EndsWith(".lib")) name = name->Substring(0, name->Length - 4);
+                    if (name->EndsWith(".lib", StringComparison::OrdinalIgnoreCase)) name = name->Substring(0, name->Length - 4);   // RTS.LIB as rts.lib
                     if (Array::IndexOf(runtimes, name) >= 0) return true;
                 }
             }
@@ -2045,8 +2045,10 @@ namespace Gride { namespace Services {
         Language SourceLanguage(GrideProject^ p, String^ src)
         {
             Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
-            // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++
-            if (lang == Language::C90 && PathUtil::HasExtension(src, ".c") && p->Folders != nullptr && GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11) lang = Language::Cpp11;
+            // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++;
+            // not a CCS project, which is compiled as CCS compiles it - its .c files C unless its --cpp_default says C++
+            if (lang == Language::C90 && PathUtil::HasExtension(src, ".c") && !p->IsCcs && !p->IsCcs3 && p->Folders != nullptr &&
+                GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11) lang = Language::Cpp11;
             if (lang == Language::Cpp11 && PathUtil::HasExtension(src, ".c") &&
                 RideToolchain::FromWord(p->ToolchainFor(p->FolderOfFile(src))) == RideTool::C90) lang = Language::C90;
             return lang;

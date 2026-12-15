@@ -859,9 +859,19 @@
 // user: "two define's in cstddef or stddef.h, like NULL and below it that are not being accepted in some tms6747
 // projects, due redefinitions"); two definitions of the program's own stay refused, [cpp.replace]/2. NULL stays 0,
 // the library's, where a board's header says ((void *)0): this is C++, where that converts to no other pointer.
-#define CXX1_VERSION      "1.99"
-#define CXX1_SEAL_DATE    "11-12-2026"
-#define CXX1_SEAL_FILE    "cxx1-1.99.dat"
+//
+// 2.0 (2026-12-14): after 1.99 comes 2.0, not 1.100 (the user, 2026-12-14). Fable 5.2's review of everything since
+// Setup 1.10.23 found 1.99's redefinition warning naming a program's header as the library's (`#define EOF (-2)` in a
+// header before <stdio.h>), and NULL's quoting '((void *)0)' for a program's `0L` or `nullptr` and dropping it: the
+// warning now says which of the two is the library's, NULL is kept 0 only against a program's (void *) spelling and
+// the program's own text is quoted. And the C6747's built-in link map places `vectors`, as toolchain.json's does.
+//
+// 2.1 (2026-12-14): __inline and __inline__ are inline (the user's U-Boot SPI flash driver, `static __inline struct
+// winbond_spi_flash *to_winbond_spi_flash(...)`, stopped with "this declaration has no type"), as TI's cl6x, GCC and cl
+// take them; c90 1.15 takes the three in C.
+#define CXX1_VERSION      "2.1"
+#define CXX1_SEAL_DATE    "14-12-2026"
+#define CXX1_SEAL_FILE    "cxx1-2.1.dat"
 
 // The line every run prints first; what it claims is docs/EXCLUSIONS.md's to measure (review of 2026-10-08).
 #define CXX1_BANNER "©2026 G. R. Akhtar - C++03 with C++11 extensions"

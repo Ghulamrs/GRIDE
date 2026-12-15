@@ -112,6 +112,9 @@ struct Definitions {
     const OptionDef *option(const std::string &id) const;
     const LanguageDef *languageOf(const std::string &path) const;  // by extension; null for a header or the unknown
     const LanguageDef *language(const std::string &name) const;
+    // a file that makes a project C++ (1.12, one table since 1.14): a C++ source by its extension here, or a header of
+    // C++'s own spelling - .hpp .hh .hxx .h++; a .h is either language's, and assembly neither's
+    bool makesCpp(const std::string &path) const;
     bool header(const std::string &path) const;
     // a language whose compiler takes every source of a build in one run (its compile names $(Sources)): the
     // first file is then the program's own, and the order of the files is part of the project

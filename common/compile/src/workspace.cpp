@@ -208,6 +208,11 @@ std::map<std::string, std::string> Workspace::userNames() const {
     return names;
 }
 
+std::string Workspace::cppFileOf(const std::vector<std::string> &files) const {
+    for (size_t i = 0; i < files.size(); ++i) if (data_->defs.makesCpp(files[i])) return files[i];
+    return std::string();
+}
+
 std::string Workspace::describe() const {
     return std::string("compile ") + GRIDE_COMPILE_NUMBER + ", toolchain.json " +
            (data_->defs.userChanges ? "with the user's changes" : "as shipped") + "; from " + tidy(data_->paths.programFolder);

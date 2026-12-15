@@ -228,6 +228,15 @@ namespace GrideBlock {
         return r;
     }
 
+    String^ Block::CppFileOf(System::Collections::Generic::IEnumerable<String^>^ files)
+    {
+        if (Problem != nullptr || files == nullptr) return nullptr;
+        std::vector<std::string> all;
+        for each (String^ f in files) all.push_back(Narrow(f));
+        std::string found = Loaded().cppFileOf(all);
+        return found.empty() ? nullptr : Wide(found);
+    }
+
     BlockEntries^ Block::AsPatterns(String^ project, BlockEntries^ held)
     {
         if (Problem != nullptr) return nullptr;

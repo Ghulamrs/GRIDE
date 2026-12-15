@@ -619,18 +619,14 @@ Plan Planner::run() {
     if (fileDirs_.size() < 2) fileDirs_.clear();
     // C or C++ (1.12): the first C++ source the build takes, or C++ header the project lists, makes it a C++ project.
     // A .h is either language's, and assembly neither's; a header of C++'s own spelling is C++'s.
+    // A CCS 3.x project (.pjt) is compiled as CCS compiled it, each file by its own name (1.14, the review of
+    // 2026-12-14): its .c files are C, for c90, beside its .cpp files' cpp11.
     cppFile_.clear();
-    {
-        const LanguageDef *cpp = d_.language("C++");
-        static const char *const cppHeaders[] = { ".hpp", ".hh", ".hxx", ".h++" };
-        for (size_t i = 0; cpp && cppFile_.empty() && i < all.files.size(); ++i) {
-            const ProjectFile &f = all.files[i];
-            const std::string ext = extension(f.path);
-            bool is = false;
-            for (size_t k = 0; k < sizeof cppHeaders / sizeof *cppHeaders; ++k) if (same(ext, cppHeaders[k])) is = true;
-            if (!is && d_.languageOf(f.path) == cpp && p_.builds(f.group) && !excluded(p_.excludeFromBuild, f.relative)) is = true;
-            if (is) cppFile_ = f.relative;
-        }
+    for (size_t i = 0; !same(extension(p_.file), ".pjt") && cppFile_.empty() && i < all.files.size(); ++i) {
+        const ProjectFile &f = all.files[i];
+        if (!d_.makesCpp(f.path)) continue;
+        // a header listed anywhere; a source only where the build takes it
+        if (!d_.languageOf(f.path) || (p_.builds(f.group) && !excluded(p_.excludeFromBuild, f.relative))) cppFile_ = f.relative;
     }
     for (size_t i = 0; i < all.files.size(); ++i) {
         const ProjectFile &f = all.files[i];

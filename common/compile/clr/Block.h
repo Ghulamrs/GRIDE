@@ -123,6 +123,8 @@ namespace GrideBlock {
         static BlockEntries^ AsPatterns(String^ project, BlockEntries^ held);                                 // a list of names, on a save
         // settings.json's "paths", filled in (compile 1.13): what a CCS project's ${NAME} is looked up in; empty, never null
         static System::Collections::Generic::Dictionary<String^, String^>^ UserNames();
+        // the first of the files that makes a project C++, or null (compile 1.14): the one rule of the three planners
+        static String^ CppFileOf(System::Collections::Generic::IEnumerable<String^>^ files);
 
         // A project's text as the block reads it: a .pro's as it is, a CCS 3.x .pjt's as the .pro it means, and what
         // GRIDE does not honour of a .pjt added to `notes`. Null when the block cannot be used; an IOException when

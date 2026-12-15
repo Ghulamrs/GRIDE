@@ -210,7 +210,7 @@ namespace GrideAbout {
         // background, text by the background's brightness, a plain button.
         System::Drawing::Color Back, Fore, Accent, AccentFore;
         // The block, compile.dll, as the outlook was built for it - "compile 1.0 - plans GRIDE's build commands" - or
-        // nullptr for an outlook that does not use it (White). A compile.dll beside the outlook that says anything
+        // nullptr for an outlook that does not use it (the three use it since White's 1.9.0). A compile.dll beside the outlook that says anything
         // else is shown as not this release's, with what it said.
         System::String^ BlockExpected;
     };
@@ -269,9 +269,10 @@ namespace GrideAbout {
             t->Parts = gcnew System::Collections::Generic::List<AboutPart^>();
             t->Slots = gcnew System::Collections::Generic::List<AboutSlot^>();
 
-            // the eleven programs: four compilers, the two assemblers and two linkers, the three that debug
+            // the twelve programs: four compilers, the two assemblers, two linkers and the C6000 archiver, the three that
+            // debug (ar6x since 2026-12-14: installed since Setup 1.10.24, and missing here - Fable 5.2's review)
             array<System::String^>^ names = gcnew array<System::String^>{
-                "cpp11", "c90", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "gride-dbg", "sim6747", "vm6747" };
+                "cpp11", "c90", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "gride-dbg", "sim6747", "vm6747" };
             array<System::String^>^ files = gcnew array<System::String^>(names->Length);
             for (int i = 0; i < names->Length; i++)
             {
@@ -291,9 +292,9 @@ namespace GrideAbout {
 
             // the other tools: what turns a compiler's assembly into a program, for Windows and for the C6747
             AboutPart^ tools = t->Part("Other tools");
-            for (int i = 4; i < 8; i++) t->Ask(tools, names[i], AboutSlot::Kind::Program, files[i]);
+            for (int i = 4; i < 9; i++) t->Ask(tools, names[i], AboutSlot::Kind::Program, files[i]);
             // the block, compile.dll, which plans an outlook's builds: listed by the outlooks that have taken it
-            // (Black and Grey since 2026-11-13), and by any other that has one beside it
+            // (Black and Grey since 2026-11-13, White since its 1.9.0), and by any other that has one beside it
             System::String^ block = System::IO::Path::Combine(Here(), "compile.dll");
             if (info->BlockExpected != nullptr || System::IO::File::Exists(block))
                 t->Ask(tools, "compile", AboutSlot::Kind::Block, block)->Expected = info->BlockExpected;
@@ -309,7 +310,7 @@ namespace GrideAbout {
             t->Ask(runtime, "printf6x", AboutSlot::Kind::Library, System::IO::Path::Combine(tms, "printf6x.lib"));
             t->Ask(runtime, "shmrt", AboutSlot::Kind::Library, System::IO::Path::Combine(win, "shmrt.lib"))->Files =
                 gcnew array<System::String^>{ System::IO::Path::Combine(win, "shmrt.lib"), System::IO::Path::Combine(tms, "shmrt6x.lib") };
-            for (int i = 8; i < names->Length; i++) t->Ask(runtime, names[i], AboutSlot::Kind::Program, files[i]);
+            for (int i = 9; i < names->Length; i++) t->Ask(runtime, names[i], AboutSlot::Kind::Program, files[i]);
 
             // the editors: the three outlooks of this release (Editors.h), the running one marked
             AboutPart^ editors = t->Part("Editors");

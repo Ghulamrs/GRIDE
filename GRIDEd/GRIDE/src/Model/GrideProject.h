@@ -708,16 +708,32 @@ namespace Gride { namespace Model {
             return TargetInfo::Parse(arch);
         }
         // the language of a project that does not say one: C++ when a file is C++, else Shalimar when one is, else C
+
+        // **One rule for "a C++ project"** (compile 1.14, the review of 2026-12-14): the block's - a C++ source by
+        // toolchain.json, or a .hpp .hh .hxx .h++ header - and, where compile.dll cannot be used, the same list here
+        static bool MakesCpp(System::Collections::Generic::IEnumerable<String^>^ files)
+        {
+            if (files == nullptr) return false;
+            if (String::IsNullOrEmpty(GrideBlock::Block::Problem)) return GrideBlock::Block::CppFileOf(files) != nullptr;
+            for each (String^ f in files)
+            {
+                String^ e = Path::GetExtension(f)->ToLowerInvariant();
+                if (e == ".cpp" || e == ".cc" || e == ".cxx" || e == ".c++" || e == ".hpp" || e == ".hh" || e == ".hxx" || e == ".h++") return true;
+            }
+            return false;
+        }
+
         static Language LanguageOfFiles(List<ProjectFolder^>^ folders)
         {
             bool shalimar = false;
+            List<String^>^ all = gcnew List<String^>();
             for each (ProjectFolder^ f in folders)
                 for each (String^ rel in f->Files)
                 {
-                    String^ e = Path::GetExtension(rel)->ToLowerInvariant();
-                    if (e == ".cpp" || e == ".cc" || e == ".cxx" || e == ".hpp" || e == ".hh") return Language::Cpp11;
-                    if (e == ".shl") shalimar = true;
+                    all->Add(rel);
+                    if (Path::GetExtension(rel)->ToLowerInvariant() == ".shl") shalimar = true;
                 }
+            if (MakesCpp(all)) return Language::Cpp11;
             return shalimar ? Language::Shalimar : Language::C90;
         }
 
