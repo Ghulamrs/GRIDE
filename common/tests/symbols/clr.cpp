@@ -3,6 +3,7 @@
 // run.cmd builds and runs it after symbols.exe.
 #using <System.dll>
 #using <System.Windows.Forms.dll>
+#using <System.Drawing.dll>          // the References submenu's items (Symbols.h's FillMenu)
 #include "../../Symbols.h"
 
 using namespace System;
@@ -37,9 +38,18 @@ int main(array<String^>^)
     IntPtr h = form->Handle;   // a handle, so the hand-over can be made
     Wait^ w = gcnew Wait();
     s->ReadFilesInBackground(gcnew array<String^>{ calc, header, IO::Path::Combine(dir, "shapes.cpp") }, form, gcnew Action(w, &Wait::Done));
+    // References while they are read (the user, 2026-12-16: the menu shows at once): a note in place of the list
+    String^ earlyText = IO::File::ReadAllText(calc)->Replace("\r\n", "\n");
+    String^ earlyName; String^ early;
+    System::Collections::Generic::List<GrideSymbols::Reference^>^ pending = s->References(earlyText, earlyText->IndexOf("total += sum"), calc, earlyName, early);
+    Expect(s->Reading && pending != nullptr && pending->Count == 0 && early->StartsWith("Still indexing"), "References while the project is read: " + early);
+    System::Windows::Forms::ToolStripMenuItem^ waiting = gcnew System::Windows::Forms::ToolStripMenuItem("References");
+    GrideSymbols::ProjectSymbols::FillMenu(waiting, pending, early, nullptr);
+    Expect(waiting->Enabled && waiting->DropDownItems->Count == 1 && !waiting->DropDownItems[0]->Enabled && waiting->DropDownItems[0]->Text == early,
+           "and the submenu says so, greyed");
     DateTime until = DateTime::Now.AddSeconds(10);
     while (!w->done->WaitOne(0) && DateTime::Now < until) System::Windows::Forms::Application::DoEvents();
-    Expect(w->done->WaitOne(0) && s->Files == 3, "three files read in the background: " + s->Files);
+    Expect(w->done->WaitOne(0) && s->Files == 3 && !s->Reading, "three files read in the background: " + s->Files);
 
     Expect(s->Classify("sum", calc, 21) == GrideSymbols::SymbolClass::Local, "sum is a local on line 21");
     Expect(s->Classify("total", calc, 21) == GrideSymbols::SymbolClass::Global, "total is a global");
@@ -100,6 +110,25 @@ int main(array<String^>^)
     Expect(GrideSymbols::ProjectSymbols::NameSpan("  set_motor_speed(3);", 8, nameStart, nameLength) && nameStart == 2 && nameLength == 15,
            "a double-click on 'motor' selects set_motor_speed");
     Expect(!GrideSymbols::ProjectSymbols::NameSpan("a + b", 2, nameStart, nameLength), "and nothing on an operator");
+
+    // References (2026-12-16): the uses of total, the file asked from first - from what the index holds, a use typed a
+    // moment ago with them; and the right-click's submenu, a row a line
+    String^ name;
+    System::Collections::Generic::List<GrideSymbols::Reference^>^ refs = s->References(calcText, calcText->IndexOf("total += sum"), calc, name, message);
+    Expect(refs != nullptr && refs->Count == 4 && refs[0]->File == calc && refs[0]->Line == 7 && refs[0]->Definition &&
+           refs[1]->Line == 21 && refs[2]->Line == 51 && refs[3]->File == header && refs[3]->Line == 4 && refs[3]->Declaration,
+           "References on total: calc.c 7, 21, 51 and calc.h 4 - " + message);
+    String^ more = calcText->Replace("    return sum;", "    return sum + total;");
+    refs = s->References(more, more->IndexOf("total += sum"), calc, name, message);
+    Expect(refs != nullptr && refs->Count == 5 && refs[2]->Line == 22 && refs[2]->Column == 17, "a use typed and not saved is one of them - " + message);
+    refs = s->References(more, more->IndexOf("sum;"), calc, name, message);
+    Expect(refs != nullptr && refs->Count == 3 && refs[0]->Line == 20 && refs[2]->Line == 22, "a local's are its function's - " + message);
+    System::Windows::Forms::ToolStripMenuItem^ menu = gcnew System::Windows::Forms::ToolStripMenuItem("References");
+    GrideSymbols::ProjectSymbols::FillMenu(menu, refs, message, nullptr);
+    Expect(menu->Enabled && menu->DropDownItems->Count == 3 && menu->DropDownItems[0]->Text == "calc.c   line 20   definition",
+           "the submenu: " + (menu->DropDownItems->Count > 0 ? menu->DropDownItems[0]->Text : "nothing"));
+    Expect(s->References("x = 10;", 5, calc, name, message) == nullptr, "nothing in a number - " + message);
+    s->SetText(calc, calcText);
 
     int start;
     Expect(GrideSymbols::ProjectSymbols::WordAt("  total += sum;", 4, start) == "total" && start == 2, "the name at a character");

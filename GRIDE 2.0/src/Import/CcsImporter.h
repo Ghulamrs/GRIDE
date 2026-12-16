@@ -78,7 +78,7 @@ namespace Gride
                 for each (String^ e in c->Excluded) { String^ abs = r->Dir + "/" + e; if (File::Exists(Native(abs))) AddUnique(all, abs); }
             }
             for each (String^ h in r->Headers) AddUnique(all, r->Dir + "/" + h);
-            for each (String^ n in r->NotBuilt) AddUnique(all, Rooted(n) ? n : r->Dir + "/" + n);
+            for each (String^ n in r->NotBuilt) AddUnique(all, r->PlaceOf(n));
             bool cpp = false;
             for each (String^ f in all)
             {
@@ -118,7 +118,17 @@ namespace Gride
                 b->OutputDir = Path::Combine(GrideProject::CcsBuildRoot(r->Name, r->Dir), b->Name);
                 for each (String^ i in c->Includes) b->IncludePathsHere->Add(Native(i));
                 for each (String^ s in c->Link->SearchPaths) b->LibraryDirs->Add(Native(s));
+                // The libraries and objects lying in the project, as CCS hands them to its linker (CcsReading::LinkInputs;
+                // 2026-12-16: they were shown and linked by none, and a project whose code was in its own libraries stopped
+                // at lnk6x): before the options' libraries, so before the runtime a CCS project always names (libc.a), and
+                // its .a files after them. They were added after, by a test that missed an excluded folder, dropped the
+                // second of two files of one name and read a linked resource's name as a path under the project.
+                List<String^>^ before = gcnew List<String^>();
+                List<String^>^ after = gcnew List<String^>();
+                r->LinkInputs(c, before, after);
+                for each (String^ a in before) b->LibrariesHere->Add(Native(a));
                 b->LibrariesHere->AddRange(c->Link->Libraries);
+                for each (String^ a in after) b->LibrariesHere->Add(Native(a));
                 for each (String^ e in c->Excluded) b->ExcludedFiles->Add(Native(r->Dir + "/" + e));
                 // A source another configuration builds and this one does not is excluded here by where it is: CCS names
                 // a linked file by its name in the project, and such a file excluded from one configuration was built

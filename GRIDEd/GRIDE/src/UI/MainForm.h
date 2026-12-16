@@ -354,6 +354,9 @@ namespace Gride { namespace UI {
         String^ FindIncluded(String^ name, String^ fromFile);
         void OnEditorMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e);
         void OnOpenIncluded(Object^ sender, EventArgs^ e);
+        // References (the editor's right-click, 2026-12-16): its submenu filled as the menu opens, a row chosen
+        void FillReferences(System::Windows::Forms::ToolStripMenuItem^ refs, CodeTextBox^ box);
+        void OnReferenceChosen(Object^ sender, EventArgs^ e);
         // Go to Definition (F12) and the symbols that colour locals, globals and functions (common\Symbols.h)
         void EditGoToDefinition();
         void EditGoToDeclaration();

@@ -494,6 +494,7 @@ namespace Gride
             Dir = String::Empty; Name = String::Empty; Device = String::Empty; Family = String::Empty; CcsVersion = String::Empty;
             CgtVersion = String::Empty; CgToolRoot = String::Empty; CcsInstall = String::Empty; Elf = true;
             Configs = gcnew List<CcsConfig^>(); Linked = gcnew List<String^>(); NotBuilt = gcnew List<String^>();
+            Places = gcnew Dictionary<String^, String^>();
             Headers = gcnew List<String^>(); Notes = gcnew List<String^>(); Refusals = gcnew List<String^>();
             Macros = gcnew Dictionary<String^, String^>(); Workspace = String::Empty;
             PathVariables = gcnew Dictionary<String^, String^>(); Projects = gcnew Dictionary<String^, String^>();
@@ -513,7 +514,8 @@ namespace Gride
         property bool Elf;
         property List<CcsConfig^>^ Configs;     // Debug first where there is one, then Release
         property List<String^>^ Linked;         // linked resources' absolute paths, files only
-        property List<String^>^ NotBuilt;       // sources of a kind RIDE does not build: .asm, .sa, .lib, .obj
+        property List<String^>^ NotBuilt;       // files GRIDE does not compile: .sa (left out), .lib .a .obj .o (linked, as CCS links them)
+        property Dictionary<String^, String^>^ Places;   // a NotBuilt file that is a linked resource: its name in the project -> where it is
         property List<String^>^ Headers;        // the folder's own headers, relative
         property List<String^>^ Notes;
         property List<String^>^ Refusals;       // what RIDE refuses the project for; GRIDE reads on
@@ -851,7 +853,9 @@ namespace Gride
             {
                 String^ rel = candidates[i].Key; String^ abs = candidates[i].Value;
                 int kind = KindOf(rel);
-                if (kind == KindNotBuilt) { AddUnique(out->NotBuilt, rel); continue; }
+                // a linked resource is known by its name in the project (exclusions name it so) and lies elsewhere: its
+                // place is kept, where the name alone was read as a path under the project's folder (2026-12-16)
+                if (kind == KindNotBuilt) { AddUnique(out->NotBuilt, rel); if (i >= under->Count) out->Places[rel] = abs; continue; }
                 if (kind == KindHeader) { if (i < under->Count) AddUnique(out->Headers, rel); continue; }
                 if (kind == KindOther) continue;
                 for each (CcsConfig^ config in out->Configs)
@@ -889,7 +893,20 @@ namespace Gride
             for each (String^ l in Linked) if (!System::IO::File::Exists(l)) gone->Add(l);
             String^ said = String::Empty;
             if (gone->Count > 0) said += "linked " + (gone->Count == 1 ? "file" : "files") + " not on this machine: " + String::Join(", ", gone);
-            if (NotBuilt->Count > 0) said += (said->Length == 0 ? String::Empty : "; ") + "not built by GRIDE: " + String::Join(", ", NotBuilt);
+            // a library or an object lying in the project is linked, as CCS links it; linear assembly is cl6x's alone
+            List<String^>^ linked = gcnew List<String^>();
+            List<String^>^ notBuilt = gcnew List<String^>();
+            // one a configuration excludes is said so, and one every configuration excludes is not linked at all
+            for each (String^ n in NotBuilt)
+            {
+                if (!Linkable(n)) { notBuilt->Add(n); continue; }
+                List<String^>^ without = gcnew List<String^>();
+                for each (CcsConfig^ c in Configs) if (ExcludedBy(n, c->Excluded)) without->Add(c->Name);
+                if (without->Count == 0) linked->Add(n);
+                else if (without->Count < Configs->Count) linked->Add(n + " (not in " + String::Join(", ", without) + ")");
+            }
+            if (linked->Count > 0) said += (said->Length == 0 ? String::Empty : "; ") + "linked as CCS links them: " + String::Join(", ", linked);
+            if (notBuilt->Count > 0) said += (said->Length == 0 ? String::Empty : "; ") + "not built by GRIDE: " + String::Join(", ", notBuilt);
             for each (String^ n in Notes) said += (said->Length == 0 ? String::Empty : "; ") + n;
             return said->Length == 0 ? said : "CCS project " + Name + ": " + said;
         }
@@ -1030,10 +1047,62 @@ namespace Gride
             // an assembly source is built (2026-12-04): asm6x 1.5 reads TI's macros, which a vectors.asm is written in, and
             // the file was left out for want of them. Linear assembly (.sa) is cl6x's alone.
             if (ext == "asm" || ext == "s") return KindCompiled;
-            if (ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return KindNotBuilt;
+            if (ext == "sa" || ext == "lib" || ext == "a" || ext == "obj" || ext == "o") return KindNotBuilt;
             if (ext == "h" || ext == "hpp" || ext == "hh" || ext == "hxx") return KindHeader;
             return KindOther;
         }
+
+    public:
+        // A library (.lib, .a) or an object (.obj, .o) lying in a CCS project goes to the link: CCS hands every one of them to
+        // its linker, and GRIDE linked none - a project whose code was in its own libraries stopped at lnk6x with every
+        // name they define unresolved (2026-12-16).
+        // By the extension as it is written: CCS 7.4's makefile takes x.lib and leaves X.LIB alone (seen in the makefile
+        // it generates, 2026-12-16), and so does this - an X.LIB is shown and not linked.
+        static bool Linkable(String^ name)
+        {
+            String^ ext = Path::GetExtension(name);
+            return ext == ".lib" || ext == ".a" || ext == ".obj" || ext == ".o";
+        }
+
+        // where a NotBuilt file is: a linked resource's own place, any other under the project's folder
+        String^ PlaceOf(String^ name)
+        {
+            String^ at = nullptr;
+            if (Places->TryGetValue(name, at)) return at;
+            return Path::IsPathRooted(name) ? name : Dir + "/" + name;
+        }
+
+        // What CCS hands its linker from the project itself for one configuration, in the order of the makefile CCS 7.4
+        // generates (read off its link line, 2026-12-16): the objects, then the .lib files - each kind the folder's own
+        // first, then its subfolders', then the linked resources - all before the options' libraries, and the .a files
+        // after them. Before matters: a project's library that replaces a function of the runtime is searched first, as
+        // TI's linker searches it. Left out: a file or a folder the configuration excludes, and a file the options name
+        // already. Two files of one name in two folders are both linked, as CCS links both.
+        void LinkInputs(CcsConfig^ config, List<String^>^ before, List<String^>^ after)
+        {
+            for (int kind = 0; kind < 3; kind++)
+                for (int where = 0; where < 3; where++)
+                    for each (String^ n in NotBuilt)
+                    {
+                        if (!Linkable(n)) continue;
+                        String^ ext = Path::GetExtension(n);
+                        if ((ext == ".obj" || ext == ".o" ? 0 : ext == ".lib" ? 1 : 2) != kind) continue;
+                        if ((Places->ContainsKey(n) ? 2 : n->IndexOf(L'/') >= 0 ? 1 : 0) != where) continue;
+                        if (ExcludedBy(n, config->Excluded)) continue;
+                        bool named = false;
+                        for each (String^ l in config->Link->Libraries)
+                            if (String::Equals(LeafOf(l), LeafOf(n), StringComparison::OrdinalIgnoreCase)) named = true;
+                        if (!named) (kind == 2 ? after : before)->Add(PlaceOf(n));
+                    }
+        }
+
+        // the last part of a name or a path, whatever it holds (Path::GetFileName throws on a quote or a bracket)
+        static String^ LeafOf(String^ name)
+        {
+            int at = Math::Max(name->LastIndexOf(L'/'), name->LastIndexOf(L'\\'));
+            return at < 0 ? name : name->Substring(at + 1);
+        }
+    private:
 
         static List<CcsStored^>^ OptionsOf(XmlNode^ tool)
         {

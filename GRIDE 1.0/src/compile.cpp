@@ -559,7 +559,9 @@ bool ownToolFailed(const std::string& output, bool emulated) {
                        output.find("the assembler failed") == std::string::npos &&
                        output.find("the link failed") == std::string::npos)
         return false;
-    const char* program[] = {"unresolved external", "undefined symbol", "no symbol index",
+    // lnk6x says "unresolved symbol(s)" and TI's linker "unresolved symbols remain" (2026-12-16: neither was here, and a name
+    // missing from a CCS project's own libraries offered TI's linker, which misses it the same)
+    const char* program[] = {"unresolved external", "undefined symbol", "unresolved symbol", "no symbol index",
                              "LNK2001", "LNK2019", "LNK1120", "LNK2005", "already defined",
                              "multiply defined", "redefined"};
     for (size_t i = 0; i < sizeof program / sizeof *program; ++i)
@@ -570,7 +572,9 @@ bool ownToolFailed(const std::string& output, bool emulated) {
 // The project's own tools in play for a target and the vendor's that would stand in, as the question names them.
 bool nativeNames(const std::string& arch, std::string& ours, std::string& theirs) {
     if (isEmulated(arch)) {
-        if (settings::tilinker().empty()) return false;
+        // RTS6x is linked unless TI's compiler directory is named, and TI's linker always stops on its __TI_STACK_END (seen
+        // 2026-12-16, a CCS project with TI 8.5.0): the offer stands only where TI's runtime goes with TI's linker
+        if (settings::tilinker().empty() || settings::namedTi().empty()) return false;
         ours = "lnk6x"; theirs = "TI's lnk6x";
         return true;
     }
@@ -1215,14 +1219,34 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     if (!rts6x && (!given.given || given.romModel < 0) && lnk.compare(0, ti.size(), ti) == 0)
         link += " --rom_model";
     for (size_t i = 0; i < objects.size(); ++i) link += " " + q(objects[i]);
+    std::string ownLibs;   // the project's own libraries, for the line the console shows
     if (given.given && !given.libraries.empty()) {
         // With RTS6x a project's TI runtime - libc.a, read as rts6740_elf_eh.lib, or either rts6740 - is RTS6x's
         // for the configuration, rts6x.lib or rts6xd.lib; a project naming rts6x.lib itself gets the same choice.
-        std::vector<std::string> libs = given.libraries;
-        for (size_t i = 0; rts6x && i < libs.size(); ++i)
-            if (libs[i] == "libc.a" || libs[i].compare(0, 7, "rts6740") == 0 || libs[i] == "rts6x.lib" || libs[i] == "rts6xd.lib")
-                libs[i] = ours6x;
-        rts = libs[0];
+        // The runtime is known by its file's name wherever it lies, as Black and Grey know it: a copy of rts6740_elf.lib
+        // in a CCS project's folder comes here by its path, was not known for the runtime and was linked beside RTS6x -
+        // two runtimes in one program, which printed nothing (the review of 2026-12-16). With RTS6x it is linked once.
+        std::vector<std::string> libs;
+        bool runtimeNamed = false;
+        for (size_t i = 0; i < given.libraries.size(); ++i) {
+            std::string one = given.libraries[i];
+            const std::string leaf = path::lower(path::filename(one));
+            if (leaf == "libc.a" || leaf.compare(0, 7, "rts6740") == 0 || leaf == "rts6x.lib" || leaf == "rts6xd.lib") {
+                if (rts6x && runtimeNamed) continue;
+                if (rts6x) one = ours6x;
+                rts = one;
+                runtimeNamed = true;
+            }
+            libs.push_back(one);
+        }
+        // The runtime is linked whether the configuration names it or not, then last, as Black and Grey link it: the
+        // libraries lying in a CCS project are given here too now (2026-12-16), and a project whose options named none of
+        // TI's runtime was linked with those alone - every printf and _c_int00 unresolved. Named, it stays where the
+        // project has it: after the project's own files, as CCS's link line has libc.a (ccs/ccsproject.cpp).
+        if (!runtimeNamed) libs.push_back(rts);
+        // the line the console shows names them, as Black's and Grey's do: it named the runtime alone
+        for (size_t i = 0; i < libs.size(); ++i)
+            if (libs[i] != rts) ownLibs += ", " + path::filename(libs[i]);
         if (shmPacked) link += " -l " + shmLib;
         for (size_t i = 0; i < libs.size(); ++i) link += " -l " + q(libs[i]);     // a path may hold a blank
     } else {
@@ -1236,7 +1260,7 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     // left none, where CCS writes ${ProjName}.map) - TI's spelling, which GRIDE's lnk6x takes too
     link += " --map_file=" + q(out.substr(0, out.size() - 4) + ".map");
     link += " -o " + q(out);
-    tell("$ lnk6x " + std::to_string(objects.size()) + " objects, " + (shmPacked ? shmLib + ", " : std::string()) + rts +
+    tell("$ lnk6x " + std::to_string(objects.size()) + " objects, " + (shmPacked ? shmLib + ", " : std::string()) + rts + ownLibs +
                     (given.given && !given.cmdFiles.empty() ? ", " + path::filename(given.cmdFiles[0]) : std::string()) +
                     " -o " + path::filename(out));
     if (runCaptured(link, result.output, sink, context) != 0) {

@@ -73,7 +73,12 @@ inline bool identChar(char c)  { return std::isalnum(static_cast<unsigned char>(
 // as f's body - and `#if 0` reads its #else instead. A quote left open ends at its line (`don't` in prose under
 // #if 0, a C++14 `1'000` was a quote, and every later line was counted one short), and a string or comment in a
 // directive is skipped as one (`#define GLOB "src/*.c"` opened a comment).
-inline void tokenize(const std::string &s, std::vector<Token> &out, std::vector<Symbol> &macros) {
+//
+// `named` (Find All References, 2026-12-16): where given, the names a directive's line uses - a macro's body, an
+// #if's and #ifdef's condition, an #undef - for the uses of a name, as the code's own tokens are; not a #define's own
+// name (a symbol), its parameters, nor what an #include, #pragma, #error or #line says.
+inline void tokenize(const std::string &s, std::vector<Token> &out, std::vector<Symbol> &macros,
+                     std::vector<Token> *named = 0) {
     int line = 1;
     std::size_t lineStart = 0, i = 0;
     const std::size_t n = s.size();
@@ -102,6 +107,14 @@ inline void tokenize(const std::string &s, std::vector<Token> &out, std::vector<
             std::size_t w = j;
             while (j < n && identChar(s[j])) ++j;
             const std::string word = s.substr(w, j - w);
+            // the names of this line are uses where its branch is read: an #if's and #elif's condition where the
+            // conditional itself is read, a #define's body and an #undef where the line is
+            bool live = false;
+            if (named != 0) {
+                if (word == "if" || word == "ifdef" || word == "ifndef" || word == "define" || word == "undef") live = skippingLevels == 0;
+                else if (word == "elif") live = skippingLevels == (!levels.empty() && levels.back().skipping ? 1u : 0u);
+            }
+            std::vector<std::string> parameters;     // a function-like macro's: its own, not uses
             if (word == "if" || word == "ifdef" || word == "ifndef") {
                 Level lv;
                 if (skippingLevels > 0) { lv.skipping = true; lv.taken = true; }        // inside a skipped branch
@@ -138,6 +151,16 @@ inline void tokenize(const std::string &s, std::vector<Token> &out, std::vector<
                     sym.column = static_cast<int>(m - lineStart);
                     sym.definition = true;
                     macros.push_back(sym);
+                    if (live && j < n && s[j] == '(') {
+                        for (std::size_t k = j + 1; k < n && s[k] != ')' && s[k] != '\n'; ) {
+                            if (identStart(s[k])) {
+                                std::size_t e = k;
+                                while (e < n && identChar(s[e])) ++e;
+                                parameters.push_back(s.substr(k, e - k));
+                                k = e;
+                            } else ++k;
+                        }
+                    }
                 }
             }
             while (j < n && s[j] != '\n') {
@@ -158,6 +181,21 @@ inline void tokenize(const std::string &s, std::vector<Token> &out, std::vector<
                     j += 2;
                     while (j < n && !(s[j] == '*' && j + 1 < n && s[j + 1] == '/')) { if (s[j] == '\n') { ++line; lineStart = j + 1; } ++j; }
                     j = j + 2 <= n ? j + 2 : n;
+                    continue;
+                }
+                if (live && identStart(s[j]) && (j == 0 || !identChar(s[j - 1]))) {    // a name, not a number's suffix
+                    std::size_t e = j;
+                    while (e < n && identChar(s[e])) ++e;
+                    const std::string name = s.substr(j, e - j);
+                    if (name != "defined" && std::find(parameters.begin(), parameters.end(), name) == parameters.end()) {
+                        Token t;
+                        t.kind = TokIdent;
+                        t.text = name;
+                        t.line = line;
+                        t.column = static_cast<int>(j - lineStart);
+                        named->push_back(t);
+                    }
+                    j = e;
                     continue;
                 }
                 ++j;
@@ -828,6 +866,20 @@ struct Place {
     Symbol symbol;
 };
 
+// a use of a name, for References: where, and whether a symbol of the name is declared there
+struct Reference {
+    std::string file;   // as it was given to set()
+    int line;           // 1-based
+    int column;         // 0-based
+    bool definition;    // a symbol's definition is there
+    bool declaration;   // a symbol's declaration (a prototype, an extern) is there
+    Reference() : line(0), column(0), definition(false), declaration(false) {}
+    static bool before(const Reference &a, const Reference &b) {
+        if (a.file != b.file) return a.file < b.file;
+        return a.line != b.line ? a.line < b.line : a.column < b.column;
+    }
+};
+
 class Index {
 public:
     Index() : last_(0) {}
@@ -838,10 +890,12 @@ public:
     // they differ from what was known of it (a name, a kind or a line): the editor colours again only then.
     bool set(const std::string &path, const std::string &text) {
         std::vector<Symbol> fresh;
-        try { fresh = scan(text); }
+        Uses uses;
+        try { read(text, fresh, uses); }
         catch (...) { return false; }             // out of memory on a giant file: what was known of it stays
         Entry &e = files_[key(path)];
         e.path = path;
+        e.uses.swap(uses);                        // a use added changes no colour, but References sees it
         last_ = 0;
         if (same(e.symbols, fresh) && !e.named.empty()) return false;
         unname(e);
@@ -918,7 +972,10 @@ public:
                 if (s.fileStatic && e != here) continue;
                 if (member && s.kind != KindField && !(s.kind == KindFunction && !s.owner.empty())) continue;
                 if (pass == 0 && e == here && s.line == line) continue;
-                int score = (s.definition != declaration ? 4 : 0) + (e == here ? 2 : 0) + (s.kind == KindMacro ? 0 : 1);
+                // a bare name is a field's last (References, 2026-12-16: `count` went to `struct node { int count; }`
+                // before the global `int count;` of the same file)
+                int score = (member || s.kind != KindField ? 8 : 0) + (s.definition != declaration ? 4 : 0) + (e == here ? 2 : 0) +
+                            (s.kind == KindMacro ? 0 : 1);
                 if (score > best) {
                     best = score;
                     found.file = e->path;
@@ -936,15 +993,146 @@ public:
         return it == files_.end() ? 0 : &it->second.symbols;
     }
 
+    // every file known, as it was given to set()
+    std::vector<std::string> paths() const {
+        std::vector<std::string> all;
+        for (Files::const_iterator it = files_.begin(); it != files_.end(); ++it) all.push_back(it->second.path);
+        return all;
+    }
+
+    // **References** (the user, 2026-12-16: every use of the name right-clicked, "searched out online, instead of
+    // making the user wait for the response of the right-click"): a file's uses of names are kept with its symbols,
+    // read as set() reads it - in the background as a project opens, after a pause in typing - so the question is a
+    // look-up, not a read of the project. The uses of `name` that are `target`, where definition() went from the name
+    // asked about; null where nothing the project declares is so named (a library's `printf`), and then every use that
+    // is no local's nor a member's. A file's own tokens, so not in a comment, a string or a branch #if 0 leaves out; a
+    // directive's names too (a macro's body, an #ifdef). Whole names only, as the scanner reads them:
+    //   - a local or parameter: its own file, where that local is the one the name means (not another of its name);
+    //   - a `static` of a file: that file's; and a file with a static of its own by the name is not searched for another;
+    //   - elsewhere a local by the name hides it (a global's uses are not a parameter's of the same name);
+    //   - a member - a field, a method - after `.` or `->`, and bare where nothing but members is so named (in a
+    //     method's body); anything else, not after `.` or `->` (`n->count` is not the global count).
+    // By file, then line and column.
+    void references(const std::string &name, const Place *target, std::vector<Reference> &out) const {
+        if (name.empty()) return;
+        const Kind kind = target != 0 ? target->symbol.kind : KindVariable;
+        const bool targetLocal = target != 0 && (kind == KindLocal || kind == KindParameter);
+        const bool targetStatic = target != 0 && target->symbol.fileStatic;
+        const bool targetMember = target != 0 && (kind == KindField || (kind == KindFunction && !target->symbol.owner.empty()));
+        const std::string targetKey = target != 0 ? key(target->file) : std::string();
+        const std::pair<Names::const_iterator, Names::const_iterator> r = byName_.equal_range(name);
+        // a member's name used bare is the member's only where the project names nothing else so
+        bool bareIsMember = targetMember;
+        for (Names::const_iterator it = r.first; it != r.second && bareIsMember; ++it) {
+            const Symbol &s = it->second.first->symbols[it->second.second];
+            if (s.kind != KindField && !(s.kind == KindFunction && !s.owner.empty()) && !s.fileStatic) bareIsMember = false;
+        }
+        const std::size_t first = out.size();
+        for (Files::const_iterator f = files_.begin(); f != files_.end(); ++f) {
+            const Entry &e = f->second;
+            const bool home = f->first == targetKey;
+            if ((targetLocal || targetStatic) && !home) continue;
+            if (target != 0 && !targetLocal && !home) {          // this file's own static of the name: not the target
+                bool own = false;
+                for (Names::const_iterator it = r.first; it != r.second && !own; ++it)
+                    own = it->second.first == &e && e.symbols[it->second.second].fileStatic;
+                if (own) continue;
+            }
+            Uses::const_iterator u = e.uses.find(name);
+            if (u != e.uses.end())
+                for (std::size_t k = 0; k < u->second.size(); ++k) {
+                    const Use &use = u->second[k];
+                    const bool member = use.how == UseMember;
+                    const Symbol *mine = use.how == UseDirective ? 0 : local(&e, name, use.line);
+                    // where a symbol of the name is declared, the use is that symbol's: a field's in its struct, a
+                    // global's at file scope
+                    if (!targetLocal && use.how == UseCode && (mine == 0 || mine->line != use.line || mine->column != use.column)) {
+                        const Symbol *decl = 0;
+                        for (Names::const_iterator it = r.first; it != r.second && decl == 0; ++it)
+                            if (it->second.first == &e && e.symbols[it->second.second].line == use.line &&
+                                e.symbols[it->second.second].column == use.column) decl = &e.symbols[it->second.second];
+                        if (decl != 0) {
+                            const bool declMember = decl->kind == KindField || (decl->kind == KindFunction && !decl->owner.empty());
+                            if (declMember == targetMember || target == 0) add(e, r, name, use.line, use.column, out);
+                            continue;
+                        }
+                    }
+                    if (targetLocal) {
+                        if (member || mine == 0 || mine->line != target->symbol.line || mine->column != target->symbol.column) continue;
+                    } else {
+                        if (mine != 0 && !member) continue;                          // a local of that name
+                        if (member && !targetMember) continue;                       // another's member
+                        if (!member && targetMember && !bareIsMember) continue;      // a global of that name
+                    }
+                    add(e, r, name, use.line, use.column, out);
+                }
+            // a #define's own name, where the name is a macro's: the directive is no token of the file's
+            if (target == 0 || kind == KindMacro)
+                for (Names::const_iterator it = r.first; it != r.second; ++it)
+                    if (it->second.first == &e && e.symbols[it->second.second].kind == KindMacro)
+                        add(e, r, name, e.symbols[it->second.second].line, e.symbols[it->second.second].column, out);
+        }
+        std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), Reference::before);
+    }
+
 private:
     struct Entry;
     typedef std::multimap<std::string, std::pair<const Entry *, std::size_t> > Names;
+    // a name's use in a file: in its code, after `.` or `->`, or in a directive's line
+    enum UseHow { UseCode, UseMember, UseDirective };
+    struct Use { int line; int column; UseHow how; };
+    typedef std::map<std::string, std::vector<Use> > Uses;
     struct Entry {
         std::string path;
         std::vector<Symbol> symbols;
         std::multimap<std::string, std::size_t> locals;   // a local's or parameter's name: one look-up, not a walk
         std::vector<Names::iterator> named;               // its entries in byName_, to take out when it changes
+        Uses uses;                                        // every name it uses that is not a keyword, for References
     };
+
+    // a file's symbols and its names' uses, from one reading of its tokens
+    static void read(const std::string &text, std::vector<Symbol> &symbols, Uses &uses) {
+        std::vector<detail::Token> toks, named;
+        detail::tokenize(text, toks, symbols, &named);
+        detail::Scanner(symbols).run(toks);
+        for (std::size_t i = 0; i < toks.size(); ++i) {
+            const detail::Token &t = toks[i];
+            if (t.kind != detail::TokIdent || detail::keyword(t.text)) continue;
+            const bool member = i > 0 && toks[i - 1].kind == detail::TokPunct && (toks[i - 1].text == "." || toks[i - 1].text == "->");
+            Use u = { t.line, t.column, member ? UseMember : UseCode };
+            uses[t.text].push_back(u);
+        }
+        for (std::size_t i = 0; i < named.size(); ++i) {
+            if (detail::keyword(named[i].text)) continue;
+            Use u = { named[i].line, named[i].column, UseDirective };
+            uses[named[i].text].push_back(u);
+        }
+    }
+
+    // a use found, with whether a symbol of the name is declared or defined just there
+    static void add(const Entry &e, const std::pair<Names::const_iterator, Names::const_iterator> &r, const std::string &name,
+                    int line, int column,
+                    std::vector<Reference> &out) {
+        Reference ref;
+        ref.file = e.path;
+        ref.line = line;
+        ref.column = column;
+        for (Names::const_iterator it = r.first; it != r.second; ++it) {
+            if (it->second.first != &e) continue;
+            const Symbol &s = e.symbols[it->second.second];
+            if (s.line == line && s.column == column) { (s.definition ? ref.definition : ref.declaration) = true; break; }
+        }
+        typedef std::multimap<std::string, std::size_t>::const_iterator It;
+        if (!ref.definition && !ref.declaration) {
+            std::pair<It, It> l = e.locals.equal_range(name);
+            for (It it = l.first; it != l.second; ++it)
+                if (e.symbols[it->second].line == line && e.symbols[it->second].column == column) { ref.definition = true; break; }
+        }
+        // the same line and column, met twice (a #define's name is no token): one row
+        for (std::size_t k = out.size(); k-- > 0 && out[k].file == e.path; )
+            if (out[k].line == line && out[k].column == column) return;
+        out.push_back(ref);
+    }
     typedef std::map<std::string, Entry> Files;
     Files files_;
     Names byName_;

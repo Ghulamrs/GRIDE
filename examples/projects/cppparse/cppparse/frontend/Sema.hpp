@@ -234,6 +234,17 @@ struct Symbol {
     int           declAlign;              // __declspec(align(N)) on a variable or field (0: none)
     bool          isThread;               // __declspec(thread): a thread-local variable of namespace scope (docs/design-selfhost.md 4.1)
     int           bitWidth, bitOffset;   // bit-field: its width (-1: not a bit-field) and first bit in the unit at offset
+    // the order of declaration in the unit: the symbol's number in creation order, and for a function defined in the
+    // source (no instantiation) the number of symbols there were when its definition was declared: what a name in
+    // its body may see of the namespace-scope declarations (3.4.1; row G170), -1 otherwise; for a class defined in the
+    // source the number of symbols where its definition ends (endSeq: a member function defined in the class sees
+    // what the namespace declares up to there, 3.3.6/1, 3.4.1/8, /9; row G187), -1 otherwise. fromInstantiation: made
+    // by an instantiation (a friend a class template's instantiation declares), seen wherever the unit names it.
+    // visibleSeq: for a function first declared as a friend in a class, the number of symbols where the namespace
+    // declares it (7.3.1.2/3: from there ordinary lookup finds it), -1 otherwise; outerLimit: for a local class, the
+    // limit of the body it is declared in (Sema::m_lookupLimit), which its members' bodies keep, -1 otherwise
+    int           declSeq, defSeq, endSeq, visibleSeq, outerLimit;
+    bool          fromInstantiation;
     // a member of an anonymous union or struct, seen as a member of the enclosing class: the unnamed member
     // holding the anonymous object and the member of it this symbol names (offset = anonHost's + anonOf's)
     Symbol*       anonHost;
@@ -254,6 +265,10 @@ struct Symbol {
                                           // it is never generated; a use of it is an error (14.7.1)
     bool          isExplicitInstantiation; // function named by an explicit instantiation definition (14.7.2): analysed and
                                           // generated as any function, so that the unit emits its COMDAT for the others
+    // 14.7.1/1, /9 (row G134): an ordinary member function of an instantiation is analysed once something uses it
+    // (Sema::noteUse sets bodyNeeded); until then its queued body is parked (bodyParked): never analysed for a class
+    // nobody calls it for (a body naming L2<L2<A> > instantiated without end when every member was analysed)
+    bool          bodyNeeded, bodyParked;
     // 14.7.3/6: an explicit specialisation must be declared before the first use that would instantiate it (cl C2908)
     bool          instantiationUsed;      // an implicit instantiation (class, function, member of a class template's
                                           // instantiation) whose definition the declarations so far needed
@@ -262,6 +277,12 @@ struct Symbol {
     std::vector<Symbol*>     needsOnUse;  // class instantiated when only named: what its members need once it is used
     std::vector<Symbol*>     partialSpecs;        // class template: its partial specialisations (ClassTemplate symbols)
     std::vector<cxx::TemplateArg> patternArgs;    // partial specialisation: the argument pattern
+    // partial ordering (14.5.4.2, 14.5.5.2; row G32): a class or a value made up for a template parameter, and every
+    // instantiation over one, is synthetic: never emitted (IrGen, CodeView); an instantiation that more than one partial
+    // specialisation matches with none more specialised is incomplete, its candidates kept for the error where it is
+    // needed complete (S166, cl C2752)
+    bool          isSynthetic;
+    std::vector<Symbol*>     ambiguousSpecs;
     bool          isImplicit;             // compiler-generated constructor / destructor / assignment
     int           requiredParams;         // function: parameters without default arguments
     bool          hasUserCtor, hasCopyCtor, hasDtor, hasCopyAssign, hasDefaultCtor;   // class: user-declared special members
@@ -306,6 +327,10 @@ struct Scope {
     std::map<std::string, std::vector<Symbol*> > names;     // overload sets
     std::vector<Symbol*>                       order;       // declaration order
     std::vector<Scope*>                        usingDirectives;
+    // (row G187) where each using-directive of a namespace scope and each using-declaration of one stands in the unit
+    // (the number of symbols there): a function body before it does not see through it
+    std::vector<int>                           usingDirectiveSeq;
+    std::map<const Symbol*, int>               usingDeclSeq;
     int                                        blockIndex;  // Block: the n-th block scope of its function (0: the body), for the names of local classes
     Scope() : kind(Block), parent(0), owner(0), blockIndex(0) {}
     void add(Symbol* s) { names[s->name].push_back(s); order.push_back(s); }
@@ -320,6 +345,19 @@ uint64 integerLiteralValue(const std::string& text, bool* overflow);
 // type, modulo 2^N: all 64 bits of a type of 8 bytes, the low 32 bits sign-extended for one of 4 bytes or less (an
 // unsigned int 0xFFFFFFFF is -1, as when semaValue was a 32-bit long), the value of a char or short.
 // foldedConstant: v as a value of type t; convertedConstant: a value of type from converted to type to (4.7)
+// the values partial ordering makes up for value parameters (14.5.5.2/3: unique; row G32): no literal of a value
+// parameter's type equals one, and foldedConstant and convertedConstant keep them as they are
+inline int64 syntheticValueBase() { return -(static_cast<int64>(0x5A5A) << 48); }
+inline bool isSyntheticValue(int64 v) { return v >= syntheticValueBase() && v < syntheticValueBase() + (static_cast<int64>(1) << 24); }
+// s, its class or a class around it is synthetic (Symbol::isSynthetic)
+inline bool inSyntheticClass(const Symbol* s)
+{
+    for (int depth = 0; s && depth < 64; ++depth) {
+        if (s->isSynthetic) return true;
+        s = s->ownerClass ? s->ownerClass : (s->scope && s->scope->kind == Scope::Class ? s->scope->owner : 0);
+    }
+    return false;
+}
 int64 foldedConstant(const TypeTable& types, int64 v, const Type* t);
 int64 convertedConstant(const TypeTable& types, int64 v, const Type* from, const Type* to);
 
@@ -358,10 +396,11 @@ struct Conversion {
     bool        derivedToBase;   // a pointer/reference conversion to a base class (better than the other standard conversions, 13.3.3.2/4)
     bool        qualification;   // only cv-qualification added
     bool        pointerToVoid;   // an object pointer converted to a (cv) void* (4.10/2), not a null pointer constant
+    bool        pointerToBool;   // a pointer or a pointer to member converted to bool (worse than a conversion that is none, 13.3.3.2/4)
     Rank        second;          // UserDefined: the rank of the standard conversion after the user conversion (13.3.3.2/3)
     Symbol*     function;        // the name of an overloaded function or a function template: the one of the target's type (13.4)
     bool        tied;            // UserDefined to a non-class: another conversion function converts as well (13.3.3/2: ambiguous; row G88 does not diagnose it)
-    Conversion() : rank(None), userFunction(0), target(0), derivedToBase(false), qualification(false), pointerToVoid(false), second(Exact), function(0), tied(false) {}
+    Conversion() : rank(None), userFunction(0), target(0), derivedToBase(false), qualification(false), pointerToVoid(false), pointerToBool(false), second(Exact), function(0), tied(false) {}
 };
 
 class Sema {
@@ -396,6 +435,7 @@ private:
     Symbol* declareEnum(cxx::EnumDecl* e, Scope* in, cxx::Access access);
     void   declareTemplate(cxx::Decl* d, Scope* in, cxx::Access access);
     void   declareTemplateMemberDefinition(Symbol* tmpl, Symbol* cls, Symbol* mt);
+    bool   memberDefinitionFits(Symbol* tmpl, Symbol* cls, cxx::Decl* def, Scope* mscope);   // row G113
     void   declareExplicitInstantiation(cxx::Decl* d, Scope* in);
     void   explicitlyInstantiate(Symbol* fn);
     void   explicitlyInstantiateMembers(Symbol* cls, int depth);
@@ -412,7 +452,9 @@ private:
     // member-pointer models (memberPointerSizeUse)
     // specOrder: the explicit specialisations declared before the body (0x7FFFFFFF for an instantiation's, which
     // is compiled after the unit)
-    struct PendingBody { Symbol* fn; cxx::Decl* def; Scope* scope; int order; int specOrder; };
+    // seq: the number of symbols where it was queued in the declaration pass, for what its names see (row G187;
+    // -1: made by an instantiation or while bodies are analysed)
+    struct PendingBody { Symbol* fn; cxx::Decl* def; Scope* scope; int order; int specOrder; int seq; };
     void   queueBody(PendingBody pb);
     void   memberPointerSizeUse(const Type* t);
     void   analyzeBodies();
@@ -420,6 +462,10 @@ private:
     // and a function template specialisation, is analysed tentatively; errors in its body count only when it
     // is reachable from code that is not itself tentative
     bool   isLazyMember(const Symbol* fn) const;
+    // (row G134) of those, the ordinary member functions are analysed only once used (14.7.1/1, /9): their bodies wait
+    // in m_parked until noteUse names them. Not the special members, conversion functions, operator=, new and delete,
+    // which code generation calls without sema seeing a use, nor a function template's specialisation (made by a use)
+    bool   parksBody(const Symbol* fn) const;
     void   noteUse(Symbol* used);           // m_currentFunction (0 at namespace scope) refers to used
     // 14.7.3/6. specializationUse: s (a class, a function, a static data member) is needed defined here: in the
     // declaration pass an implicit instantiation is marked used, so that an explicit specialisation declared
@@ -526,6 +572,8 @@ private:
     cxx::Expr*  integralContext(cxx::Expr* e, Scope* in);
     void        conditionDeclConversion(cxx::Stmt* s, Scope* in);
     cxx::Expr*  converted(cxx::Expr* e, const Conversion& c, Scope* in);
+    void        noteCtor(cxx::Expr* e, const Type* to, Scope* in);   // row G182
+    void        noteCtorArguments(std::vector<cxx::Expr*>& args, size_t firstArg, const Type* ft, Scope* in);
     void        promoteVariadic(std::vector<cxx::Expr*>& args, size_t firstArg, const Type* ft);
     const Type* exprUnary(cxx::Expr* e, Scope* in);
     const Type* exprAssign(cxx::Expr* e, Scope* in);
@@ -559,13 +607,26 @@ private:
     const Type* implicitMemberType(const Symbol* s);
     // the conversion functions of a class and of its bases that are not hidden, the class's own first (row G58)
     void conversionFunctions(Symbol* cls, std::vector<const Type*> hidden, std::vector<Symbol*>& out, int depth);
+    // row G100: the specialisations of the conversion function templates of a class and of its bases that are not
+    // hidden, deduced for the target type (14.8.2.3), the class's own first; conversionSpecialisation deduces one
+    void conversionTemplates(Symbol* cls, const Type* target, std::vector<std::string> hidden, std::vector<Symbol*>& out, int depth);
+    Symbol* conversionSpecialisation(Symbol* tmpl, const Type* target);
+    // of two conversion functions whose results convert equally well: > 0 f is better, < 0 cur, 0 neither (13.3.3/1)
+    int conversionTieBreak(Symbol* cur, Symbol* f);
+    int chooseConversionFunction(const std::vector<Symbol*>& cands, const std::vector<Conversion>& convs, bool srcConst, bool& tied);
     Conversion convert(cxx::Expr* from, const Type* to, Scope* in);
     Conversion convertType(const Type* from, bool lvalue, bool nullConstant, const Type* to, Scope* in, bool allowUser);
     Symbol* instantiateFunctionTemplate(Symbol* tmpl, const std::vector<cxx::Expr*>& args, size_t firstArg, Scope* in, const cxx::Loc& loc, const std::vector<cxx::TemplateArg>* explicitArgs = 0);
     Symbol* instantiateBoundFunctionTemplate(Symbol* tmpl, std::map<std::string, const Type*>& bind, std::map<std::string, int64>& ints);
     bool   matchFunctionTemplate(Symbol* tmpl, cxx::Declarator* dcl, const Type* ft, Scope* in, std::map<std::string, const Type*>& bind, std::map<std::string, int64>& ints);
     bool   atLeastAsSpecialized(Symbol* a, Symbol* b);   // 14.5.5.2: b's parameters deduce from a's with a's parameters unique types
-    bool   patternIsArguments(Symbol* spec, const std::map<std::string, const Type*>& bind, const std::map<std::string, int64>& ibind, const std::vector<const Type*>& types);   // 14.5.4.1
+    Scope* syntheticScope(Symbol* tmpl, Scope* parent);   // binds tmpl's parameters to unique synthetic classes and values (row G32)
+    bool   typeIsSynthetic(const Type* t, int depth);
+    bool   partialAtLeastAsSpecialized(Symbol* tmpl, Symbol* p1, Symbol* p2);   // 14.5.4.2
+    bool   ambiguousClassUse(const Type* t, const cxx::Loc& loc);   // S166 for an instantiation no partial specialisation is chosen for
+    bool   patternIsArguments(Symbol* spec, const std::map<std::string, const Type*>& bind, const std::map<std::string, int64>& ibind, const std::vector<const Type*>& types, bool strict = false, const std::vector<int64>* ints = 0);   // 14.5.4.1
+    bool   partialSpecMatches(Symbol* tmpl, Symbol* ps, const std::vector<const Type*>& types, const std::vector<int64>& ints, const std::vector<Symbol*>& syms, std::map<std::string, const Type*>& b, std::map<std::string, int64>& ib, bool strict);
+    bool   defaultTemplateArgument(Symbol* tmpl, size_t i, const std::vector<const Type*>& types, const std::vector<int64>& ints, const std::vector<Symbol*>& syms, const Type*& t, int64& v);
     static bool typeHasError(const Type* t);
     void   declareFunctionSpecialization(cxx::Decl* d, cxx::Decl* inner, cxx::Declarator* dcl, Scope* in, cxx::Access access);
     bool   deduce(const cxx::Param* p, const Type* argType, Scope* tscope, std::map<std::string, const Type*>& bindings, std::map<std::string, int64>& ints);
@@ -598,7 +659,19 @@ private:
     bool                       m_hasGoto;         // the body has a goto: no flow warnings
     int                        m_classOrder;      // class definitions begun so far in the declaration pass
     int                        m_varOrder;        // definitions of variables of static storage so far (Symbol::defOrder, row G96)
+    bool                       m_linkageExtern;   // declaring the one declaration of extern "C" without braces (as if extern, 7.5/7; row G110)
     int                        m_bodyOrder;       // the order of the body being analysed (-1: declaration pass)
+    int                        m_initSeq;         // the Symbol::declSeq of the variable whose initialiser is analysed (-1: none)
+    int                        m_declSeqEnd;      // the number of symbols when the declaration pass ended (analyzeBodies)
+    // (row G187) the body analysed sees the namespace-scope declarations with a lower Symbol::declSeq only (-1: all;
+    // bodyLookupLimit), as a name is looked up where it is used (3.4.1/1, /4, 3.4.2): lookupInScope, adlCandidates
+    int                        m_lookupLimit;
+    int    bodyLookupLimit(const Symbol* fn, Scope* enclosing) const;
+    int    lookupLimitAt(int seq, Scope* enclosing) const;
+    bool   laterThanUse(const Symbol* s) const { return m_lookupLimit >= 0 && s->declSeq >= m_lookupLimit && s->declSeq < m_declSeqEnd && !s->fromInstantiation; }
+    // the same for a place seq in the unit (a using-directive's, a using-declaration's, a friend's namespace declaration)
+    bool   laterPlace(int seq) const { return m_lookupLimit >= 0 && seq >= m_lookupLimit && seq < m_declSeqEnd; }
+    void   markInstantiated(size_t firstSymbol);
     int                        m_specOrder;       // explicit specialisations declared so far
     int                        m_bodySpecOrder;   // those declared before the body being analysed
     std::vector<Symbol*>       m_instantiating;   // the class instantiations being declared, innermost last
@@ -609,10 +682,17 @@ private:
     std::map<std::string, Symbol*> m_boundMembers;      // the pointer-to-member arguments given explicitly to the function template being instantiated, by parameter
     bool                       m_strictDeduce;          // partial ordering: a const in the parameter needs a const in the argument
     bool                       m_argDeduce;             // a partial specialisation's pattern against a template argument: the type as it is, top-level qualifiers too
+    bool                       m_patternDeduce;         // a partial specialisation's pattern: a class template-id in it may leave the template's defaults out (row G135)
+    bool                       m_noConversionTemplates; // conversion function templates are no candidates (a const reference's temporary, row G83)
     int                        m_instantiationDepth;    // class template instantiations nested (cl stops at 1000: C2999)
+    int                        m_syntheticCount;        // synthetic classes and values made so far (syntheticScope)
+    std::map<std::pair<Symbol*, Symbol*>, bool> m_partialOrder;   // partialAtLeastAsSpecialized's answers (they do not depend on the arguments)
+    std::set<Symbol*>          m_ambiguityReported;     // instantiations S166 was reported for
     bool                       m_instantiationOverflow; // the limit was reported once
+    bool                       m_lateMemberDefinition;  // declaring a member definition for instantiations made before it (row G134)
     std::map<Symbol*, std::set<Symbol*> > m_uses;          // function (0: namespace scope) -> functions it refers to
     std::set<Symbol*>                     m_lazyMembers;   // members analysed tentatively
+    std::map<Symbol*, PendingBody>        m_parked;        // their bodies not needed yet (Symbol::bodyParked; row G134)
     std::map<Symbol*, std::vector<Diag> > m_held;          // their held-back diagnostics
     // nodes sema adds to the tree (instantiation copies, conversion wrappers) live in the translation
     // unit's arena when one is given, so they outlive this object; m_cloneArena is the fallback

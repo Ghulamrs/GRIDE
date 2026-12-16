@@ -328,9 +328,9 @@ Symbol::Symbol()
       isVirtual(false), isPureVirtual(false), isStatic(false), isExtern(false), isInline(false), isExplicit(false), isConstructor(false),
       isDestructor(false), isConversion(false), isOperator(false), isFriendDecl(false), hasBody(false), isExternC(false),
       definition(0), declAst(0), body(0), vtableSlot(-1), thisAdjust(0), vfptrOffset(0), vfptrVbase(0), overrides(0), ownerClass(0), offset(0), index(0), isMember(false), isParam(false), declaredArray(false),
-      isLocal(false), isMutable(false), init(0), initCtor(0), hasConstValue(false), constValue(0), declAlign(0), isThread(false), bitWidth(-1), bitOffset(0),
+      isLocal(false), isMutable(false), init(0), initCtor(0), hasConstValue(false), constValue(0), declAlign(0), isThread(false), bitWidth(-1), bitOffset(0), declSeq(0), defSeq(-1), endSeq(-1), visibleSeq(-1), outerLimit(-1), fromInstantiation(false),
       anonHost(0), anonOf(0), templateAst(0), instantiatedFrom(0), memberArg(0),
-      isDependentContext(false), isImplicitInstantiation(false), isLazyInstantiation(false), instantiationFailed(false), isExplicitInstantiation(false), instantiationUsed(false), specOrder(0), isImplicit(false), requiredParams(0), hasUserCtor(false), hasCopyCtor(false), hasDtor(false),
+      isDependentContext(false), isImplicitInstantiation(false), isLazyInstantiation(false), instantiationFailed(false), isExplicitInstantiation(false), bodyNeeded(false), bodyParked(false), instantiationUsed(false), specOrder(0), isSynthetic(false), isImplicit(false), requiredParams(0), hasUserCtor(false), hasCopyCtor(false), hasDtor(false),
       hasCopyAssign(false), hasDefaultCtor(false), memberPointerUnspecified(false), defOrder(0), friendsUnknown(false), nonPublicBases(false), isUsed(false), isNoreturn(false), isReplaceable(false) {}
 
 // a function with its parameter types, "t4(int)", "Box::get() const": what a local class is qualified by
@@ -383,6 +383,7 @@ Symbol* Program::newSymbol(Symbol::Kind k, const std::string& name, Scope* in)
     s->kind = k;
     s->name = name;
     s->scope = in;
+    s->declSeq = static_cast<int>(symbols.size());
     symbols.push_back(s);
     if (in) in->add(s);
     return s;
@@ -402,7 +403,7 @@ Scope* Program::newScope(Scope::Kind k, Scope* parent, Symbol* owner)
 
 Sema::Sema(TypeTable& types, Program& program)
     : m_types(types), m_prog(program), m_currentFunction(0), m_currentClass(0), m_qualifierTrace(0), m_typeAccess(false), m_delayTypeAccess(false), m_loopDepth(0), m_switchDepth(0), m_depth(0),
-      m_classOrder(0), m_varOrder(0), m_bodyOrder(-1), m_specOrder(0), m_bodySpecOrder(0x7FFFFFFF), m_definingDepth(0), m_hasGoto(false), m_strictDeduce(false), m_argDeduce(false), m_instantiationDepth(0), m_instantiationOverflow(false), m_externalArena(0) {}
+      m_classOrder(0), m_varOrder(0), m_linkageExtern(false), m_bodyOrder(-1), m_initSeq(-1), m_declSeqEnd(0x7FFFFFFF), m_lookupLimit(-1), m_specOrder(0), m_bodySpecOrder(0x7FFFFFFF), m_definingDepth(0), m_hasGoto(false), m_strictDeduce(false), m_argDeduce(false), m_patternDeduce(false), m_noConversionTemplates(false), m_instantiationDepth(0), m_syntheticCount(0), m_instantiationOverflow(false), m_lateMemberDefinition(false), m_externalArena(0) {}
 
 void Sema::queueBody(PendingBody pb)
 {
@@ -413,6 +414,7 @@ void Sema::queueBody(PendingBody pb)
     bool made = m_bodyOrder >= 0 || !m_instantiating.empty() || (pb.fn && pb.fn->instantiatedFrom);
     for (const Symbol* c = pb.fn ? pb.fn->ownerClass : 0; c && !made; c = (c->scope && c->scope->kind == Scope::Class) ? c->scope->owner : 0) if (c->instantiatedFrom) made = true;
     pb.specOrder = made ? 0x7FFFFFFF : m_specOrder;
+    pb.seq = made ? -1 : static_cast<int>(m_prog.symbols.size());
     m_pending.push_back(pb);
 }
 
@@ -672,10 +674,26 @@ bool Sema::lookupInScope(Scope* s, const std::string& name, bool typesOnly, std:
         const std::vector<Symbol*>* v = s->find(name);
         // a function declared only as a friend inside a class is not found by ordinary lookup (7.3.1.2/3), only by
         // argument-dependent lookup, until the namespace declares it
-        if (v) for (size_t i = 0; i < v->size(); ++i) if (!(*v)[i]->isFriendDecl && (!typesOnly || (*v)[i]->isType() || (*v)[i]->kind == Symbol::ClassTemplate)) { out.push_back((*v)[i]); found = true; }
+        // (row G187) nor, from a function body, one the namespace declares after the body's place in the unit
+        const bool ordered = s->isNamespaceLike() && m_lookupLimit >= 0;
+        // (a friend the namespace declares after the body, and a using-declaration after it, alike)
+        for (size_t i = 0; v && i < v->size(); ++i) {
+            Symbol* c = (*v)[i];
+            if (c->isFriendDecl || (typesOnly && !c->isType() && c->kind != Symbol::ClassTemplate)) continue;
+            if (ordered) {
+                if (laterThanUse(c) || (c->visibleSeq >= 0 && laterPlace(c->visibleSeq))) continue;
+                std::map<const Symbol*, int>::const_iterator ud = s->usingDeclSeq.find(c);
+                if (ud != s->usingDeclSeq.end() && laterPlace(ud->second)) continue;
+            }
+            out.push_back(c); found = true;
+        }
     }
-    // namespaces nominated by using-directives in this scope
-    for (size_t u = 0; u < s->usingDirectives.size(); ++u) if (lookupInScope(s->usingDirectives[u], name, typesOnly, out, seen)) found = true;
+    // namespaces nominated by using-directives in this scope ((row G187) from a function body, those before it)
+    const bool orderedDirectives = s->isNamespaceLike() && m_lookupLimit >= 0;
+    for (size_t u = 0; u < s->usingDirectives.size(); ++u) {
+        if (orderedDirectives && u < s->usingDirectiveSeq.size() && laterPlace(s->usingDirectiveSeq[u])) continue;
+        if (lookupInScope(s->usingDirectives[u], name, typesOnly, out, seen)) found = true;
+    }
     return found;
 }
 
@@ -712,6 +730,7 @@ void Sema::adlCandidates(const std::string& name, const std::vector<cxx::Expr*>&
         for (size_t k = 0; k < v->size(); ++k) {
             Symbol* f = (*v)[k];
             if (f->kind != Symbol::Function && f->kind != Symbol::FunctionTemplate) continue;
+            if (laterThanUse(f)) continue;   // (row G187) declared after the function body the call is in
             if (std::find(cands.begin(), cands.end(), f) == cands.end()) cands.push_back(f);
         }
     }
@@ -881,8 +900,9 @@ bool Sema::templateArgText(const std::vector<cxx::TemplateArg>& args, Scope* fro
         } else if (a.expr) {
             const Type* et = expr(a.expr, from);
             if (et && et->kind == Type::Dependent) { types.push_back(et); ints.push_back(0); text += "?"; continue; }
-            // a type named by an expression (an identifier that is a type)
-            if (a.expr->kind == cxx::Expr::Name) {
+            // a type named by an expression (an identifier that is a type), unless the name is a value that hides it
+            // (row G157: a value parameter M bound in an instantiation was taken for a class template M of namespace scope)
+            if (a.expr->kind == cxx::Expr::Name && !a.expr->semaConst) {
                 Symbol* ts = resolveName(a.expr->name, from, true, 0);
                 if (ts && ts->isType()) { const Type* t = ts->kind == Symbol::Typedef ? ts->type : ts->kind == Symbol::Class ? m_types.classType(ts) : ts->kind == Symbol::Enum ? m_types.enumType(ts) : m_types.dependent(ts); types.push_back(t); ints.push_back(0); text += t->text(); continue; }
                 // a class template (the argument of a template template parameter, 14.3.3): carried as a class type
@@ -1064,7 +1084,9 @@ const Type* Sema::applyDeclarator(const Type* base, const cxx::Declarator& d, Sc
             // the bound in its own type (an unsigned one of 4 bytes is not negative); cl's arrays hold at most
             // 0x7fffffff bytes (C2148)
             if (n != -1 && p.arraySize) n = exprConstantIn(p.arraySize, m_types.basic(Type::LongLong));
-            if (n > 0x7FFFFFFF) { std::ostringstream s; s << n; error(d.loc, "S114", "array bound " + s.str() + ": an array must not exceed 0x7fffffff bytes (cl C2148)"); n = -1; }
+            // (a bound partial ordering made up: an array of its own bound, never emitted; row G32)
+            if (n != -1 && isSyntheticValue(n)) n = 0x40000000 + (n - syntheticValueBase());
+            else if (n > 0x7FFFFFFF) { std::ostringstream s; s << n; error(d.loc, "S114", "array bound " + s.str() + ": an array must not exceed 0x7fffffff bytes (cl C2148)"); n = -1; }
             t = m_types.array(t, static_cast<long>(n));
             break;
         }
@@ -1155,7 +1177,7 @@ void Sema::declare(cxx::Decl* d, Scope* in, cxx::Access access)
             ns = m_prog.newSymbol(Symbol::Namespace, d->name.empty() ? std::string("(anonymous)") : d->name, in);
             ns->loc = d->loc;
             ns->members = m_prog.newScope(Scope::Namespace, in, ns);
-            if (d->name.empty()) { ns->name = ""; in->usingDirectives.push_back(ns->members); }
+            if (d->name.empty()) { ns->name = ""; in->usingDirectives.push_back(ns->members); in->usingDirectiveSeq.resize(in->usingDirectives.size() - 1, -1); in->usingDirectiveSeq.push_back(static_cast<int>(m_prog.symbols.size())); }
         }
         d->semaSym = ns;
         declareAll(d->decls, ns->members, cxx::AccessPublic);
@@ -1172,6 +1194,7 @@ void Sema::declare(cxx::Decl* d, Scope* in, cxx::Access access)
         Symbol* target = resolveName(d->target, in, false, 0);
         if (!target || target->kind != Symbol::Namespace) { if (!m_reportedUnknown.count(d->target.text())) { m_reportedUnknown.insert(d->target.text()); error(d->loc, "S115", "unknown namespace '" + d->target.text() + "'"); } break; }
         in->usingDirectives.push_back(target->members);
+        if (in->isNamespaceLike()) { in->usingDirectiveSeq.resize(in->usingDirectives.size() - 1, -1); in->usingDirectiveSeq.push_back(static_cast<int>(m_prog.symbols.size())); }
         break;
     }
     case cxx::Decl::UsingDecl: {
@@ -1198,7 +1221,10 @@ void Sema::declare(cxx::Decl* d, Scope* in, cxx::Access access)
             const std::vector<Symbol*>* own = in->kind == Scope::Class && in->owner && all[i]->kind == Symbol::Function && !declaredVolatile(all[i]) ? in->find(all[i]->name) : 0;
             for (size_t k = 0; own && k < own->size() && !hidden; ++k)
                 if ((*own)[k]->kind == Symbol::Function && (*own)[k]->ownerClass == in->owner && sameSignature((*own)[k]->type, all[i]->type) && !declaredVolatile((*own)[k])) hidden = true;
-            if (!hidden) in->add(all[i]);
+            if (!hidden) {
+                in->add(all[i]);
+                if (in->isNamespaceLike()) in->usingDeclSeq.insert(std::make_pair(static_cast<const Symbol*>(all[i]), static_cast<int>(m_prog.symbols.size())));
+            }
         }
         // in a class: the members of base classes named get the access of this declaration as members of the class (7.3.3, 11.3)
         if (in->kind == Scope::Class && in->owner) for (size_t i = 0; i < all.size(); ++i) { in->owner->usingMembers.push_back(all[i]); in->owner->usingAccess.push_back(access); }
@@ -1237,8 +1263,13 @@ void Sema::declare(cxx::Decl* d, Scope* in, cxx::Access access)
         else if (delay) m_delayedAccess.erase(m_delayedAccess.begin() + static_cast<std::ptrdiff_t>(accessMark), m_delayedAccess.end());   // reported already
         if (!fn) break;
         d->semaSym = fn;
+        // (a class template's member definition declared for an instantiation made before it, whose member was
+        // explicitly specialised in between: the specialisation stays, 14.7.3; row G134)
+        if (fn->hasBody && fn->definition != d && fn->specOrder > 0 && m_lateMemberDefinition) break;
         if (fn->hasBody && fn->definition != d) { error(d->loc, "S110", "redefinition of '" + fn->qualifiedName() + "'"); break; }
         fn->hasBody = true; fn->definition = d; fn->isInline = fn->isInline || d->spec.isInline;
+        // (a member of a class template's instantiation is defined where it is used: no place in the unit)
+        fn->defSeq = fn->ownerClass && fn->ownerClass->instantiatedFrom ? -1 : static_cast<int>(m_prog.symbols.size());
         if (!fn->isDependentContext) { PendingBody pb; pb.fn = fn; pb.def = d; pb.scope = fn->ownerClass ? fn->ownerClass->members : (dscope != in ? dscope : in); queueBody(pb); }
         break;
     }
@@ -1246,7 +1277,12 @@ void Sema::declare(cxx::Decl* d, Scope* in, cxx::Access access)
     case cxx::Decl::ExplicitInstantiation: declareExplicitInstantiation(d, in); break;
     case cxx::Decl::LinkageSpec: {
         for (size_t i = 0; i < d->decls.size(); ++i) {
+            // extern "C" int c1; is a declaration, as if it said extern (7.5/7; row G110: it was a definition);
+            // extern "C" { int c1; } a definition
+            const bool savedExtern = m_linkageExtern;
+            m_linkageExtern = !d->braced;
             declare(d->decls[i], in, access);
+            m_linkageExtern = savedExtern;
             // extern "C": plain names
             cxx::Decl* m = d->decls[i];
             if (d->name == "C") {
@@ -1349,7 +1385,9 @@ Symbol* Sema::declareClass(cxx::ClassDecl* c, Scope* in, cxx::Access access, Sym
         bc.access = c->bases[b].access == cxx::AccessDefault ? (cls->isStruct ? cxx::AccessPublic : cxx::AccessPrivate) : c->bases[b].access;
         bc.isVirtual = c->bases[b].isVirtual;
         if (bt->kind == Type::Class && bt->decl) {
-            if (!bt->decl->isDefinition) error(c->bases[b].loc, "S113", "base class '" + bt->decl->qualifiedName() + "' is incomplete");
+            // (an incomplete base is not taken: the layout cannot place it; an instantiation no partial specialisation
+            // was chosen for is S166, row G32)
+            if (!bt->decl->isDefinition) { if (!ambiguousClassUse(bt, c->bases[b].loc)) error(c->bases[b].loc, "S113", "base class '" + bt->decl->qualifiedName() + "' is incomplete"); continue; }
             classNeeded(bt);
             bc.cls = bt->decl;
             if (bc.access != cxx::AccessPublic || bt->decl->nonPublicBases) cls->nonPublicBases = true;   // 11.2: its members may have another access here
@@ -1385,6 +1423,8 @@ Symbol* Sema::declareClass(cxx::ClassDecl* c, Scope* in, cxx::Access access, Sym
     m_delayTypeAccess = savedDelay;
     m_currentClass = savedClass;
     completeClass(cls);
+    cls->endSeq = static_cast<int>(m_prog.symbols.size());   // (row G187: what its member functions' bodies see)
+    if (m_currentFunction && m_lookupLimit >= 0 && cls->outerLimit < 0) cls->outerLimit = m_lookupLimit;   // a local class
     --m_definingDepth;
     if (outermost && m_bodyOrder < 0) for (size_t k = firstPending; k < m_pending.size(); ++k) m_pending[k].order = m_classOrder;
     return cls;
@@ -1594,6 +1634,10 @@ std::string templateSignature(const cxx::Decl* tmpl, const cxx::Decl* inner, con
     s += "> " + specShape(inner->spec) + " " + declaratorShape(&outer);
     const cxx::DeclaratorPart* fp = dcl->functionPart();
     for (size_t k = 0; fp && k < fp->params.size(); ++k) s += " | " + specShape(fp->params[k]->spec) + " " + declaratorShape(fp->params[k]->decl);
+    // a conversion function template: its conversion-type-id (row G100: "template <class U> operator U*()" and
+    // "template <class U> operator U()" in one class were one template, a redefinition when both were defined)
+    const cxx::TypeId* ct = dcl->name.parts.empty() ? 0 : dcl->name.parts.back().convType;
+    if (ct) s += " | operator " + specShape(ct->spec) + " " + declaratorShape(ct->decl);
     return s;
 }
 
@@ -1667,7 +1711,9 @@ Symbol* Sema::declareFunction(cxx::Decl* d, cxx::Declarator* dcl, const cxx::Dec
                 if (spec.isFriend && in->kind == Scope::Class && in->owner) in->owner->friends.push_back(e);
                 if (spec.noreturn) e->isNoreturn = true;
                 if (spec.replaceable && !owner) e->isReplaceable = true;
-                if (!friendInClass && !spec.isFriend) e->isFriendDecl = false;   // the namespace declares it: visible to ordinary lookup now
+                // the namespace declares it: visible to ordinary lookup now; (row G187) a friend defined in its class from here only, as
+                // cl (a friend declaration without a body cl lets ordinary lookup find from the class on)
+                if (!friendInClass && !spec.isFriend && e->isFriendDecl) { if (e->hasBody) e->visibleSeq = static_cast<int>(m_prog.symbols.size()); e->isFriendDecl = false; }
                 // an out-of-line definition supplies the parameter names
                 if (!params.empty() && e->params.size() == params.size()) for (size_t k = 0; k < params.size(); ++k) if (e->params[k]->name.empty()) e->params[k]->name = params[k]->name;
                 if (!params.empty()) {
@@ -1881,7 +1927,19 @@ void Sema::declareSimple(cxx::Decl* d, Scope* in, cxx::Access access)
                 var->ownerClass = var->isMember ? target->owner : 0;
                 if (var->isMember && !var->isStatic) { var->index = static_cast<int>(target->owner->fields.size()); target->owner->fields.push_back(var); }
                 var->isDependentContext = in->kind == Scope::TemplateParams || (var->ownerClass && var->ownerClass->isDependentContext);
-                if (!var->isDependentContext && !d->spec.isExtern && !(var->isMember && var->isStatic) && t->kind != Type::Reference) classNeeded(t);   // an object: a complete type
+                if (!var->isDependentContext && !d->spec.isExtern && !(var->isMember && var->isStatic) && t->kind != Type::Reference) {
+                    // an object: a complete type (S166 for an instantiation no partial specialisation was chosen for, row
+                    // G32); a data member of an incomplete class is an error, its type the error type (the layout
+                    // stopped with an access violation)
+                    classNeeded(t);
+                    const bool ambiguous = ambiguousClassUse(t, dcl->loc);
+                    const Type* et = t;
+                    while (et->kind == Type::Array) et = et->inner;
+                    if (var->isMember && et->kind == Type::Class && et->decl && !et->decl->isDefinition && et->decl != target->owner) {
+                        if (!ambiguous) error(dcl->loc, "S113", "field '" + name + "' has the incomplete type '" + et->text() + "'");
+                        var->type = m_types.error();
+                    }
+                }
                 if (!var->isDependentContext && !d->spec.isExtern && !var->isMember && in->isNamespaceLike() && t->kind != Type::Reference) destructorAccess(t, dcl->loc, in);   // destroyed after main
                 ++m_stats.variables;
             }
@@ -1890,7 +1948,8 @@ void Sema::declareSimple(cxx::Decl* d, Scope* in, cxx::Access access)
             // declaration's place was taken)
             // An extern declaration with an initialiser is a definition (3.1/2; row G97: "extern const int k = 3;"
             // was never emitted)
-            const bool defines = (!d->spec.isExtern || id.init.kind != cxx::Initializer::None) && !(var->isMember && var->isStatic);
+            const bool externHere = d->spec.isExtern || (m_linkageExtern && in->isNamespaceLike());
+            const bool defines = (!externHere || id.init.kind != cxx::Initializer::None) && !(var->isMember && var->isStatic);
             if (!var->isDefinition && defines && in->isNamespaceLike()) var->defOrder = ++m_varOrder;
             var->isDefinition = var->isDefinition || defines;
         }
@@ -2125,7 +2184,21 @@ void Sema::declareTemplate(cxx::Decl* d, Scope* in, cxx::Access access)
             std::vector<Symbol*> out;
             cxx::QualifiedName q = dcl->name; q.parts.pop_back();
             if (q.parts.size() == 1 || (q.parts.size() > 1 && q.parts[0].hasTemplateArgs)) { lookupUnqualified(q.parts[0].ident, in, false, &out); for (size_t i = 0; i < out.size() && !ct; ++i) if (out[i]->kind == Symbol::ClassTemplate) ct = out[i]; }
-            if (ct) { Symbol* mt = m_prog.newSymbol(Symbol::FunctionTemplate, name, tscope); mt->templateAst = d; mt->templateParams = tparams; mt->declAst = inner; mt->isDependentContext = true; mt->ownerClass = ct; ct->partialSpecs.push_back(mt); tscope->owner = mt; d->semaSym = mt; return; }
+            if (ct) {
+                Symbol* mt = m_prog.newSymbol(Symbol::FunctionTemplate, name, tscope); mt->templateAst = d; mt->templateParams = tparams; mt->declAst = inner; mt->isDependentContext = true; mt->ownerClass = ct; ct->partialSpecs.push_back(mt); tscope->owner = mt; d->semaSym = mt;
+                // the instantiations made before this definition get it now, as a static data member's (14.7.1; row
+                // G134: `P1<char> early;` before `template <class A> int P1<A>::m() const { ... }` left P1<char>::m
+                // undefined, LNK2019). Those made up to here: one made while the definition is declared (a member
+                // whose type names another instantiation) takes it as it is made. The bodies are analysed once used
+                std::vector<Symbol*> before;
+                for (std::map<std::string, Symbol*>::iterator it = ct->instantiations.begin(); it != ct->instantiations.end(); ++it)
+                    if (it->second->isImplicitInstantiation && !it->second->isSynthetic) before.push_back(it->second);
+                const bool savedLate = m_lateMemberDefinition;
+                m_lateMemberDefinition = true;
+                for (size_t k = 0; k < before.size(); ++k) declareTemplateMemberDefinition(ct, before[k], mt);
+                m_lateMemberDefinition = savedLate;
+                return;
+            }
             Scope* qs = scopeForQualifier(dcl->name, in);
             if (qs) target = qs;
         }
@@ -2161,6 +2234,7 @@ void Sema::declareTemplate(cxx::Decl* d, Scope* in, cxx::Access access)
         ft->loc = d->loc; ft->access = access; ft->templateAst = d; ft->templateParams = tparams; ft->declAst = inner; ft->isDependentContext = true;
         ft->ownerClass = target->kind == Scope::Class ? target->owner : 0;
         ft->isFriendDecl = friendDefinition;   // found by argument-dependent lookup only (11.4/5, 7.3.1.2/3)
+        ft->isConversion = dcl->name.parts.back().convType != 0;   // a conversion function template (14.5.2/5, row G100)
         tscope->owner = ft;
         d->semaSym = ft;
         ++m_stats.symbols;
@@ -2252,15 +2326,46 @@ void Sema::declareTemplateMemberDefinition(Symbol* tmpl, Symbol* cls, Symbol* mt
 {
     cxx::Decl* def = mt->declAst;
     if (!def || !cls->members) return;
+    const int savedLimit = m_lookupLimit;   // (row G187, as instantiateClassFor)
+    m_lookupLimit = -1;
+    const bool outerInstantiation = m_instantiating.empty();
+    const size_t firstSymbol = m_prog.symbols.size();
     m_instantiating.push_back(cls);   // what the definition needs is needed once cls is used (specializationUse)
     Scope* iscope = cls->scope;
     Scope* mscope = m_prog.newScope(Scope::Instantiation, iscope, cls);
-    for (size_t i = 0; i < cls->templateArgs.size() && i < mt->templateParams.size(); ++i) {
-        const Type* ta = cls->templateArgs[i];
-        Symbol* b = m_prog.newSymbol(ta ? Symbol::Typedef : Symbol::Enumerator, mt->templateParams[i]->name, mscope);
-        if (ta) b->type = ta; else if (i < cls->templateSymArgs.size() && cls->templateSymArgs[i]) bindMemberArg(b, cls->templateSymArgs[i]); else { b->type = valueParamType(mt->templateParams[i]); b->hasConstValue = true; b->constValue = i < cls->templateIntArgs.size() ? cls->templateIntArgs[i] : 0; }
+    // the template cls was instantiated from: the primary or a partial specialisation, whose parameters the
+    // definition's bind in order, to what they were deduced as (row G113: "template <class T> int K<T*>::s" was taken
+    // for every K's s, and a member function defined for both was a redefinition)
+    Symbol* pattern = tmpl;
+    bool partials = false;
+    for (size_t p = 0; p < tmpl->partialSpecs.size(); ++p) if (tmpl->partialSpecs[p]->kind == Symbol::ClassTemplate && tmpl->partialSpecs[p]->classAst) partials = true;
+    if (partials && iscope && iscope->kind == Scope::Instantiation && iscope->owner && iscope->owner != tmpl && iscope->owner->kind == Symbol::ClassTemplate && !iscope->owner->patternArgs.empty())
+        pattern = iscope->owner;
+    if (pattern != tmpl) {
+        for (size_t i = 0; i < pattern->templateParams.size() && i < mt->templateParams.size(); ++i) {
+            const std::vector<Symbol*>* v = iscope->find(pattern->templateParams[i]->name);
+            Symbol* bound = v && !v->empty() ? (*v)[0] : 0;
+            if (!bound) continue;
+            Symbol* b = m_prog.newSymbol(bound->kind, mt->templateParams[i]->name, mscope);
+            b->type = bound->type; b->hasConstValue = bound->hasConstValue; b->constValue = bound->constValue; b->instantiatedFrom = bound->instantiatedFrom; b->isDependentContext = bound->isDependentContext;
+        }
+    } else {
+        for (size_t i = 0; i < cls->templateArgs.size() && i < mt->templateParams.size(); ++i) {
+            const Type* ta = cls->templateArgs[i];
+            Symbol* b = m_prog.newSymbol(ta ? Symbol::Typedef : Symbol::Enumerator, mt->templateParams[i]->name, mscope);
+            if (ta) b->type = ta; else if (i < cls->templateSymArgs.size() && cls->templateSymArgs[i]) bindMemberArg(b, cls->templateSymArgs[i]); else { b->type = valueParamType(mt->templateParams[i]); b->hasConstValue = true; b->constValue = i < cls->templateIntArgs.size() ? cls->templateIntArgs[i] : 0; }
+        }
+    }
+    // a parameter of the definition the pattern does not bind is no name of an outer scope: an error type, so that the
+    // definition does not fit ("P2<A, B>::m" for the instantiation of "P2<int, B>")
+    if (partials) for (size_t i = 0; i < mt->templateParams.size(); ++i) {
+        const std::vector<Symbol*>* v = mscope->find(mt->templateParams[i]->name);
+        if (v && !v->empty()) continue;
+        Symbol* b = m_prog.newSymbol(Symbol::Typedef, mt->templateParams[i]->name, mscope);
+        b->type = m_types.error();
     }
     Symbol* inj2 = m_prog.newSymbol(Symbol::Typedef, tmpl->name, mscope); inj2->type = cls->type;
+    if (partials && !memberDefinitionFits(tmpl, cls, def, mscope)) { m_instantiating.pop_back(); m_lookupLimit = savedLimit; return; }
     if (def->kind == cxx::Decl::Function && def->declarator) {
         cxx::Decl* copy = cxx::cloneDecl(def, nodeArena());
         cxx::Declarator* dcopy = copy->declarator;
@@ -2287,6 +2392,77 @@ void Sema::declareTemplateMemberDefinition(Symbol* tmpl, Symbol* cls, Symbol* mt
         declare(copy, mscope, cxx::AccessPublic);
     }
     m_instantiating.pop_back();
+    if (outerInstantiation) markInstantiated(firstSymbol);
+    m_lookupLimit = savedLimit;
+}
+
+// (row G187) the symbols from firstSymbol on were made by an instantiation: lookup from a function body sees them
+void Sema::markInstantiated(size_t firstSymbol)
+{
+    for (size_t k = firstSymbol; k < m_prog.symbols.size(); ++k) m_prog.symbols[k]->fromInstantiation = true;
+}
+
+namespace {
+bool specHasExprArg(const cxx::DeclSpec& spec);
+bool declaratorHasExprArg(const cxx::Declarator* d);
+}
+
+// whether an out-of-class member definition of a class template with partial specialisations belongs to the template
+// cls was instantiated from: the arguments its qualifier names ("K<T>::s", "K<T*>::s"), evaluated in mscope where the
+// definition's parameters are bound, are cls's (row G113); a value argument, or one that does not evaluate, counts
+bool Sema::memberDefinitionFits(Symbol* tmpl, Symbol* cls, cxx::Decl* def, Scope* mscope)
+{
+    const cxx::QualifiedName* qn = 0;
+    cxx::Decl* m = def && def->kind == cxx::Decl::Template && !def->decls.empty() ? def->decls[0] : def;
+    if (m && m->kind == cxx::Decl::Function && m->declarator) qn = &m->declarator->name;
+    else if (m && m->kind == cxx::Decl::Simple && !m->declarators.empty() && m->declarators[0].decl) qn = &m->declarators[0].decl->name;
+    else if (m && m->kind == cxx::Decl::Class && m->classDef) qn = &m->classDef->name;
+    else if (m && m->kind == cxx::Decl::Simple && m->spec.classDef) qn = &m->spec.classDef->name;
+    if (!qn || qn->parts.size() < 2 || !qn->parts[0].hasTemplateArgs || qn->parts[0].ident != tmpl->name) return true;
+    const std::vector<cxx::TemplateArg>& args = qn->parts[0].templateArgs;
+    if (args.size() > cls->templateArgs.size()) return true;   // (fewer: the rest are default arguments)
+    const size_t diagMark = m_diags.size();
+    bool fits = true;
+    for (size_t i = 0; i < args.size() && fits; ++i) {
+        const cxx::TemplateArg& a = args[i];
+        if (!a.type && a.expr && !cls->templateArgs[i]) {
+            // a value: a parameter of the definition is its bound constant ("B<T, 0>::m" against B<int, 5>), a literal
+            // its value; another expression counts
+            const int64 want = i < cls->templateIntArgs.size() ? cls->templateIntArgs[i] : 0;
+            int64 v = 0;
+            if (a.expr->kind == cxx::Expr::Name && a.expr->name.parts.size() == 1) {
+                const std::vector<Symbol*>* found = mscope->find(a.expr->name.parts[0].ident);
+                Symbol* b = found && !found->empty() ? (*found)[0] : 0;
+                if (b && b->hasConstValue && b->constValue != want) fits = false;
+                else if (b && b->kind == Symbol::Typedef && b->type && typeHasError(b->type)) fits = false;   // unbound
+            } else if ((a.expr->kind == cxx::Expr::IntLit || a.expr->kind == cxx::Expr::BoolLit || a.expr->kind == cxx::Expr::CharLit) && constantValue(a.expr, v) && v != want) fits = false;
+            continue;
+        }
+        if (!a.type || !cls->templateArgs[i] || specHasExprArg(a.type->spec) || declaratorHasExprArg(a.type->decl)) continue;
+        // a class template's specialisation ("K<Box<T> >::s"): of that template, or not at all, before it is evaluated
+        // (evaluating Box<T> with T bound to int would instantiate Box<int>, which cl never does)
+        if (a.type->spec.kind == cxx::DeclSpec::Named && !a.type->spec.name.parts.empty() && a.type->spec.name.parts.back().hasTemplateArgs &&
+            a.type->spec.name.parts.size() == 1 && (!a.type->decl || a.type->decl->parts.empty())) {
+            std::vector<Symbol*> named;
+            lookupUnqualified(a.type->spec.name.parts[0].ident, mscope, false, &named);
+            Symbol* nt = 0;
+            for (size_t k = 0; k < named.size() && !nt; ++k) if (named[k]->kind == Symbol::ClassTemplate) nt = named[k];
+            if (nt && nt->instantiatedFrom && nt->instantiatedFrom->kind == Symbol::ClassTemplate) nt = nt->instantiatedFrom;   // a template template parameter's argument
+            const Type* ca = cls->templateArgs[i];
+            if (nt && !(ca->kind == Type::Class && ca->decl && ca->decl->instantiatedFrom == nt)) { fits = false; break; }
+        }
+        const size_t argMark = m_diags.size();
+        const std::set<std::string> savedUnknown = m_reportedUnknown;
+        const Type* t = typeOf(a.type->spec, mscope);
+        if (a.type->decl) t = applyDeclarator(t, *a.type->decl, mscope, 0);
+        m_reportedUnknown = savedUnknown;
+        // a parameter the pattern does not bind ("P2<A, B>::m" for the instantiation of "P2<A, int>"): another template's
+        if (m_diags.size() != argMark || !t || typeHasError(t)) { fits = false; break; }
+        if (t->kind == Type::Dependent || typeHasError(cls->templateArgs[i])) continue;
+        if (t != cls->templateArgs[i]) fits = false;
+    }
+    m_diags.resize(diagMark);
+    return fits;
 }
 
 // the class template a qualified member name "Box<T>::m" or "Box<T>::In::m" belongs to (its first component names one
@@ -3228,15 +3404,17 @@ bool declaratorHasExprArg(const cxx::Declarator* d)
 // pattern spells out ("X<T, int>" is not X<char, long>), a qualifier ("X<const T*>" is not X<int*>). A pattern
 // whose type cannot be formed here, or with a parameter left without an argument, is taken as matching; so is an
 // argument of the pattern that writes a value which is no literal ("X<Arr<T, N> >", "X<T[N]>"): the values deduction
-// compared already, and the pattern's expressions keep what they were analysed as the first time.
-bool Sema::patternIsArguments(Symbol* spec, const std::map<std::string, const Type*>& bind, const std::map<std::string, int64>& ibind, const std::vector<const Type*>& types)
+// compared already, and the pattern's expressions keep what they were analysed as the first time. strict (partial
+// ordering, row G32): a parameter left without an argument, or a type that cannot be formed, is no match
+bool Sema::patternIsArguments(Symbol* spec, const std::map<std::string, const Type*>& bind, const std::map<std::string, int64>& ibind, const std::vector<const Type*>& types, bool strict, const std::vector<int64>* ints)
 {
     Scope* s = m_prog.newScope(Scope::Instantiation, spec->scope->kind == Scope::TemplateParams ? spec->scope->parent : spec->scope, spec);
     for (size_t i = 0; i < spec->templateParams.size(); ++i) {
         const std::string& pn = spec->templateParams[i]->name;
         std::map<std::string, const Type*>::const_iterator bt = bind.find(pn);
         std::map<std::string, int64>::const_iterator bi = ibind.find(pn);
-        if (bt == bind.end() && bi == ibind.end()) return true;
+        // (a parameter its pattern does not deduce: no match, 14.5.4.1/2; row G32's stage 2: Poly<Arr<T, N * 2> >)
+        if (bt == bind.end() && bi == ibind.end()) return false;
         if (bt != bind.end() && bt->second->kind == Type::Class && bt->second->decl && bt->second->decl->kind == Symbol::ClassTemplate) {
             Symbol* b = m_prog.newSymbol(Symbol::ClassTemplate, pn, s);
             b->instantiatedFrom = bt->second->decl; b->isDependentContext = true;
@@ -3250,54 +3428,256 @@ bool Sema::patternIsArguments(Symbol* spec, const std::map<std::string, const Ty
     bool same = true;
     for (size_t i = 0; i < types.size() && i < spec->patternArgs.size() && same; ++i) {
         const cxx::TemplateArg& pa = spec->patternArgs[i];
-        if (!pa.type || !types[i] || specHasExprArg(pa.type->spec) || declaratorHasExprArg(pa.type->decl)) continue;
-        const Type* pt = typeOf(pa.type->spec, s);
-        if (pa.type->decl) pt = applyDeclarator(pt, *pa.type->decl, s, 0);
-        if (!pt || typeHasError(pt) || pt->kind == Type::Dependent || typeHasError(types[i])) continue;
+        // a value the pattern computes from its parameters ("W<T, N + 1>"): analysed anew with them bound (row G32's
+        // stage 2: the pattern's nodes keep their first analysis, where the parameters were dependent)
+        if (pa.expr && !types[i] && ints && i < ints->size()) {
+            const bool param = pa.expr->kind == cxx::Expr::Name && pa.expr->name.parts.size() == 1 && s->find(pa.expr->name.parts[0].ident);
+            if (param) continue;
+            cxx::Expr* fresh = cxx::cloneExpr(pa.expr, nodeArena());
+            const size_t freshMark = m_diags.size();
+            expr(fresh, s);
+            int64 v = 0;
+            Symbol* primary = spec->instantiatedFrom;
+            // (one that does not evaluate with them, a division by zero, is no match: a deduction failure, 14.8.2)
+            if (!constantValue(fresh, v) || m_diags.size() != freshMark) { same = false; continue; }
+            if (primary && i < primary->templateParams.size()) v = exprConstantIn(fresh, valueParamType(primary->templateParams[i]));
+            if (v != (*ints)[i]) same = false;
+            continue;
+        }
+        if (!pa.type || !types[i]) continue;
+        // (a type with a value in it, "X<Arr<T, N> >", "X<T[N]>": a copy analysed here, row G32's stage 2)
+        const cxx::TypeId* ty = specHasExprArg(pa.type->spec) || declaratorHasExprArg(pa.type->decl) ? cxx::cloneTypeId(pa.type, nodeArena()) : pa.type;
+        const size_t typeMark = m_diags.size();
+        const Type* pt = typeOf(ty->spec, s);
+        if (ty->decl) pt = applyDeclarator(pt, *ty->decl, s, 0);
+        if (ty != pa.type && m_diags.size() != typeMark) { same = false; continue; }   // (the copy does not form: no match)
+        if (!pt || typeHasError(pt) || pt->kind == Type::Dependent || typeHasError(types[i])) { if (strict || ty != pa.type) same = false; continue; }
         if (pt != types[i]) same = false;
     }
     const bool hadErrors = m_diags.size() != diagMark;
     m_diags.resize(diagMark);
-    return same || hadErrors;
+    return strict ? same && !hadErrors : same || hadErrors;
+}
+
+// the default argument of tmpl's parameter i for the arguments before it (types, ints, syms): a type in t (0 for a
+// value, in v); false when the parameter has none
+bool Sema::defaultTemplateArgument(Symbol* tmpl, size_t i, const std::vector<const Type*>& types, const std::vector<int64>& ints, const std::vector<Symbol*>& syms, const Type*& t, int64& v)
+{
+    t = 0; v = 0;
+    if (!tmpl->templateAst || i >= tmpl->templateAst->templateParams.size() || i >= tmpl->templateParams.size() || i > types.size()) return false;
+    const cxx::TemplateParam* p = tmpl->templateAst->templateParams[i];
+    Scope* tmp = m_prog.newScope(Scope::Instantiation, tmpl->scope, tmpl);
+    for (size_t k = 0; k < i; ++k) { Symbol* b = m_prog.newSymbol(types[k] ? Symbol::Typedef : Symbol::Enumerator, tmpl->templateParams[k]->name, tmp); if (types[k]) b->type = types[k]; else if (k < syms.size() && syms[k]) bindMemberArg(b, syms[k]); else { b->type = valueParamType(tmpl->templateParams[k]); b->hasConstValue = true; b->constValue = k < ints.size() ? ints[k] : 0; } }
+    if (p->kind == cxx::TemplateParam::Type && p->defaultType) { t = m_types.plainFunction(p->defaultType->decl ? applyDeclarator(typeOf(p->defaultType->spec, tmp), *p->defaultType->decl, tmp, 0) : typeOf(p->defaultType->spec, tmp)); return true; }
+    if (p->kind == cxx::TemplateParam::NonType && p->nonType && p->nonType->defaultValue) { expr(p->nonType->defaultValue, tmp); int64 c; v = constantValue(p->nonType->defaultValue, c) ? exprConstantIn(p->nonType->defaultValue, valueParamType(tmpl->templateParams[i])) : 0; return true; }
+    return false;
+}
+
+// 14.5.4.1: the partial specialisation ps of tmpl matches the argument list: its pattern deduces its parameters from
+// the arguments (b, ib) and, put in, spells them (patternIsArguments). A value parameter repeated in the pattern has one
+// value (row G150: V<N, N> matched V<3, 4>); a name in a value position that is not one of ps's parameters is a
+// value (row G151: with const int K = 5, W<T, K> matched W<long, 3>); arguments the pattern leaves out are the
+// primary's defaults (row G135: D<T*> is D<T*, int>). strict: for partial ordering (patternIsArguments)
+bool Sema::partialSpecMatches(Symbol* tmpl, Symbol* ps, const std::vector<const Type*>& types, const std::vector<int64>& ints, const std::vector<Symbol*>& syms, std::map<std::string, const Type*>& b, std::map<std::string, int64>& ib, bool strict)
+{
+    if (ps->kind != Symbol::ClassTemplate || ps->patternArgs.empty() || ps->patternArgs.size() > types.size() || anyMemberArg(syms)) return false;   // a pointer-to-member argument: the primary
+    Scope* tscope = ps->templateParams.empty() ? 0 : ps->templateParams[0]->scope;
+    bool ok = true;
+    const bool savedArg = m_argDeduce, savedPattern = m_patternDeduce;
+    m_argDeduce = true;
+    m_patternDeduce = true;   // (a class template-id in the pattern may leave its defaults out: deduceTemplateId)
+    const size_t diagMark = m_diags.size();
+    const std::set<std::string> savedUnknown = m_reportedUnknown;
+    for (size_t i = 0; i < ps->patternArgs.size() && ok; ++i) {
+        const cxx::TemplateArg& pa = ps->patternArgs[i];
+        if (pa.type) {
+            if (!types[i]) { ok = false; break; }
+            // pattern "T", "T*", "const T&": deduce against the argument type
+            cxx::Param tmp; tmp.spec = pa.type->spec; tmp.decl = pa.type->decl;
+            if (!deduce(&tmp, types[i], tscope, b, ib)) ok = false;
+        } else if (pa.expr) {
+            if (types[i]) { ok = false; break; }
+            bool param = false;
+            if (pa.expr->kind == cxx::Expr::Name && pa.expr->name.parts.size() == 1 && !pa.expr->name.global && !pa.expr->name.parts[0].hasTemplateArgs)
+                for (size_t k = 0; k < ps->templateParams.size() && !param; ++k) param = ps->templateParams[k]->name == pa.expr->name.parts[0].ident;
+            if (param) {
+                const std::string& pn = pa.expr->name.parts[0].ident;
+                std::map<std::string, int64>::iterator it = ib.find(pn);
+                if (it == ib.end()) ib[pn] = ints[i]; else if (it->second != ints[i]) ok = false;
+            } else {
+                // (a copy: a value computed from the parameters is checked by patternIsArguments once they are bound,
+                // row G32's stage 2)
+                cxx::Expr* fresh = cxx::cloneExpr(pa.expr, nodeArena());
+                // (analysed as any expression: not with the matcher's deduction flags, row G32's stage 2: sizeof(h(ci, 1))
+                // took h(...))
+                const bool fa = m_argDeduce, fp = m_patternDeduce, fs = m_strictDeduce;
+                m_argDeduce = m_patternDeduce = m_strictDeduce = false;
+                const Type* ft = tscope ? expr(fresh, tscope) : 0;
+                m_argDeduce = fa; m_patternDeduce = fp; m_strictDeduce = fs;
+                int64 v;
+                if (constantValue(fresh, v)) { if (exprConstantIn(fresh, valueParamType(tmpl->templateParams[i])) != ints[i]) ok = false; }
+                else if (!ft || ft->kind != Type::Dependent) ok = false;
+            }
+        }
+    }
+    m_argDeduce = savedArg;
+    m_patternDeduce = savedPattern;
+    for (size_t j = ps->patternArgs.size(); j < types.size() && ok; ++j) {
+        const Type* dt = 0; int64 dv = 0;
+        if (!defaultTemplateArgument(tmpl, j, types, ints, syms, dt, dv) || (dt ? dt != types[j] : (types[j] != 0 || dv != ints[j]))) ok = false;
+    }
+    // (a value or a default that does not evaluate here is no match, and says nothing)
+    if (m_diags.size() != diagMark) { m_diags.resize(diagMark); m_reportedUnknown = savedUnknown; ok = false; }
+    return ok && patternIsArguments(ps, b, ib, types, strict, &ints);
+}
+
+// a scope under parent that binds the template parameters of tmpl to unique synthetic entities (14.5.5.2/3, 14.5.4.2;
+// row G32): a type parameter to a class of its own ("$unique<n>", n counting every one made), a value parameter to a
+// value of its own that no literal equals (syntheticValueBase); synthetic, so that no instantiation over them is
+// emitted (IrGen, CodeView)
+Scope* Sema::syntheticScope(Symbol* tmpl, Scope* parent)
+{
+    Scope* s = m_prog.newScope(Scope::Instantiation, parent ? parent : m_prog.global, tmpl);
+    for (size_t i = 0; tmpl && i < tmpl->templateParams.size(); ++i) {
+        Symbol* p = tmpl->templateParams[i];
+        if (p->type && p->type->kind == Type::Dependent) {
+            Symbol* u = m_prog.newSymbol(Symbol::Class, "$unique" + intToString(m_syntheticCount++), s);
+            u->type = m_types.classType(u); u->isDefinition = true; u->isStruct = true; u->isSynthetic = true;
+            u->members = m_prog.newScope(Scope::Class, s, u);   // an empty class: instantiations over it look into its members
+            Symbol* td = m_prog.newSymbol(Symbol::Typedef, p->name, s); td->type = u->type;
+        } else {
+            Symbol* v = m_prog.newSymbol(Symbol::Enumerator, p->name, s);
+            v->type = valueParamType(p); v->hasConstValue = true; v->constValue = syntheticValueBase() + m_syntheticCount++;
+        }
+    }
+    return s;
+}
+
+// t is or holds a synthetic class (an argument of an instantiation that partial ordering made)
+bool Sema::typeIsSynthetic(const Type* t, int depth)
+{
+    if (!t || depth > 32) return false;
+    if (t->kind == Type::Class && t->decl && t->decl->isSynthetic) return true;
+    if (typeIsSynthetic(t->inner, depth + 1) || typeIsSynthetic(t->memberClass, depth + 1)) return true;
+    for (size_t i = 0; i < t->params.size(); ++i) if (typeIsSynthetic(t->params[i], depth + 1)) return true;
+    return false;
+}
+
+// 14.5.4.2: the partial specialisation p1 of tmpl is at least as specialised as p2 when p2's pattern matches (strictly,
+// partialSpecMatches) the argument list p1's pattern spells with p1's parameters unique (syntheticScope; the arguments
+// p1 leaves out its defaults). The answer does not depend on the arguments: kept per pair
+bool Sema::partialAtLeastAsSpecialized(Symbol* tmpl, Symbol* p1, Symbol* p2)
+{
+    const std::pair<Symbol*, Symbol*> key(p1, p2);
+    std::map<std::pair<Symbol*, Symbol*>, bool>::iterator it = m_partialOrder.find(key);
+    if (it != m_partialOrder.end()) return it->second;
+    m_partialOrder[key] = false;   // (a pattern that names its own template while it is ordered)
+    const size_t diagMark = m_diags.size();
+    const std::set<std::string> savedUnknown = m_reportedUnknown;
+    const bool savedOverflow = m_instantiationOverflow;
+    Scope* s = syntheticScope(p1, p1->scope && p1->scope->kind == Scope::TemplateParams ? p1->scope->parent : p1->scope);
+    std::vector<const Type*> types; std::vector<int64> ints; std::vector<Symbol*> syms;
+    bool ok = true;
+    for (size_t i = 0; i < p1->patternArgs.size() && ok; ++i) {
+        const cxx::TemplateArg& pa = p1->patternArgs[i];
+        if (pa.type) {
+            // (a copy: the pattern's expressions keep their first analysis, where p1's parameters were dependent)
+            const cxx::TypeId* fresh = cxx::cloneTypeId(pa.type, nodeArena());
+            const Type* at = typeOf(fresh->spec, s);
+            if (fresh->decl) at = applyDeclarator(at, *fresh->decl, s, 0);
+            if (!at || typeHasError(at) || at->kind == Type::Dependent) ok = false;
+            types.push_back(at); ints.push_back(0); syms.push_back(0);
+        } else if (pa.expr) {
+            // a parameter of p1: its unique value; any other value as analysed (a literal, a constant); an expression
+            // of p1's parameters a value of its own (row G32's stage 2 analyses them anew)
+            int64 v = 0;
+            const std::vector<Symbol*>* named = pa.expr->kind == cxx::Expr::Name && pa.expr->name.parts.size() == 1 && !pa.expr->name.global ? s->find(pa.expr->name.parts[0].ident) : 0;
+            if (named && !named->empty() && (*named)[0]->kind == Symbol::Enumerator) v = (*named)[0]->constValue;
+            else {
+                cxx::Expr* fresh = cxx::cloneExpr(pa.expr, nodeArena());
+                expr(fresh, s);
+                if (!constantValue(fresh, v)) v = syntheticValueBase() + m_syntheticCount++;
+                else if (i < tmpl->templateParams.size()) v = exprConstantIn(fresh, valueParamType(tmpl->templateParams[i]));
+            }
+            types.push_back(0); ints.push_back(v); syms.push_back(0);
+        } else ok = false;
+    }
+    for (size_t j = p1->patternArgs.size(); j < tmpl->templateParams.size() && ok; ++j) {
+        const Type* dt = 0; int64 dv = 0;
+        if (!defaultTemplateArgument(tmpl, j, types, ints, syms, dt, dv)) ok = false;
+        types.push_back(dt); ints.push_back(dv); syms.push_back(0);
+    }
+    std::map<std::string, const Type*> b; std::map<std::string, int64> ib;
+    if (ok) ok = partialSpecMatches(tmpl, p2, types, ints, syms, b, ib, true);
+    m_diags.resize(diagMark); m_reportedUnknown = savedUnknown; m_instantiationOverflow = savedOverflow;
+    m_partialOrder[key] = ok;
+    return ok;
+}
+
+// t (or the class of its elements) is an instantiation that more than one partial specialisation matches with none
+// more specialised than the others: S166 where it is needed complete (cl C2752 there, not where it is named; the
+// user's decision of 2026-12-04), once, with a note for each candidate. True when t is such a class
+bool Sema::ambiguousClassUse(const Type* t, const cxx::Loc& loc)
+{
+    t = t ? m_types.unref(t) : 0;
+    while (t && t->kind == Type::Array) t = t->inner;
+    if (!t || t->kind != Type::Class || !t->decl || t->decl->ambiguousSpecs.empty()) return false;
+    Symbol* cls = t->decl;
+    if (!m_ambiguityReported.insert(cls).second) return true;
+    error(loc, "S166", "more than one partial specialisation matches the template argument list of '" + cls->qualifiedName() + "' (cl C2752)");
+    for (size_t i = 0; i < cls->ambiguousSpecs.size(); ++i) {
+        Symbol* ps = cls->ambiguousSpecs[i];
+        std::string pattern = ps->name + "<";
+        for (size_t k = 0; k < ps->patternArgs.size(); ++k) pattern += (k ? ", " : "") + (ps->patternArgs[k].type ? ps->patternArgs[k].type->text() : cxx::expressionText(ps->patternArgs[k].expr));
+        pattern += ">";
+        Diag d; d.severity = Diag::Note; d.code = "S166"; d.loc = ps->templateAst ? ps->templateAst->loc : loc;
+        d.message = std::string(i ? "or" : "could be") + " '" + pattern + "'";
+        m_diags.push_back(d);
+    }
+    return true;
 }
 
 const Type* Sema::instantiateClassFor(Symbol* tmpl, const std::vector<const Type*>& types, const std::vector<int64>& ints, const std::vector<Symbol*>& syms, const std::string& key, const cxx::Loc& loc, Symbol* into)
 {
     const size_t nparams = tmpl->templateParams.size();
-    if (!into && (!tmpl->classAst || !tmpl->classAst->isDefinition)) {
-        // only declared: an incomplete class type
-        Symbol* cls = m_prog.newSymbol(Symbol::Class, tmpl->name + key, tmpl->scope);
-        cls->type = m_types.classType(cls); cls->instantiatedFrom = tmpl; cls->templateArgs = types; cls->templateIntArgs = ints; cls->templateSymArgs = syms; cls->loc = loc;
-        tmpl->instantiations[key] = cls;
-        return cls->type;
-    }
-    // choose a partial specialisation whose pattern matches
+    // choose a partial specialisation whose pattern matches (partialSpecMatches), also of a primary only declared (row
+    // G152: "template <class T> struct S; template <class T> struct S<T*> {...};" made S<int*> incomplete)
     Symbol* chosen = tmpl;
     std::map<std::string, const Type*> bind; std::map<std::string, int64> ibind;
+    // and of those that match the one more specialised than every other (14.5.4.2; row G32: the first declared was
+    // taken). None: an incomplete class that keeps them for S166 (ambiguousClassUse)
+    std::vector<Symbol*> matched;
+    std::vector<std::map<std::string, const Type*> > binds; std::vector<std::map<std::string, int64> > ibinds;
     for (size_t p = 0; p < tmpl->partialSpecs.size(); ++p) {
         Symbol* ps = tmpl->partialSpecs[p];
-        if (ps->kind != Symbol::ClassTemplate || ps->patternArgs.size() != types.size() || anyMemberArg(syms)) continue;   // a pointer-to-member argument: the primary
+        if (ps->kind != Symbol::ClassTemplate || !ps->classAst) continue;
         std::map<std::string, const Type*> b; std::map<std::string, int64> ib;
-        bool ok = true;
-        const bool savedArg = m_argDeduce;
-        m_argDeduce = true;
-        for (size_t i = 0; i < types.size() && ok; ++i) {
-            const cxx::TemplateArg& pa = ps->patternArgs[i];
-            if (pa.type) {
-                if (!types[i]) { ok = false; break; }
-                // pattern "T", "T*", "const T&": deduce against the argument type
-                cxx::Param tmp; tmp.spec = pa.type->spec; tmp.decl = pa.type->decl;
-                Scope* tscope = ps->templateParams.empty() ? 0 : ps->templateParams[0]->scope;
-                if (!deduce(&tmp, types[i], tscope, b, ib)) ok = false;
-            } else if (pa.expr) {
-                if (types[i]) { ok = false; break; }
-                if (pa.expr->kind == cxx::Expr::Name && pa.expr->name.parts.size() == 1) { ib[pa.expr->name.parts[0].ident] = ints[i]; }
-                else { int64 v; if (!constantValue(pa.expr, v) || exprConstantIn(pa.expr, valueParamType(tmpl->templateParams[i])) != ints[i]) ok = false; }
-            }
-        }
-        m_argDeduce = savedArg;
-        if (ok && !patternIsArguments(ps, b, ib, types)) ok = false;
-        if (ok) { chosen = ps; bind = b; ibind = ib; break; }
+        if (partialSpecMatches(tmpl, ps, types, ints, syms, b, ib, false)) { matched.push_back(ps); binds.push_back(b); ibinds.push_back(ib); }
+    }
+    std::vector<Symbol*> ambiguous;
+    if (matched.size() == 1) { chosen = matched[0]; bind = binds[0]; ibind = ibinds[0]; }
+    else if (matched.size() > 1) {
+        // (a candidate by pairwise comparison, then checked against every other: "more specialised" need not be transitive)
+        size_t best = 0;
+        for (size_t i = 1; i < matched.size(); ++i)
+            if (partialAtLeastAsSpecialized(tmpl, matched[i], matched[best]) && !partialAtLeastAsSpecialized(tmpl, matched[best], matched[i])) best = i;
+        bool most = true;
+        for (size_t i = 0; i < matched.size() && most; ++i)
+            if (i != best && !(partialAtLeastAsSpecialized(tmpl, matched[best], matched[i]) && !partialAtLeastAsSpecialized(tmpl, matched[i], matched[best]))) most = false;
+        if (most) { chosen = matched[best]; bind = binds[best]; ibind = ibinds[best]; }
+        else ambiguous = matched;
+    }
+    bool synthetic = false;
+    for (size_t i = 0; i < types.size() && !synthetic; ++i) synthetic = types[i] ? typeIsSynthetic(types[i], 0) : (i < ints.size() && isSyntheticValue(ints[i]));
+    if (!ambiguous.empty() || (!into && (!chosen->classAst || !chosen->classAst->isDefinition))) {
+        // only declared (or no partial specialisation chosen): an incomplete class type
+        Symbol* cls = into;
+        if (cls) { const Type* type = cls->type; Symbol fresh; fresh.kind = Symbol::Class; fresh.name = tmpl->name + key; fresh.scope = tmpl->scope; fresh.type = type; *cls = fresh; tmpl->scope->add(cls); }
+        else { cls = m_prog.newSymbol(Symbol::Class, tmpl->name + key, tmpl->scope); cls->type = m_types.classType(cls); }
+        cls->instantiatedFrom = tmpl; cls->templateArgs = types; cls->templateIntArgs = ints; cls->templateSymArgs = syms; cls->loc = loc;
+        cls->ambiguousSpecs = ambiguous; cls->isSynthetic = synthetic;
+        tmpl->instantiations[key] = cls;
+        return cls->type;
     }
     // the instantiation scope binds the parameters: a type to a typedef, a value to a constant, a template (the
     // argument of a template template parameter: a class type whose declaration is the template) to an alias
@@ -3342,25 +3722,38 @@ const Type* Sema::instantiateClassFor(Symbol* tmpl, const std::vector<const Type
     }
     cls->instantiatedFrom = tmpl; cls->templateArgs = types; cls->templateIntArgs = ints; cls->templateSymArgs = syms; cls->loc = loc;
     cls->isImplicitInstantiation = true;
+    cls->isSynthetic = synthetic;
     tmpl->instantiations[key] = cls;
     ++m_stats.classInstantiations;
     // the class template's name inside the instantiation means the instantiation (injected class name)
     Symbol* inj = m_prog.newSymbol(Symbol::Typedef, tmpl->name, iscope); inj->type = cls->type;
     cxx::ClassDecl* ast = cxx::cloneClassDecl(chosen->classAst, nodeArena());   // annotations belong to this instantiation
     Symbol* savedClass = m_currentClass;
+    // (row G187) the instantiation's declarations see the whole unit, as before, whatever body it is made from; what it
+    // declares in a namespace (a friend) is seen wherever the instantiation is
+    const int savedLimit = m_lookupLimit;
+    m_lookupLimit = -1;
+    const bool outerInstantiation = m_instantiating.empty();
+    const size_t firstSymbol = m_prog.symbols.size();
     ++m_instantiationDepth;
     m_instantiating.push_back(cls);
     declareClass(ast, iscope, cxx::AccessPublic, cls);
     --m_instantiationDepth;
     cls->name = tmpl->name + key;
     m_currentClass = savedClass;
-    // members defined out of line ("template <class T> void Stack<T>::push(...)", "template <class T> int Stack<T>::n = 0;")
+    // members defined out of line ("template <class T> void Stack<T>::push(...)", "template <class T> int Stack<T>::n = 0;"),
+    // one level deeper as the class's own members are (row G134: `template <class A> L2<A*> L2<A>::addr() const` made
+    // L2<A*> past the limit's last instantiation, whose definition made the next, without end)
+    ++m_instantiationDepth;
     for (size_t p = 0; p < tmpl->partialSpecs.size(); ++p) {
         Symbol* mt = tmpl->partialSpecs[p];
         if ((mt->kind != Symbol::FunctionTemplate && mt->kind != Symbol::Variable && mt->kind != Symbol::ClassTemplate) || !mt->declAst || mt->classAst) continue;
         declareTemplateMemberDefinition(tmpl, cls, mt);
     }
+    --m_instantiationDepth;
     m_instantiating.pop_back();
+    if (outerInstantiation) markInstantiated(firstSymbol);
+    m_lookupLimit = savedLimit;
     return cls->type;
 }
 

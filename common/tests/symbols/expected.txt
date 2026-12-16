@@ -140,6 +140,21 @@
   31:15  local      e              def [31-35]
   32:8   local      big            def [32-35]
   33:8   local      later          def [33-35]
+== cases\refs.c
+   3:8   macro      BUMP           def
+   4:8   macro      TWICE          def
+   5:7   type       node           def
+   5:18  field      count          def of node
+   5:38  field      next           def of node
+   6:4   variable   count          def
+   7:11  variable   tick           def static
+   8:4   function   use            def
+   8:21  parameter  n              def [8-14]
+   8:28  parameter  k              def [8-14]
+  15:4   function   shadow         def
+  15:15  parameter  count          def [15-18]
+  19:12  variable   text           def
+  25:5   function   report         def
 == queries
 cases\calc.c:21 sum          local      -> cases\calc.c:20:8 local
 cases\calc.c:21 total        global     -> cases\calc.c:7:4 variable
@@ -197,3 +212,13 @@ cases\review.cpp:31 e            local      -> cases\review.cpp:31:15 local
 cases\review.cpp:33 later        local      -> cases\review.cpp:33:8 local
 cases\review.cpp:25 g2           global     -> cases\review.cpp:25:4 variable
 cases\review.cpp:7 .push_back   none       -> not found
+cases\refs.c:10 &count       references 5: cases\refs.c:3:16 cases\refs.c:6:4=def cases\refs.c:10:4 cases\refs.c:13:11 cases\refs.c:25:39
+cases\refs.c:17 &count       references 2: cases\refs.c:15:15=def cases\refs.c:17:11
+cases\refs.c:11 &.count      references 4: cases\refs.c:5:18=def cases\refs.c:11:7 cases\review.c:3:18=def cases\review.c:12:14
+cases\refs.c:12 &tick        references 2: cases\refs.c:7:11=def cases\refs.c:12:4
+cases\calc.c:21 &total       references 6: cases\calc.c:7:4=def cases\calc.c:21:4 cases\calc.c:51:15 cases\calc.h:4:11=decl cases\refs.c:25:20 cases\refs.c:25:32
+cases\calc.c:20 &sum         references 3: cases\calc.c:20:8=def cases\calc.c:21:13 cases\calc.c:22:11
+cases\calc.c:53 &printf      references 1: cases\calc.c:53:4
+cases\calc.c:49 &LIMIT       references 2: cases\calc.c:4:8=def cases\calc.c:49:16
+cases\calc.c:18 &add         references 4: cases\calc.c:18:4=def cases\calc.c:53:19 cases\calc.h:5:4=decl cases\refs.c:25:28
+cases\review.c:12 &.count      references 4: cases\refs.c:5:18=def cases\refs.c:11:7 cases\review.c:3:18=def cases\review.c:12:14

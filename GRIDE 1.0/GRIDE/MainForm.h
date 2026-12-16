@@ -2376,6 +2376,10 @@ private:
         ToolStripMenuItem^ declaration = safe_cast<ToolStripMenuItem^>(menu->Items->Add("Go to declaration", nullptr, gcnew EventHandler(this, &MainForm::OnGoToDeclaration)));
         declaration->Name = "declaration";
         declaration->ShortcutKeyDisplayString = "Ctrl+F12";
+        // References (2026-12-16): a submenu of the name's uses, filled as the menu opens
+        ToolStripMenuItem^ references = gcnew ToolStripMenuItem("References");
+        references->Name = "references";
+        menu->Items->Add(references);
         menu->Items->Add(gcnew ToolStripSeparator());
         menu->Items->Add("Undo", nullptr, gcnew EventHandler(this, &MainForm::OnUndo))->Name = "undo";
         menu->Items->Add("Redo", nullptr, gcnew EventHandler(this, &MainForm::OnRedo))->Name = "redo";
@@ -2438,6 +2442,7 @@ private:
         int wordStart;
         menu->Items["definition"]->Enabled = GrideSymbols::ProjectSymbols::WordAt(box->Text, box->SelectionStart, wordStart) != nullptr;
         menu->Items["declaration"]->Enabled = menu->Items["definition"]->Enabled;
+        FillReferences(safe_cast<ToolStripMenuItem^>(menu->Items["references"]), box);
         bool inSelection = box->SelectionLength > 0 && at >= box->SelectionStart && at <= box->SelectionStart + box->SelectionLength;
         String^ text = inSelection ? box->SelectedText : String::Empty;
         if (String::IsNullOrEmpty(text)) {
@@ -2498,6 +2503,29 @@ private:
             if (at >= 0) { text_->Select(Math::Min(at + column, text_->TextLength), 0); text_->ScrollToCaret(); }
         }
         what_->Text = message;
+    }
+
+    // **References** (the right-click, the user, 2026-12-16): every line of the project's files that uses the name
+    // right-clicked as Go to definition reads it, a row each; choosing one opens its file at that line. The symbols keep
+    // every file's uses as they read it (common\Symbols.h), so the menu opens at once: no file is read now.
+    void FillReferences(ToolStripMenuItem^ references, RichTextBox^ box) {
+        EnsureSymbols();
+        String^ name; String^ message;
+        System::Collections::Generic::List<GrideSymbols::Reference^>^ rows =
+            box == text_ ? symbols_->References(box->Text, box->SelectionStart, path_, name, message) : nullptr;
+        GrideSymbols::ProjectSymbols::FillMenu(references, rows, message, gcnew EventHandler(this, &MainForm::OnReferenceChosen));
+    }
+
+    void OnReferenceChosen(Object^ sender, EventArgs^) {
+        GrideSymbols::Reference^ r = dynamic_cast<GrideSymbols::Reference^>(safe_cast<ToolStripItem^>(sender)->Tag);
+        if (r == nullptr) return;
+        if (!SamePath(path_, r->File)) OpenPath(r->File);
+        if (text_ == nullptr || !SamePath(path_, r->File)) { what_->Text = "References: " + r->File + " could not be opened"; return; }
+        GoTo(r->Line, 1);
+        // the column is a character's, as Go to definition's: the caret put there by characters
+        int at = text_->GetFirstCharIndexFromLine(r->Line - 1);
+        if (at >= 0) { text_->Select(Math::Min(at + r->Column, text_->TextLength), 0); text_->ScrollToCaret(); }
+        what_->Text = "References: " + System::IO::Path::GetFileName(r->File) + " line " + r->Line;
     }
 
     // the project's sources and headers, read on a thread of their own; the names are coloured when they are in
