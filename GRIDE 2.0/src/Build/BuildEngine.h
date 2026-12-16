@@ -158,6 +158,12 @@ namespace Gride
             if (text->Length == 0) return nullptr;
             BuildMessage^ b = gcnew BuildMessage();
             b->Severity = "error";
+            // The word after the tool's name says what the line is, as Black reads it (2026-12-16): "lnk6x: warning: b.cmd is
+            // not read ..." and "lnk6x: note: the map ... says what the link had reached" were errors here - and an error
+            // counted is a build that failed, so a link that ended with 0 and one warning was no success.
+            if (text->StartsWith("warning:", StringComparison::OrdinalIgnoreCase)) { b->Severity = "warning"; text = text->Substring(8)->Trim(); }
+            else if (text->StartsWith("note:", StringComparison::OrdinalIgnoreCase)) { b->Severity = "info"; text = text->Substring(5)->Trim(); }
+            if (text->Length == 0) return nullptr;
             b->FilePath = String::Empty;
             b->Line = 0; b->Column = 0;
             b->Code = String::Empty;
@@ -2567,9 +2573,16 @@ namespace Gride
             bool emulated = target->Emulated;
             if (!String::Equals(failedStep, "link") && (emulated || !String::Equals(failedStep, "assemble"))) return false;
             if (placedError) return false;
-            for each (String^ fault in gcnew array<String^>{ "unresolved external", "undefined symbol", "no symbol index", "LNK2001", "LNK2019", "LNK1120",
+            // lnk6x says "unresolved symbol(s)" and TI's linker "unresolved symbols remain": neither was among these, and a
+            // name missing from the project's own libraries offered TI's linker, which misses it the same (2026-12-16)
+            for each (String^ fault in gcnew array<String^>{ "unresolved external", "undefined symbol", "unresolved symbol", "no symbol index", "LNK2001", "LNK2019", "LNK1120",
                                                              "LNK2005", "already defined", "multiply defined", "redefined" })
                 if (OutputHas(fault)) return false;
+            // A C6747 build the block plans is linked by GRIDE's lnk6x whatever is asked (compile.dll: TI's linker wants TI's
+            // runtime, which the block does not carry), so a yes built the same again; and Grey's own planner links RTS6x
+            // unless TI's compiler directory is named, where TI's linker always stops on __TI_STACK_END (seen 2026-12-16 in
+            // Black, a CCS project with TI 8.5.0). The offer stands only where TI's runtime goes with TI's linker.
+            if (emulated && (usingBlock || !TiCompiler::Named())) return false;
             ToolDefinition^ nas = emulated || target->NativeAssemblerId == nullptr ? nullptr : settings->GetTool(target->NativeAssemblerId);
             ToolDefinition^ nld = target->NativeLinkerId == nullptr ? nullptr : settings->GetTool(target->NativeLinkerId);
             ToolDefinition^ ownAs = settings->GetTool(target->AssemblerId);

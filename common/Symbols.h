@@ -40,10 +40,21 @@ namespace GrideSymbols {
     // what a name is, for its colour; None leaves the editor's own colour (a keyword's, a call's)
     public enum class SymbolClass { None, Local, Global, Function, Type, Macro, Field, Enumerator };
 
+    // a row of References: a file, its line (1-based) and the name's first column (0-based) on it
+    public ref class Reference
+    {
+    public:
+        System::String^ File;
+        int Line;
+        int Column;
+        bool Definition;      // a symbol of the name is defined there
+        bool Declaration;     // or declared (a prototype, an extern)
+    };
+
     public ref class ProjectSymbols
     {
     public:
-        ProjectSymbols() : index_(new gride::symbols::Index()), generation_(0), changes_(0)
+        ProjectSymbols() : index_(new gride::symbols::Index()), generation_(0), changes_(0), reading_(false)
         {
             lastText_ = gcnew System::Collections::Generic::Dictionary<System::String^, int>(System::StringComparer::OrdinalIgnoreCase);
             projectFiles_ = gcnew System::Collections::Generic::Dictionary<System::String^, bool>(System::StringComparer::OrdinalIgnoreCase);
@@ -74,7 +85,11 @@ namespace GrideSymbols {
         // what changes when the editors should colour again: a file's symbols, a project read, a file taken out
         property int Changes { int get() { return changes_; } }
 
-        void Clear() { ++generation_; ++changes_; index_->clear(); lastText_->Clear(); projectFiles_->Clear(); }
+        void Clear() { ++generation_; ++changes_; reading_ = false; index_->clear(); lastText_->Clear(); projectFiles_->Clear(); }
+
+        // **A project's files are being read** (ReadFilesInBackground, till its hand-over): References says it is still
+        // indexing in place of a list that would want the files not yet read
+        property bool Reading { bool get() { return reading_; } }
 
         // **A project's files, read on a thread of their own**: done runs on the window's thread once they are in (not
         // when a later read, or Clear, has been asked for meanwhile); until then the index answers as it did.
@@ -84,6 +99,7 @@ namespace GrideSymbols {
             Reader^ r = gcnew Reader();
             r->owner = this;
             r->generation = ++generation_;
+            reading_ = true;
             r->paths = gcnew System::Collections::Generic::List<System::String^>();
             projectFiles_->Clear();
             if (paths != nullptr)
@@ -226,6 +242,100 @@ namespace GrideSymbols {
             return true;
         }
 
+        // **References** (the user, 2026-12-16: the right-click menu's "References", every use of the name right-clicked,
+        // "searched out online, instead of making the user wait for the response of the right-click"): the uses of the
+        // name at `index` of `text` that are what Go to Definition finds for it, a row a line - the file asked from
+        // first, then the others by name. The index keeps every file's uses as it reads the file (SymbolScan.h's
+        // references), in the background as the project opens and after a pause in typing, so this reads no file: only
+        // `text` again, where it changed since. Null, with `message` saying why, where there is no name to look for.
+        System::Collections::Generic::List<Reference^>^ References(System::String^ text, int index, System::String^ path,
+                                                                    System::String^% name, System::String^% message)
+        {
+            int start;
+            name = WordAt(text, index, start);
+            if (name == nullptr) { message = "References: no name at the cursor"; return nullptr; }
+            if (!Readable(path)) { message = "References: this is not a saved C or C++ file"; return nullptr; }
+            // the project's files not all read yet (a large project just opened): said at once, nothing waited for
+            if (reading_) { message = "Still indexing the project's files - References in a moment"; return gcnew System::Collections::Generic::List<Reference^>(); }
+            SetText(path, text);
+            int line = 1;
+            for (int i = 0; i < start; ++i) if (text[i] == L'\n') ++line;
+            const std::string narrow = Narrow(name);
+            gride::symbols::Place p;
+            const bool known = index_->definition(narrow, PathOf(path), line, p, AfterMember(text, start), false);
+            std::vector<gride::symbols::Reference> found;
+            index_->references(narrow, known ? &p : 0, found);
+            System::Collections::Generic::List<Reference^>^ rows = gcnew System::Collections::Generic::List<Reference^>();
+            System::Collections::Generic::List<Reference^>^ others = gcnew System::Collections::Generic::List<Reference^>();
+            System::Collections::Generic::Dictionary<System::String^, bool>^ files =
+                gcnew System::Collections::Generic::Dictionary<System::String^, bool>(System::StringComparer::OrdinalIgnoreCase);
+            Reference^ last = nullptr;
+            for (std::size_t k = 0; k < found.size(); ++k)
+            {
+                const gride::symbols::Reference &f = found[k];
+                if (last != nullptr && last->Line == f.line && (k > 0 && found[k - 1].file == f.file))
+                {
+                    last->Definition = last->Definition || f.definition;     // two uses on a line: one row
+                    last->Declaration = last->Declaration || f.declaration;
+                    continue;
+                }
+                Reference^ r = gcnew Reference();
+                r->File = FromUtf8(f.file);
+                r->Line = f.line;
+                r->Column = f.column;
+                r->Definition = f.definition;
+                r->Declaration = f.declaration;
+                files[r->File] = true;
+                (System::String::Equals(r->File, path, System::StringComparison::OrdinalIgnoreCase) ? rows : others)->Add(r);
+                last = r;
+            }
+            rows->AddRange(others);
+            message = name + ": " + rows->Count + (rows->Count == 1 ? " line" : " lines") + " in " + files->Count +
+                      (files->Count == 1 ? " file" : " files");
+            return rows;
+        }
+
+        literal int MaxMenuRows = 300;     // more: the rest said in one line, the menu stays one screen's scroll
+
+        // **The References submenu**, the same rows in the three outlooks: "calc.c   line 21", with "definition" or
+        // "declaration" where the name is declared there; the full path as the row's tip, the Reference as its Tag. Each
+        // row raises `chosen`. No rows (null): the parent is disabled; an empty list - still indexing - shows `message`
+        // greyed in their place, so the menu opens at once in any case.
+        static void FillMenu(System::Windows::Forms::ToolStripMenuItem^ parent,
+                             System::Collections::Generic::List<Reference^>^ rows, System::String^ message, System::EventHandler^ chosen)
+        {
+            parent->DropDownItems->Clear();
+            parent->ToolTipText = message;
+            parent->Enabled = rows != nullptr;
+            if (!parent->Enabled) return;
+            if (rows->Count == 0)
+            {
+                System::Windows::Forms::ToolStripMenuItem^ note = gcnew System::Windows::Forms::ToolStripMenuItem(message);
+                note->Enabled = false;
+                parent->DropDownItems->Add(note);
+                return;
+            }
+            int shown = 0;
+            for each (Reference^ r in rows)
+            {
+                if (shown == MaxMenuRows)
+                {
+                    System::Windows::Forms::ToolStripMenuItem^ more = gcnew System::Windows::Forms::ToolStripMenuItem(
+                        "... and " + (rows->Count - shown) + " more lines");
+                    more->Enabled = false;
+                    parent->DropDownItems->Add(more);
+                    break;
+                }
+                System::String^ text = System::IO::Path::GetFileName(r->File) + "   line " + r->Line +
+                                       (r->Definition ? "   definition" : r->Declaration ? "   declaration" : "");
+                System::Windows::Forms::ToolStripMenuItem^ row = gcnew System::Windows::Forms::ToolStripMenuItem(text, nullptr, chosen);
+                row->ToolTipText = r->File;
+                row->Tag = r;
+                parent->DropDownItems->Add(row);
+                ++shown;
+            }
+        }
+
         // **The headers a file includes**, found as the outlook finds them, read in - to `depth` levels, 64 in all; how
         // many were new. Only when a name is not found, so nothing of it is paid as a file is typed.
         int ReadIncludes(System::String^ path, System::String^ text, int depth)
@@ -311,6 +421,7 @@ namespace GrideSymbols {
         System::Collections::Generic::Dictionary<System::String^, bool>^ projectFiles_;   // (a set: HashSet needs System.Core)
         int generation_;
         int changes_;
+        bool reading_;
         System::String^ lastPath_;     // the path asked about last, and its UTF-8: a line's names are of one file
         std::string *pathCache_;
 
@@ -361,6 +472,7 @@ namespace GrideSymbols {
                     }
                 }
                 catch (System::Exception^) { }
+                if (generation == owner->generation_) owner->reading_ = false;
                 delete fresh;
                 fresh = 0;
             }
@@ -368,6 +480,7 @@ namespace GrideSymbols {
             {
                 if (generation == owner->generation_ && fresh != 0)
                 {
+                    owner->reading_ = false;
                     owner->Swap(fresh);
                     fresh = 0;
                     if (done != nullptr) done();

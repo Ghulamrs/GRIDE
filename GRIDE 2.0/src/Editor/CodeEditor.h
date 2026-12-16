@@ -784,6 +784,8 @@ namespace Gride
             cm->Items->Add(cmOpenIncludedSep);
             cmGoToDefinition = AddMenu(cm, "Go To Definition", "F12", gcnew EventHandler(this, &CodeEditor::OnMenuGoToDefinition));
             cmGoToDeclaration = AddMenu(cm, "Go To Declaration", "Ctrl+F12", gcnew EventHandler(this, &CodeEditor::OnMenuGoToDeclaration));
+            // References (2026-12-16): a submenu of the name's uses, filled as the menu opens
+            cmReferences = AddMenu(cm, "References", nullptr, nullptr);
             cm->Items->Add(gcnew ToolStripSeparator());
             cmUndo = AddMenu(cm, "Undo", "Ctrl+Z", gcnew EventHandler(this, &CodeEditor::OnMenuUndo));
             cmRedo = AddMenu(cm, "Redo", "Ctrl+Y", gcnew EventHandler(this, &CodeEditor::OnMenuRedo));
@@ -813,6 +815,7 @@ namespace Gride
         ToolStripMenuItem^ cmOpenIncluded;
         ToolStripMenuItem^ cmGoToDefinition;
         ToolStripMenuItem^ cmGoToDeclaration;
+        ToolStripMenuItem^ cmReferences;
         ToolStripSeparator^ cmOpenIncludedSep;
 
         void OnMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e)
@@ -831,6 +834,7 @@ namespace Gride
             int start;
             cmGoToDefinition->Enabled = Symbols != nullptr && GrideSymbols::ProjectSymbols::WordAt(box->Text, box->SelectionStart, start) != nullptr;
             cmGoToDeclaration->Enabled = cmGoToDefinition->Enabled;
+            FillReferences();
             ShowOpenIncluded();
         }
 
@@ -872,6 +876,23 @@ namespace Gride
             OpenRequested(found);
         }
 
+        // **References** (the right-click, the user, 2026-12-16): every line of the project's files that uses the name
+        // right-clicked as Go to Definition reads it, a row each; choosing one opens its file at that line. The symbols
+        // keep every file's uses as they read it (common\Symbols.h), so the menu opens at once: no file is read now.
+        void FillReferences()
+        {
+            String^ name; String^ message;
+            System::Collections::Generic::List<GrideSymbols::Reference^>^ rows =
+                Symbols != nullptr ? Symbols->References(box->Text, box->SelectionStart, FilePath, name, message) : nullptr;
+            GrideSymbols::ProjectSymbols::FillMenu(cmReferences, rows, message, gcnew EventHandler(this, &CodeEditor::OnMenuReference));
+        }
+        void OnMenuReference(Object^ s, EventArgs^ e)
+        {
+            GrideSymbols::Reference^ r = dynamic_cast<GrideSymbols::Reference^>(safe_cast<ToolStripItem^>(s)->Tag);
+            if (r == nullptr) return;
+            GoToPlaceRequested(r->File, r->Line, r->Column);
+            StatusRequested("References: " + System::IO::Path::GetFileName(r->File) + " line " + r->Line);
+        }
         void OnMenuGoToDefinition(Object^ s, EventArgs^ e) { GoToDefinition(); }
         void OnMenuGoToDeclaration(Object^ s, EventArgs^ e) { GoToDeclaration(); }
         // a double-click selects the whole name under it, `set_motor_speed` with its underscores (2026-12-14): the box's

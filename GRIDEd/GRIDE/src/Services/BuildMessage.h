@@ -238,8 +238,9 @@ namespace Gride { namespace Services {
             // RIDE's masm:  bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's  a.s: line 4: warning: the constant ...
             gcnew Regex("^\\s*(?<file>(?:[A-Za-z]:)?[^:]+\\.(?:s|asm)):\\s+line\\s+(?<line>\\d+):\\s*(?:(?<sev>warning|error):\\s*)?(?<code>)(?<msg>.*)$",
                         RegexOptions::Compiled | RegexOptions::IgnoreCase),
-            // TI's linker and compiler with no place:  error #10234-D: unresolved symbols remain
-            gcnew Regex("^\\s*>*\\s*(?<file>)(?<sev>fatal error|error|warning)\\s*(?<code>#[\\w-]+)\\s*:\\s*(?<msg>.*)$",
+            // TI's linker and compiler with no place:  error #10234-D: unresolved symbols remain - and with no number, as TI's
+            // 8.5.0 linker says it ("error: unresolved symbols remain"), which the list could not place (2026-12-16)
+            gcnew Regex("^\\s*>*\\s*(?<file>)(?<sev>fatal error|error|warning)\\s*(?<code>#[\\w-]+)?\\s*:\\s*(?<msg>.*)$",
                         RegexOptions::IgnoreCase | RegexOptions::Compiled)
         };
     };
@@ -302,6 +303,11 @@ namespace Gride { namespace Services {
             if (text->Length == 0) return nullptr;
             BuildMessage^ b = gcnew BuildMessage();
             b->Sev = Severity::Error;
+            // "lnk6x: warning: ..." and "lnk6x: note: the map ... says what the link had reached" were errors in the list
+            // (2026-12-16): the word after the tool's name says what the line is
+            if (text->StartsWith("warning:", StringComparison::OrdinalIgnoreCase)) { b->Sev = Severity::Warning; text = text->Substring(8)->Trim(); }
+            else if (text->StartsWith("note:", StringComparison::OrdinalIgnoreCase)) { b->Sev = Severity::Info; text = text->Substring(5)->Trim(); }
+            if (text->Length == 0) return nullptr;
             b->File = String::Empty;
             b->Text = text;
             return b;

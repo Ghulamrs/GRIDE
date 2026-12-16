@@ -58,7 +58,8 @@ struct Reading {
     bool elf;
     std::vector<Config> configs;          // Debug first where there is one, then Release
     std::vector<std::string> linked;      // linked resources' absolute paths, files only
-    std::vector<std::string> notBuilt;    // sources of a kind GRIDE does not build: .asm, .sa, .lib, .obj
+    std::vector<std::string> notBuilt;    // files GRIDE does not compile: .sa (left out), .lib .a .obj .o (linked, as CCS links them)
+    std::map<std::string, std::string> places;   // a notBuilt file that is a linked resource: its name in the project -> where it is
     std::vector<std::string> headers;     // the folder's own headers, relative: shown and opened, never built
     std::vector<std::string> notes;       // anything else worth a line: a macro left unresolved, definitions missing
     std::map<std::string, std::string> macros;   // build variables, per project (the first configuration's), then the workspace's

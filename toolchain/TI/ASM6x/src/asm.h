@@ -19,6 +19,7 @@ struct Token {
     TokKind kind;
     std::string text;
     long long value;
+    bool quoted = false;    /* a name written ||name||: a symbol, never a register */
 };
 
 /* the C6000 EABI relocation types, numbered as the ABI numbers them */

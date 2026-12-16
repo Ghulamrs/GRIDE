@@ -17,5 +17,6 @@ Opening its chapter&hellip;</p>
   <li><a href="RIDE_Manual.html#8-c-cpp11">8. C++ - cpp11: what it supports, and what it does not</a></li>
   <li><a href="RIDE_Manual.html#16-cpp11-command-line-reference">16. cpp11 command-line reference</a></li>
 </ul>
+<p><b>What GRIDE's cpp11 (2.4) has that the manual does not say.</b> A <code>.c</code> file is refused by its name unless <code>-xc++</code> asks for it to be read as C++: GRIDE passes it for every <code>.c</code> of a project with any C++ source, so the whole project is C++ (the Help's "One compiler to a project"). <code>-E</code> writes the preprocessed text; <code>-rts=</code> names RTS6x for the C6747, or <code>-rts=ti</code> TI's rts6740. TI's extensions for the C6747 - <code>interrupt</code>, <code>__cregister</code>, the <code>asm</code> declaration, <code>__inline</code> - are in <a href="RTS6747_Reference.html">RTS6747</a>. As TI's compilers do in C++ (2.3): a declaration with no type is int, with a warning - <code>static x = 3;</code>, <code>const k;</code>, and at namespace scope <code>main() { ... }</code> or <code>y;</code> - and a macro defined again differently is a warning, the later definition taken, where 2.2 refused both.</p>
 </body>
 </html>

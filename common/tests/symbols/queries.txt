@@ -54,3 +54,13 @@ cases\review.cpp 31 e
 cases\review.cpp 33 later
 cases\review.cpp 25 g2
 cases\review.cpp 7 .push_back
+cases\refs.c 10 &count
+cases\refs.c 17 &count
+cases\refs.c 11 &.count
+cases\refs.c 12 &tick
+cases\calc.c 21 &total
+cases\calc.c 20 &sum
+cases\calc.c 53 &printf
+cases\calc.c 49 &LIMIT
+cases\calc.c 18 &add
+cases\review.c 12 &.count

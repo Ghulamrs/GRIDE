@@ -84,7 +84,7 @@ namespace Gride { namespace Model {
                 for each (String^ s in c->Link->CmdFiles) if (!all->Contains(s)) all->Add(s);
             }
             for each (String^ h in r->Headers) { String^ abs = r->Dir + "/" + h; if (!all->Contains(abs)) all->Add(abs); }
-            for each (String^ n in r->NotBuilt) { String^ abs = Path::IsPathRooted(n) ? n : r->Dir + "/" + n; if (!all->Contains(abs)) all->Add(abs); }
+            for each (String^ n in r->NotBuilt) { String^ abs = r->PlaceOf(n); if (!all->Contains(abs)) all->Add(abs); }
             // a file every configuration excludes is still shown, excluded; one some configuration excludes is excluded there
             for each (CcsConfig^ c in r->Configs)
                 for each (String^ e in c->Excluded) { String^ abs = r->Dir + "/" + e; if (File::Exists(abs->Replace(L'/', L'\\')) && !all->Contains(abs)) all->Add(abs); }
@@ -100,12 +100,14 @@ namespace Gride { namespace Model {
                 if (!f->Files->Contains(rel)) f->Files->Add(rel);
                 if (PathUtil::HasExtension(abs, ".cpp")) anyCpp = true;
             }
-            // What the reading says GRIDE does not build - TI's macro assembly, an object or a library lying in the folder -
-            // is shown and left out of the build: vectors.asm was handed to asm6x, which stopped at ".macro" (the review
-            // of 2026-12-02). The Output line "not built by GRIDE: ..." names them, as before.
+            // What the reading says GRIDE does not build - linear assembly, cl6x's alone - is shown and left out of the
+            // build: vectors.asm was handed to asm6x, which stopped at ".macro" (the review of 2026-12-02). The Output line
+            // "not built by GRIDE: ..." names them, as before. A library or an object lying in the folder is no longer among
+            // them: it is linked, as CCS links it (below, into each configuration's libraries; 2026-12-16).
             for each (String^ n in r->NotBuilt)
             {
-                String^ abs = (Path::IsPathRooted(n) ? n : r->Dir + "/" + n)->Replace(L'/', L'\\');
+                if (CcsReading::Linkable(n)) continue;
+                String^ abs = r->PlaceOf(n)->Replace(L'/', L'\\');
                 String^ rel = PathUtil::MakeRelative(dir, abs);
                 if (!p->ExcludedFiles->Contains(rel)) p->ExcludedFiles->Add(rel);
             }
@@ -141,7 +143,16 @@ namespace Gride { namespace Model {
                 if (c->NoCompress) p->Options->Set(b->Config, "cpp11.compress", "0");
                 b->ExtraCompileFlags = String::Join(" ", extra);
                 for each (String^ s in c->Link->SearchPaths) b->LibDirs->Add(Relative(dir, s));
+                // The libraries and objects lying in the project, as CCS hands them to its linker (CcsReading::LinkInputs):
+                // before the options' libraries, so before the runtime a CCS project always names (libc.a), and its .a files
+                // after them. They were added after, by a test that missed an excluded folder, dropped the second of two
+                // files of one name and read a linked resource's name as a path under the project (the review of 2026-12-16).
+                List<String^>^ before = gcnew List<String^>();
+                List<String^>^ after = gcnew List<String^>();
+                r->LinkInputs(c, before, after);
+                for each (String^ a in before) b->Libs->Add(PathUtil::MakeRelative(dir, a->Replace(L'/', L'\\')));
                 b->Libs->AddRange(c->Link->Libraries);
+                for each (String^ a in after) b->Libs->Add(PathUtil::MakeRelative(dir, a->Replace(L'/', L'\\')));
                 List<String^>^ link = gcnew List<String^>();
                 if (c->Link->Heap->Length > 0) link->Add("--heap_size=" + c->Link->Heap);
                 if (c->Link->Stack->Length > 0) link->Add("--stack_size=" + c->Link->Stack);

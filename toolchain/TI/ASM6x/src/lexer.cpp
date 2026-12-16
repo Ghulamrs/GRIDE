@@ -86,11 +86,21 @@ static bool number(const std::string &s, size_t &i, long long &v, std::string &e
    name in column 1 is a label, with or without the colon - one is supplied, marked with
    value 1, so the parser sees one shape and knows it from a colon written elsewhere; `||`
    opens a parallel instruction; a string is raw, .cstring decodes the escapes itself */
+/* the end of a name TI's way, ||name||, written at i, or 0: the bars against the name on both sides, so a
+   parallel bar - followed by a space, a tab or a predicate - is never read as one */
+static size_t quoted_name(const std::string &src, size_t i)
+{
+    if (src.compare(i, 2, "||") != 0 || i + 2 >= src.size() || !name_start(src[i + 2])) return 0;
+    size_t j = i + 2;
+    while (j < src.size() && name_char(src[j])) j++;
+    return src.compare(j, 2, "||") == 0 ? j + 2 : 0;
+}
+
 bool split_line(const std::string &src, std::vector<Token> &out, std::string &err)
 {
     out.clear();
     if (src.empty() || src[0] == ';' || src[0] == '*') return true;
-    bool label = !isspace((unsigned char)src[0]) && name_start(src[0]);
+    bool label = !isspace((unsigned char)src[0]) && (name_start(src[0]) || quoted_name(src, 0) != 0);
     size_t i = 0;
     while (i < src.size()) {
         char c = src[i];
@@ -98,11 +108,19 @@ bool split_line(const std::string &src, std::vector<Token> &out, std::string &er
         if (isspace((unsigned char)c)) { i++; continue; }
         Token t;
         t.value = 0;
-        if (name_start(c)) {
+        const size_t quotedEnd = quoted_name(src, i);
+        if (name_start(c) || quotedEnd != 0) {
             size_t j = i;
-            while (j < src.size() && name_char(src[j])) j++;
+            if (quotedEnd != 0) {
+                /* ||a4||: the name a4, a symbol even where a register could stand */
+                t.text = src.substr(i + 2, quotedEnd - i - 4);
+                t.quoted = true;
+                j = quotedEnd;
+            } else {
+                while (j < src.size() && name_char(src[j])) j++;
+                t.text = src.substr(i, j - i);
+            }
             t.kind = T_NAME;
-            t.text = src.substr(i, j - i);
             i = j;
             out.push_back(t);
             if (label && out.size() == 1) {

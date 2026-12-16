@@ -46,6 +46,21 @@ int main(int argc, char **argv) {
     std::string file, name;
     int line;
     while (q >> file >> line >> name) {
+        // "&count" (References, 2026-12-16): every use of the name met there that is the symbol Go to Definition finds
+        if (name.size() > 1 && name[0] == '&') {
+            const bool member = name.size() > 2 && name[1] == '.';
+            const std::string bare = name.substr(member ? 2 : 1);
+            Place p;
+            const bool found = index.definition(bare, file, line, p, member);
+            std::vector<Reference> refs;
+            index.references(bare, found ? &p : 0, refs);
+            std::printf("%s:%d %-12s references %d:", file.c_str(), line, name.c_str(), static_cast<int>(refs.size()));
+            for (std::size_t k = 0; k < refs.size(); ++k)
+                std::printf(" %s:%d:%d%s", refs[k].file.c_str(), refs[k].line, refs[k].column,
+                            refs[k].definition ? "=def" : refs[k].declaration ? "=decl" : "");
+            std::printf("\n");
+            continue;
+        }
         // ".count": the name after `.` or `->`, a member
         const bool member = name.size() > 1 && name[0] == '.';
         const std::string bare = member ? name.substr(1) : name;

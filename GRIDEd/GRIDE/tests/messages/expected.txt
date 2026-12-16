@@ -19,9 +19,14 @@ Error   C:\p\obj\a1.s(3,0) | BOGUS with these operands is not an instruction thi
 Error   -(0,0) | unresolved symbol: missing_fn
 Error   -(0,0) | .bss: does not fit in SHRAM - the program needs 807848 bytes
 Error   -(0,0) | nosuch.lib: cannot open
+Error   -(0,0) | 5 unresolved symbols: lib_add, lib_name, obj_twice, ti_scale
+Warning -(0,0) | b.cmd is not read - one command file is linked, and that is 
+Info    -(0,0) | the map out\Debug\x.map says what the link had reached
 == TI's lnk6x
 Error   -(0,0) | unresolved symbols remain
 Error   -(0,0) | errors encountered during linking; "Hello.out" not built
+Error   -(0,0) | unresolved symbols remain
+Error   -(0,0) | errors encountered during linking;
 Error   C:/p/C6747.cmd(30,0) | program will not fit into available memory
 == cl
 Warning C:\Program Files (x86)\Windows Kits\10\Include\ucrt\stdio.h(12,0) | 'X': macro redefinition

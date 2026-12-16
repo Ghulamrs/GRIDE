@@ -463,6 +463,10 @@ namespace Gride { namespace UI {
     {
         System::Windows::Forms::ContextMenuStrip^ m = MakeContextMenu(gcnew array<String^>{ "Edit.GoToDefinition", "Edit.GoToDeclaration", "-", "Edit.Undo", "Edit.Redo", "-", "Edit.Cut", "Edit.Copy", "Edit.Paste", "-",
             "Edit.SelectAll", "-", "Debug.ToggleBreakpoint", "Edit.ToggleBookmark", "-", "Debug.RunToCursor" });
+        // References (2026-12-16): after Go To Declaration, a submenu of the name's uses that OnEditorMenuOpening fills
+        ToolStripMenuItem^ refs = gcnew ToolStripMenuItem("References");
+        refs->Name = "mi_References";
+        m->Items->Insert(2, refs);
         // first, and only on an #include line: Open Document "hello.h" (OnEditorMenuOpening names it and finds it)
         ToolStripMenuItem^ open = gcnew ToolStripMenuItem("Open Document", nullptr, gcnew EventHandler(this, &MainForm::OnOpenIncluded));
         open->Name = "mi_OpenIncluded";

@@ -864,9 +864,16 @@ namespace Gride { namespace Services {
             if (!settings->Env->AskNativeTools) return -1;
             if (failedStep != "assemble" && failedStep != "link") return -1;
             if (placedError) return -1;
-            for each (String^ fault in gcnew array<String^>{ "unresolved external", "undefined symbol", "no symbol index", "LNK2001", "LNK2019", "LNK1120",
+            // lnk6x says "unresolved symbol(s)" and TI's linker "unresolved symbols remain": neither was among these, and a
+            // name missing from the project's own libraries offered TI's linker, which misses it the same (2026-12-16)
+            for each (String^ fault in gcnew array<String^>{ "unresolved external", "undefined symbol", "unresolved symbol", "no symbol index", "LNK2001", "LNK2019", "LNK1120",
                                                              "LNK2005", "already defined", "multiply defined", "redefined" })
                 if (OutputHas(fault)) return -1;
+            // A C6747 build the block plans is linked by GRIDE's lnk6x whatever is asked (compile.dll: TI's linker wants TI's
+            // runtime, which the block does not carry), so a yes built the same again; and Black's own planner links RTS6x
+            // unless TI's compiler directory is named, where TI's linker always stops on __TI_STACK_END (seen 2026-12-16, a
+            // CCS project with TI 8.5.0). The offer stands only where TI's runtime goes with TI's linker.
+            if (RideToolchain::IsEmulated(r->TargetKind) && (WhyNotBlock(p, r) == nullptr || !RideToolchain::TiNamed())) return -1;
             Target t = r->TargetKind;
             ToolchainDefinitions^ defs = ToolchainDefinitions::Current;
             ToolchainSettings^ tc = settings->Toolchain(t);

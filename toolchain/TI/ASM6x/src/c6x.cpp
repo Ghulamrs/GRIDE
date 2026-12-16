@@ -34,6 +34,9 @@ const FormRow kMoreForms[] = {
     { "SUB", 'L', "rrr", 1, 0x0BE, { 6, 1, 0 }, '-', 0 },     /* where .S1 is taken in a packet: SUB.L1X B1,A2,A3 */
 };
 
+/* what a register's name is. The two C6747 back ends write a C name that passes this test as ||name||, each by its
+   own copy of it - registerLike in Compilers\Compiler-Ci\src\backend\Tms6747.cpp and in
+   Compilers\C++Optimize\src\backend\Tms6747.cpp: a name added here is added there */
 bool reg_name(const std::string &text, int &reg, int &side)
 {
     std::string t = upper(text);
@@ -44,6 +47,12 @@ bool reg_name(const std::string &text, int &reg, int &side)
     reg = n;
     side = t[0] == 'B';
     return true;
+}
+/* a register written in an operand: a name written ||name|| is a symbol, never a register - TI's escape,
+   which its compiler writes for every C name, so a C object called a4 or B3 stays a symbol */
+bool reg_tok(const Token &tk, int &reg, int &side)
+{
+    return tk.kind == T_NAME && !tk.quoted && reg_name(tk.text, reg, side);
 }
 
 /* the creg field: which of A0-A2 and B0-B2 predicates the instruction */
@@ -199,6 +208,14 @@ void C6xTarget::statement(Unit &u, std::vector<Token> &t)
     size_t i = 0;
     if (t.size() >= 2 && t[0].kind == T_NAME && is_punct(t, 1, ':') && t[1].value == 1) {
         std::string label = t[0].text;
+        const bool labelQuoted = t[0].quoted;     /* ||name||: the name itself, never an .asg name's text */
+        /* 1.8: an .asg name in the label field stands for its text there too, as in TI's assembler -
+           a COFF file's `.asg intcVectorTable, _intcVectorTable` renames `_intcVectorTable:` for EABI,
+           where 1.7 renamed only the operands and left the label under its COFF name */
+        {
+            std::map<std::string, std::vector<Token> >::const_iterator al = aliases.find(label);
+            if (!labelQuoted && al != aliases.end() && al->second.size() == 1 && al->second[0].kind == T_NAME) label = al->second[0].text;
+        }
         i = 2;
         /* a .set with the name in the label column is a constant, not a place - a .set alias
            of a label stands for the label, and is asm6x's absolute of the label's offset */
@@ -220,7 +237,7 @@ void C6xTarget::statement(Unit &u, std::vector<Token> &t)
     if (!aliases.empty() && !(t[i].kind == T_NAME && upper(t[i].text) == ".ASG")) {
         std::vector<Token> out(t.begin(), t.begin() + (long)i + 1);
         for (size_t k = i + 1; k < t.size(); k++) {
-            std::map<std::string, std::vector<Token> >::const_iterator al = t[k].kind == T_NAME ? aliases.find(t[k].text) : aliases.end();
+            std::map<std::string, std::vector<Token> >::const_iterator al = t[k].kind == T_NAME && !t[k].quoted ? aliases.find(t[k].text) : aliases.end();
             if (al == aliases.end()) out.push_back(t[k]);
             else out.insert(out.end(), al->second.begin(), al->second.end());
         }
@@ -459,7 +476,7 @@ bool mem_operand(Unit &u, const std::vector<Token> &t, size_t a, size_t b, Opera
     else if (is_punct(t, i, '-')) { o.minus = true; i++; }
     else if (i < b && t[i].kind == T_PUNCT && t[i].text == "++") { o.mode = 1; i++; }
     else if (i < b && t[i].kind == T_PUNCT && t[i].text == "--") { o.mode = 2; i++; }
-    if (i >= b || t[i].kind != T_NAME || !reg_name(t[i].text, o.reg, o.side)) { u.error("a base register is expected in an address"); return false; }
+    if (i >= b || t[i].kind != T_NAME || !reg_tok(t[i], o.reg, o.side)) { u.error("a base register is expected in an address"); return false; }
     i++;
     if (i < b && t[i].kind == T_PUNCT && t[i].text == "++") { if (o.mode || o.minus) { u.error("a bad address"); return false; } o.mode = 3; i++; }
     else if (i < b && t[i].kind == T_PUNCT && t[i].text == "--") { if (o.mode || o.minus) { u.error("a bad address"); return false; } o.mode = 4; i++; }
@@ -472,7 +489,7 @@ bool mem_operand(Unit &u, const std::vector<Token> &t, size_t a, size_t b, Opera
     if (!is_punct(t, i, open) || (open != '(' && open != '[') || !is_punct(t, b - 1, close)) { u.error("a bad address"); return false; }
     o.bracket = open == '[';
     int r, sd;
-    if (b - 1 == i + 2 && t[i + 1].kind == T_NAME && reg_name(t[i + 1].text, r, sd)) {
+    if (b - 1 == i + 2 && t[i + 1].kind == T_NAME && reg_tok(t[i + 1], r, sd)) {
         if (!o.bracket) { u.error("a register offset is written [Rn]"); return false; }
         if (sd != o.side) { u.error("the offset register is on the base's side"); return false; }
         o.offReg = r;
@@ -487,10 +504,10 @@ bool operand(Unit &u, const std::vector<Token> &t, size_t a, size_t b, Operand &
 {
     if (a >= b) { u.error("an operand is missing"); return false; }
     if (is_punct(t, a, '*')) return mem_operand(u, t, a, b, o);
-    if (b - a == 1 && t[a].kind == T_NAME && reg_name(t[a].text, o.reg, o.side)) { o.kind = O_REG; return true; }
+    if (b - a == 1 && t[a].kind == T_NAME && reg_tok(t[a], o.reg, o.side)) { o.kind = O_REG; return true; }
     if (b - a == 3 && t[a].kind == T_NAME && is_punct(t, a + 1, ':') && t[a + 2].kind == T_NAME) {
         int hi, hs, lo, ls;
-        if (!reg_name(t[a].text, hi, hs) || !reg_name(t[a + 2].text, lo, ls)) { u.error("a bad register pair"); return false; }
+        if (!reg_tok(t[a], hi, hs) || !reg_tok(t[a + 2], lo, ls)) { u.error("a bad register pair"); return false; }
         if (hs != ls || hi != lo + 1 || (lo & 1)) { u.error("a register pair is odd:even of one side"); return false; }
         o.kind = O_PAIR; o.reg = lo; o.side = ls;
         return true;
@@ -769,9 +786,9 @@ bool encode_mvc(Unit &u, const std::vector<Token> &t, const std::vector<size_t> 
     if (n != 2 || cuts[1] - 1 != cuts[0] + 1 || cuts[2] - 1 != cuts[1] + 1 ||
         t[cuts[0]].kind != T_NAME || t[cuts[1]].kind != T_NAME) { u.error("MVC takes a register and a control register"); return false; }
     int reg, side, code = -1;
-    bool in = reg_name(t[cuts[0]].text, reg, side);
+    bool in = reg_tok(t[cuts[0]], reg, side);
     std::string cname = upper(t[in ? cuts[1] : cuts[0]].text);
-    if (!in && !reg_name(t[cuts[1]].text, reg, side)) { u.error("MVC takes a register and a control register"); return false; }
+    if (!in && !reg_tok(t[cuts[1]], reg, side)) { u.error("MVC takes a register and a control register"); return false; }
     for (size_t k = 0; k < sizeof cregs / sizeof *cregs; k++) if (cname == cregs[k].name) code = (int)cregs[k].code;
     if (code < 0) { u.error("'" + cname + "' is not a control register"); return false; }
     if (!unit_is(u, "MVC", un, 'S', 1, in && !side)) return false;
@@ -988,7 +1005,7 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
         bool neg = false;
         if (is_punct(t, i, '!')) { neg = true; i++; }
         int reg, side;
-        if (i >= t.size() || t[i].kind != T_NAME || !reg_name(t[i].text, reg, side) || predicate_code(reg, side) < 0 ||
+        if (i >= t.size() || t[i].kind != T_NAME || !reg_tok(t[i], reg, side) || predicate_code(reg, side) < 0 ||
             !is_punct(t, i + 1, ']')) {
             u.error("a predicate is [A0], [A1], [A2], [B0], [B1] or [B2], with ! before it for the zero test");
             return;

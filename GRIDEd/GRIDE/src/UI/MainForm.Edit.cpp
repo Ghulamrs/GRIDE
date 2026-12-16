@@ -122,6 +122,8 @@ namespace Gride { namespace UI {
         // a right-click away from the selection puts the caret where it was made: Go to Definition, Toggle
         // Breakpoint and Run to Cursor act on the name and line clicked (2026-12-11)
         if (at < box->SelectionStart || at > box->SelectionStart + box->SelectionLength) box->Select(at, 0);
+        ToolStripMenuItem^ refs = dynamic_cast<ToolStripMenuItem^>(cm->Items["mi_References"]);
+        if (refs != nullptr) FillReferences(refs, box);
         String^ name = String::Empty;
         if (box->SelectionLength > 0 && at >= box->SelectionStart && at <= box->SelectionStart + box->SelectionLength)
             name = IncludedName(box->SelectedText);
@@ -169,6 +171,27 @@ namespace Gride { namespace UI {
         }
         OnNavigateTo(file, at, column + 1);
         SetStatus(message);
+    }
+
+    // **References** (the editor's right-click, the user, 2026-12-16): every line of the workspace's files that uses
+    // the name right-clicked as Go to Definition reads it, a row each; choosing one opens its file at that line. The
+    // symbols keep every file's uses as they read it (common\Symbols.h), so the menu opens at once: no file is read now.
+    void MainForm::FillReferences(ToolStripMenuItem^ refs, CodeTextBox^ box)
+    {
+        String^ path = nullptr;
+        for each (EditorDocument^ d in docs->Documents)
+            if (d->Editor != nullptr && d->Editor->Box == box) { if (!d->IsUntitled) path = d->FilePath; break; }
+        String^ name; String^ message;
+        GrideSymbols::ProjectSymbols::FillMenu(refs, symbols->References(box->CachedText, box->SelectionStart, path, name, message),
+                                               message, gcnew EventHandler(this, &MainForm::OnReferenceChosen));
+    }
+
+    void MainForm::OnReferenceChosen(Object^ sender, EventArgs^ e)
+    {
+        GrideSymbols::Reference^ r = dynamic_cast<GrideSymbols::Reference^>(safe_cast<ToolStripItem^>(sender)->Tag);
+        if (r == nullptr) return;
+        OnNavigateTo(r->File, r->Line, r->Column + 1);
+        SetStatus("References: " + Path::GetFileName(r->File) + " line " + r->Line);
     }
 
     // an editor is given the symbols, and its file, once it has a name

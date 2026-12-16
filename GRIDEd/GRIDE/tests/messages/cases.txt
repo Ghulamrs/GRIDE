@@ -31,6 +31,11 @@ C:\p\obj\a1.s: line 3: BOGUS with these operands is not an instruction this asse
 lnk6x: unresolved symbol: missing_fn
 lnk6x: .bss: does not fit in SHRAM - the program needs 807848 bytes there and SHRAM has 131072 (676776 too many)
 lnk6x: nosuch.lib: cannot open
+lnk6x: 5 unresolved symbols: lib_add, lib_name, obj_twice, ti_scale, ti_wide
+  lib_add
+      referred to by main.obj
+lnk6x: warning: b.cmd is not read - one command file is linked, and that is a.cmd
+lnk6x: note: the map out\Debug\x.map says what the link had reached
 @tool TI's lnk6x | C:\p |
  undefined first referenced
   symbol       in file
@@ -38,6 +43,8 @@ lnk6x: nosuch.lib: cannot open
  missing_fn ./hello.obj
 error #10234-D: unresolved symbols remain
 error #10010: errors encountered during linking; "Hello.out" not built
+error: unresolved symbols remain
+error: errors encountered during linking;
 "C:/p/C6747.cmd", line 30: error #10099-D: program will not fit into available memory
 @tool cl | C:\p | C:\p\main.c
 C:\Program Files (x86)\Windows Kits\10\Include\ucrt\stdio.h(12): warning C4005: 'X': macro redefinition

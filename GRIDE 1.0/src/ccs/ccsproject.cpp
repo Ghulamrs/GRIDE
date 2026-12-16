@@ -87,9 +87,17 @@ Kind kindOf(const std::string& name) {
     // an assembly source is built (2026-12-09, as Grey's reader since 2026-12-04): asm6x 1.5 reads TI's macros, which
     // a vectors.asm is written in, and ccs\Timer's link here lacked its vectors. Linear assembly (.sa) is cl6x's alone.
     if (ext == "asm" || ext == "s") return Compiled;
-    if (ext == "sa" || ext == "lib" || ext == "a" || ext == "obj") return NotBuilt;
+    if (ext == "sa" || ext == "lib" || ext == "a" || ext == "obj" || ext == "o") return NotBuilt;
     if (ext == "h" || ext == "hpp" || ext == "hh" || ext == "hxx") return Header;
     return Other;
+}
+
+// A library or an object, which the link takes as CCS's does (2026-12-16); linear assembly (.sa) is cl6x's alone.
+// By the extension as it is written: CCS 7.4's makefile takes x.lib and x.o and leaves X.LIB alone (seen in the
+// makefile it generates), and so does this - an X.LIB is shown and not linked.
+bool linkable(const std::string& name) {
+    const std::string ext = extensionOf(name);
+    return ext == "lib" || ext == "a" || ext == "obj" || ext == "o";
 }
 
 // One option as .cproject stores it: its definition's id tail, a value, or list items.
@@ -705,7 +713,12 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     for (size_t i = 0; i < linkedFiles.size(); ++i) candidates.push_back(linkedFiles[i]);
     for (size_t i = 0; i < candidates.size(); ++i) {
         Kind kind = kindOf(candidates[i].first);
-        if (kind == NotBuilt) { addUnique(out.notBuilt, candidates[i].first); continue; }
+        if (kind == NotBuilt) {
+            // a linked resource is known by its name in the project (exclusions name it so) and lies elsewhere
+            addUnique(out.notBuilt, candidates[i].first);
+            if (i >= under.size()) out.places[candidates[i].first] = candidates[i].second;
+            continue;
+        }
         // A header of the folder's own is listed to be opened; one linked from elsewhere is reached by #include.
         if (kind == Header) { if (i < under.size()) addUnique(out.headers, candidates[i].first); continue; }
         if (kind == Other) continue;
@@ -715,6 +728,36 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
             if (kind == Command) addUnique(config.link.cmdFiles, candidates[i].second);
             else addUnique(config.sources, candidates[i].second);
         }
+    }
+    // A library or an object lying in the project is linked, as CCS hands every one to its linker: none was, and a project
+    // whose code was in its own libraries stopped at lnk6x with their names unresolved (2026-12-16). In the order of the
+    // makefile CCS 7.4 generates (read off its link line): the objects, then the .lib files - each kind the folder's own
+    // first, then its subfolders', then the linked resources - all before the options' libraries, and the .a files after
+    // them. Before matters: a project's library that replaces a function of the runtime is searched first, as TI's linker
+    // searches it; they were added after libc.a (the review of 2026-12-16). Left out: a file or a folder the configuration
+    // excludes, and a file its options name already. Two files of one name in two folders are both linked, as CCS links
+    // both: the test for a name already there ran over what it had itself added, and dropped the second.
+    for (size_t c = 0; c < out.configs.size(); ++c) {
+        Config& config = out.configs[c];
+        std::vector<std::string> before, after;
+        for (int kind = 0; kind < 3; ++kind)
+            for (int where = 0; where < 3; ++where)
+                for (size_t i = 0; i < out.notBuilt.size(); ++i) {
+                    const std::string& name = out.notBuilt[i];
+                    if (!linkable(name)) continue;
+                    const std::string ext = extensionOf(name);
+                    if ((ext == "obj" || ext == "o" ? 0 : ext == "lib" ? 1 : 2) != kind) continue;
+                    std::map<std::string, std::string>::const_iterator place = out.places.find(name);
+                    if ((place != out.places.end() ? 2 : name.find('/') != std::string::npos ? 1 : 0) != where) continue;
+                    if (excludedBy(name, config.excluded)) continue;
+                    bool named = false;
+                    for (size_t l = 0; l < config.link.libraries.size(); ++l)
+                        if (path::lower(path::filename(config.link.libraries[l])) == path::lower(path::filename(name))) named = true;
+                    if (!named) (kind == 2 ? after : before).push_back(place != out.places.end() ? place->second : path::join(dir, name));
+                }
+        before.insert(before.end(), config.link.libraries.begin(), config.link.libraries.end());
+        before.insert(before.end(), after.begin(), after.end());
+        config.link.libraries.swap(before);
     }
     return true;
 }
@@ -741,7 +784,20 @@ std::string sourceReport(const Reading& reading) {
         if (!path::exists(reading.linked[i])) gone.push_back(reading.linked[i]);
     std::string said;
     if (!gone.empty()) said += "linked " + std::string(gone.size() == 1 ? "file" : "files") + " not on this machine: " + joinedList(gone);
-    if (!reading.notBuilt.empty()) said += (said.empty() ? "" : "; ") + std::string("not built by GRIDE: ") + joinedList(reading.notBuilt);
+    // a library or an object lying in the project is linked, as CCS links it; linear assembly is cl6x's alone
+    std::vector<std::string> linkedHere, notBuilt;
+    // one a configuration excludes is said so, and one every configuration excludes is not linked at all
+    for (size_t i = 0; i < reading.notBuilt.size(); ++i) {
+        const std::string& name = reading.notBuilt[i];
+        if (!linkable(name)) { notBuilt.push_back(name); continue; }
+        std::vector<std::string> without;
+        for (size_t c = 0; c < reading.configs.size(); ++c)
+            if (excludedBy(name, reading.configs[c].excluded)) without.push_back(reading.configs[c].name);
+        if (without.empty()) linkedHere.push_back(name);
+        else if (without.size() < reading.configs.size()) linkedHere.push_back(name + " (not in " + joinedList(without) + ")");
+    }
+    if (!linkedHere.empty()) said += (said.empty() ? "" : "; ") + std::string("linked as CCS links them: ") + joinedList(linkedHere);
+    if (!notBuilt.empty()) said += (said.empty() ? "" : "; ") + std::string("not built by GRIDE: ") + joinedList(notBuilt);
     for (size_t i = 0; i < reading.notes.size(); ++i) said += (said.empty() ? "" : "; ") + reading.notes[i];
     return said.empty() ? said : "CCS project " + reading.name + ": " + said;
 }
