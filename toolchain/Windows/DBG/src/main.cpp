@@ -33,6 +33,14 @@
 //  Values are shown as their language shows them: a Shalimar array's elements,
 //  not its runtime descriptor; cpp11's vector, string and initializer_list by
 //  what they hold. GRIDE_DBG_TRACE=1 traces every instruction a step takes on stderr.
+//
+//  An exception the program does not handle stops it at its second chance, as
+//  cdb stops it; for a C++ exception the stop's line names what was thrown, and
+//  its what() where that can be read - the text the object stores, read and not
+//  called (a class that overrides what() shows the text its base stores). The
+//  program is never made to go on past it: g, p, t or gu from there end it, its
+//  exit code the exception's. gride-dbg ends it itself, so that Windows files no
+//  crash report (Windows Error Reporting) for a program that is being debugged.
 // =============================================================================
 #include <windows.h>
 #include <dbghelp.h>
@@ -45,7 +53,7 @@
 #include <vector>
 #pragma comment(lib, "dbghelp.lib")
 
-#define GRIDE_DBG_VERSION "1.3"
+#define GRIDE_DBG_VERSION "1.4"
 
 // the mark before the rest of a line whose start was told unfinished: GRIDE joins it to that start
 #define CONTINUED "<<more>>"
@@ -639,6 +647,11 @@ static bool resolve(const std::string& file, DWORD line, std::vector<DWORD64>& a
 enum class Event { Breakpoint, Step, Exit, Crash };
 static DWORD64 eventAddress = 0;
 static DWORD crashCode = 0;
+static std::string crashThrown;     // a C++ exception's " - thrown: <type>[, what(): "..."]" (thrownText, below)
+// the event the program waits on is an exception's second chance: the program is ended from it, never run on
+// (resume, below; before 1.4 it was continued as handled - RaiseException returned and the program ran on past its
+// throw, the full-scale audit of 2026-12-16, D4)
+static bool unhandled = false;
 
 static std::string exceptionName(DWORD code)
 {
@@ -663,6 +676,8 @@ static void loadModule(HANDLE file, const char* name, DWORD64 base)
     if (!name && file && GetFinalPathNameByHandleA(file, path, MAX_PATH, FILE_NAME_NORMALIZED) > 0) name = strncmp(path, "\\\\?\\", 4) == 0 ? path + 4 : path;
     SymLoadModuleEx(process, file, name, NULL, base, 0, NULL, 0);
 }
+
+static std::string thrownText(const EXCEPTION_RECORD& x);
 
 static Event waitEvent()
 {
@@ -720,9 +735,11 @@ static Event waitEvent()
                 thread = threads[tid];
                 eventAddress = reinterpret_cast<DWORD64>(x.ExceptionAddress);
                 crashCode = code;
+                crashThrown = thrownText(x);
+                unhandled = true;
                 char b[200];
                 snprintf(b, sizeof b, "%lx.%lx: %s - code %08lx (!!! second chance !!!)", pid, tid, exceptionName(code).c_str(), code);
-                lastEvent = b;
+                lastEvent = b + crashThrown;
                 return Event::Crash;
             }
             status = DBG_EXCEPTION_NOT_HANDLED;     // the program's own handlers see it first
@@ -735,7 +752,17 @@ static Event waitEvent()
     }
 }
 
-static void resume() { ContinueDebugEvent(pid, tid, DBG_CONTINUE); }
+// the program on from the event it waits on. After a second chance it is ended here, with the exception's code as
+// its exit code, and the event continued as not handled (a step's trap flag or a breakpoint set there is never
+// reached). Ended here, not left to Windows: an event continued as not handled alone goes to Windows Error
+// Reporting before the program ends - some five seconds a move, and an "Application Error" event and a crash
+// report filed for a program that is only being debugged (the review of WP1.4, 2026-12-16)
+static void resume()
+{
+    if (unhandled) TerminateProcess(process, crashCode);
+    ContinueDebugEvent(pid, tid, unhandled ? DBG_EXCEPTION_NOT_HANDLED : DBG_CONTINUE);
+    unhandled = false;
+}
 
 // one instruction with the trap flag, a breakpoint under RIP lifted for it
 static Event singleStep()
@@ -1270,6 +1297,125 @@ static std::string formatValue(ULONG t, DWORD64 at, int depth, bool compact)
     return "?";
 }
 
+// ---- an unhandled C++ exception: what was thrown ------------------------------------------------------
+// The Microsoft C++ ABI's raise, as cl's runtime and GRIDE's (grt) both make it: code e06d7363 with four words - a
+// magic number, the thrown object, its ThrowInfo, and the image its offsets count from. The ThrowInfo's catchable
+// types are the thrown type first, then the types a catch may take it as (its public bases); each one's
+// TypeDescriptor holds the decorated name (".?AVruntime_error@std@@") and the subobject's place in the object.
+// what() is read, not called (a stopped program runs nothing for its debugger): the text std::exception keeps
+// ({vftable, {what, doFree}}, as vcruntime and cpp11's <exception> lay it out, the Microsoft runtime's classes
+// filling it), and else, for cpp11's <stdexcept> classes, which keep theirs in a std::string msg_ after the
+// std::exception, that string - by the program's types where its PDB is here, by that layout where it is not
+struct Catchable { std::string decorated; int mdisp = 0, pdisp = -1; };
+
+// a C string in the program, `most` bytes at most
+static std::string cString(DWORD64 at, size_t most)
+{
+    std::string s;
+    for (char ch = 0; s.size() < most && readMemory(at + s.size(), &ch, 1) && ch; ) s += ch;
+    return s;
+}
+
+// a decorated type name as the program spells it: "std::runtime_error", "int", "char const *"
+static std::string undecoratedType(const std::string& d)
+{
+    if (d.size() < 2 || d[0] != '.') return d;
+    char b[1024] = "";
+    // UNDNAME_32_BIT_DECODE | UNDNAME_NAME_ONLY | 0x2000 (a type's name alone); a pointer comes as "char * __ptr64"
+    if (!UnDecorateSymbolName(d.c_str() + 1, b, sizeof b, UNDNAME_32_BIT_DECODE | UNDNAME_NAME_ONLY | 0x2000) || !b[0]) return d;
+    std::string s = b;
+    for (size_t at; (at = s.find(" __ptr64")) != std::string::npos; ) s.erase(at, 8);
+    return s;
+}
+
+// a name read from the program, fit for one line of the answers: a control character as '.', as quoted() has it
+// (a TypeDescriptor a program made itself may hold anything - a new line would make lines of the stop's one)
+static std::string oneLine(std::string s)
+{
+    for (char& ch : s) if (static_cast<unsigned char>(ch) < 32 || ch == 127) ch = '.';
+    return s;
+}
+
+// the message a cpp11 <stdexcept> object keeps in its msg_, the std::exception subobject at `base`; "" where unread
+static std::string stdexceptMessage(const std::string& decorated, DWORD64 base, DWORD64 image)
+{
+    static const char* const family[] = { "logic_error", "domain_error", "invalid_argument", "length_error", "out_of_range",
+                                          "runtime_error", "range_error", "overflow_error", "underflow_error" };
+    std::string name;
+    for (const char* f : family) if (decorated == std::string(".?AV") + f + "@std@@") name = std::string("std::") + f;
+    if (name.empty()) return std::string();
+    // by the program's types: the class's msg_, a string container() reads
+    char buffer[sizeof(SYMBOL_INFO) + 1024];
+    SYMBOL_INFO* info = reinterpret_cast<SYMBOL_INFO*>(buffer);
+    memset(buffer, 0, sizeof buffer);
+    info->SizeOfStruct = sizeof(SYMBOL_INFO);
+    info->MaxNameLen = 1023;
+    if (SymGetTypeFromName(process, image, name.c_str(), info)) {
+        typeModule = image;
+        ULONG type = 0, element = 0;
+        DWORD offset = 0;
+        DWORD64 first = 0;
+        unsigned long long count = 0;
+        if (!memberOf(info->TypeIndex, "msg_", type, offset)) return std::string();
+        if (container(type, base + offset, element, first, count) != Holds::Text || lengthOf(plain(element)) != 1) return std::string();
+        std::string q = textAt(first, count, 1);
+        return q[0] == '"' ? q : std::string();
+    }
+    // with no PDB: cpp11's layout - the std::exception's 24 bytes, then msg_'s heap_, len_, cap_ and its small_[16]
+    DWORD64 heap = peek64(base + 24), length = peek64(base + 32), capacity = peek64(base + 40);
+    if (heap ? length > capacity || capacity > (1u << 24) : length > 15) return std::string();
+    std::string q = textAt(heap ? heap : base + 48, length, 1);
+    return q[0] == '"' ? q : std::string();
+}
+
+// " - thrown: <type>", with ", what(): \"...\"" for a std::exception whose text is read and ", the text: \"...\""
+// for a char pointer; "" for an exception that is no C++ throw
+static std::string thrownText(const EXCEPTION_RECORD& x)
+{
+    if (x.ExceptionCode != 0xE06D7363 || x.NumberParameters < 4) return std::string();
+    ULONG_PTR magic = x.ExceptionInformation[0];
+    if (magic != 0x19930520 && magic != 0x19930521 && magic != 0x19930522 && magic != 0x01994000) return std::string();
+    DWORD64 object = x.ExceptionInformation[1], throwInfo = x.ExceptionInformation[2], image = x.ExceptionInformation[3];
+    struct { DWORD attributes; int unwind, forwardCompat, catchables; } ti;
+    int count = 0;
+    if (!throwInfo || !image || !readMemory(throwInfo, &ti, sizeof ti) || !readMemory(image + ti.catchables, &count, 4) || count < 1 || count > 256) return std::string();
+    std::vector<Catchable> types;
+    for (int i = 0; i < count; i++) {
+        int at = 0;
+        struct { DWORD properties; int type, mdisp, pdisp, vdisp, size, copy; } ct;
+        if (!readMemory(image + ti.catchables + 4 + 4 * static_cast<DWORD64>(i), &at, 4) || !readMemory(image + at, &ct, sizeof ct)) break;
+        Catchable c;
+        c.decorated = cString(image + ct.type + 16, 512);       // the TypeDescriptor's name, after its two pointers
+        c.mdisp = ct.mdisp;
+        c.pdisp = ct.pdisp;
+        types.push_back(c);
+    }
+    if (types.empty() || types[0].decorated.empty()) return std::string();
+    const std::string& exact = types[0].decorated;
+    // a pointer to const: the ThrowInfo says the const, the type's name may not (cpp11's string literal is ".PEAD"
+    // with the const, its wide one ".PEA_W"; cl throws one as char *, its ThrowInfo has no const, and it is shown
+    // as cl has it). The name is read as the pointer to const it is: ".PEB..." for ".PEA..."
+    std::string named = exact;
+    if ((ti.attributes & 1) && named.compare(0, 4, ".PEA") == 0) named[3] = 'B';
+    std::string type = oneLine(undecoratedType(named));
+    std::string said = " - thrown: " + type;
+    if (exact == ".PEAD" || exact == ".PEBD") {
+        DWORD64 text = peek64(object);
+        std::string q = text ? quoted(text, 200) : std::string();
+        return q.empty() ? said : said + ", the text: " + q;
+    }
+    for (const Catchable& c : types) {
+        if (c.decorated != ".?AVexception@std@@" || c.pdisp >= 0) continue;
+        DWORD64 base = object + static_cast<DWORD64>(static_cast<long long>(c.mdisp));
+        DWORD64 what = peek64(base + 8);
+        std::string q = what ? quoted(what, 200) : std::string();
+        for (size_t i = 0; q.empty() && i < types.size(); i++) q = stdexceptMessage(types[i].decorated, object + static_cast<DWORD64>(static_cast<long long>(types[i].mdisp)), image);
+        if (!q.empty()) said += ", what(): " + q;
+        break;
+    }
+    return said;
+}
+
 // ---- frames ---------------------------------------------------------------------------------------
 struct Frame { CONTEXT c; DWORD64 pc = 0; };
 static std::vector<Frame> frames;
@@ -1611,7 +1757,7 @@ static void sayStop(Stop s)
         return;
     }
     DWORD64 rip = context().Rip;
-    if (s == Stop::Crash) say("(%lx.%lx): %s - code %08lx (!!! second chance !!!)\n", pid, tid, exceptionName(crashCode).c_str(), crashCode);
+    if (s == Stop::Crash) say("(%lx.%lx): %s - code %08lx (!!! second chance !!!)%s\n", pid, tid, exceptionName(crashCode).c_str(), crashCode, crashThrown.c_str());
     if (s == Stop::Breakpoint) {
         say("Breakpoint %d hit\n", hitBreakpoint >= 0 && static_cast<size_t>(hitBreakpoint) < breakpoints.size() ? breakpoints[static_cast<size_t>(hitBreakpoint)].id : 0);
         dropOnce(hitBreakpoint);
@@ -1820,6 +1966,9 @@ static const char* const usage =
     "                        file: a name alone (every source of that name), or a path (the one it names)\n"
     "  g                     run to a breakpoint or the end\n"
     "  p  t  gu              step over a line, into a call, out of the function\n"
+    "                        (stopped on an exception the program does not handle, each ends it, its exit code\n"
+    "                        the exception's, with no Windows crash report; for a C++ throw the stop names what\n"
+    "                        was thrown, and the what() text the object stores - read, not called)\n"
     "  k  .frame N           the call stack; a frame for dv and ??\n"
     "  dv [/t /V]            the frame's locals and parameters, with types and values\n"
     "  ?? expr   ?? a = v    a value (names, . -> [] * &); an assignment\n"

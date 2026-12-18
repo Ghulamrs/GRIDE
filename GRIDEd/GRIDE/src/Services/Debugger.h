@@ -20,12 +20,17 @@ namespace Gride { namespace Services {
     public ref class StopInfo
     {
     public:
-        StopInfo(String^ file, int line, String^ reason) { File = file; Line = line; Reason = reason; Function = String::Empty; }
-        StopInfo(String^ file, int line, String^ reason, String^ function) { File = file; Line = line; Reason = reason; Function = function == nullptr ? String::Empty : function; }
+        StopInfo(String^ file, int line, String^ reason) { File = file; Line = line; Reason = reason; Function = String::Empty; Fault = String::Empty; }
+        StopInfo(String^ file, int line, String^ reason, String^ function) { File = file; Line = line; Reason = reason; Function = function == nullptr ? String::Empty : function; Fault = String::Empty; }
         property String^ File;
         property int Line;          // 1-based
-        property String^ Reason;    // "breakpoint", "step", ...
+        property String^ Reason;    // "breakpoint", "step", ..., "fault"
         property String^ Function;  // the function it stopped in, when the engine says ("main"); "" for a Shalimar stop
+        // a "fault" stop: the exception or signal it stopped on, in the debugger's words ("Access violation (code
+        // c0000005)", "SIGSEGV, Segmentation fault: a 4-byte store at 0x00000000, ..."); File is "" and Line 0 when
+        // the program has no source where it stopped (a crash stop); "" for any other stop
+        property String^ Fault;
+        property bool IsFault { bool get() { return !String::IsNullOrEmpty(Fault); } }
     };
 
     public ref class RegisterValue
@@ -39,7 +44,10 @@ namespace Gride { namespace Services {
     public ref class DebugFrame
     {
     public:
-        DebugFrame(String^ fn, String^ file, int line) { Function = fn; File = file; Line = line; }
+        DebugFrame(String^ fn, String^ file, int line) { Function = fn; File = file; Line = line; Number = -1; }
+        // the frame's number as the debugger counts it, frames without source among them (gdb's #N, the row of
+        // cdb's k); -1 when it is the frame's place in the list
+        property int Number;
         property String^ Function;
         property String^ File;
         property int Line;
@@ -94,6 +102,9 @@ namespace Gride { namespace Services {
         property int CurrentFrame { int get() { return currentFrame; } }
         property int ExitStatus { int get() { return exitStatus; } }
         property bool Exited { bool get() { return exited; } }
+        // how the session ended, as the Debug pane said it ("the program was ended by its Access violation (code
+        // c0000005) - exit code ..."), for the status bar; "" while it runs and when it was stopped
+        property String^ EndText { String^ get() { return endText; } }
 
         // program = linked output, entryFile/entryLine = where main() starts
         virtual bool Start(String^ program, Target target, String^ entryFile, int entryLine) abstract;
@@ -213,7 +224,7 @@ namespace Gride { namespace Services {
             breakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
             sources = gcnew List<String^>();
             watches = gcnew List<DebugWatch^>();
-            currentFrame = 0; exitStatus = 0; exited = false;
+            currentFrame = 0; exitStatus = 0; exited = false; endText = String::Empty;
             StopAtEntry = false;
             StepIntoRuntime = false;
         }
@@ -226,15 +237,18 @@ namespace Gride { namespace Services {
         int currentFrame;
         int exitStatus;
         bool exited;
+        String^ endText;
 
         void SetState(DebugState s) { state = s; StateChanged(s); }
         void Print(String^ s) { Output(s); }
         void PrintProgram(String^ s) { ProgramOutput(s); }
         void StopAt(String^ file, int line, String^ reason) { StopAt(file, line, reason, String::Empty); }
-        void StopAt(String^ file, int line, String^ reason, String^ function)
+        void StopAt(String^ file, int line, String^ reason, String^ function) { StopAt(gcnew StopInfo(file, line, reason, function), 0); }
+        // a stop whose place is an outer frame's (a fault shown where the program's own code is): that frame looked at
+        void StopAt(StopInfo^ info, int frame)
         {
-            location = gcnew StopInfo(file, line, reason, function);
-            currentFrame = 0;
+            location = info;
+            currentFrame = frame < 0 ? 0 : frame;
             state = DebugState::Break;
             ReadWatches();      // read stopped, so the Watch pane shows values, not "not running"
             StateChanged(state);

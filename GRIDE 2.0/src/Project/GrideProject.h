@@ -922,6 +922,86 @@ namespace Gride
             return true;
         }
 
+        // ---- Black's form of the configurations -------------------------------------------------------------------
+        // **Black's entry for the active configuration, as the build reads it** (2026-12-16, the audit's I1). Black
+        // keeps its own configurations in "configurations", an object keyed "Debug|Windows"; the block lays that
+        // entry over this project's own configuration field by field (compile 1.15), so what Grey shows is not all
+        // the build takes. The line says what of Black's applies, in the block's words; "" when nothing does. An
+        // entry Black's Properties dialog wrote unasked (the defaults of its Config|Target alone) applies nothing.
+        String^ BlackSettingsLine()
+        {
+            JsonValue^ cfgs = raw != nullptr && raw->IsObject ? raw->Get("configurations") : nullptr;
+            if (cfgs == nullptr || !cfgs->IsObject) return String::Empty;
+            String^ config = ActiveConfig()->Name;
+            TargetKind t = TargetValue;
+            String^ blackName = t == TargetKind::TMS6747 ? Str("TMS320C6747") : t == TargetKind::Linux ? Str("Linux") : t == TargetKind::macOS ? Str("macOS") : Str("Windows");
+            String^ folder = t == TargetKind::TMS6747 ? Str("C6747") : t == TargetKind::Linux ? Str("Linux") : t == TargetKind::macOS ? Str("macOS") : Str("Win");
+            String^ key = nullptr;
+            JsonValue^ e = nullptr;
+            for each (String^ wanted in gcnew array<String^>{ config + "|" + blackName, config + "|" + ArchOf(t) })
+            {
+                for each (String^ k in cfgs->KeyNames)
+                    if (e == nullptr && String::Equals(k, wanted, StringComparison::OrdinalIgnoreCase)) { key = k; e = cfgs->Get(k); }
+            }
+            // "c6747.cmd", which Black gave every C6747 configuration unasked, is the project's only where it has the file
+            bool c6747 = t == TargetKind::TMS6747;
+            bool cmdThere = false;
+            try { cmdThere = c6747 && File::Exists(Path::Combine(ProjectDir, "c6747.cmd")); } catch (Exception^) { }
+            if (e == nullptr || !e->IsObject || BlackUnasked(e, config, folder, c6747, cmdThere)) return String::Empty;
+            List<String^>^ parts = gcnew List<String^>();
+            for each (String^ k in gcnew array<String^>{ "outDir", "objDir" })
+            {
+                String^ v = e->GetString(k, String::Empty)->Trim();
+                String^ rule = (k == "outDir" ? Str("out/") : Str("obj/")) + config + "/" + folder;
+                if (v->Length > 0 && !SameFolder(v, rule)) parts->Add(k + " " + v);
+            }
+            for each (String^ k in gcnew array<String^>{ "outputName", "compileFlags", "asmFlags", "linkFlags", "linkerCmd" })
+            {
+                String^ v = e->GetString(k, String::Empty)->Trim();
+                if (k == "linkerCmd" && c6747 && !cmdThere && String::Equals(v, "c6747.cmd", StringComparison::OrdinalIgnoreCase)) continue;
+                if (v->Length > 0) parts->Add(k + " " + v);
+            }
+            for each (String^ k in gcnew array<String^>{ "defines", "includeDirs", "libDirs", "libs" })
+            {
+                List<String^>^ v = SaidOf(e->GetStringList(k));
+                if (v->Count > 0) parts->Add(k + " " + String::Join(";", v));
+            }
+            if (parts->Count == 0) return String::Empty;
+            return "Black's settings for " + key + " also apply: " + String::Join(", ", parts);
+        }
+
+    private:
+        static bool SameFolder(String^ a, String^ b)
+        {
+            return String::Equals(a->Trim()->Replace(L'\\', L'/')->TrimEnd(L'/'), b, StringComparison::OrdinalIgnoreCase);
+        }
+        // what Black's Properties dialog of Setup 1.10.36 and before wrote for a configuration nobody set (the block's rule)
+        // a list's entries that say something: a blank one is none, as the block reads it
+        static List<String^>^ SaidOf(List<String^>^ all)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            if (all != nullptr) for each (String^ s in all) if (!String::IsNullOrWhiteSpace(s)) r->Add(s);
+            return r;
+        }
+        static bool BlackUnasked(JsonValue^ e, String^ config, String^ folder, bool c6747, bool cmdThere)
+        {
+            for each (String^ k in e->KeyNames)
+                if (k != "outDir" && k != "objDir" && k != "defines" && k != "includeDirs" && k != "libDirs" && k != "libs" &&
+                    k != "optimise" && k != "linkerCmd") return false;
+            if (e->Has("outDir") && !SameFolder(e->GetString("outDir", String::Empty), "out/" + config + "/" + folder)) return false;
+            if (e->Has("objDir") && !SameFolder(e->GetString("objDir", String::Empty), "obj/" + config + "/" + folder)) return false;
+            for each (String^ k in gcnew array<String^>{ "defines", "includeDirs", "libDirs" })
+                if (e->Has(k) && SaidOf(e->GetStringList(k))->Count > 0) return false;
+            String^ optimise = e->GetString("optimise", String::Empty)->Trim();
+            bool debug = String::Equals(config, "Debug", StringComparison::OrdinalIgnoreCase);
+            if (optimise->Length > 0 && !String::Equals(optimise, debug ? Str("O0") : Str("O2"), StringComparison::OrdinalIgnoreCase)) return false;
+            List<String^>^ libs = e->Has("libs") ? SaidOf(e->GetStringList("libs")) : gcnew List<String^>();
+            if (libs->Count > 0 && !(c6747 && libs->Count == 1 && String::Equals(libs[0]->Trim(), "rts6x.lib", StringComparison::OrdinalIgnoreCase))) return false;
+            String^ cmd = e->GetString("linkerCmd", String::Empty)->Trim();
+            return cmd->Length == 0 || (c6747 && !cmdThere && String::Equals(cmd, "c6747.cmd", StringComparison::OrdinalIgnoreCase));
+        }
+    public:
+
         // "arch", as toolchain.json names the targets; this IDE runs on Windows, so another machine's host is this one's
         static TargetKind TargetOfArch(String^ arch)
         {

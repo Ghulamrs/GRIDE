@@ -145,7 +145,7 @@ namespace Gride { namespace UI {
         if (p == nullptr) return;
         if (!RideToolchain::IsEmulated(CurrentTarget()))
         { MessageBox::Show(this, "A map file is written for a TMS320C6747 program, by its linker lnk6x - choose that target.", "Map File", MessageBoxButtons::OK, MessageBoxIcon::Information); return; }
-        String^ map = Path::ChangeExtension(BuildEngine::ProgramPath(p, p->GetConfiguration(CurrentConfig(), CurrentTarget())), ".map");
+        String^ map = Path::ChangeExtension(BuildEngine::ProgramPath(p, p->ConfigurationFor(CurrentConfig(), CurrentTarget())), ".map");
         if (!File::Exists(map))
         { MessageBox::Show(this, "No link of " + p->Name + " for " + CurrentConfig() + " has left a map yet - build the project:\n" + map, "Map File", MessageBoxButtons::OK, MessageBoxIcon::Information); return; }
         OpenDocument(map, 0);
@@ -182,7 +182,7 @@ namespace Gride { namespace UI {
         Workspace^ w = BuildSpace();
         GrideProject^ p = w == nullptr ? nullptr : w->FindProjectForFile(file);
         if (p == nullptr) { MessageBox::Show(this, "This file is not part of any project in the workspace.", "Preprocess File"); return; }
-        String^ dir = p->ToAbsolute(p->GetConfiguration(CurrentConfig(), CurrentTarget())->ObjDir);
+        String^ dir = p->ToAbsolute(p->ConfigurationFor(CurrentConfig(), CurrentTarget())->ObjDir);
         try
         {
             Directory::CreateDirectory(dir);
@@ -329,7 +329,7 @@ namespace Gride { namespace UI {
         if (next == AfterBuild::Debug || next == AfterBuild::DebugAtEntry)
         {
             GrideProject^ p = w->StartupProject;
-            LaunchDebugger(BuildEngine::ProgramPath(p, p->GetConfiguration(CurrentConfig(), CurrentTarget())), next == AfterBuild::DebugAtEntry);
+            LaunchDebugger(BuildEngine::ProgramPath(p, p->ConfigurationFor(CurrentConfig(), CurrentTarget())), next == AfterBuild::DebugAtEntry);
         }
         else if (next == AfterBuild::Run || next == AfterBuild::Emulate || next == AfterBuild::Verify) RunChosen(next);
     }
@@ -455,7 +455,7 @@ namespace Gride { namespace UI {
         GrideProject^ p = nullptr;
         if (workspace != nullptr) p = workspace->StartupProject;
         else if (lone != nullptr) p = lone->StartupProject;
-        if (p != nullptr) LaunchDebugger(BuildEngine::ProgramPath(p, p->GetConfiguration(CurrentConfig(), CurrentTarget())));
+        if (p != nullptr) LaunchDebugger(BuildEngine::ProgramPath(p, p->ConfigurationFor(CurrentConfig(), CurrentTarget())));
     }
 
     void MainForm::DebugRunToCursor()
@@ -633,7 +633,7 @@ namespace Gride { namespace UI {
         if (p != nullptr)
         {
             Target t = CurrentTarget();
-            BuildConfiguration^ cfg = p->GetConfiguration(CurrentConfig(), t);
+            BuildConfiguration^ cfg = p->ConfigurationFor(CurrentConfig(), t);
             ToolchainSettings^ tc = settings->Toolchain(t);
             bool shalimar = false;
             for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang, p->CAsCpp) == Language::Shalimar) shalimar = true;
@@ -709,7 +709,7 @@ namespace Gride { namespace UI {
         if (w == nullptr || w->StartupProject == nullptr || runner->IsRunning) return;
         GrideProject^ p = w->StartupProject;
         Target t = CurrentTarget();
-        BuildConfiguration^ cfg = p->GetConfiguration(CurrentConfig(), t);
+        BuildConfiguration^ cfg = p->ConfigurationFor(CurrentConfig(), t);
         String^ program = BuildEngine::ProgramPath(p, cfg);
         ToolchainSettings^ tc = settings->Toolchain(t);
         bool emulated = RideToolchain::IsEmulated(t);
@@ -836,7 +836,8 @@ namespace Gride { namespace UI {
             if (!output->EchoInput && !runner->IsRunning) { output->ShowInput(false, false); output->EchoInput = true; }
             ClearExecutionMarkers();
             for each (DebugPaneBase^ p in debugPanes) p->ClearView();
-            SetStatus("Debugging ended");
+            // the program's end, with its exit code, as the Debug pane said it; "Debugging ended" when it was stopped
+            SetStatus(debugger != nullptr && debugger->EndText->Length > 0 ? debugger->EndText : "Debugging ended");
         }
         UpdateTitle();
     }
@@ -844,13 +845,17 @@ namespace Gride { namespace UI {
     void MainForm::DebugStoppedUI(StopInfo^ info)
     {
         ClearExecutionMarkers();
-        EditorDocument^ d = OpenDocument(info->File, 0);
-        if (d != nullptr) d->Editor->SetExecutionLine(info->Line);
+        // a crash stop (a fault where the program has no source) opens no file: the reason is in the status bar
+        bool placed = !String::IsNullOrEmpty(info->File) && info->Line > 0 && File::Exists(info->File);
+        EditorDocument^ d = placed ? OpenDocument(info->File, 0) : nullptr;
+        if (d != nullptr) d->Editor->SetExecutionLine(info->Line, info->IsFault);
         // a new stop: what the panes saw at the last one is what a value is compared with (RIDE's NewStop)
         watch->NewStop();
         locals->NewStop();
         RefreshDebugPanes();
-        SetStatus(Path::GetFileName(info->File) + ":" + info->Line + (info->Function->Length > 0 ? " in " + info->Function : String::Empty));
+        String^ place = Path::GetFileName(info->File) + ":" + info->Line + (info->Function->Length > 0 ? " in " + info->Function : String::Empty);
+        if (info->IsFault) SetStatus(info->Fault + (placed ? " - " + place : " - where there is no source; Continue ends the program"));
+        else SetStatus(place);
         Activate();
     }
 
@@ -864,7 +869,7 @@ namespace Gride { namespace UI {
             GrideProject^ p = workspace->FindProjectForFile(loc->File);
             if (p != nullptr)
             {
-                BuildConfiguration^ cfg = p->GetConfiguration(CurrentConfig(), CurrentTarget());
+                BuildConfiguration^ cfg = p->ConfigurationFor(CurrentConfig(), CurrentTarget());
                 disasm->ShowFile(loc->File, engine->AsmFileFor(p, cfg, loc->File));
             }
         }

@@ -81,8 +81,18 @@ struct Stop {
     std::string said;
     // The program's lines in said were told as they came (Debugger::tellProgram): none is left to show.
     bool told;
+    // **Why it stopped when it was no breakpoint or step** (WP1.6, D5): the exception or signal, as the debugger said
+    // it - "Access violation (code c0000005)", "unhandled C++ exception std::runtime_error, what(): \"too big\"",
+    // "SIGSEGV, Segmentation fault: a 4-byte store at 0x00000000, ..." - and of an end, what ended the program
+    // ("signal SIGSEGV, Segmentation fault"); empty for none. A fault with stopped false is a crash stop: the
+    // program stands where it has no source, and going on ends it.
+    std::string fault;
+    // The fault ends the program: the next move goes no further (gride-dbg's second chance, gdb's signal).
+    bool fatal;
+    // The frame the place is of in frames()'s list, when the fault is shown where the program's own code is.
+    size_t frame;
 
-    Stop() : stopped(false), exited(false), status(0), line(0), told(false) {}
+    Stop() : stopped(false), exited(false), status(0), line(0), told(false), fatal(false), frame(0) {}
 };
 
 // A line the program printed, told while a move goes on.
@@ -191,6 +201,9 @@ private:
     Stop afterMoving(const std::string& command);
 
     Stop afterStepping(const std::string& command);
+    // A fault shown where the program's own code is: frame 0 when it is the program's, else the innermost frame of
+    // a source that is not the run-time's, looked at (gdb's engines choose it themselves) - stop's place and frame.
+    void placeFault(Stop* stop);
 
     // A move's answer, waited for as long as the program may take; told: how much of it was told already.
     std::string askMoving(const std::string& command, size_t* told);
@@ -250,6 +263,14 @@ std::string dbg_readType(DebuggerKind kind, const std::string& said);
 std::string dbg_lookingAt(const StackFrame& frame);
 
 std::string dbg_stopLine(const std::string& file, size_t line, const std::string& function);
+
+// A fault stop as the Debug tab says it: "stopped: Access violation (code c0000005) - main.c:17 in main", or
+// "stopped: <fault> - where there is no source to show" for a crash stop.
+std::string dbg_faultLine(const std::string& fault, const std::string& file, size_t line, const std::string& function);
+
+// The end of the program as said: "the program ran to the end and returned 0", or with what ended it,
+// "the program was ended by its <fault> - exit code -1073741819 (0xC0000005)".
+std::string dbg_endLine(int status, const std::string& endedBy);
 
 }
 

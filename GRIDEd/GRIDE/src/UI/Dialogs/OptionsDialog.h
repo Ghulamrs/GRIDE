@@ -534,7 +534,7 @@ namespace Gride { namespace UI {
             macros->Text = "Macros: $(Compiler) $(Assembler) $(Linker) $(DebugAssembler) $(DebugLinker) $(Runtime) $(RuntimeDir) $(Simulator) "
                            "$(Emulator) $(Debugger) $(ToolDir) $(Source) $(Sources) $(Name) $(AsmFile) $(AsmFiles) $(ObjFile) $(Objects) $(Output) $(Program) "
                            "$(ObjDir) $(OutDir) $(Arch) $(ArchFlag) $(ConfigFlags) $(AsmSyntaxFlag) $(LangFlags) $(IncludeFlags) $(DefineFlags) "
-                           "$(LibDirFlags) $(LibFlags) $(CrtLibs) $(Optimise) $(CompileFlags) $(LinkFlags) $(LinkerCmd) $(Config) $(Target) "
+                           "$(LibDirFlags) $(LibFlags) $(CrtLibs) $(CompileFlags) $(LinkFlags) $(LinkerCmd) $(Config) $(Target) "
                            "$(ProjectDir) $(ProjectName)";
             macros->Tag = "muted";
             macros->AutoSize = true;

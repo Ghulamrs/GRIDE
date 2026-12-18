@@ -145,13 +145,13 @@ namespace Gride { namespace UI {
         GR_CAT("Compiler") GR_NAME("Include Directories") GR_DESC("Separate with ';'. Relative to the project folder.")
         property String^ IncludeDirs { String^ get() { return Join(cfg->IncludeDirs); } void set(String^ v) { cfg->IncludeDirs = Split(v); } }
 
-        GR_CAT("Compiler") GR_NAME("Optimisation") GR_DESC("O0 (none) to O3 (full).")
-        property String^ Optimise { String^ get() { return cfg->Optimise; } void set(String^ v) { cfg->Optimise = v; } }
+        // no Optimisation here (2026-12-16, the audit's I3): it was saved and no build read it - the Compiler Options'
+        // Optimisation is the one control
 
         GR_CAT("Compiler") GR_NAME("Additional Options")
         property String^ CompileFlags { String^ get() { return cfg->ExtraCompileFlags; } void set(String^ v) { cfg->ExtraCompileFlags = v; } }
 
-        GR_CAT("Linker") GR_NAME("Linker Command File") GR_DESC("Memory map for the DSP target (e.g. c6747.cmd).")
+        GR_CAT("Linker") GR_NAME("Linker Command File") GR_DESC("Memory map for the DSP target. Empty: a .cmd among the project's files, else GRIDE's own one flat memory.")
         property String^ LinkerCmd { String^ get() { return cfg->LinkerCmd; } void set(String^ v) { cfg->LinkerCmd = v; } }
 
         GR_CAT("Linker") GR_NAME("Libraries") GR_DESC("Separate with ';' (e.g. rts6747.lib).")

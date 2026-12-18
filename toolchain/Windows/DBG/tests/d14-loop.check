@@ -1,0 +1,5 @@
++ ^start
++ ^Breakpoint 0 hit
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.c @ 14\]
++ \bi = (0n)?3000000\b
+- gave up

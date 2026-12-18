@@ -2534,7 +2534,8 @@ namespace Gride
                 if (d->Exited)
                 {
                     EnqueueOutput("[debug] F8 starts it again. The breakpoints are still where you put them.");
-                    SetStatus(String::Format("the program returned {0}", d->ExitStatus));
+                    // the end with its exit code, as the Debug pane said it (a fault's end names the fault)
+                    SetStatus(d->EndText->Length > 0 ? d->EndText : String::Format("the program returned {0}", d->ExitStatus));
                 }
                 else SetStatus("debugging ended");
                 debugger = nullptr;
@@ -2548,11 +2549,17 @@ namespace Gride
             if (debugger == nullptr || info == nullptr) return;
             localsPane->NewStop();
             watchPane->NewStop();
+            // a crash stop (a fault where the program has no source) has no line: the old arrow goes
+            ClearStopArrow();
             ShowStop(info->File, info->Line, true);
+            if (stoppedIn != nullptr) stoppedIn->StopFault = info->IsFault;
             RefreshDebugPanes();
             ShowBottom(pageLocals);
-            SetStatus(info->Function->Length > 0 ? String::Format("{0}:{1} in {2}", Path::GetFileName(info->File), info->Line, info->Function)
-                                                 : String::Format("{0}:{1}", Path::GetFileName(info->File), info->Line));
+            String^ place = info->Function->Length > 0 ? String::Format("{0}:{1} in {2}", Path::GetFileName(info->File), info->Line, info->Function)
+                                                       : String::Format("{0}:{1}", Path::GetFileName(info->File), info->Line);
+            bool placed = !String::IsNullOrEmpty(info->File) && info->Line > 0;
+            if (info->IsFault) SetStatus(String::Concat(info->Fault, placed ? String::Concat(" - ", place) : " - where there is no source; Continue ends the program"));
+            else SetStatus(place);
             UpdateUi();
         }
 
@@ -2573,7 +2580,7 @@ namespace Gride
 
         void ClearStopArrow()
         {
-            if (stoppedIn != nullptr) stoppedIn->StopLine = 0;
+            if (stoppedIn != nullptr) { stoppedIn->StopLine = 0; stoppedIn->StopFault = false; }
             stoppedIn = nullptr;
         }
 

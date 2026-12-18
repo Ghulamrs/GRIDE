@@ -43,7 +43,12 @@ namespace c6x {
 namespace {
 
 const Image *gImage = nullptr;
-std::string whereIn(uint32_t a) { return gImage ? gImage->where(a) : std::string(); }
+// A place for a fault's line: its source line where the image has a line table, else its label (1.13).
+std::string whereIn(uint32_t a) {
+    if (!gImage) return std::string();
+    std::string s = sourcePlace(*gImage, a);
+    return s.empty() ? gImage->where(a) : s;
+}
 
 enum Cio : uint8_t {
     DTOPEN = 0xF0, DTCLOSE = 0xF1, DTREAD = 0xF2, DTWRITE = 0xF3, DTLSEEK = 0xF4, DTUNLINK = 0xF5,
@@ -419,7 +424,7 @@ int runMain(int argc, char **argv) {
     // --debug: the session of Debug.h over this CPU, the status as below (main's with --main-status).
     if (debug) {
         DebugEnds ends;
-        ends.ended = [&]() -> bool { return exited || cpu.stopped(); };
+        ends.ended = [&]() -> bool { return exited; };
         ends.status = [&]() -> int {
             if (exited) return mainReturned ? mainValue : exitCalled ? exitValue : int(cpu.reg(4));
             return cpu.stopped() ? 70 : 0;

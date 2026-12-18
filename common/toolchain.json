@@ -119,8 +119,8 @@
     "$(LibDirFlags)": "the library directories, each with the target's libraryDirFlag",
     "$(LibFlags)": "the project's libraries, each with the target's libraryFlag",
     "$(CrtLibs)": "the host C runtime libraries of the configuration (the hostCrt library entry of the Windows C runtime in force: GRIDE's by their paths, Microsoft's by name)",
-    "$(Optimise)": "the configuration's optimisation word (O0 .. O3)",
     "$(CompileFlags)": "the configuration's extra compile flags (Project > Properties)",
+    "$(AsmFlags)": "the configuration's extra assembler flags (Grey's Assembler flags, the .pro's asmFlags)",
     "$(LinkFlags)": "the configuration's extra link flags",
     "$(LinkerCmd)": "the linker command file (the project's, or the written one of linkerCommandFiles)",
     "$(Config)": "Debug or Release",
@@ -518,7 +518,7 @@
       "operations": {
         "assemble": {
           "description": "one assembly file to one object",
-          "args": "-t x64 \"$(AsmFile)\" -o \"$(ObjFile)\"",
+          "args": "-t x64 \"$(AsmFile)\" -o \"$(ObjFile)\" $(AsmFlags)",
           "output": "$(ObjFile)",
           "arguments": { "-t x64": "the x86-64 instruction set", "-o": "the object file to write" }
         }
@@ -658,7 +658,7 @@
       "configFlagsByTarget": {},
       "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "" },
       "operations": {
-        "assemble": { "description": "one assembly file to one object", "args": "\"$(AsmFile)\" -o \"$(ObjFile)\"", "output": "$(ObjFile)", "arguments": { "-o": "the object file to write" } }
+        "assemble": { "description": "one assembly file to one object", "args": "\"$(AsmFile)\" -o \"$(ObjFile)\" $(AsmFlags)", "output": "$(ObjFile)", "arguments": { "-o": "the object file to write" } }
       }
     },
     "cc": {
@@ -710,7 +710,7 @@
       "configFlagsByTarget": {},
       "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "" },
       "operations": {
-        "assemble": { "description": "one assembly file to one TI ELF object", "args": "\"$(AsmFile)\" -o \"$(ObjFile)\"", "output": "$(ObjFile)", "arguments": { "-o": "the object file to write" } }
+        "assemble": { "description": "one assembly file to one TI ELF object", "args": "\"$(AsmFile)\" -o \"$(ObjFile)\" $(AsmFlags)", "output": "$(ObjFile)", "arguments": { "-o": "the object file to write" } }
       }
     },
     "lnk6x": {

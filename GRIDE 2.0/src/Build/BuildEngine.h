@@ -1255,6 +1255,7 @@ namespace Gride
             d["Program"] = exePath;
             d["CompileFlags"] = config->Flags;
             d["LinkFlags"] = config->LinkFlags;
+            d["AsmFlags"] = config->AsmFlags;
             d["IncludeFlags"] = includes;
             d["DefineFlags"] = defines;
             d["CrtLibs"] = crt;

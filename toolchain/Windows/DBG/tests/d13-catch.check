@@ -1,0 +1,7 @@
++ ^Breakpoint 0 hit
++ !risky\+0x[0-9a-f]+ \[<folder>\\main\.cpp @ 10\]
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.cpp @ 18\]
++ \[<folder>\\main\.cpp @ 21\]
+- ^caught too big
+- second chance
+- main\.cpp @ 23\]

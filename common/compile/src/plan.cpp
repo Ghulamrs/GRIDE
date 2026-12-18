@@ -477,6 +477,8 @@ Step Planner::make(const std::string &kind, const ToolDef &tool, const std::stri
     step.program = locate(tool, forFile);
     Words unknown;
     step.argv = fill(op->args, table_, &unknown);
+    if (op->args.find("$(Optimise)") != std::string::npos)
+        note("toolchain.json: $(Optimise) in " + tool.id + "'s " + operation + " is no longer filled - use Compiler Options");
     for (size_t i = 0; i < unknown.size(); ++i)
         error("toolchain.json: $(" + unknown[i] + ") in " + tool.id + "'s " + operation + " is not a placeholder", forFile);
     ok = true;
@@ -509,7 +511,7 @@ Plan Planner::run() {
         return plan_;
     }
 
-    c_ = p_.configuration(configName_, *t_);
+    c_ = p_.configuration(configName_, *t_, cx_.fs.isFile(combine(p_.folder, "c6747.cmd")));
     std::string folders[2] = { d_.outputFolder, d_.objectFolder };
     for (int i = 0; i < 2; ++i) {
         folders[i] = replaceAll(replaceAll(replaceAll(folders[i], "$(Config)", configName_), "$(TargetFolder)", t_->folder), "$(Arch)", t_->arch);
@@ -524,6 +526,14 @@ Plan Planner::run() {
         note("the settings' \"compilerOptions\" are what an outlook gives a project it makes; this build takes " +
              leaf(p_.file) + "'s own options");
     for (size_t i = 0; i < p_.readNotes.size(); ++i) note(leaf(p_.file) + ": " + p_.readNotes[i]);
+    // 1.15: a configuration stored in both forms says which fields each gave (the audit's I1), and Black's "optimise",
+    // which no command ever took, is said once (I3)
+    if (!c_.fromBlack.empty())
+        note(leaf(p_.file) + " stores " + configName_ + " in both forms - from Black's \"configurations\" " + c_.blackEntry + ": " +
+             join(c_.fromBlack, ", ") + "; from Grey's \"buildConfigurations\" " + c_.greyEntry + ": " +
+             (c_.fromGrey.empty() ? std::string("nothing") : join(c_.fromGrey, ", ")));
+    if (!c_.optimise.empty())
+        note(leaf(p_.file) + "'s \"optimise\": \"" + c_.optimise + "\" of " + c_.blackEntry + " is not read - use Compiler Options");
     for (size_t i = 0; i < p_.unknownKeys.size(); ++i)
         warn(leaf(p_.file) + "'s \"" + p_.unknownKeys[i] + "\" is not a key GRIDE reads - it is left out of this build");
     // A library project (its template says Library) on a target whose toolchain names an archiver (the C6747's ar6x,
@@ -681,10 +691,14 @@ Plan Planner::run() {
     table_["Output"] = one(plan_.program);
     table_["Program"] = one(plan_.program);
     table_["Arguments"] = r_.arguments.empty() ? p_.arguments : r_.arguments;
+    // $(Optimise) is filled with nothing, as it always was: no command of the shipped file took it, but Black's Options
+    // offered it among the macros, and a template of the user's toolchain.json may name it. Unknown, it stopped every
+    // build of such a machine; make() says once that it is empty (1.15)
     table_["Optimise"] = Words();
     table_["ToolDir"] = Words();
     table_["Runtime"] = Words();
     table_["CompileFlags"] = cutWords(c_.compileFlags);
+    table_["AsmFlags"] = cutWords(c_.asmFlags);              // Grey's Assembler flags, the .pro's asmFlags (1.15)
 
     // a Shalimar program is one compilation of every Shalimar file of the build; Compile File takes one alone
     std::vector<size_t> unit;

@@ -459,7 +459,7 @@ const char *toolchainForTests =
     "\"operations\":{\"compileToAssembly\":{\"args\":\"-S \\\"$(Source)\\\" -o \\\"$(AsmFile)\\\" $(ConfigFlags)\"}}},"
     "\"uc\":{\"role\":\"unitCompiler\",\"languages\":[\"Unit\"],\"exe\":\"uc.exe\",\"lookup\":{\"installDir\":\"bin\"},"
     "\"operations\":{\"compileToAssembly\":{\"args\":\"-S $(Sources) -o \\\"$(AsmFile)\\\"\"}}},"
-    "\"as\":{\"role\":\"assembler\",\"exe\":\"as.exe\",\"lookup\":{\"installDir\":\"bin\"},\"operations\":{\"assemble\":{\"args\":\"\\\"$(AsmFile)\\\" -o \\\"$(ObjFile)\\\"\"}}},"
+    "\"as\":{\"role\":\"assembler\",\"exe\":\"as.exe\",\"lookup\":{\"installDir\":\"bin\"},\"operations\":{\"assemble\":{\"args\":\"\\\"$(AsmFile)\\\" -o \\\"$(ObjFile)\\\" $(AsmFlags)\"}}},"
     "\"ld\":{\"role\":\"linker\",\"exe\":\"ld.exe\",\"lookup\":{\"installDir\":\"bin\"},\"linkFlags\":{\"Debug\":\"--debug\"},\"responseFile\":\"@$(File)\","
     "\"operations\":{\"link\":{\"args\":\"$(Objects) -o \\\"$(Output)\\\" $(LibDirFlags) $(LibFlags) $(LinkFlags)\"}}},"
     "\"ar\":{\"role\":\"archiver\",\"exe\":\"ar.exe\",\"lookup\":{\"installDir\":\"bin\"},\"operations\":{\"archive\":{\"args\":\"-r \\\"$(Output)\\\" $(Objects)\"}}}}}";
@@ -675,6 +675,135 @@ void testPlan() {
               "plan: a configuration by its own name is a Release by its kind, in the folder it names, objects in obj under it");
         check(small.program == "C:\\p\\dist\\Release-small\\demo.exe", "plan: and its program there: " + small.program);
     } else check(false, "plan: a named configuration plans - " + problemsOf(small));
+    // 1.15: both forms of one configuration in one .pro (the audit's I1). Grey's entry is the base and Black's is laid
+    // over it field by field - a field of Black's counts where it is there and not empty, and its folders count where
+    // they are not the rule's; what each form gave is said
+    {
+        const std::string grey1 = "\"buildConfigurations\":[{\"name\":\"Debug\",\"defines\":[\"GREY_DEF\"],\"flags\":\"-DGREYFLAG\",\"linkFlags\":\"\","
+                                  "\"outputDir\":\"greyout\\\\$(Config)\",\"asmFlags\":\"\"}]";
+        Plan both = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}," + grey1 + ",\"configurations\":{\"Debug|Box\":{\"outDir\":\"bin\","
+                           "\"objDir\":\"obj/Debug/Box\",\"defines\":[],\"includeDirs\":[],\"libDirs\":[],\"libs\":[],\"optimise\":\"O0\"}}}");
+        if (both.steps.size() == 3) {
+            equal(line(both.steps[0]), "cc.exe -S C:\\p\\main.c -o C:\\p\\greyout\\Debug\\obj\\main.s -arch box -g -D_DEBUG=1 -DGREY_DEF -DGREYFLAG",
+                  "forms: Grey's defines and flags stand where Black's entry has none, and Grey's object folder where Black's is the rule's");
+            equal(both.program, "C:\\p\\bin\\demo.exe", "forms: Black's own output folder is laid over Grey's");
+        } else check(false, "forms: a .pro with both forms plans - " + problemsOf(both));
+        const std::string notes = join(both.notes, " | ");
+        check(notes.find("demo.pro stores Debug in both forms - from Black's \"configurations\" Debug|Box: outDir; from Grey's "
+                         "\"buildConfigurations\" Debug: defines, flags, outputDir (objects)") != std::string::npos, "forms: what each form gave is said: " + notes);
+        check(notes.find("demo.pro's \"optimise\": \"O0\" of Debug|Box is not read - use Compiler Options") != std::string::npos,
+              "forms: the entry's \"optimise\" is said: " + notes);
+
+        // the entry Black's Properties dialog wrote unasked (Setup 1.10.36 and before): no choice of the project's, and Grey's values are planned
+        Plan unasked = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}," + grey1 + ",\"configurations\":{\"Debug|Box\":{\"outDir\":\"out/Debug/Box\","
+                              "\"objDir\":\"obj/Debug/Box\",\"defines\":[],\"includeDirs\":[],\"libDirs\":[],\"libs\":[],\"optimise\":\"O0\"}}}");
+        if (unasked.steps.size() == 3) {
+            equal(line(unasked.steps[0]), "cc.exe -S C:\\p\\main.c -o C:\\p\\greyout\\Debug\\obj\\main.s -arch box -g -D_DEBUG=1 -DGREY_DEF -DGREYFLAG",
+                  "forms: a Black entry of its defaults alone hides nothing of Grey's");
+            equal(unasked.program, "C:\\p\\greyout\\Debug\\demo.exe", "forms: and Grey's output folder stands");
+        } else check(false, "forms: a .pro with Black's unasked entry plans - " + problemsOf(unasked));
+        check(unasked.notes.empty() || join(unasked.notes, " | ").find("both forms") == std::string::npos, "forms: nothing to say of an entry not read");
+        // the same entry with one choice in it is read
+        Plan edited = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}," + grey1 + ",\"configurations\":{\"Debug|Box\":{\"outDir\":\"out/Debug/Box\","
+                             "\"objDir\":\"obj/Debug/Box\",\"defines\":[\"BLACK\"],\"includeDirs\":[],\"libDirs\":[],\"libs\":[]}}}");
+        if (edited.steps.size() == 3)
+            equal(line(edited.steps[0]), "cc.exe -S C:\\p\\main.c -o C:\\p\\greyout\\Debug\\obj\\main.s -arch box -g -D_DEBUG=1 -DBLACK -DGREYFLAG",
+                  "forms: Black's defines replace Grey's; Grey's flags and folder stand");
+        else check(false, "forms: an edited Black entry plans - " + problemsOf(edited));
+        check(join(edited.notes, " | ").find("from Black's \"configurations\" Debug|Box: defines; from Grey's \"buildConfigurations\" Debug: flags, outputDir") != std::string::npos,
+              "forms: a field Black's replaced is Black's: " + join(edited.notes, " | "));
+
+        // Grey's own default output folder is the rule's: its objects in obj\<Config>\<TargetFolder>, as Grey keeps them
+        Plan greyRule = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"buildConfigurations\":[{\"name\":\"Debug\",\"defines\":[],"
+                               "\"outputDir\":\"out\\\\$(Config)\\\\$(TargetFolder)\"}]}");
+        check(greyRule.objectFolder == "C:\\p\\obj\\Debug\\Box" && greyRule.program == "C:\\p\\out\\Debug\\Box\\demo.exe",
+              "forms: Grey's default output folder is the rule's: " + greyRule.objectFolder + " " + greyRule.program);
+    }
+    // 1.15: Black's "optimise" was saved and never read (the audit's I3); one still in a .pro is said, and changes nothing
+    {
+        Plan o3 = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"configurations\":{\"Debug|Box\":{\"optimise\":\"O3\"}}}");
+        if (!o3.steps.empty()) equal(line(o3.steps[0]), "cc.exe -S C:\\p\\main.c -o C:\\p\\obj\\Debug\\Box\\main.s -arch box -g -D_DEBUG=1", "optimise: no flag of it");
+        check(join(o3.notes, " | ").find("demo.pro's \"optimise\": \"O3\" of Debug|Box is not read - use Compiler Options") != std::string::npos,
+              "optimise: said: " + join(o3.notes, " | "));
+    }
+    // 1.15: the assembler's flags of the configuration, Grey's Assembler flags (the audit's I4), reach its command; Black's
+    // entry may hold them too
+    {
+        Plan asmGrey = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"start.s\"]},\"buildConfigurations\":[{\"name\":\"Debug\",\"asmFlags\":\"/GREYASM\"}]}");
+        if (!asmGrey.steps.empty()) equal(line(asmGrey.steps[0]), "as.exe C:\\p\\start.s -o C:\\p\\obj\\Debug\\Box\\start.o /GREYASM", "asmFlags: Grey's on the assembler's line");
+        else check(false, "asmFlags: Grey's plans - " + problemsOf(asmGrey));
+        Plan asmBlack = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"buildConfigurations\":[{\"name\":\"Debug\",\"asmFlags\":\"/GREYASM\"}],"
+                               "\"configurations\":{\"Debug|Box\":{\"asmFlags\":\"-k \\\"x y\\\"\"}}}");
+        if (asmBlack.steps.size() == 3) equal(line(asmBlack.steps[1]), "as.exe C:\\p\\obj\\Debug\\Box\\main.s -o C:\\p\\obj\\Debug\\Box\\main.o -k x y",
+                                              "asmFlags: Black's over Grey's, on the compiler's assembly too");
+        else check(false, "asmFlags: Black's plans - " + problemsOf(asmBlack));
+    }
+    // 1.15, the approval review's corrections. A folder with a slash at its end is the same folder, and a list of
+    // blank entries says nothing: neither makes a choice of an entry Black wrote unasked, nor hides Grey's
+    {
+        const std::string grey1 = "\"buildConfigurations\":[{\"name\":\"Debug\",\"defines\":[\"GREY_DEF\"],\"flags\":\"-DGREYFLAG\",\"outputDir\":\"greyout\\\\$(Config)\"}]";
+        Plan slash = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}," + grey1 + ",\"configurations\":{\"Debug|Box\":{\"outDir\":\"OUT\\\\debug\\\\box\\\\\","
+                            "\"objDir\":\"obj/Debug/Box/\",\"defines\":[\" \"],\"includeDirs\":[\"\"],\"libDirs\":[],\"libs\":[\"  \"],\"optimise\":\"O0\"}}}");
+        check(slash.program == "C:\\p\\greyout\\Debug\\demo.exe" && join(slash.notes, " | ").find("both forms") == std::string::npos,
+              "forms: the rule's folders with a slash at the end and lists of blanks are Black's defaults still: " + slash.program + " " + join(slash.notes, " | "));
+        Plan blanks = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}," + grey1 + ",\"configurations\":{\"Debug|Box\":{\"defines\":[\" \"],\"includeDirs\":[\"\"],\"outputName\":\"named\"}}}");
+        if (blanks.steps.size() == 3)
+            equal(line(blanks.steps[0]), "cc.exe -S C:\\p\\main.c -o C:\\p\\greyout\\Debug\\obj\\main.s -arch box -g -D_DEBUG=1 -DGREY_DEF -DGREYFLAG",
+                  "forms: a list of blank entries replaces none of Grey's and adds no folder");
+        else check(false, "forms: an entry with blank lists plans - " + problemsOf(blanks));
+        Plan greySlash = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"buildConfigurations\":[{\"name\":\"Debug\",\"outputDir\":\"out/$(Config)/$(TargetFolder)/\"}]}");
+        check(greySlash.objectFolder == "C:\\p\\obj\\Debug\\Box", "forms: Grey's default output folder with a slash at its end is the rule's: " + greySlash.objectFolder);
+        // Black's object folder alone over Grey's output folder: Grey's then gives the program's
+        Plan objOnly = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}," + grey1 + ",\"configurations\":{\"Debug|Box\":{\"objDir\":\"myobj\"}}}");
+        check(objOnly.program == "C:\\p\\greyout\\Debug\\demo.exe" && objOnly.objectFolder == "C:\\p\\myobj" &&
+              join(objOnly.notes, " | ").find("Debug|Box: objDir; from Grey's \"buildConfigurations\" Debug: defines, flags, outputDir (program)") != std::string::npos,
+              "forms: Black's object folder alone, and the note says which of the two Grey's folder gave: " + join(objOnly.notes, " | "));
+    }
+    // The C6747's half of the unasked rule, Release as well as Debug, a key by the arch, a named configuration - asked
+    // of Project::configuration itself, the test toolchain having no C6747. "c6747.cmd" is Black's default only where
+    // the project has no such file: Black's own template writes one, and 1.14 linked it
+    {
+        Fake pf;
+        TargetDef c6;
+        c6.arch = "tms6747"; c6.ideTarget = "TMS320C6747"; c6.folder = "C6747";
+        const std::string unasked = "\"outDir\":\"out/$C/C6747\",\"objDir\":\"obj/$C/C6747\",\"defines\":[],\"includeDirs\":[],\"libDirs\":[],\"libs\":[\"rts6x.lib\"],"
+                                    "\"optimise\":\"$O\",\"linkerCmd\":\"c6747.cmd\"";
+        const std::string dbgE = replaceAll(replaceAll(unasked, "$C", "Debug"), "$O", "O0"), relE = replaceAll(replaceAll(unasked, "$C", "Release"), "$O", "O2");
+        Project pu = projectOf(pf, "{\"name\":\"t\",\"groups\":{\"Sources\":[\"main.c\"]},\"configurations\":{\"Debug|TMS320C6747\":{" + dbgE + "},\"release|tms6747\":{" + relE + "}}}");
+        Configuration d = pu.configuration("Debug", c6), r = pu.configuration("Release", c6);
+        check(!d.stored && d.linkerCmd.empty() && d.libs.empty() && d.optimise.empty(), "unasked: the C6747's Debug entry as 1.10.36 wrote it is not read");
+        check(!r.stored && r.linkerCmd.empty() && r.libs.empty(), "unasked: nor its Release entry with O2, keyed by the arch in small letters");
+        Configuration withCmd = pu.configuration("Debug", c6, true);
+        check(withCmd.stored && withCmd.linkerCmd == "c6747.cmd" && withCmd.blackEntry == "Debug|TMS320C6747",
+              "unasked: with a c6747.cmd in the project's folder the entry is read and names it: " + withCmd.linkerCmd);
+        // an entry with a choice in it keeps the choice; the c6747.cmd beside it is the project's only where it is there
+        Project e = projectOf(pf, "{\"name\":\"t\",\"groups\":{\"Sources\":[\"main.c\"]},\"configurations\":{\"Debug|TMS320C6747\":{\"libs\":[\"rts6x.lib\",\"my.lib\"],\"linkerCmd\":\"c6747.cmd\"}}}");
+        Configuration ed = e.configuration("Debug", c6), edOwn = e.configuration("Debug", c6, true);
+        check(ed.stored && ed.libs.size() == 2 && ed.linkerCmd.empty(), "unasked: an edited C6747 entry is read, without the c6747.cmd the project has not");
+        check(edOwn.linkerCmd == "c6747.cmd", "unasked: and with it where the project has the file");
+        Project o = projectOf(pf, "{\"name\":\"t\",\"groups\":{\"Sources\":[\"main.c\"]},\"configurations\":{\"Debug|TMS320C6747\":{\"linkerCmd\":\"board.cmd\"}}}");
+        check(o.configuration("Debug", c6).linkerCmd == "board.cmd", "unasked: another command file is the project's whether or not it is there");
+        TargetDef win;
+        win.arch = "x86_64-windows"; win.ideTarget = "Windows"; win.folder = "Win";
+        Project n = projectOf(pf, "{\"name\":\"t\",\"groups\":{\"Sources\":[\"main.c\"]},\"configurations\":{"
+                                  "\"Release-small|Windows\":{\"outDir\":\"out/Release-small/Win\",\"objDir\":\"obj/Release-small/Win\",\"defines\":[],\"libs\":[],\"optimise\":\"O2\"},"
+                                  "\"Debug|x86_64-windows\":{\"linkerCmd\":\"c6747.cmd\",\"libs\":[\"rts6x.lib\"]}}}");
+        check(!n.configuration("Release-small", win).stored, "unasked: a named configuration's entry of its defaults is not read");
+        Configuration w = n.configuration("Debug", win);
+        check(w.stored && w.linkerCmd == "c6747.cmd" && w.libs.size() == 1, "unasked: on another target c6747.cmd and rts6x.lib are choices: " + w.linkerCmd);
+    }
+    // $(Optimise) in a template of the user's: filled with nothing as 1.14 filled it, and said - not an error that stops
+    // every build of that machine
+    {
+        Bench o;
+        o.fs.put(o.paths.shippedToolchain, replaceAll(toolchainForTests, "-o \\\"$(AsmFile)\\\" $(ArchFlag)", "-o \\\"$(AsmFile)\\\" $(Optimise) $(ArchFlag)"));
+        o.fs.put("C:\\p\\main.c");
+        Plan opt = o.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}}");
+        check(opt.runnable() && !opt.steps.empty() && line(opt.steps[0]) == "cc.exe -S C:\\p\\main.c -o C:\\p\\obj\\Debug\\Box\\main.s -arch box -g -D_DEBUG=1",
+              "optimise: a template naming $(Optimise) plans as before - " + problemsOf(opt) + (opt.steps.empty() ? std::string() : " " + line(opt.steps[0])));
+        check(join(opt.notes, " | ").find("toolchain.json: $(Optimise) in cc's compileToAssembly is no longer filled - use Compiler Options") != std::string::npos,
+              "optimise: and the template's $(Optimise) is said: " + join(opt.notes, " | "));
+    }
     Plan named2 = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}}", "Release-small");
     check(named2.program == "C:\\p\\out\\Release-small\\Box\\demo.exe", "plan: a configuration the project does not store goes by the rule, under its name: " + named2.program);
 

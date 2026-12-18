@@ -283,7 +283,8 @@ namespace Gride
                 return;
             }
             StopInfo^ loc = d->Location;
-            String^ head = loc == nullptr ? String::Empty : DebugTranscript::StopLine(loc->File, loc->Line, loc->Function);
+            String^ head = loc == nullptr ? String::Empty : loc->IsFault ? DebugTranscript::FaultLine(loc->Fault, loc->File, loc->Line, loc->Function)
+                                                                   : DebugTranscript::StopLine(loc->File, loc->Line, loc->Function);
             String^ frameName = loc == nullptr ? String::Empty : loc->Function;
             if (d->CurrentFrame > 0)
             {

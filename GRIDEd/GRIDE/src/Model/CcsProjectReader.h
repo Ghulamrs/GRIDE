@@ -124,7 +124,6 @@ namespace Gride { namespace Model {
                 b->ObjDir = ".gride/obj/" + c->Name;
                 b->Defines->AddRange(c->Defines);
                 for each (String^ inc in c->Includes) b->IncludeDirs->Add(Relative(dir, inc));
-                b->Optimise = c->Opt->Length == 0 ? "O0" : c->Opt->TrimStart(L'-');
                 // CCS's level and debug model, as the Compiler Options a build reads: they were shown as mapped and
                 // every Debug was built -g, every Release -O2 -DNDEBUG (the review of 2026-12-02)
                 for each (String^ tool in gcnew array<String^>{ "c90", "cpp11" })

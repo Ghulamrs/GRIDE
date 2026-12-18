@@ -579,6 +579,14 @@ const char* gride_stop_output(GRIDEDebugger* debugger);
 
 int gride_stop_no_source(GRIDEDebugger* debugger);
 
+// Why the program stopped when it was no breakpoint or step - an exception, a signal - or "" (WP1.6, D5). A fault
+// with gride_stop_stopped 0 is a crash stop: the program stands where it has no source, and going on ends it.
+const char* gride_stop_fault(GRIDEDebugger* debugger);
+// The end, as the Debug tab says it: "the program ran to the end and returned 0", or with the fault that ended it.
+const char* gride_stop_end_text(GRIDEDebugger* debugger);
+// A fault stop's line: "stopped: Access violation (code c0000005) - main.c:17 in main".
+const char* gride_fault_line_text(const char* fault, const char* file, int line, const char* function);
+
 int gride_locals_count(GRIDEDebugger* debugger);
 const char* gride_local_name(GRIDEDebugger* debugger, int index);
 const char* gride_local_type(GRIDEDebugger* debugger, int index);

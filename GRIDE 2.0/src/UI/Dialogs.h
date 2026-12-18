@@ -450,14 +450,19 @@ namespace Gride
         property String^ Configuration;
         [Category("Active Configuration"), Description("Preprocessor defines, separated by ';'.")]
         property String^ Defines;
-        [Category("Active Configuration"), Description("Extra compiler flags ({flags}).")]
+        [Category("Active Configuration"), Description("Extra compiler flags ($(CompileFlags)).")]
         property String^ CompilerFlags;
-        [Category("Active Configuration"), Description("Extra assembler flags ({asmflags}).")]
+        [Category("Active Configuration"), Description("Extra assembler flags ($(AsmFlags)).")]
         property String^ AssemblerFlags;
-        [Category("Active Configuration"), Description("Extra linker flags ({linkflags}).")]
+        [Category("Active Configuration"), Description("Extra linker flags ($(LinkFlags)).")]
         property String^ LinkerFlags;
         [Category("Active Configuration"), Description("Output folder. You can use $(Target), $(Config) and $(Name).")]
         property String^ OutputDirectory;
+        // the .pro's entry of Black's form for this configuration and target, which the build lays over the values above
+        // field by field (2026-12-16, the audit's I1): said here, since nothing above shows it; it is edited in Black
+        [Category("Active Configuration"), ReadOnly(true), DisplayName("Black's settings"),
+         Description("What Black's own configuration in this .pro (\"configurations\") gives the build of the active configuration and target, over the values above. Edited in Black's Project > Properties.")]
+        property String^ BlackSettings;
 
         static ProjectPropertiesView^ FromProject(GrideProject^ p)
         {
@@ -478,6 +483,8 @@ namespace Gride
             v->AssemblerFlags = c->AsmFlags;
             v->LinkerFlags = c->LinkFlags;
             v->OutputDirectory = c->OutputDir;
+            String^ black = p->BlackSettingsLine();
+            v->BlackSettings = black->Length > 0 ? black : Str("none");
             return v;
         }
 

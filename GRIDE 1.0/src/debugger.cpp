@@ -192,8 +192,177 @@ bool lldbOwn(const std::string& line) {
     return false;
 }
 
+// ---- why it stopped, when it was no breakpoint or step (WP1.6, D5) ----
+
+// WinDbg's event line, as gride-dbg 1.4 says it at an exception: "(pid.tid): <name> - code <8 hex> (first chance)" or
+// "(!!! second chance !!!)", a C++ exception's with " - thrown: <type>[, what(): "<text>"]" after it. The reason in
+// RIDE's words, as Black's and Grey's: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access
+// violation (code c0000005)"; unhandled: a second chance. Empty for any other line, and for the breakpoint and
+// single-step events (80000003, 80000004), the debugger's own stops.
+std::string cdbFault(const std::string& line, bool* unhandled) {
+    *unhandled = false;
+    if (line.empty() || line[0] != '(') return std::string();
+    size_t close = line.find("): ");
+    if (close == std::string::npos) return std::string();
+    const std::string ids = line.substr(1, close - 1);
+    size_t dot = ids.find('.');
+    if (dot == std::string::npos || dot == 0 || dot + 1 >= ids.size()) return std::string();
+    for (size_t i = 0; i < ids.size(); ++i)
+        if (i != dot && !std::isxdigit(static_cast<unsigned char>(ids[i]))) return std::string();
+    const std::string rest = line.substr(close + 3);
+    size_t codeAt = rest.find(" - code ");
+    if (codeAt == std::string::npos || codeAt + 8 + 8 > rest.size()) return std::string();
+    const std::string name = trimmed(rest.substr(0, codeAt));
+    std::string code = rest.substr(codeAt + 8, 8);
+    for (size_t i = 0; i < code.size(); ++i) {
+        if (!std::isxdigit(static_cast<unsigned char>(code[i]))) return std::string();
+        code[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(code[i])));
+    }
+    std::string after = rest.substr(codeAt + 16);
+    bool second;
+    if (startsWith(after, " (first chance)")) { second = false; after = after.substr(15); }
+    else if (startsWith(after, " (!!! second chance !!!)")) { second = true; after = after.substr(24); }
+    else return std::string();
+    std::string thrown;
+    if (startsWith(after, " - thrown: ")) thrown = trimmed(after.substr(11));
+    else if (!trimmed(after).empty()) return std::string();
+    if (code == "80000003" || code == "80000004") return std::string();
+    *unhandled = second;
+    if (code == "e06d7363")
+        return std::string(second ? "unhandled C++ exception" : "C++ exception") + (thrown.empty() ? std::string() : " " + thrown) +
+               (second ? std::string() : " (first chance)");
+    return name + " (code " + code + (second ? ")" : ", first chance)");
+}
+
+// gride-dbg's exception event, as a move says it ("(pid.tid): <name> - code <8 hex> (... chance)...") and as
+// .lastevent repeats it ("Last event: pid.tid: <name> - code ..."). What follows the chance is the program's own
+// text - the thrown type, its what() - and is never read for the debugger's words: a what() of "Exit process 0:1,
+// code 0" is not the program's end (the review of WP1.4, N8; the review of WP1.6, F2).
+bool cdbExceptionEvent(const std::string& text) {
+    std::string rest = trimmed(text);
+    if (startsWith(rest, "Last event: ")) {
+        rest = rest.substr(12);
+    } else if (startsWith(rest, "(")) {
+        size_t close = rest.find("): ");
+        if (close == std::string::npos) return false;
+        rest = rest.substr(1, close - 1) + ": " + rest.substr(close + 3);
+    } else {
+        return false;
+    }
+    size_t colon = rest.find(": ");
+    size_t dot = rest.find('.');
+    if (colon == std::string::npos || dot == std::string::npos || dot == 0 || dot + 1 >= colon) return false;
+    for (size_t i = 0; i < colon; ++i)
+        if (i != dot && !std::isxdigit(static_cast<unsigned char>(rest[i]))) return false;
+    size_t codeAt = rest.find(" - code ", colon);
+    if (codeAt == std::string::npos || codeAt + 16 > rest.size()) return false;
+    for (size_t i = codeAt + 8; i < codeAt + 16; ++i)
+        if (!std::isxdigit(static_cast<unsigned char>(rest[i]))) return false;
+    const std::string after = rest.substr(codeAt + 16);
+    return startsWith(after, " (first chance)") || startsWith(after, " (!!! second chance !!!)");
+}
+
+// .lastevent's answer says the program ended: "Last event: pid.tid: Exit process 0:pid, code N"
+bool cdbSaysExit(const std::string& said) {
+    for (const std::string& raw : lines(said)) {
+        const std::string line = trimmed(withoutPrompt(raw));
+        if (line.find("Exit process") != std::string::npos && !cdbExceptionEvent(line)) return true;
+    }
+    return false;
+}
+
+// A row of cdb's k, a frame with a symbol or with none: "<Child-SP> <RetAddr> <call site>", the two addresses as
+// 00000000`0014f8a0 (cdb's own k has the row's number before them). .frame N counts every such row.
+bool cdbStackRow(const std::string& line) {
+    size_t at = 0;
+    // cdb's row number: hex digits and one space, the address after it
+    {
+        size_t i = 0;
+        while (i < line.size() && std::isxdigit(static_cast<unsigned char>(line[i]))) ++i;
+        if (i > 0 && i < line.size() && line[i] == ' ') at = i + 1;
+    }
+    for (int column = 0; column < 2; ++column) {
+        if (at + 17 > line.size() || line[at + 8] != '`') return false;
+        for (size_t i = at; i < at + 17; ++i)
+            if (i != at + 8 && !std::isxdigit(static_cast<unsigned char>(line[i]))) return false;
+        at += 17;
+        if (column == 0) {
+            if (at >= line.size() || line[at] != ' ') return false;
+            ++at;
+        }
+    }
+    return at == line.size() || line[at] == ' ' || line[at] == '\t';
+}
+
+std::string withoutFullStop(const std::string& text) {
+    std::string out = trimmed(text);
+    while (!out.empty() && out[out.size() - 1] == '.') out.erase(out.size() - 1);
+    return out;
+}
+
+// gdb's "Program received signal SIGSEGV, Segmentation fault: a 4-byte store at 0x00000000, where the C6747 has no
+// memory." (sim6747 1.13, vm6747 1.8) -> what follows "signal ", without the full stop; empty for any other line
+std::string gdbSignal(const std::string& line) {
+    const std::string bare = trimmed(line);
+    if (!startsWith(bare, "Program received signal ")) return std::string();
+    return withoutFullStop(bare.substr(24));
+}
+
+// "Program terminated with signal SIGSEGV, Segmentation fault." -> "SIGSEGV, Segmentation fault"
+std::string gdbEndSignal(const std::string& line) {
+    const std::string bare = trimmed(line);
+    if (!startsWith(bare, "Program terminated with signal ")) return std::string();
+    return withoutFullStop(bare.substr(31));
+}
+
+// "#5  0x... in parse () at main.cpp:9" -> 5; 0 without gdb's frame number
+size_t gdbFrameNumber(const std::string& line) {
+    const std::string bare = trimmed(line);
+    if (bare.size() < 2 || bare[0] != '#') return 0;
+    size_t i = 1;
+    while (i < bare.size() && bare[i] >= '0' && bare[i] <= '9') ++i;
+    return i == 1 ? 0 : number(bare.substr(1, i - 1));
+}
+
+// The frame line a gdb stop shows: "#1  0x... in main () at main.c:12", "0xc0001234 in put ()" - a frame number,
+// an address or a place makes it the debugger's, not the program's.
+bool gdbFrameLine(const std::string& line) {
+    const std::string bare = trimmed(line);
+    size_t at = 0;
+    bool marked = false;
+    if (startsWith(bare, "#")) {
+        size_t i = 1;
+        while (i < bare.size() && bare[i] >= '0' && bare[i] <= '9') ++i;
+        if (i == 1 || i >= bare.size() || (bare[i] != ' ' && bare[i] != '	')) return false;
+        at = bare.find_first_not_of(" 	", i);
+        if (at == std::string::npos) return false;
+        marked = true;
+    }
+    if (startsWith(bare.substr(at), "0x")) {
+        size_t in = bare.find(" in ", at);
+        if (in == std::string::npos) return false;
+        for (size_t i = at + 2; i < in; ++i)
+            if (!std::isxdigit(static_cast<unsigned char>(bare[i]))) return false;
+        at = in + 4;
+        marked = true;
+    }
+    size_t paren = bare.find(" (", at);
+    if (paren == std::string::npos || paren == at || bare.find(' ', at) != paren) return false;
+    size_t shut = bare.find(')', paren);
+    if (shut == std::string::npos) return false;
+    const std::string tail = bare.substr(shut + 1);
+    if (tail.empty()) return marked;
+    if (!startsWith(tail, " at ")) return false;
+    size_t colon = tail.rfind(':');
+    return colon != std::string::npos && digits(tail.substr(colon + 1));
+}
+
 bool gdbOwn(const std::string& line) {
     if (startsWith(line, "Starting program:")) return true;
+    // a signal's stop and end, and the frame line a stop shows
+    if (!gdbSignal(line).empty() || !gdbEndSignal(line).empty()) return true;
+    if (startsWith(line, "The program no longer exists.") || startsWith(line, "The program is not being run.")) return true;
+    if (gdbFrameLine(line)) return true;
     if (startsWith(line, "Continuing.")) return true;
     if (startsWith(line, "Breakpoint ")) return true;
     if (startsWith(line, "[")) return true;
@@ -707,17 +876,27 @@ Stop dbg_readCdbStop(const std::string& said) {
     for (size_t i = 0; i < all.size(); ++i) {
         std::string line = trimmed(withoutPrompt(all[i]));
 
-        size_t ended = line.find("Exit process");
+        // the event line of an exception is not the end, whatever the program's own text in it says
+        size_t ended = cdbExceptionEvent(line) ? std::string::npos : line.find("Exit process");
         if (ended != std::string::npos) {
             stop.exited = true;
             stop.stopped = false;
             size_t code = line.find("code ", ended);
+            // an exception's code is 32 bits with the top one set (c0000005): read unsigned - strtol stops at 7fffffff -
+            // and kept as the int the process's exit code is, as Black and Grey have it (-1073741819)
             if (code != std::string::npos)
-                stop.status = static_cast<int>(std::strtol(line.c_str() + code + 5, 0, 16));
+                stop.status = static_cast<int>(static_cast<unsigned int>(std::strtoul(line.c_str() + code + 5, 0, 16)));
             continue;
         }
         if (line.find("No runnable debuggees") != std::string::npos) {
             stop.exited = true;
+            continue;
+        }
+        // WinDbg's event line (gride-dbg 1.4): "(pid.tid): Access violation - code c0000005 (!!! second chance !!!)"
+        bool unhandled = false;
+        const std::string fault = cdbFault(line, &unhandled);
+        if (!fault.empty()) {
+            if (stop.fault.empty()) { stop.fault = fault; stop.fatal = unhandled; }
             continue;
         }
         if (stop.stopped || stop.exited) continue;
@@ -772,11 +951,27 @@ Stop dbg_readStop(DebuggerKind kind, const std::string& said) {
             continue;
         }
 
+        // gdb's stop on a signal (sim6747 1.13, vm6747 1.8): the reason, then the frame line as its place; and the end
+        // going on from it gives, "Program terminated with signal ..." - the session's status 134 for SIGABRT, 70 else
+        const std::string signal = gdbSignal(line);
+        if (!signal.empty()) {
+            if (stop.fault.empty()) { stop.fault = signal; stop.fatal = true; }
+            continue;
+        }
+        const std::string ended = gdbEndSignal(line);
+        if (!ended.empty()) {
+            stop.exited = true;
+            stop.stopped = false;
+            stop.fault = "signal " + ended;
+            stop.status = startsWith(ended, "SIGABRT") ? 134 : 70;
+            continue;
+        }
+
         if (line.compare(0, 18, "Run till exit from") == 0) continue;
 
         bool interesting = (kind == DebuggerLldb) ? line.find("frame #0:") != std::string::npos
                                                   : line.find(" at ") != std::string::npos;
-        if (!interesting || stop.stopped) continue;
+        if (!interesting || stop.stopped || stop.exited) continue;
 
         StackFrame here;
         if (!placeIn(line, &here)) continue;
@@ -785,6 +980,8 @@ Stop dbg_readStop(DebuggerKind kind, const std::string& said) {
         stop.line = here.line;
         stop.function = here.function;
         stop.stopped = true;
+        // gdb shows an outer frame "#N  0x... in f () at file:line" when frame 0 is not the program's
+        stop.frame = gdbFrameNumber(line);
     }
 
     if (!stop.stopped && !stop.exited) {
@@ -843,6 +1040,8 @@ bool dbg_wentNowhere(DebuggerKind kind, const Stop& before, const Stop& after) {
     if (kind != DebuggerLldb && kind != DebuggerCdb) return false;
 
     if (!before.stopped || !after.stopped || after.exited) return false;
+    // a fault on the line is a stop of its own: a step more would end the program
+    if (!after.fault.empty()) return false;
     if (after.file.empty() || after.function.empty() || after.line == 0) return false;
 
     if (after.file != before.file || after.line != before.line) return false;
@@ -1136,6 +1335,23 @@ std::string dbg_stopLine(const std::string& file, size_t line,
            (function.empty() ? std::string() : " in " + function);
 }
 
+std::string dbg_faultLine(const std::string& fault, const std::string& file, size_t line, const std::string& function) {
+    if (file.empty() || line == 0) return "stopped: " + fault + " - where there is no source to show";
+    return "stopped: " + fault + " - " + path::filename(file) + ":" + std::to_string(line) +
+           (function.empty() ? std::string() : " in " + function);
+}
+
+std::string dbg_endLine(int status, const std::string& endedBy) {
+    std::string said = std::to_string(status);
+    if (status < 0 || status > 0xFFFF) {
+        char hex[16];
+        std::snprintf(hex, sizeof hex, "%08X", static_cast<unsigned int>(status));
+        said += std::string(" (0x") + hex + ")";
+    }
+    if (endedBy.empty()) return "the program ran to the end and returned " + said;
+    return "the program was ended by its " + endedBy + " - exit code " + said;
+}
+
 std::string dbg_lookingAt(const StackFrame& frame) {
     std::string where = path::filename(frame.file) + ":" + std::to_string(frame.line);
     if (frame.function.empty()) return "the variables are those of " + where;
@@ -1305,7 +1521,7 @@ Stop Debugger::afterMoving(const std::string& command) {
         std::string event = ask(".lastevent");
         said += "\n" + event;
         untold += "\n" + event;
-        if (event.find("Exit process") == std::string::npos) {
+        if (!cdbSaysExit(event)) {
             const std::string where = ask("ln");
             said += "\n" + where;
             untold += "\n" + where;
@@ -1318,6 +1534,7 @@ Stop Debugger::afterMoving(const std::string& command) {
         stop.told = true;
     }
     if (!running()) stop.stopped = false;
+    placeFault(&stop);
 
     if (stop.stopped) {
         if (stop.file.empty()) stop.file = last_.file;
@@ -1329,6 +1546,89 @@ Stop Debugger::afterMoving(const std::string& command) {
 
     readWatches();
     return stop;
+}
+
+namespace {
+// A run-time's source, which the program's fault is not shown in: GRIDE's Windows and C6747 run-times, in the tree
+// and installed (the folders toolchain.json's step filter names for gride-dbg).
+bool runtimeSource(const std::string& file) {
+    std::string f = file;
+    for (size_t i = 0; i < f.size(); ++i) {
+        if (f[i] == '/') f[i] = '\\';
+        f[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(f[i])));
+    }
+    static const char* const folders[] = { "\\toolchain\\windows\\rt\\", "\\toolchain\\ti\\rts6x\\src\\",
+                                           "\\src\\runtime\\rt\\", "\\src\\runtime\\rts6x\\" };
+    for (size_t i = 0; i < sizeof folders / sizeof folders[0]; ++i)
+        if (f.find(folders[i]) != std::string::npos) return true;
+    return false;
+}
+
+bool ownSource(const std::string& file) {
+    if (file.empty() || runtimeSource(file)) return false;
+    struct stat st;
+    return stat(file.c_str(), &st) == 0;
+}
+
+// The frames dbg_readFrames lists from a stack as the debugger said it, each by the number the debugger counts it
+// by: the row of cdb's k, rows without source or symbol counted; gdb's "#N"; lldb's "frame #N". The list leaves out
+// the frames with no source, so its index is not that number - at a fault the run-time's and the system's frames
+// are above the program's.
+std::vector<size_t> frameNumbers(DebuggerKind kind, const std::string& said) {
+    std::vector<size_t> numbers;
+    long row = -1;
+    for (const std::string& raw : lines(said)) {
+        const std::string line = trimmed(withoutPrompt(raw));
+        if (line.empty() || line == marker()) continue;
+        StackFrame f;
+        if (kind == DebuggerCdb) {
+            if (cdbStackRow(line)) ++row;
+            if (!cdbFrameIn(line, &f)) continue;
+            numbers.push_back(row < 0 ? 0 : static_cast<size_t>(row));
+        } else {
+            const std::string rest = afterFrameNumber(kind, line);
+            if (rest.empty() || !placeIn(rest, &f)) continue;
+            if (kind == DebuggerLldb) {
+                size_t at = line.find("frame #");
+                size_t end = at == std::string::npos ? at : line.find_first_not_of("0123456789", at + 7);
+                const std::string digitsIn = at == std::string::npos ? std::string()
+                                                                     : line.substr(at + 7, end == std::string::npos ? end : end - at - 7);
+                numbers.push_back(digits(digitsIn) ? number(digitsIn) : numbers.size());
+            } else {
+                numbers.push_back(gdbFrameNumber(line));
+            }
+        }
+        if (f.function == "main") break;      // as dbg_readFrames: reading stops at main
+    }
+    return numbers;
+}
+}
+
+void Debugger::placeFault(Stop* stop) {
+    stop->frame = stop->stopped ? stop->frame : 0;
+    if (stop->fault.empty() || stop->exited || !running()) return;
+    if (kind_ != DebuggerCdb && !stop->stopped) return;
+    // the frames as the debugger counts them: k's rows, sources or not; gdb's #N
+    const std::string said = kind_ == DebuggerCdb ? ask("k") : dbg_gdbLike(kind_) ? ask("backtrace") : ask("thread backtrace");
+    std::vector<StackFrame> listed = dbg_readFrames(kind_, said);
+    const std::vector<size_t> numbers = frameNumbers(kind_, said);
+    if (stop->stopped && (kind_ != DebuggerCdb || ownSource(stop->file))) {
+        const size_t wanted = kind_ == DebuggerCdb ? 0 : stop->frame;
+        stop->frame = 0;
+        for (size_t i = 0; i < numbers.size(); ++i)
+            if (numbers[i] == wanted) { stop->frame = i; break; }
+        return;
+    }
+    for (size_t i = 0; i < listed.size() && i < numbers.size(); ++i) {
+        if (!ownSource(listed[i].file)) continue;
+        ask(".frame " + std::to_string(numbers[i]));
+        stop->file = listed[i].file;
+        stop->line = listed[i].line;
+        stop->function = listed[i].function;
+        stop->stopped = true;
+        stop->frame = i;
+        return;
+    }
 }
 
 Stop Debugger::run() {
@@ -1400,7 +1700,7 @@ static bool atFunctionEntry(const std::string& said) {
 Stop Debugger::stepInto() {
     note_.clear();
     Stop stop = afterStepping(kind_ == DebuggerCdb ? "t" : "step");
-    if (kind_ != DebuggerCdb || !atFunctionEntry(stop.said)) return stop;
+    if (kind_ != DebuggerCdb || !stop.fault.empty() || !atFunctionEntry(stop.said)) return stop;
     Stop first = afterStepping("p");
     first.said = stop.said + '\n' + first.said;
     return first;
@@ -1570,7 +1870,11 @@ bool Debugger::setVariable(const std::string& name, const std::string& value,
 bool Debugger::selectFrame(size_t which) {
     if (!running()) return false;
 
-    const std::string number = std::to_string(which);
+    // which is the list's index (frames()'s, which leaves out the frames with no source); the debugger is asked by
+    // its own number for that frame, as Black and Grey ask - at a fault the two differ for every frame
+    const std::vector<size_t> numbers =
+        frameNumbers(kind_, kind_ == DebuggerCdb ? ask("k") : dbg_gdbLike(kind_) ? ask("backtrace") : ask("thread backtrace"));
+    const std::string number = std::to_string(which < numbers.size() ? numbers[which] : which);
     std::string said;
     if (kind_ == DebuggerCdb) {
 

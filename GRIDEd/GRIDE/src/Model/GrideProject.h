@@ -157,6 +157,7 @@ namespace Gride { namespace Model {
             Targets = gcnew List<Target>();
             Folders = gcnew List<ProjectFolder^>();
             Configurations = gcnew List<BuildConfiguration^>();
+            placed = gcnew Dictionary<String^, array<String^>^>(StringComparer::OrdinalIgnoreCase);
             DependsOn = gcnew List<String^>();
             ExcludedFiles = gcnew List<String^>();
             Exclude = gcnew List<String^>();
@@ -178,6 +179,7 @@ namespace Gride { namespace Model {
             Vs = nullptr;
             raw = nullptr;
             IsDirty = false;
+            FilesEdited = false;
         }
 
         // ---- identity ---------------------------------------------------------
@@ -189,6 +191,9 @@ namespace Gride { namespace Model {
         property String^ Kind;                // "gride", "ccs7", "ccs3" or "vs"
         property bool IsReadOnly;
         property bool IsDirty;
+        // the file list itself was changed since the last save (a file added, removed or renamed, a folder made): only
+        // then does a save write a list of names as patterns (2026-12-16, the audit's I18)
+        property bool FilesEdited;
         property CcsInfo^ Ccs;
         property VsInfo^ Vs;
 
@@ -355,7 +360,7 @@ namespace Gride { namespace Model {
             ProjectFolder^ f = FindFolder(name);
             if (f == nullptr)
             {
-                f = gcnew ProjectFolder(name); Folders->Add(f); IsDirty = true;
+                f = gcnew ProjectFolder(name); Folders->Add(f); IsDirty = true; FilesEdited = true;
                 // a folder made here is built, as every folder of a GRIDEd project is
                 if (BuildGroups != nullptr) BuildGroups->Add(name);
             }
@@ -424,6 +429,7 @@ namespace Gride { namespace Model {
             String^ rel = ToRelative(abs);
             f->Entries->Add(rel);
             f->Files->Add(rel);
+            FilesEdited = true;
         }
 
         bool AddFile(String^ abs, String^ folderName)
@@ -439,6 +445,7 @@ namespace Gride { namespace Model {
             else if (a->Changed) Apply(a);
             else ResolveFiles();
             IsDirty = true;
+            FilesEdited = true;
             return true;
         }
 
@@ -461,6 +468,7 @@ namespace Gride { namespace Model {
                         f->Files->Remove(f->Entries[i]);
                         f->Entries->RemoveAt(i);
                         IsDirty = true;
+                        FilesEdited = true;
                         return true;
                     }
             return false;
@@ -484,6 +492,7 @@ namespace Gride { namespace Model {
                         f->Entries[i] = ToRelative(newAbs);
                         if (at >= 0) f->Files[at] = f->Entries[i];
                         IsDirty = true;
+                        FilesEdited = true;
                         return true;
                     }
             return false;
@@ -496,6 +505,7 @@ namespace Gride { namespace Model {
             for (int g = 0; g < answer->Groups->Count; g++) GetOrAddFolder(answer->Groups[g])->Entries = answer->Entries[g];
             Exclude = answer->Exclude;
             IsDirty = true;
+            FilesEdited = true;
             ResolveFiles();
             if (!String::IsNullOrEmpty(answer->Note) && Said != nullptr) Said(Name + ": " + answer->Note);
         }
@@ -514,17 +524,66 @@ namespace Gride { namespace Model {
             return Targets->Count == 0 || Targets->Contains(t);
         }
 
-        // returns the configuration, creating a default one when missing
-        BuildConfiguration^ GetConfiguration(String^ config, Target t)
+        // the project's own configuration, or nullptr where it stores none
+        BuildConfiguration^ FindConfiguration(String^ config, Target t)
         {
             String^ key = ConfigName::Make(config, t);
             for each (BuildConfiguration^ c in Configurations)
                 if (String::Compare(c->Key, key, true) == 0) return c;
-            BuildConfiguration^ n = gcnew BuildConfiguration(config, t);
-            Configurations->Add(n);
-            if (!IsReadOnly) IsDirty = true;
-            return n;
+            return nullptr;
         }
+
+        // **The configuration in force: the project's own, else the defaults, made and not kept** (2026-12-16, the
+        // audit's I1). This created the default one, added it and marked the project changed - from a build, a run,
+        // a debug session and Properties - so the next save wrote an entry nobody had set, and that entry hid
+        // Grey's configuration from the build. An entry is added only where the user edits one (Properties).
+        //
+        // **Its folders are the ones the block builds in** (the approval review of WP1.3, F1). The block lays Black's
+        // entry over Grey's "buildConfigurations" (compile 1.15), so where Grey names an output folder and Black's
+        // entry does not, the program is built there - and Run, Debug, Map File, Preprocess File and the Disassembly
+        // pane, which all ask here, looked in out\<Config>\<Target>: "build it first", or an older program run. What is
+        // handed out is a copy with the plan's two folders, so Black's own planner builds in them too. The stored
+        // entry is not touched: the Properties dialog shows and writes Black's own form.
+        BuildConfiguration^ ConfigurationFor(String^ config, Target t)
+        {
+            BuildConfiguration^ own = FindConfiguration(config, t);
+            BuildConfiguration^ c = own != nullptr ? own->Clone() : gcnew BuildConfiguration(config, t);
+            PlaceByBlock(c);
+            return c;
+        }
+
+    private:
+        // The output and object folders of a configuration as the block plans them, asked once for a .pro as it is on
+        // disk (its time is in the key). Nothing where the block does not read the project - a CCS 7.4 or Visual Studio
+        // project, a lone file's, compile.dll missing - or plans nothing for the target: Black's own folders stand.
+        void PlaceByBlock(BuildConfiguration^ c)
+        {
+            if (IsImported || String::IsNullOrEmpty(FilePath)) return;
+            try
+            {
+                if (!String::IsNullOrEmpty(GrideBlock::Block::Problem) || !File::Exists(FilePath)) return;
+                String^ key = c->Key + "|" + File::GetLastWriteTimeUtc(FilePath).Ticks.ToString();
+                array<String^>^ where = nullptr;
+                System::Threading::Monitor::Enter(placed);
+                try { if (!placed->TryGetValue(key, where)) where = nullptr; }
+                finally { System::Threading::Monitor::Exit(placed); }
+                if (where == nullptr)
+                {
+                    GrideBlock::BlockPlan^ plan = GrideBlock::Block::Plan(FilePath, c->Config, ArchOf(c->TargetKind), GrideBlock::BlockAction::Build,
+                                                                          String::Empty, false, String::Empty, false, "Black");
+                    where = gcnew array<String^>{ plan == nullptr || plan->OutputFolder == nullptr ? String::Empty : plan->OutputFolder,
+                                                  plan == nullptr || plan->ObjectFolder == nullptr ? String::Empty : plan->ObjectFolder };
+                    System::Threading::Monitor::Enter(placed);
+                    try { if (placed->Count > 64) placed->Clear(); placed[key] = where; }
+                    finally { System::Threading::Monitor::Exit(placed); }
+                }
+                if (where[0]->Length > 0) c->OutDir = where[0];
+                if (where[1]->Length > 0) c->ObjDir = where[1];
+            }
+            catch (Exception^) { }
+        }
+        Dictionary<String^, array<String^>^>^ placed;   // "Debug|Windows|<the .pro's time>" -> output folder, object folder
+    public:
 
         // ---- load / save --------------------------------------------------------
         static GrideProject^ Load(String^ path)
@@ -586,10 +645,13 @@ namespace Gride { namespace Model {
             JsonValue^ named = j->GetObject("paths");
             if (named != nullptr) for each (String^ k in named->KeyNames) p->Paths[k] = named->GetString(k, String::Empty);
 
+            // an entry the Properties dialog of Setup 1.10.36 and before wrote unasked is not the project's: it is dropped,
+            // and the next save takes it out of the file (BuildConfiguration::IsUnasked)
             JsonValue^ cfgs = j->GetObject("configurations");
             if (cfgs != nullptr)
                 for each (String^ key in cfgs->KeyNames)
-                    p->Configurations->Add(BuildConfiguration::FromJson(key, cfgs->Get(key)));
+                    if (!BuildConfiguration::IsUnasked(key, cfgs->Get(key), p->ProjectDir))
+                        p->Configurations->Add(BuildConfiguration::FromJson(key, cfgs->Get(key)));
 
             p->DependsOn = j->GetStringList("dependsOn");
             p->ExcludedFiles = j->GetStringList("excludeFromBuild");
@@ -620,6 +682,7 @@ namespace Gride { namespace Model {
                     if (!String::IsNullOrWhiteSpace(w)) p->FolderToolchains[name] = w;
                 }
             p->IsDirty = false;
+            p->FilesEdited = false;
             return p;
         }
 
@@ -741,8 +804,10 @@ namespace Gride { namespace Model {
         {
             if (IsReadOnly) return;
             // A list of names is written as patterns when the names are every file of their kind in their folder:
-            // nothing is lost by it at that moment, and the list no longer goes stale (3.4). Output says so.
-            if (!IsImported)
+            // nothing is lost by it at that moment, and the list no longer goes stale (3.4). Output says so. Only on a
+            // save that writes a change of the file list (2026-12-16, the audit's I18): Properties' OK turned
+            // ["main.c", "vectors.asm"] into ["*.c", "*.asm"] on a save the user did not connect with the files.
+            if (!IsImported && FilesEdited)
             {
                 GrideBlock::BlockEntries^ a = nullptr;
                 try { a = GrideBlock::Block::AsPatterns(FilePath, Held()); } catch (Exception^) { }
@@ -752,6 +817,7 @@ namespace Gride { namespace Model {
             JsonWriter::WriteFile(FilePath, j);
             raw = j;
             IsDirty = false;
+            FilesEdited = false;
         }
 
         // Creates the folder skeleton + .pro for File > New > Project
@@ -768,11 +834,7 @@ namespace Gride { namespace Model {
             p->Lang = lang;
             p->Template = templ;
             p->Targets->AddRange(targets);
-            for each (Target t in targets)
-            {
-                p->Configurations->Add(gcnew BuildConfiguration("Debug", t));
-                p->Configurations->Add(gcnew BuildConfiguration("Release", t));
-            }
+            // no configuration is stored for it: the defaults are what a project without one has (2026-12-16)
             return p;
         }
 

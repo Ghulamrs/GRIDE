@@ -67,6 +67,7 @@ namespace Gride { namespace UI {
             needFullRecolor = false;
             modified = false;
             execLine = 0;
+            execFault = false;
             lang = Language::Other;
             fontName = "Consolas"; fontSize = 10.0f;
             editorFont = nullptr;
@@ -586,12 +587,16 @@ namespace Gride { namespace UI {
             box->Focus();
         }
 
-        // line = 0 removes the marker
-        void SetExecutionLine(int line)
+        // line = 0 removes the marker; fault: the program stopped on a fault there (an exception, a signal), marked
+        // in the error colour, not as a step's
+        void SetExecutionLine(int line) { SetExecutionLine(line, false); }
+        void SetExecutionLine(int line, bool fault)
         {
             if (execLine > 0) PaintExecLine(execLine, false);
             execLine = line;
+            execFault = line > 0 && fault;
             gutter->ExecLine = line;
+            gutter->ExecFault = execFault;
             if (line > 0) { GoToLine(line); PaintExecLine(line, true); }    // GoToLine unfolds the line first
             gutter->Invalidate();
         }
@@ -675,6 +680,7 @@ namespace Gride { namespace UI {
         bool modified;
         bool needFullRecolor;   // colouring was asked for before the window handle existed
         int execLine;
+        bool execFault;         // the program stopped on a fault at execLine
         Language lang;
         String^ fontName;
         float fontSize;
@@ -981,6 +987,13 @@ namespace Gride { namespace UI {
             RecolorVisible();
         }
 
+        // a fault's line: the theme's error colour, a quarter of it over the window's
+        static Color FaultBack()
+        {
+            Color e = ThemeManager::Current->ErrorText, w = ThemeManager::Current->Window;
+            return Color::FromArgb((e.R + 3 * w.R) / 4, (e.G + 3 * w.G) / 4, (e.B + 3 * w.B) / 4);
+        }
+
         void PaintExecLine(int line, bool on)
         {
             int start = box->SourceLineStart(line - 1);
@@ -992,7 +1005,7 @@ namespace Gride { namespace UI {
             box->Recolouring = true;
             int s = box->SelectionStart, l = box->SelectionLength;
             box->Select(start, end - start);
-            box->SelectionBackColor = on ? ThemeManager::Current->ExecLine : ThemeManager::Current->Window;
+            box->SelectionBackColor = !on ? ThemeManager::Current->Window : execFault ? FaultBack() : ThemeManager::Current->ExecLine;
             box->Select(s, l);
             box->Recolouring = false;
             coloring = old;

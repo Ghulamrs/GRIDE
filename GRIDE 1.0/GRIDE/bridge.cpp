@@ -424,6 +424,9 @@ struct GRIDEDebugger {
     std::string answer;
     std::string output;
     std::string refusal;
+    // the fault the program stopped on that going on ends it with (WP1.6): the end's cause; and the end said
+    std::string endedBy;
+    std::string endLine;
     // the window's, for the program's lines as a move goes
     GRIDELine onLine;
     void* lineUser;
@@ -1454,7 +1457,10 @@ void afterMoving(GRIDEDebugger* debugger, const editor::Stop& stop, bool itself)
     debugger->locals.clear();
     debugger->stack.clear();
     debugger->looking = 0;
-    if (!stop.stopped) return;
+    if (stop.fatal) debugger->endedBy = stop.fault;
+    if (stop.exited && !stop.fault.empty()) debugger->endedBy = stop.fault;
+    // a crash stop (a fault where the program has no source) is a stop: its stack is there to look at
+    if (!stop.stopped && (stop.fault.empty() || stop.exited || itself)) return;
 
     if (itself) {
         debugger->stack = debugger->shm.frames();
@@ -1463,17 +1469,21 @@ void afterMoving(GRIDEDebugger* debugger, const editor::Stop& stop, bool itself)
 
     debugger->locals = debugger->debugger.locals();
     debugger->stack = debugger->debugger.frames();
+    // a fault is shown where the program's own code is: that frame is the one looked at
+    if (!stop.fault.empty() && stop.frame < debugger->stack.size()) debugger->looking = stop.frame;
 }
 }
 
 void gride_debugger_run(GRIDEDebugger* debugger) {
     if (!debugger) return;
+    debugger->endedBy.clear();
     const bool itself = debugger->shm.running();
     afterMoving(debugger, itself ? debugger->shm.run() : debugger->debugger.run(), itself);
 }
 
 void gride_debugger_run_to_entry(GRIDEDebugger* debugger, const char* file, int line) {
     if (!debugger) return;
+    debugger->endedBy.clear();
     // A Shalimar program's own session: a breakpoint on main's line, which the window's next setting of
     // every breakpoint takes away again
     if (debugger->shm.running()) {
@@ -1554,6 +1564,20 @@ const char* gride_stop_file(GRIDEDebugger* debugger) { return debugger ? debugge
 int gride_stop_line(GRIDEDebugger* debugger) { return debugger ? static_cast<int>(debugger->stop.line) : 0; }
 const char* gride_stop_function(GRIDEDebugger* debugger) { return debugger ? debugger->stop.function.c_str() : ""; }
 const char* gride_stop_said(GRIDEDebugger* debugger) { return debugger ? debugger->stop.said.c_str() : ""; }
+
+const char* gride_stop_fault(GRIDEDebugger* debugger) { return debugger ? debugger->stop.fault.c_str() : ""; }
+
+const char* gride_stop_end_text(GRIDEDebugger* debugger) {
+    if (!debugger) return "";
+    debugger->endLine = editor::dbg_endLine(debugger->stop.status, debugger->endedBy);
+    return debugger->endLine.c_str();
+}
+
+const char* gride_fault_line_text(const char* fault, const char* file, int line, const char* function) {
+    scratch() = editor::dbg_faultLine(fault ? fault : "", file ? file : "", static_cast<size_t>(line < 0 ? 0 : line),
+                                      function ? function : "");
+    return scratch().c_str();
+}
 
 int gride_stop_no_source(GRIDEDebugger* debugger) {
     if (!debugger) return 0;

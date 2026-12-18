@@ -67,8 +67,19 @@
 // the block's and the three outlooks' own planners each had its own list of C++ files. Now one: Definitions::makesCpp,
 // asked by the plan and given to the outlooks as Workspace::cppFileOf. A CCS 3.x project (.pjt) is compiled as CCS
 // compiled it, each file by its name, as the outlooks' CCS 7.4 imports follow the project's --cpp_default.
-#define GRIDE_COMPILE_MINOR 14
-#define GRIDE_COMPILE_NUMBER "1.14"
+//
+// 1.15 (2026-12-16, the audit of the same day, I1-I4): a configuration stored in both forms - Grey's "buildConfigurations"
+// entry and Black's "configurations" entry - is the two merged field by field, Black's over Grey's where it says
+// something, and the log says which fields came from which; an entry of Black's holding only what its Properties
+// dialog wrote unasked is not read. Grey's default output folder is the rule's. A configuration's asmFlags reach the
+// assembler as $(AsmFlags); an "optimise" still in a .pro is said, as not read.
+// Corrected the same day by the approval review of the work package: "c6747.cmd", which Black gave every C6747
+// configuration, is unasked only where the project's folder has no such file - with one it is the project's, and is
+// linked as 1.14 linked it; $(Optimise) stays a placeholder, filled with nothing as it always was and said where a
+// template names it - taken away, it stopped every build of a machine whose toolchain.json names it; a folder with a
+// slash at its end is the same folder, and a list of blank entries says nothing.
+#define GRIDE_COMPILE_MINOR 15
+#define GRIDE_COMPILE_NUMBER "1.15"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
