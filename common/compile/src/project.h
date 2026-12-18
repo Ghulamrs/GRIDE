@@ -26,6 +26,7 @@ struct Configuration {
     bool stored;
     std::string outDir, objDir, linkerCmd, compileFlags, linkFlags, asmFlags, outputName;
     Words includeDirs, libDirs, libs, defines;
+    Words excludeFromBuild;           // the configuration's own, beside the project's (1.17: a CCS project's, per configuration)
     std::string blackEntry;           // the key of Black's entry read ("Debug|Windows"), or ""
     std::string greyEntry;            // the name of Grey's entry read ("Debug"), or ""
     Words fromBlack, fromGrey;        // the fields each form gave, as the .pro spells them, where both forms are read
@@ -61,13 +62,22 @@ struct Project {
 };
 
 // reads a .pro, or a CCS 3.x .pjt as the .pro it means; false with `problem` said when it cannot be read
-bool readProject(const std::string &file, FileSystem &fs, Project &into, std::string &problem);
+// `edits`: GRIDE's own changes to a CCS 3.x project (Request::edits), "" for none
+bool readProject(const std::string &file, FileSystem &fs, Project &into, std::string &problem, const std::string &edits = std::string());
 
 // ccs3.cpp: a Code Composer Studio 3.x project (.pjt). projectText gives a .pro's text as it is and a .pjt's as the
 // .pro it means, with what reading it found to say in `notes`.
 bool isCcs3Project(const std::string &file);
 bool ccs3AsPro(const std::string &pjt, const std::string &file, Json &pro, Words &notes, std::string &problem);
-bool projectText(const std::string &file, FileSystem &fs, std::string &text, Words &notes, std::string &problem);
+bool projectText(const std::string &file, FileSystem &fs, std::string &text, Words &notes, std::string &problem,
+                 const std::string &edits = std::string());
+// GRIDE's own changes to a CCS project laid over the .pro it means (1.17); false, with `problem`, when `edits` is no JSON
+bool applyCcsEdits(Json &pro, const std::string &folder, const std::string &edits, Words &notes, std::string &problem);
+// the file beside a CCS project that holds those changes (gride_compile.h's ccsEditsFile), through `fs`
+bool readCcsEditsFrom(FileSystem &fs, const std::string &project, const std::string &name, const std::string &kind, std::string &edits,
+                      std::string &problem);
+bool writeCcsEditsTo(FileSystem &fs, const std::string &project, const std::string &name, const std::string &kind, const std::string &edits,
+                     std::string &said, std::string &problem);
 
 // ---- the files of a project (3.4) ----
 
@@ -110,9 +120,9 @@ struct BuildSettings {
     bool askNative;
     bool cAsCpp;                      // Options' "Treat .c as .cpp in a C++ project" (1.3)
     Named paths;
-    // The settings file has compiler options: what an outlook gives a project it makes, never a build's (G1).
-    bool newProjectOptions;
-    BuildSettings() : compiler("auto"), windowsRuntime("auto"), askNative(true), cAsCpp(false), newProjectOptions(false) {}
+    // A settings file's "compilerOptions" are what an outlook gives a project it makes, never a build's (G1); 1.16
+    // drops the note every build printed of them (the audit's I17), so nothing here reads them.
+    BuildSettings() : compiler("auto"), windowsRuntime("auto"), askNative(true), cAsCpp(false) {}
 };
 
 // "build.<key>" where it is there; else the old key of the outlook named, then of the other two

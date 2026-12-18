@@ -1,15 +1,19 @@
 # Sample CCS 7.4 projects
 
-Three Code Composer Studio 7.4 projects for the TMS320C6747, shipped as CCS
+Five Code Composer Studio 7.4 projects for the TMS320C6747, shipped as CCS
 left them: `.project`, `.ccsproject`, `.cproject`, the linker command file and
-the sources. GRIDE opens a CCS project folder as it is and writes nothing into
-it; they are here to try that on.
+the sources. GRIDE opens a CCS project folder as it is and never writes CCS's
+files; they are here to try that on. What you change of one in GRIDE - include
+folders, defines, libraries, Compiler Options, its files - is kept in
+`.gride\edits.json` in the project's folder, the one place GRIDE writes there,
+and laid over CCS's (Help: Changing a CCS project in GRIDE).
 
 | folder     | what it is                                                        |
 |------------|-------------------------------------------------------------------|
 | `Hello`    | C: CCS 7.4's own Hello World template - `hello.c`, one `printf`   |
 | `Sample`   | C++: `Math.cpp` over class templates for a vector, a matrix and a quaternion (`Vector.h`, `Matrix.h`, `Quat.h`), printed with `std::cout` |
 | `Timer`    | C and assembly: a timer-driven interrupt - `main.c`, whose `timer_isr` is declared `interrupt`, and `vectors.asm`, the vector table in TI's macro assembly. The same two files as the GRIDE project `examples\projects\c6747-timer` |
+| `MathLib`  | C: a static library - `artifactExtension="lib"` in both configurations - of `mathlib.c` (`ml_gcd`, `ml_isqrt`) and `stats.c` (`ml_mean`, `ml_max`), declared in `mathlib.h`. GRIDE packs its objects with `ar6x` into `MathLib.lib`, links nothing and runs nothing; a program links it by naming it in Libraries to link |
 | `SampleExt`| C++: `Sample` extended - two 3x3 matrices multiplied, a vector's cross, dot and component products, a matrix times a vector, and a rotation about Z; the same three headers grown with the operators it uses |
 
 ## Opening one
@@ -21,7 +25,7 @@ switch in `settings.json` ships on, `"ccs": { "enabled": true }`, and its
 Project > Open starts among the examples while the user's own
 `Documents\GRIDE\projects` holds nothing: choose a project's `.project`, or its
 folder. Black (File > Open > Project / Workspace)
-and Grey (File > Open Project) open the same `.project`, read-only. `"root"`
+and Grey (File > Open Project) open the same `.project`. `"root"`
 may name a CCS install (`C:/ti/ccsv7`); on a machine without CCS it is left
 empty.
 

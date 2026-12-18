@@ -256,9 +256,19 @@ namespace Gride
     public:
         // why a run is turned away before anything is built, or nullptr: another machine's target
         // (whyNotRun), Emulate or Verify off the emulated target
+        // "MathLib is a library (MathLib.lib): nothing to run - link it into a program"; nullptr for a program
+        static String^ LibraryRefusal(GrideProject^ p)
+        {
+            String^ lib = p == nullptr ? nullptr : p->LibraryFile();
+            return lib == nullptr ? nullptr : String::Format("{0} is a library ({1}): nothing to run - link it into a program", p->Name, Path::GetFileName(lib));
+        }
+
         static String^ Refusal(GrideProject^ p, RunHow how)
         {
             TargetInfo^ t = TargetInfo::Get(p->TargetValue);
+            // a library has no program to run (2026-12-17)
+            String^ refused = LibraryRefusal(p);
+            if (refused != nullptr) return refused;
             if (how != RunHow::Run && !t->Emulated)
             {
                 TargetEntry^ emu = EmulatedEntry();

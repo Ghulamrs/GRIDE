@@ -1,6 +1,8 @@
 # The sources of RTS6x's C++ support (toolchain\TI\RTS6x\src\cxx) that grtcxx compiles for x86_64-windows
 # with cpp11, beside grtcxx's own cxx\: the allocation functions and std::nothrow. RTTI, the guards of
 # function-local statics and the pure virtual slot are the Microsoft ABI's (cxx\rtti.cpp, cxx\support.cpp).
+# The sized operator delete and delete[] (grt 1.3): cl calls them by default (??3@YAXPEAX_K@Z), so a C++ object of
+# cl's did not link (the full-scale audit of 2026-12-16, C20).
 cxx/Allocation.cpp
 cxx/BadAlloc.cpp
 cxx/get_new_handler.cpp
@@ -14,3 +16,5 @@ cxx/operator_delete.cpp
 cxx/operator_delete_array.cpp
 cxx/operator_delete_nothrow.cpp
 cxx/operator_delete_array_nothrow.cpp
+cxx/operator_delete_sized.cpp
+cxx/operator_delete_array_sized.cpp

@@ -110,9 +110,17 @@ namespace GrideBlock {
         static property String^ Version { String^ get(); }      // what the DLL beside GRIDE.exe says, or "" when it cannot be used
         static property String^ Expected { String^ get(); }     // the one this GRIDE.exe was built with: "compile 1.0 - plans GRIDE's build commands"
 
+        // The settings file the outlook loaded, which every call reads (compile 1.16, the audit's I6): in a portable copy the
+        // settings.json beside GRIDE.exe. Null or empty: %APPDATA%\GRIDE\settings.json, as before. Set by the outlook when
+        // it loads its settings; nothing of the DLL is touched by setting it.
+        static property String^ SettingsFile;
+
         // a plan for one project; `outlook` is the head's last word ("Black 1.5.0"), `arch` toolchain.json's
         static BlockPlan^ Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
                                bool native, String^ workspaceFolder, bool showCommands, String^ outlook);
+        // the same for a CCS 3.x project with GRIDE's own changes to it, the JSON of its "edits" in the workspace (compile 1.17)
+        static BlockPlan^ Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
+                               bool native, String^ workspaceFolder, bool showCommands, String^ outlook, String^ edits);
 
         // A project's files by pattern (design 3.4): the outlooks expand no pattern themselves. Each is null when the
         // block cannot be used. `held` is what the outlook's own model has, which may be ahead of the .pro.
@@ -130,6 +138,18 @@ namespace GrideBlock {
         // GRIDE does not honour of a .pjt added to `notes`. Null when the block cannot be used; an IOException when
         // the file cannot be read as a project.
         static String^ ProjectText(String^ project, List<String^>^ notes);
+        // the same with GRIDE's own changes to a .pjt laid over it: `edits` the JSON of its "edits" (compile 1.17), null for none
+        static String^ ProjectText(String^ project, String^ edits, List<String^>^ notes);
+
+        // **GRIDE's changes to a CCS project, in the file beside it** (compile 1.17, gride_compile.h's ccsEditsFile):
+        // <folder>\.gride\edits.json, a .pjt's <folder>\.gride\<name>.edits.json. `kind`: "ccs7" or "ccs3".
+        static String^ CcsEditsFile(String^ project);
+        // the edits' JSON, "" for none; null, with `problem` said, when the file is there and cannot be taken (CCS's
+        // own values then stand)
+        static String^ ReadCcsEdits(String^ project, String^ name, String^ kind, String^% problem);
+        // written where they differ, taken away when none ("" or "{}"); one there that cannot be taken is kept as
+        // .bad first. `said`: what was done, "" for nothing. False, with `problem` said, when it cannot be written
+        static bool WriteCcsEdits(String^ project, String^ name, String^ kind, String^ edits, String^% said, String^% problem);
     private:
         static String^ problem;
         static bool looked;

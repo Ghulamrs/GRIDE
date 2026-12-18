@@ -81,6 +81,18 @@ std::map<std::string, std::string> userNames();
 // the first of the files that makes a project C++, or "" (compile 1.14): the one rule of the three planners
 std::string cppFileOf(const std::vector<std::string>& files);
 
+// **GRIDE's changes to a CCS project, in the file beside it** (compile 1.17, the user's "file beside the project"):
+// <folder>\.gride\edits.json, shared by the three outlooks. `folder` is the CCS project's folder, `name` its name,
+// `kind` "ccs7" (7.4 / 5.5). The path, as Windows writes it, for what is said.
+std::string ccsEditsFile(const std::string& folder);
+// The edits it holds as JSON, "" for none or no file; false, with `problem`, when the file cannot be taken (or the
+// block is not there) - CCS's own values then stand.
+bool readCcsEdits(const std::string& folder, const std::string& name, const std::string& kind, std::string& edits, std::string& problem);
+// Written only when it would differ; taken away for none; a file that cannot be taken kept as .bad first. `said`:
+// what was done, or ""; false, with `problem`, when it cannot be written.
+bool writeCcsEdits(const std::string& folder, const std::string& name, const std::string& kind, const std::string& edits,
+                   std::string& said, std::string& problem);
+
 }
 }
 

@@ -396,6 +396,26 @@ std::map<std::string, std::string> userNames() {
     return workspace.userNames();
 }
 
+std::string ccsEditsFile(const std::string& folder) {
+    if (!problem().empty()) return native(path::join(folder, ".gride/edits.json"));
+    return bc::ccsEditsFile(native(folder));
+}
+
+bool readCcsEdits(const std::string& folder, const std::string& name, const std::string& kind, std::string& edits, std::string& problem_) {
+    edits.clear();
+    problem_.clear();
+    if (!problem().empty()) { problem_ = problem() + " - GRIDE's changes to the CCS project cannot be read, CCS's own values stand"; return false; }
+    return bc::readCcsEdits(native(folder), name, kind, edits, problem_);
+}
+
+bool writeCcsEdits(const std::string& folder, const std::string& name, const std::string& kind, const std::string& edits,
+                   std::string& said, std::string& problem_) {
+    said.clear();
+    problem_.clear();
+    if (!problem().empty()) { problem_ = problem() + " - GRIDE's changes to the CCS project cannot be written"; return false; }
+    return bc::writeCcsEdits(native(folder), name, kind, edits, said, problem_);
+}
+
 std::string cppFileOf(const std::vector<std::string>& files) {
     if (!problem().empty()) return std::string();
     bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
@@ -530,6 +550,13 @@ bool withFile(const std::string&, const Entries&, const std::string&, const std:
 bool withoutFile(const std::string&, const Entries&, const std::string&, Entries&) { return false; }
 bool renamed(const std::string&, const Entries&, const std::string&, const std::string&, Entries&) { return false; }
 bool asPatterns(const std::string&, const Entries&, Entries&) { return false; }
+std::string ccsEditsFile(const std::string& folder) { return path::join(folder, ".gride/edits.json"); }
+bool readCcsEdits(const std::string&, const std::string&, const std::string&, std::string& edits, std::string& problem) {
+    edits.clear(); problem = "compile.dll is for Windows - GRIDE's changes to the CCS project cannot be read"; return false;
+}
+bool writeCcsEdits(const std::string&, const std::string&, const std::string&, const std::string&, std::string& said, std::string& problem) {
+    said.clear(); problem = "compile.dll is for Windows - GRIDE's changes to the CCS project cannot be written"; return false;
+}
 
 }
 }

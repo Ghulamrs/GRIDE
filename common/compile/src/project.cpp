@@ -154,7 +154,8 @@ Configuration Project::configuration(const std::string &config, const TargetDef 
         took.push_back(dirKeys[i]);
     }
     struct ListField { const char *key; Words *into; };
-    const ListField lists[] = { { "includeDirs", &c.includeDirs }, { "libDirs", &c.libDirs }, { "libs", &c.libs }, { "defines", &c.defines } };
+    const ListField lists[] = { { "includeDirs", &c.includeDirs }, { "libDirs", &c.libDirs }, { "libs", &c.libs }, { "defines", &c.defines },
+                                { "excludeFromBuild", &c.excludeFromBuild } };
     for (size_t i = 0; i < sizeof lists / sizeof *lists; ++i) {
         Words v = saidList(j->get(lists[i].key));
         if (v.empty()) continue;
@@ -195,10 +196,10 @@ std::string Project::option(const Definitions &d, const std::string &config, con
     return o ? o->defaultFor(config) : std::string();
 }
 
-bool readProject(const std::string &file, FileSystem &fs, Project &p, std::string &problem) {
+bool readProject(const std::string &file, FileSystem &fs, Project &p, std::string &problem, const std::string &edits) {
     std::string text;
     Words notes;
-    if (!projectText(file, fs, text, notes, problem)) return false;
+    if (!projectText(file, fs, text, notes, problem, edits)) return false;
     if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
     std::string error;
     Json root = Json::parse(text, error);
@@ -255,11 +256,13 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
 
     // **A key nothing reads is said, not dropped in silence** (the user trial of Setup 1.10.5, G3: a "linkOptions"
     // a user wrote did nothing and nothing said so). The outlooks' own keys - "open", the file an outlook shows
-    // first - are known too.
+    // first - are known too, and (1.16, the audit's I5) Grey's "activeConfiguration" and the project's own "indent" and
+    // "tabs", which the outlooks write and docs\Settings_Files.html lists: no build reads them, and none should warn.
     static const char *const known[] = { "name", "toolchain", "arch", "language", "template", "targets", "emulateOnly",
                                          "include", "libraries", "exclude", "excludeFromBuild", "dependsOn", "paths",
                                          "options", "configurations", "buildConfigurations", "groups", "build", "open",
-                                         "version", "description", "comment", "defines" };
+                                         "version", "description", "comment", "defines",
+                                         "activeConfiguration", "indent", "tabs" };
     for (size_t i = 0; i < root.size(); ++i) {
         const std::string k = root.keyAt(i);
         bool seen = false;
@@ -486,8 +489,6 @@ BuildSettings readBuildSettings(const Json &settings, const std::string &outlook
     const Json &build = settings.get("build");
     s.paths = named(build.has("paths") ? build.get("paths") : settings.get("paths"));
     if (s.compiler.empty()) s.compiler = "auto";
-    s.newProjectOptions = settings.has("compilerOptions") || settings.has("CompilerOptions") ||
-                          settings.get("environment").has("compilerOptions") || build.has("compilerOptions");
     return s;
 }
 

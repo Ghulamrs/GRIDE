@@ -799,6 +799,109 @@ void gride_project_remember_configuration(GRIDEProject* project, int config) {
     if (project) project->project.rememberConfiguration(config == GRIDE_CONFIG_RELEASE ? editor::ConfigRelease : editor::ConfigDebug);
 }
 
+// ---- GRIDE's changes to a CCS project (2026-12-17, the user's "Keep changes in workspace") ----
+
+namespace {
+editor::Configuration whichConfig(int config) { return config == GRIDE_CONFIG_RELEASE ? editor::ConfigRelease : editor::ConfigDebug; }
+
+// the outcome a change leaves for gride_outcome_message
+int changed(GRIDEProject* project, bool ok, const std::string& said, const std::string& error) {
+    project->last = editor::Outcome();
+    project->last.ok = ok;
+    // a change the edits file could not take is in effect, and said not to be kept (the review of 2026-12-17, F8)
+    project->last.message = !ok ? error : project->project.ccsUnkept() ? project->project.ccsUnkeptNote()
+                          : project->project.ccsWrote() ? said : "nothing changed - .gride\\edits.json not written";
+    return ok ? 1 : 0;
+}
+}
+
+const char* gride_project_ccs_libraries(GRIDEProject* project, int config) {
+    scratch() = project && project->project.isCcs() ? joinedList(project->project.ccsLibraries(whichConfig(config))) : std::string();
+    return scratch().c_str();
+}
+
+int gride_project_set_ccs_libraries(GRIDEProject* project, int config, const char* line) {
+    if (!project || !project->project.isCcs()) return 0;
+    std::string error;
+    const std::vector<std::string> wanted = splitList(line);
+    if (wanted == project->project.ccsLibraries(whichConfig(config)))
+        return changed(project, true, "the libraries are unchanged - nothing written", error);
+    bool ok = project->project.setCcsLibraries(whichConfig(config), wanted, error);
+    return changed(project, ok, "libraries kept as GRIDE's change in .gride\\edits.json - CCS's files are not written", error);
+}
+
+char* gride_project_library_warnings(GRIDEProject* project, const char* line) {
+    std::string said;
+    if (project && project->project.loaded()) {
+        const std::vector<std::string> lines = project->project.libraryWarnings(splitList(line));
+        for (size_t i = 0; i < lines.size(); ++i) said += lines[i] + "\n";
+    }
+    return give(said);
+}
+
+const char* gride_project_ccs_includes(GRIDEProject* project, int config) {
+    scratch() = project && project->project.isCcs() ? joinedList(project->project.ccsIncludes(whichConfig(config))) : std::string();
+    return scratch().c_str();
+}
+
+int gride_project_set_ccs_includes(GRIDEProject* project, int config, const char* line) {
+    if (!project || !project->project.isCcs()) return 0;
+    std::string error;
+    bool ok = project->project.setCcsIncludes(whichConfig(config), splitList(line), error);
+    return changed(project, ok, "include folders kept as GRIDE's change in .gride\\edits.json - CCS's files are not written", error);
+}
+
+char* gride_project_ccs_changes(GRIDEProject* project) {
+    std::string all;
+    if (project && project->project.isCcs()) {
+        const std::vector<std::string> rows = project->project.ccsChanges();
+        for (size_t i = 0; i < rows.size(); ++i) all += rows[i] + "\n";
+    }
+    return give(all);
+}
+
+int gride_project_ccs_revert(GRIDEProject* project, const char* key) {
+    if (!project || !project->project.isCcs()) return 0;
+    std::string error;
+    const std::string k = key ? key : "";
+    bool ok = project->project.ccsRevert(k, error);
+    return changed(project, ok, k.empty() ? "every value is CCS's again - .gride\\edits.json taken away"
+                                          : "back to CCS's value", error);
+}
+
+const char* gride_project_ccs_option_of_ccs(GRIDEProject* project, int config, const char* id) {
+    scratch().clear();
+    if (project && project->project.isCcs() && id)
+        scratch() = editor::Project::ccsOptionsOf(project->project.ccsAsCcsSays()).value(whichConfig(config), id);
+    return scratch().c_str();
+}
+
+int gride_project_set_excluded(GRIDEProject* project, const char* absolute, int config, int excluded) {
+    if (!project || !project->project.isCcs() || !absolute) return 0;
+    std::string error;
+    bool ok = project->project.setCcsExcluded(absolute, whichConfig(config), excluded != 0, error);
+    const std::string name = editor::path::filename(absolute), cfg = config == GRIDE_CONFIG_RELEASE ? "Release" : "Debug";
+    return changed(project, ok, excluded ? name + " is left out of " + cfg + "'s build - GRIDE's change, kept in .gride\\edits.json"
+                                         : name + " is built in " + cfg + " - GRIDE's change, kept in .gride\\edits.json", error);
+}
+
+char* gride_project_ccs_said(GRIDEProject* project) {
+    return give(project && project->project.isCcs() ? project->project.takeCcsSaid() : std::string());
+}
+
+int gride_project_builds_file(GRIDEProject* project, const char* absolute, int config) {
+    return project && absolute && project->project.builds(absolute, whichConfig(config)) ? 1 : 0;
+}
+
+int gride_project_is_library(GRIDEProject* project, int config) {
+    return project && project->project.isLibrary(whichConfig(config)) ? 1 : 0;
+}
+
+const char* gride_project_library_file(GRIDEProject* project, int config) {
+    scratch() = project ? project->project.libraryFile(whichConfig(config)) : std::string();
+    return scratch().c_str();
+}
+
 int gride_project_runs_as_project(GRIDEProject* project, const char* source) {
     if (!project || !source) return 0;
     return static_cast<int>(project->project.runsAsProject(source));
@@ -1038,7 +1141,15 @@ int gride_project_set_includes(GRIDEProject* project, const char* line) {
 
 int gride_project_set_libraries(GRIDEProject* project, const char* line) {
     if (!project) return 0;
-    project->project.setLibraries(splitList(line));
+    // the .pro's project-wide "libraries", and nothing written when the list is what it was
+    const std::vector<std::string> wanted = splitList(line);
+    if (wanted == project->project.libraries()) {
+        project->last = editor::Outcome();
+        project->last.ok = true;
+        project->last.message = "the project's libraries are unchanged - nothing written";
+        return 1;
+    }
+    project->project.setLibraries(wanted);
     project->last = editor::saveProject(project->project);
     return project->last.ok ? 1 : 0;
 }
@@ -2052,6 +2163,9 @@ char* gride_project_outputs(GRIDEProject* project, const char* arch, int config)
         editor::block::outputs(askedOf(project, arch, config), program, objects);
         return give(program + "\n" + objects);
     }
+    // a CCS library configuration: the .lib ar6x writes (compile.cpp, makeTiProgram)
+    const std::string library = project->project.libraryFile(config == GRIDE_CONFIG_RELEASE ? editor::ConfigRelease : editor::ConfigDebug);
+    if (!library.empty()) return give(library + "\n");
     // White's own planner: the program it names; on the C6747 the .out beside it (compile.cpp, makeTiProgram)
     program = project->program.empty() ? project->project.targetProgram() : project->program;
     if (arch && std::string(arch) == "tms6747") {
@@ -2629,8 +2743,18 @@ const char* gride_options_preview(GRIDEProject* project, int config, int tab, co
 int gride_options_commit(GRIDEProject* project) {
     if (!project || !project->project.loaded())
         return editor::settings::rememberCompilerOptions(draftOf(project).toJson()) ? 1 : 0;
-    // A CCS project's options are CCS's to write; the dialog shows them and changes nothing.
-    if (project->project.isCcs()) return 0;
+    // A CCS project's files are CCS's and stay unwritten: what differs from its reading is kept as GRIDE's change in
+    // the file beside the project, .gride\edits.json (2026-12-18, the user's "one file beside the project").
+    if (project->project.isCcs()) {
+        std::string error;
+        bool ok = project->project.setCcsCompilerOptions(project->draft, error);
+        project->last = editor::Outcome();
+        project->last.ok = ok;
+        project->last.message = !ok ? error : project->project.ccsUnkept() ? project->project.ccsUnkeptNote()
+                              : project->project.ccsWrote() ? "compiler options kept as GRIDE's change in .gride\\edits.json - CCS's files are not written"
+                                                                          : "compiler options unchanged - .gride\\edits.json not written";
+        return ok ? 1 : 0;
+    }
     project->project.setCompilerOptions(project->draft);
     project->last = editor::saveProject(project->project);
     return project->last.ok ? 1 : 0;

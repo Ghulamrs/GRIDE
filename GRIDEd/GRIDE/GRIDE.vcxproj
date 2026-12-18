@@ -168,6 +168,7 @@
     <ClInclude Include="src\Core\TextFile.h" />
     <ClInclude Include="src\Model\BuildConfiguration.h" />
     <ClInclude Include="src\Model\CcsProjectReader.h" />
+    <ClInclude Include="src\Model\CcsEdits.h" />
     <ClInclude Include="src\Model\CcsReading.h" />
     <ClInclude Include="src\Model\GrideProject.h" />
     <ClInclude Include="src\Model\VsProjectReader.h" />

@@ -15,6 +15,8 @@ namespace Gride { namespace UI {
         blockProblem = GrideBlock::Block::Problem;
         String^ warning;
         settings = SettingsManager::Load(warning);
+        // the block reads the settings file Black loaded - beside GRIDE.exe in a portable copy (compile 1.16, the audit's I6)
+        GrideBlock::Block::SettingsFile = settings->FilePath;
         workspace = nullptr;
         lone = nullptr;
         looseBreakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
@@ -185,6 +187,9 @@ namespace Gride { namespace UI {
         classView = gcnew ClassViewPane();
         symbols = gcnew GrideSymbols::ProjectSymbols();
         symbols->FindInclude = gcnew GrideSymbols::IncludeResolver(this, &MainForm::ResolveInclude);   // headers, as Open Document finds them
+        // the file that defines each project's main, marked in the explorer from the same symbols (2026-12-17)
+        explorer->Symbols = symbols;
+        explorer->EntryActivated += gcnew NavigateColumnHandler(this, &MainForm::OnNavigateTo);
         classView->Navigate += gcnew NavigateHandler(this, &MainForm::OnNavigate);
         filesPane = gcnew FilesPane();
         filesPane->FileActivated += gcnew FileActivatedHandler(this, &MainForm::OnExplorerFileActivated);
@@ -373,6 +378,7 @@ namespace Gride { namespace UI {
         rightArea->ApplyTheme();
         bottomArea->ApplyTheme();
         docs->ApplyTheme();
+        explorer->MarkEntryPoints(true);      // the main() mark in the theme's accent colour
         docs->Start->Build(settings->Recent->Workspaces);
         if (findDialog != nullptr) ThemeManager::Apply(findDialog);
         Invalidate(true);
@@ -503,6 +509,9 @@ namespace Gride { namespace UI {
         cbTarget->Enabled = !engine->IsBuilding;
         UpdateTitle();
         if (btnStart != nullptr) UpdateStatus();
+        // the main() marks follow the symbols as they are read and typed, and the configuration: a look-up, and the
+        // tree touched only where a mark changed
+        if (explorer->Visible) explorer->MarkEntryPoints(false);
     }
 
     // =========================================================================

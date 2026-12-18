@@ -8,5 +8,9 @@
 //
 // 1.1 (2026-11-25): an uncaught exception's type and what() on stderr, the buffered output written first.
 //
+// 1.3 (2026-12-16): what objects cl compiled call that grt did not have - the sized operator delete and delete[], and
+// the UCRT's __stdio_common_* behind <stdio.h>'s inline wrappers (compat\stdio_common.cpp; the full-scale audit of
+// 2026-12-16, C20).
+//
 // C++ and not C: c90 refuses a file that defines no function, and this one defines none.
-extern "C" const char __grt_version[] = "grt 1.2 - GRIDE's Windows x64 run-time";
+extern "C" const char __grt_version[] = "grt 1.3 - GRIDE's Windows x64 run-time";

@@ -120,6 +120,7 @@ namespace Gride
         literal String^ TmsAssembler       = "tms.asm6x";
         literal String^ TmsLinker          = "tms.lnk6x";
         literal String^ TmsNativeLinker    = "tms.tilnk6x";    // TI's lnk6x, offered when RIDE's fails
+        literal String^ TmsArchiver        = "tms.ar6x";       // ar6x: a CCS library project's objects into its .lib
         literal String^ TmsRuntime         = "tms.rts6747";
         literal String^ TmsSimulator       = "tms.vm6747";      // the emulator, which runs the assembly
         literal String^ TmsSim             = "tms.sim6747";     // the simulator, which runs the linked .out
@@ -151,6 +152,7 @@ namespace Gride
                 gcnew ToolBinding(TmsAssembler, "TMS6747", true, TargetKind::TMS6747, "assembler", "assemble"),
                 gcnew ToolBinding(TmsLinker, "TMS6747", true, TargetKind::TMS6747, "linker", "link"),
                 gcnew ToolBinding(TmsNativeLinker, "TMS6747", true, TargetKind::TMS6747, "nativeLinker", "link"),
+                gcnew ToolBinding(TmsArchiver, "TMS6747", true, TargetKind::TMS6747, "archiver", "archive"),
                 gcnew ToolBinding(TmsRuntime, "Runtime", true, TargetKind::TMS6747, "runtime", ""),
                 gcnew ToolBinding(TmsSimulator, "TMS6747", true, TargetKind::TMS6747, "emulator", "launch"),
                 gcnew ToolBinding(TmsSim, "TMS6747", true, TargetKind::TMS6747, "simulator", "simulate"),
@@ -691,6 +693,124 @@ namespace Gride
         }
     };
 
+    // ---- GRIDE's own changes to a CCS project (2026-12-17, the user's "Keep changes in workspace") ----------------
+    // A CCS project stays CCS's: its .project, .cproject, .ccsproject and .pjt are never written. What the user changes
+    // in GRIDE is kept here, in the project's state, and laid over what the CCS files say each time they are read; a
+    // value nobody changed is still CCS's. The shape is the three outlooks' own:
+    //   "edits": { "files": { "add": [...], "remove": [...] },
+    //              "configurations": { "Debug": { "includes": {"add","remove"}, "defines": {"add","remove"},
+    //                                             "options": { "<compiler option id>": "value" },
+    //                                             "exclude": {"add","remove"} }, "Release": {...} } }
+    // Paths with '/', relative to the project's folder when inside it; defines as exact text.
+    [DataContract(Name = "editList", Namespace = "")]
+    public ref class CcsEditList
+    {
+    public:
+        [DataMember(Name = "add", Order = 0, EmitDefaultValue = false)] property List<String^>^ Add;
+        [DataMember(Name = "remove", Order = 1, EmitDefaultValue = false)] property List<String^>^ Remove;
+        property bool IsEmpty { bool get() { return (Add == nullptr || Add->Count == 0) && (Remove == nullptr || Remove->Count == 0); } }
+        property int Count { int get() { return (Add == nullptr ? 0 : Add->Count) + (Remove == nullptr ? 0 : Remove->Count); } }
+        // nullptr where it holds nothing, its empty halves dropped: what is written
+        static CcsEditList^ Tidy(CcsEditList^ l)
+        {
+            if (l == nullptr) return nullptr;
+            if (l->Add != nullptr && l->Add->Count == 0) l->Add = nullptr;
+            if (l->Remove != nullptr && l->Remove->Count == 0) l->Remove = nullptr;
+            return l->IsEmpty ? nullptr : l;
+        }
+    };
+
+    [DataContract(Name = "configurationEdits", Namespace = "")]
+    public ref class CcsConfigEdits
+    {
+    public:
+        [DataMember(Name = "includes", Order = 0, EmitDefaultValue = false)] property CcsEditList^ Includes;
+        [DataMember(Name = "defines", Order = 1, EmitDefaultValue = false)] property CcsEditList^ Defines;
+        [DataMember(Name = "options", Order = 2, EmitDefaultValue = false)] property Dictionary<String^, String^>^ Options;
+        [DataMember(Name = "exclude", Order = 3, EmitDefaultValue = false)] property CcsEditList^ Exclude;
+        // the libraries the configuration links, against CCS's (its options' libraries and the project's own .lib/.a/.obj)
+        [DataMember(Name = "libraries", Order = 4, EmitDefaultValue = false)] property CcsEditList^ Libraries;
+        property bool IsEmpty
+        {
+            bool get()
+            {
+                return (Includes == nullptr || Includes->IsEmpty) && (Defines == nullptr || Defines->IsEmpty) &&
+                       (Options == nullptr || Options->Count == 0) && (Exclude == nullptr || Exclude->IsEmpty) &&
+                       (Libraries == nullptr || Libraries->IsEmpty);
+            }
+        }
+    };
+
+    [DataContract(Name = "edits", Namespace = "")]
+    public ref class CcsEdits
+    {
+    public:
+        [DataMember(Name = "files", Order = 0, EmitDefaultValue = false)] property CcsEditList^ Files;
+        [DataMember(Name = "configurations", Order = 1, EmitDefaultValue = false)] property Dictionary<String^, CcsConfigEdits^>^ Configurations;
+
+        property bool IsEmpty
+        {
+            bool get()
+            {
+                if (Files != nullptr && !Files->IsEmpty) return false;
+                if (Configurations != nullptr) for each (KeyValuePair<String^, CcsConfigEdits^> kv in Configurations) if (kv.Value != nullptr && !kv.Value->IsEmpty) return false;
+                return true;
+            }
+        }
+
+        // a configuration's changes, by its name (case aside); made when `make`
+        CcsConfigEdits^ For(String^ config, bool make)
+        {
+            if (Configurations != nullptr)
+                for each (KeyValuePair<String^, CcsConfigEdits^> kv in Configurations)
+                    if (String::Equals(kv.Key, config, StringComparison::OrdinalIgnoreCase) && kv.Value != nullptr) return kv.Value;
+            if (!make) return nullptr;
+            if (Configurations == nullptr) Configurations = gcnew Dictionary<String^, CcsConfigEdits^>();
+            CcsConfigEdits^ c = gcnew CcsConfigEdits();
+            Configurations[config] = c;
+            return c;
+        }
+
+        // nothing that says nothing: empty lists, empty configurations, nullptr when nothing is changed at all
+        static CcsEdits^ Tidy(CcsEdits^ e)
+        {
+            if (e == nullptr) return nullptr;
+            e->Files = CcsEditList::Tidy(e->Files);
+            if (e->Configurations != nullptr)
+            {
+                List<String^>^ empty = gcnew List<String^>();
+                for each (KeyValuePair<String^, CcsConfigEdits^> kv in e->Configurations)
+                {
+                    CcsConfigEdits^ c = kv.Value;
+                    if (c != nullptr)
+                    {
+                        c->Includes = CcsEditList::Tidy(c->Includes);
+                        c->Defines = CcsEditList::Tidy(c->Defines);
+                        c->Exclude = CcsEditList::Tidy(c->Exclude);
+                        c->Libraries = CcsEditList::Tidy(c->Libraries);
+                        if (c->Options != nullptr && c->Options->Count == 0) c->Options = nullptr;
+                    }
+                    if (c == nullptr || c->IsEmpty) empty->Add(kv.Key);
+                }
+                for each (String^ k in empty) e->Configurations->Remove(k);
+                if (e->Configurations->Count == 0) e->Configurations = nullptr;
+            }
+            return e->IsEmpty ? nullptr : e;
+        }
+
+        static CcsEdits^ Copy(CcsEdits^ e) { return e == nullptr ? nullptr : JsonClone<CcsEdits>(e); }
+
+        // the JSON the block reads (compile 1.17's "edits"): nullptr for none
+        static String^ ToJson(CcsEdits^ e)
+        {
+            if (e == nullptr || e->IsEmpty) return nullptr;
+            DataContractJsonSerializer^ ser = JsonSerializerFor<CcsEdits>();
+            MemoryStream^ ms = gcnew MemoryStream();
+            ser->WriteObject(ms, e);
+            return Encoding::UTF8->GetString(ms->ToArray());
+        }
+    };
+
     // RIDE's ccs.projects.<dir>: GRIDE's own state for a CCS project, never written into CCS's files
     [DataContract(Name = "ccsProject", Namespace = "")]
     public ref class CcsProjectState
@@ -701,6 +821,8 @@ namespace Gride
         [DataMember(Name = "emulateOnly", Order = 2, EmitDefaultValue = false)] property bool EmulateOnly;
         // the compiler word chosen for it (R12; GRIDEd's R13 kept it too): "" or auto for the files' own
         [DataMember(Name = "toolchain", Order = 3, EmitDefaultValue = false)] property String^ Toolchain;
+        // GRIDE's own changes to a CCS project are not kept here but in the file beside it, which the three outlooks
+        // share (.gride\edits.json; the user, 2026-12-18): an "edits" an earlier build wrote here is not read
     };
 
     [DataContract(Name = "settings", Namespace = "")]
@@ -1081,12 +1203,16 @@ namespace Gride
             catch (Exception^) { }
             return Path::Combine(System::Environment::GetFolderPath(System::Environment::SpecialFolder::ApplicationData), "GRIDE");
         }
-        static String^ SettingsPath() { return Path::Combine(SettingsFolder(), "settings.json"); }
+        // The file Load read, once it has: Save, the build's named paths, Options' line and the block (MainForm,
+        // Block::SettingsFile) then use that one file, where a settings.json put beside GRIDE.exe or taken from
+        // there while Grey runs would have had Grey save to one file and the build read the other.
+        static String^ SettingsPath() { return loadedPath != nullptr ? loadedPath : Path::Combine(SettingsFolder(), "settings.json"); }
 
         static IdeSettings^ Load(String^% warning)
         {
             warning = nullptr;
-            String^ path = SettingsPath();
+            String^ path = Path::Combine(SettingsFolder(), "settings.json");
+            loadedPath = path;
             IdeSettings^ s = nullptr;
             if (File::Exists(path))
             {
@@ -1106,6 +1232,10 @@ namespace Gride
             return s;
         }
 
+    private:
+        static String^ loadedPath = nullptr;     // set by Load; null before it
+
+    public:
         bool Save(String^% error)
         {
             error = nullptr;

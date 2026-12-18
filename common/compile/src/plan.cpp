@@ -143,6 +143,8 @@ private:
     std::string filled(const std::string &entry);
     Words filled(const Words &entries);
     std::string inProject(const std::string &entry) { return combine(p_.folder, filled(entry)); }
+    // a file the project leaves out of every build, or the configuration out of its own (1.17)
+    bool leftOut(const std::string &relative) const { return excluded(p_.excludeFromBuild, relative) || excluded(c_.excludeFromBuild, relative); }
     void makeNames();
 
     bool usesArch(const ToolDef &tool) const { return !tool.archFlag.empty(); }
@@ -494,7 +496,13 @@ Plan Planner::run() {
     t_ = d_.target(r_.target);
     if (!t_) { error("toolchain.json knows no target \"" + r_.target + "\""); return plan_; }
     std::string why;
-    if (!readProject(r_.project, cx_.fs, p_, why)) { error(why, r_.project); return plan_; }
+    // a .pjt's changes made in GRIDE: as the outlook gives them, else from the file beside the project (ccsEditsFile)
+    std::string edits = r_.edits;
+    if (edits.empty() && isCcs3Project(r_.project)) {
+        std::string unread;
+        if (!readCcsEditsFrom(cx_.fs, r_.project, stem(r_.project), "ccs3", edits, unread)) { edits.clear(); note(unread); }
+    }
+    if (!readProject(r_.project, cx_.fs, p_, why, edits)) { error(why, r_.project); return plan_; }
     treatCAsCpp(p_, cx_.settings, d_);
     // A configuration has a name and a kind. The kind is Debug unless the name says Release (Grey's rule, which
     // lets a project name its own - "Release-small"); the Compiler Options, the libraries and the linker's flags
@@ -521,10 +529,6 @@ Plan Planner::run() {
     plan_.outputFolder = outDir_;
     plan_.objectFolder = objDir_;
     std::string programName = c_.outputName.empty() ? p_.programName() : c_.outputName;
-    // G1 of the user trial: a settings file's compiler options were taken for a build's, and nothing said otherwise.
-    if (cx_.settings.newProjectOptions)
-        note("the settings' \"compilerOptions\" are what an outlook gives a project it makes; this build takes " +
-             leaf(p_.file) + "'s own options");
     for (size_t i = 0; i < p_.readNotes.size(); ++i) note(leaf(p_.file) + ": " + p_.readNotes[i]);
     // 1.15: a configuration stored in both forms says which fields each gave (the audit's I1), and Black's "optimise",
     // which no command ever took, is said once (I3)
@@ -603,7 +607,7 @@ Plan Planner::run() {
         const ProjectFile &f = all.files[i];
         if (f.missing) continue;
         const bool header = d_.header(f.path) != 0;
-        if (!header && (!d_.languageOf(f.path) || !p_.builds(f.group) || excluded(p_.excludeFromBuild, f.relative))) continue;
+        if (!header && (!d_.languageOf(f.path) || !p_.builds(f.group) || leftOut(f.relative))) continue;
         addOnce(fileDirs_, parent(f.path));
         if (!header) continue;
         if (standardHeaderName(lower(leaf(f.path)))) addOnce(standardDirs, parent(f.path));
@@ -636,12 +640,12 @@ Plan Planner::run() {
         const ProjectFile &f = all.files[i];
         if (!d_.makesCpp(f.path)) continue;
         // a header listed anywhere; a source only where the build takes it
-        if (!d_.languageOf(f.path) || (p_.builds(f.group) && !excluded(p_.excludeFromBuild, f.relative))) cppFile_ = f.relative;
+        if (!d_.languageOf(f.path) || (p_.builds(f.group) && !leftOut(f.relative))) cppFile_ = f.relative;
     }
     for (size_t i = 0; i < all.files.size(); ++i) {
         const ProjectFile &f = all.files[i];
         if (d_.header(f.path)) { if (!f.missing) headers.push_back(f.path); continue; }
-        if (!p_.builds(f.group) || excluded(p_.excludeFromBuild, f.relative)) continue;
+        if (!p_.builds(f.group) || leftOut(f.relative)) continue;
         // A linker command file among the project's files is the project's (1.5): Grey adds board.cmd to a C6747
         // project as a file, and the block linked GRIDE's flat memory all the same. A .cmd is also a batch script on
         // this machine, so only one that speaks of MEMORY or SECTIONS is taken.

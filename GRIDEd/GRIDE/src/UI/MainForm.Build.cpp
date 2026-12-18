@@ -337,11 +337,25 @@ namespace Gride { namespace UI {
     // =========================================================================
     //  Debug
     // =========================================================================
+    // **A CCS library has nothing to run** (2026-12-17): Run, Emulate, Verify and Debug are turned away before anything
+    // is built, in the words the three outlooks share
+    bool MainForm::RefusedAsLibrary(GrideProject^ p)
+    {
+        String^ lib = p == nullptr ? nullptr : p->CcsLibraryName(CurrentConfig());
+        if (lib == nullptr) return false;
+        String^ why = p->Name + " is a library (" + lib + "): nothing to run - link it into a program";
+        output->Clear("Build"); output->ShowSource("Build"); bottomArea->ShowPane(output);
+        output->Append("Build", why);
+        SetStatus(why);
+        return true;
+    }
+
     void MainForm::DebugStart()
     {
         if (IsInBreak()) { debugger->Continue(); return; }
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
+        if (RefusedAsLibrary(w->StartupProject)) return;
         afterBuild = AfterBuild::Debug;
         if (!StartBuild(BuildAction::Build, w->BuildOrderFor(w->StartupProject), nullptr))
             afterBuild = AfterBuild::Nothing;
@@ -351,6 +365,7 @@ namespace Gride { namespace UI {
     {
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
+        if (RefusedAsLibrary(w->StartupProject)) return;
         // a Run of a cross target is turned away before anything is built (RIDE's buildAndRun)
         if (!RideToolchain::RunsHere(RideTool::C90, CurrentTarget()))
         {
@@ -369,6 +384,7 @@ namespace Gride { namespace UI {
     {
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
+        if (RefusedAsLibrary(w->StartupProject)) return;
         if (!RideToolchain::IsEmulated(CurrentTarget())) { SetStatus("Emulate on vm6747 is for tms6747 - choose it under Target"); return; }
         afterBuild = AfterBuild::Emulate;
         if (!StartBuild(BuildAction::Build, w->BuildOrderFor(w->StartupProject), nullptr))
@@ -379,6 +395,7 @@ namespace Gride { namespace UI {
     {
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
+        if (RefusedAsLibrary(w->StartupProject)) return;
         if (!RideToolchain::IsEmulated(CurrentTarget())) { SetStatus("Verify is for tms6747 - choose it under Target"); return; }
         afterBuild = AfterBuild::Verify;
         if (!StartBuild(BuildAction::Build, w->BuildOrderFor(w->StartupProject), nullptr))
@@ -444,6 +461,7 @@ namespace Gride { namespace UI {
         if (IsDebugging()) return;      // running: a step waits for the next stop
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
+        if (RefusedAsLibrary(w->StartupProject)) return;
         afterBuild = AfterBuild::DebugAtEntry;
         if (!StartBuild(BuildAction::Build, w->BuildOrderFor(w->StartupProject), nullptr))
             afterBuild = AfterBuild::Nothing;

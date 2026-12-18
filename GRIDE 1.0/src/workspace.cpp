@@ -267,8 +267,14 @@ Outcome addExisting(Project& project, const std::string& absolute,
     std::string relative = project.relative(absolute);
 
     std::string why;
-    if (!Project::allows(relative, why)) return no(relative + ": " + why);
-    if (!project.addFile(relative, group)) return no(relative + " is already in the project");
+    // a CCS project takes a file from outside its folder too, as CCS links one (GRIDE's change, .gride/edits.json)
+    const bool linked = project.isCcs() && path::exists(absolute) && relative == path::withSlashes(absolute);
+    if (!linked && !Project::allows(relative, why)) return no(relative + ": " + why);
+    if (!project.addFile(relative, group)) {
+        // a CCS project's reason (its files no longer read), where it gave one; else the file is there already
+        const std::string why = project.takeNote();
+        return no(why.empty() ? relative + " is already in the project" : why);
+    }
 
     return andSave(project, relative + " added to " + group, absolute);
 }
@@ -331,8 +337,18 @@ Outcome beginProject(Project& project, const std::string& directory,
 
 Outcome saveProject(Project& project) {
     if (!project.loaded()) return no("there is no project to save");
-    // A CCS project's files are CCS's: what save() writes is GRIDE's own state, elsewhere.
-    if (project.isCcs()) return andSave(project, "GRIDE's state for the CCS project written to settings.json - its own files are CCS's", project.file());
+    // A CCS project's files are CCS's: what save() writes is GRIDE's own state (settings.json) and changes (the file
+    // beside the project, written as they are made, again here when one could not be). What went wrong is said alone.
+    if (project.isCcs()) {
+        std::string error;
+        if (!project.save(error)) return no(error);
+        const std::string note = project.takeNote();
+        if (!note.empty()) return yes(note, project.file());
+        return yes(std::string("GRIDE's state for the CCS project written to settings.json, ") +
+                       (project.ccsChanges().empty() ? "and it has no changes made in GRIDE" : "its changes are kept in " + project.ccsEditsFile()) +
+                       " - CCS's own files are not written",
+                   project.file());
+    }
     return andSave(project, project.file() + " written", project.file());
 }
 

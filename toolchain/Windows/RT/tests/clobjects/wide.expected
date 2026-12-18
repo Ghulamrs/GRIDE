@@ -1,0 +1,17 @@
+main fwprintf 1
+main fputws
+m
+cl wprintf 3
+cl fwprintf wide
+cl swprintf 4
+cl swscanf 57
+cl vsscanf 46
+main swprintf 2
+main swscanf 68 79
+cl wprintf 5
+cl fwprintf wide
+cl swprintf 6
+cl swscanf 57
+cl vsscanf 46
+main vfscanf 2 35 file
+exit 0

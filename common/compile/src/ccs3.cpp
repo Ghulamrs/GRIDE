@@ -257,18 +257,304 @@ bool ccs3AsPro(const std::string &text, const std::string &file, Json &pro, Word
     return true;
 }
 
-bool projectText(const std::string &file, FileSystem &fs, std::string &text, std::vector<std::string> &notes, std::string &problem) {
+// ---- GRIDE's own changes to a CCS project (1.17) -------------------------------------------------------------
+// The user's "Keep changes in workspace": a CCS project stays CCS's and its files are never written; what the user
+// changes in GRIDE - per configuration the include folders, the defines, the Compiler Options and which files are
+// built, and the files the project holds - the outlook keeps in its workspace, and it is laid over what the CCS files
+// say each time they are read. A value nobody changed is still CCS's: a .pjt edited in CCS later still counts.
+
+namespace {
+
+Words editList(const Json &edits, const char *key, const char *which) {
+    Words r;
+    const Json &l = edits.get(key).get(which);
+    for (size_t i = 0; i < l.size(); ++i) { std::string v = trim(l.at(i).text()); if (!v.empty()) r.push_back(v); }
+    return r;
+}
+
+// a folder or a file of the project, by where it is: "..\inc\", "../inc" and "C:/p/inc" (from C:\p\x) are one place
+bool samePlace(const std::string &folder, const std::string &a, const std::string &b) {
+    return samePath(combine(folder, folderOf(slashes(a))), combine(folder, folderOf(slashes(b))));
+}
+
+// CCS's list, less the edits' "remove", then their "add" not already there; what is not there to remove is said
+Json editedList(const Json &list, const Json &edits, const char *key, const std::string &folder, bool paths, const std::string &where,
+                Words &notes, const Words &alsoThere = Words()) {
+    Words was;
+    for (size_t i = 0; i < list.size(); ++i) was.push_back(list.at(i).text());
+    auto sameEntry = [&](const std::string &x, const std::string &y) { return paths ? samePlace(folder, x, y) : x == y; };
+    const Words remove = editList(edits, key, "remove"), add = editList(edits, key, "add");
+    Words now;
+    for (size_t i = 0; i < was.size(); ++i) {
+        bool gone = false;
+        for (size_t k = 0; k < remove.size() && !gone; ++k) gone = sameEntry(was[i], remove[k]);
+        if (!gone) now.push_back(was[i]);
+    }
+    for (size_t k = 0; k < remove.size(); ++k) {
+        bool there = false;
+        for (size_t i = 0; i < was.size() && !there; ++i) there = sameEntry(was[i], remove[k]);
+        for (size_t i = 0; i < alsoThere.size() && !there; ++i) there = sameEntry(alsoThere[i], remove[k]);
+        const std::string what = std::string(key) == "includes" ? "include folders" : std::string(key) == "defines" ? "defines" :
+                                 std::string(key) == "libraries" ? "libraries linked" : "files left out";
+        if (!there) addOnce(notes, where + ": GRIDE's change takes " + remove[k] + " from the " + what + ", and the CCS project no longer has it there");
+    }
+    for (size_t k = 0; k < add.size(); ++k) {
+        bool there = false;
+        for (size_t i = 0; i < now.size() && !there; ++i) there = sameEntry(now[i], add[k]);
+        if (!there) now.push_back(add[k]);
+    }
+    return textList(now);
+}
+
+}
+
+bool applyCcsEdits(Json &pro, const std::string &folder, const std::string &editsText, Words &notes, std::string &problem) {
+    if (trim(editsText).empty()) return true;
+    std::string error;
+    const Json edits = Json::parse(editsText, error);
+    if (!error.empty() || !edits.is(Json::Object)) { problem = "GRIDE's changes to the CCS project are not JSON: " + error; return false; }
+
+    // the files the project holds: a library among the added goes with its libraries, any other file with its sources
+    {
+        Json groups = pro.get("groups").is(Json::Object) ? pro.get("groups") : Json::object();
+        Json sources = groups.get("Sources").is(Json::Array) ? groups.get("Sources") : Json::array();
+        Json libraries = pro.get("libraries").is(Json::Array) ? pro.get("libraries") : Json::array();
+        const Words remove = editList(edits, "files", "remove"), add = editList(edits, "files", "add");
+        Json kept = Json::array(), keptLibs = Json::array();
+        Words found;
+        for (int pass = 0; pass < 2; ++pass) {
+            const Json &from = pass == 0 ? sources : libraries;
+            Json &into = pass == 0 ? kept : keptLibs;
+            for (size_t i = 0; i < from.size(); ++i) {
+                bool gone = false;
+                for (size_t k = 0; k < remove.size() && !gone; ++k)
+                    if (samePlace(folder, from.at(i).text(), remove[k])) { gone = true; found.push_back(remove[k]); }
+                if (!gone) into.push(from.at(i));
+            }
+        }
+        for (size_t k = 0; k < remove.size(); ++k)
+            if (!contains(found, remove[k])) addOnce(notes, "GRIDE's change takes " + remove[k] + " out of the project, and the CCS project no longer has it");
+        for (size_t k = 0; k < add.size(); ++k) {
+            const std::string e = extension(add[k]);
+            Json &into = e == ".lib" || e == ".a" ? keptLibs : kept;
+            bool there = false;
+            for (size_t i = 0; i < into.size() && !there; ++i) there = samePlace(folder, into.at(i).text(), add[k]);
+            if (!there) into.push(Json::fromText(add[k]));
+        }
+        groups.set("Sources", kept);
+        pro.set("groups", groups);
+        if (keptLibs.size() > 0) pro.set("libraries", keptLibs); else pro.remove("libraries");
+    }
+
+    // per configuration: its include folders, its defines, its Compiler Options, the files it leaves out
+    const Json &configs = edits.get("configurations");
+    Json configurations = pro.get("configurations").is(Json::Object) ? pro.get("configurations") : Json::object();
+    Json options = pro.get("options").is(Json::Object) ? pro.get("options") : Json::object();
+    Words everywhere;                               // the project's own exclusions, which a configuration may take back
+    for (size_t i = 0; i < pro.get("excludeFromBuild").size(); ++i) everywhere.push_back(pro.get("excludeFromBuild").at(i).text());
+    std::map<std::string, Words> builtAgain;        // configuration -> what it builds of everywhere
+    Words sharedLibs;                               // the project's own libraries, every configuration's
+    for (size_t i = 0; i < pro.get("libraries").size(); ++i) sharedLibs.push_back(pro.get("libraries").at(i).text());
+    std::map<std::string, Words> droppedIn;         // configuration -> what it does not link of sharedLibs
+    const char *const names[] = { "Debug", "Release" };
+    for (const char *name : names) {
+        const Json *c = 0;
+        for (size_t i = 0; i < configs.size(); ++i) if (same(configs.keyAt(i), name)) c = &configs.valueAt(i);
+        if (!c || !c->is(Json::Object)) continue;
+        const std::string key = std::string(name) + "|tms6747";
+        Json entry = configurations.get(key).is(Json::Object) ? configurations.get(key) : Json::object();
+        const std::string where = std::string(name);
+        const Json includes = editedList(entry.get("includeDirs"), *c, "includes", folder, true, where, notes);
+        if (includes.size() > 0) entry.set("includeDirs", includes); else entry.remove("includeDirs");
+        const Json defines = editedList(entry.get("defines"), *c, "defines", folder, false, where, notes);
+        if (defines.size() > 0) entry.set("defines", defines); else entry.remove("defines");
+        // the libraries it links: its linker's -l, and the project's own (its Source lines), which one configuration may drop
+        const Json libs = editedList(entry.get("libs"), *c, "libraries", folder, true, where, notes, sharedLibs);
+        for (const std::string &dropped : editList(*c, "libraries", "remove"))
+            for (size_t i = 0; i < sharedLibs.size(); ++i)
+                if (samePlace(folder, sharedLibs[i], dropped)) droppedIn[name].push_back(sharedLibs[i]);
+        if (libs.size() > 0) entry.set("libs", libs); else entry.remove("libs");
+        // a file left out here, as the project's folder names it; one CCS leaves out everywhere, built here
+        Json out = editedList(entry.get("excludeFromBuild"), *c, "exclude", folder, true, where, notes, everywhere);
+        for (const std::string &again : editList(*c, "exclude", "remove"))
+            for (size_t i = 0; i < everywhere.size(); ++i)
+                if (samePlace(folder, everywhere[i], again)) builtAgain[name].push_back(everywhere[i]);
+        if (out.size() > 0) entry.set("excludeFromBuild", out); else entry.remove("excludeFromBuild");
+        configurations.set(key, entry);
+        const Json &o = c->get("options");
+        if (o.is(Json::Object) && o.size() > 0) {
+            const std::string low = lower(name);
+            Json mine = options.get(low).is(Json::Object) ? options.get(low) : Json::object();
+            for (size_t i = 0; i < o.size(); ++i) mine.set(o.keyAt(i), Json::fromText(o.valueAt(i).text()));
+            options.set(low, mine);
+        }
+    }
+    // a file the project leaves out of every configuration and one configuration builds: out of the others alone
+    if (!builtAgain.empty()) {
+        Json still = Json::array();
+        for (size_t i = 0; i < everywhere.size(); ++i) {
+            bool again = false;
+            for (std::map<std::string, Words>::const_iterator b = builtAgain.begin(); b != builtAgain.end(); ++b) again = again || contains(b->second, everywhere[i]);
+            if (!again) { still.push(Json::fromText(everywhere[i])); continue; }
+            for (const char *name : names) {
+                if (contains(builtAgain[name], everywhere[i])) continue;
+                const std::string key = std::string(name) + "|tms6747";
+                Json entry = configurations.get(key).is(Json::Object) ? configurations.get(key) : Json::object();
+                Json out = entry.get("excludeFromBuild").is(Json::Array) ? entry.get("excludeFromBuild") : Json::array();
+                out.push(Json::fromText(everywhere[i]));
+                entry.set("excludeFromBuild", out);
+                configurations.set(key, entry);
+            }
+        }
+        if (still.size() > 0) pro.set("excludeFromBuild", still); else pro.remove("excludeFromBuild");
+    }
+    // a library of the project one configuration does not link: the others' own
+    if (!droppedIn.empty()) {
+        Json still = Json::array();
+        for (size_t i = 0; i < sharedLibs.size(); ++i) {
+            bool dropped = false;
+            for (std::map<std::string, Words>::const_iterator d = droppedIn.begin(); d != droppedIn.end(); ++d) dropped = dropped || contains(d->second, sharedLibs[i]);
+            if (!dropped) { still.push(Json::fromText(sharedLibs[i])); continue; }
+            for (const char *name : names) {
+                if (contains(droppedIn[name], sharedLibs[i])) continue;
+                const std::string key = std::string(name) + "|tms6747";
+                Json entry = configurations.get(key).is(Json::Object) ? configurations.get(key) : Json::object();
+                Json libs = entry.get("libs").is(Json::Array) ? entry.get("libs") : Json::array();
+                Json front = Json::array();
+                front.push(Json::fromText(sharedLibs[i]));
+                for (size_t k = 0; k < libs.size(); ++k) front.push(libs.at(k));
+                entry.set("libs", front);
+                configurations.set(key, entry);
+            }
+        }
+        if (still.size() > 0) pro.set("libraries", still); else pro.remove("libraries");
+    }
+    pro.set("configurations", configurations);
+    if (options.size() > 0) pro.set("options", options);
+    return true;
+}
+
+bool projectText(const std::string &file, FileSystem &fs, std::string &text, std::vector<std::string> &notes, std::string &problem,
+                 const std::string &edits) {
     std::string raw;
     if (!fs.read(file, raw)) { problem = "cannot read " + file; return false; }
     if (!isCcs3Project(file)) { text = raw; return true; }
     Json pro;
     if (!ccs3AsPro(raw, file, pro, notes, problem)) return false;
+    if (!applyCcsEdits(pro, parent(tidy(file)), edits, notes, problem)) return false;
     text = pro.document();
     return true;
 }
 
+// ---- the file beside the project (the user's "file beside the project", 2026-12-18) ----
+
+std::string ccsEditsFile(const std::string &project) {
+    const std::string p = tidy(project);
+    if (isCcs3Project(p)) return parent(p) + "\\.gride\\" + stem(p) + ".edits.json";
+    const std::string name = lower(leaf(p));
+    const bool ownFile = name == ".project" || name == ".cproject" || name == ".ccsproject";
+    return (ownFile ? parent(p) : p) + "\\.gride\\edits.json";
+}
+
+namespace {
+
+// the file's edits, or why it cannot be taken; `there`: a file is there
+bool takeCcsEdits(FileSystem &fs, const std::string &file, const std::string &name, const std::string &kind, Json &edits, bool &there,
+                  std::string &problem) {
+    edits = Json::object();
+    there = fs.isFile(file);
+    if (!there) return true;
+    std::string text, error;
+    if (!fs.read(file, text)) { problem = file + " cannot be read - CCS's own values stand"; return false; }
+    if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
+    Json root = Json::parse(text, error);
+    if (!error.empty() || !root.is(Json::Object)) {
+        problem = file + " is not JSON" + (error.empty() ? std::string() : " (" + error + ")") + " - GRIDE's changes in it are not taken, CCS's own values stand";
+        return false;
+    }
+    if (root.get("gride").text() != "ccs-edits" || (root.has("edits") && !root.get("edits").is(Json::Object))) {
+        problem = file + " is not a file of GRIDE's changes to a CCS project - not taken, CCS's own values stand";
+        return false;
+    }
+    const std::string itsName = root.get("project").text(), itsKind = root.get("kind").text();
+    if ((!name.empty() && lower(itsName) != lower(name)) || (!kind.empty() && !itsKind.empty() && itsKind != kind)) {
+        problem = file + " holds the changes of another project (" + itsName + (itsKind.empty() ? std::string() : ", " + itsKind) +
+                  "), not of " + name + " - not taken, CCS's own values stand";
+        return false;
+    }
+    if (root.has("edits")) edits = root.get("edits");
+    return true;
+}
+
+}
+
+bool readCcsEditsFrom(FileSystem &fs, const std::string &project, const std::string &name, const std::string &kind, std::string &edits,
+                      std::string &problem) {
+    edits.clear();
+    Json e;
+    bool there = false;
+    if (!takeCcsEdits(fs, ccsEditsFile(project), name, kind, e, there, problem)) return false;
+    if (e.size() > 0) edits = e.write();
+    return true;
+}
+
+bool writeCcsEditsTo(FileSystem &fs, const std::string &project, const std::string &name, const std::string &kind, const std::string &edits,
+                     std::string &said, std::string &problem) {
+    said.clear();
+    const std::string file = ccsEditsFile(project);
+    Json e = Json::object();
+    if (!trim(edits).empty()) {
+        std::string error;
+        e = Json::parse(edits, error);
+        if (!error.empty() || !e.is(Json::Object)) { problem = "the changes to " + name + " are not JSON: " + error; return false; }
+    }
+    Json held;
+    bool there = false;
+    std::string why;
+    const bool good = takeCcsEdits(fs, file, name, kind, held, there, why);
+    // one that cannot be read at all (locked, no permission to read) may be good: it is left as it is, and not written
+    std::string probe;
+    if (there && !good && !fs.read(file, probe)) { problem = file + " cannot be read, so it is not written over"; return false; }
+    // what is there and cannot be taken is kept, never written over: <file>.bad
+    std::string kept;
+    if (there && !good) {
+        if (!fs.move(file, file + ".bad")) { problem = why + "; it cannot be put aside as " + leaf(file) + ".bad, so it is not written over"; return false; }
+        kept = leaf(file) + ", which could not be taken, is kept as " + leaf(file) + ".bad";
+        there = false;
+    }
+    if (e.size() == 0) {
+        if (there && !fs.remove(file)) { problem = file + " cannot be taken away - the changes in it stand at the next open"; return false; }
+        said = there ? "no change from CCS is left - " + file + " taken away" : kept;
+        return true;
+    }
+    Json root = Json::object();
+    root.set("gride", Json::fromText("ccs-edits"));
+    root.set("project", Json::fromText(name));
+    root.set("kind", Json::fromText(kind));
+    root.set("edits", e);
+    const std::string text = root.document();
+    std::string old;
+    if (there && fs.read(file, old) && old == text) { said = kept; return true; }
+    if (!fs.write(file, text)) { problem = file + " cannot be written"; return false; }
+    said = "changes kept in " + file + (kept.empty() ? std::string() : "; " + kept);
+    return true;
+}
+
+bool readCcsEdits(const std::string &project, const std::string &name, const std::string &kind, std::string &edits, std::string &problem) {
+    return readCcsEditsFrom(systemFileSystem(), project, name, kind, edits, problem);
+}
+
+bool writeCcsEdits(const std::string &project, const std::string &name, const std::string &kind, const std::string &edits,
+                   std::string &said, std::string &problem) {
+    return writeCcsEditsTo(systemFileSystem(), project, name, kind, edits, said, problem);
+}
+
 bool projectAsPro(const std::string &file, std::string &text, std::vector<std::string> &notes, std::string &problem) {
     return projectText(file, systemFileSystem(), text, notes, problem);
+}
+
+bool projectAsPro(const std::string &file, const std::string &edits, std::string &text, std::vector<std::string> &notes, std::string &problem) {
+    return projectText(file, systemFileSystem(), text, notes, problem, edits);
 }
 
 } }

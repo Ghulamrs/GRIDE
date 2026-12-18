@@ -90,11 +90,43 @@ int gride_configuration(void);
 void gride_remember_configuration(int config);
 const char* gride_project_arch(GRIDEProject* project);
 /* **A CCS project opened as it is** (src/ccs/ccsproject.h), when settings.json's "ccs" switch is
-   on: gride_project_load takes its folder. Nothing of CCS's is written; the options dialog shows
-   what was read and commits nothing; the report is the Messages line naming what GRIDE cannot honour
-   (lines '\n' apart, the first for Messages), the mapping the dialog's text, and the
-   configuration the one settings.json remembers for it (-1 unsaid), which the window keeps there. */
+   on: gride_project_load takes its folder. Nothing of CCS's is written; what the user changes in
+   GRIDE - files, include folders, defines, Compiler Options, files left out of a configuration - is
+   kept in settings.json's "ccs" "projects" entry as "edits" and laid over what CCS says (project.h).
+   The report is the Messages line naming what GRIDE cannot honour (lines '\n' apart, the first for
+   Messages), the mapping the dialog's text, and the configuration the one settings.json remembers
+   for it (-1 unsaid), which the window keeps there. */
 int gride_project_is_ccs(GRIDEProject* project);
+/* GRIDE's changes to a CCS project (2026-12-17). ccs_includes: a configuration's include folders as
+   built, ';' between them, relative to the folder inside it; set_ccs_includes keeps the line's
+   difference from CCS's as the changes. ccs_changes: one change a line, "key\ttext" (freed by
+   gride_free); ccs_revert takes the change of that key back to CCS's value ("" takes them all).
+   ccs_option_of_ccs: what CCS's reading gives an option, for the dialog. set_excluded leaves a file
+   out of a configuration's build (1) or builds it there again (0). Each 0 with the reason in
+   gride_outcome_message when it cannot. */
+const char* gride_project_ccs_includes(GRIDEProject* project, int config);
+/* The libraries a CCS configuration links, ';' between them - CCS's with GRIDE's changes, a bare name (libc.a) as
+   it is - and the line wanted, kept as the configuration's "libraries" change (2026-12-17). */
+const char* gride_project_ccs_libraries(GRIDEProject* project, int config);
+int gride_project_set_ccs_libraries(GRIDEProject* project, int config, const char* line);
+/* What lnk6x would refuse among a ';' line of libraries, as the open project names them: an archive whose first
+   member is not TI ELF, one line each ("" when none); a warning only, nothing is refused here. gride_free it. */
+char* gride_project_library_warnings(GRIDEProject* project, const char* line);
+int gride_project_set_ccs_includes(GRIDEProject* project, int config, const char* line);
+char* gride_project_ccs_changes(GRIDEProject* project);
+int gride_project_ccs_revert(GRIDEProject* project, const char* key);
+/* What the writes of the file GRIDE keeps a CCS project's changes in (<folder>\.gride\edits.json, 2026-12-18) did
+   since this was last asked - the changes kept, the file taken away, a file that could not be taken put aside as
+   .bad, NOT kept - one line each, for the Console; "" when nothing. Taken: said once. gride_free it. */
+char* gride_project_ccs_said(GRIDEProject* project);
+const char* gride_project_ccs_option_of_ccs(GRIDEProject* project, int config, const char* id);
+int gride_project_set_excluded(GRIDEProject* project, const char* absolute, int config, int excluded);
+/* Whether the configuration builds a file of the project (its full path); whether the project is a
+   library there (a CCS library configuration, a .pro whose "template" is a Library) and, for a CCS
+   one, the .lib its build archives (absolute, "" for any other). */
+int gride_project_builds_file(GRIDEProject* project, const char* absolute, int config);
+int gride_project_is_library(GRIDEProject* project, int config);
+const char* gride_project_library_file(GRIDEProject* project, int config);
 /* **A CCS workspace** (src/ccs/ccsworkspace.h) is a folder of projects and never one: a window asks
    which, then opens <workspace>/<project>.pro, which holds the workspace and the project and nothing
    else. is_workspace says whether a folder is one; workspace_projects names its CCS projects, one per

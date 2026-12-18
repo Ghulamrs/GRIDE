@@ -260,6 +260,7 @@ namespace Gride
             Link = gcnew CcsLink(); Sources = gcnew List<String^>(); Excluded = gcnew List<String^>();
             Unsupported = gcnew List<String^>(); OwnInstead = gcnew List<String^>(); Mapped = gcnew List<String^>(); Missing = gcnew List<String^>();
             Prebuild = String::Empty; Postbuild = String::Empty;
+            IsLibrary = false; LibraryName = String::Empty;
         }
         property String^ Name;                 // CCS's: Debug, Release
         property bool IsDebug;                 // RIDE's
@@ -280,6 +281,10 @@ namespace Gride
         property List<String^>^ Mapped;        // "cl6x -O3 -> cpp11 -O2", for the read-only dialog
         property String^ Prebuild;
         property String^ Postbuild;
+        // a static library (2026-12-17): the configuration's artifactExtension is "lib" or its buildArtefactType a staticLib;
+        // GRIDE archives its objects with ar6x into LibraryName (artifactName, else the project's name, and the extension)
+        property bool IsLibrary;
+        property String^ LibraryName;
     };
 
     // ---- a workspace's registered project (ccsworkspace) --------------------------------------
@@ -797,6 +802,16 @@ namespace Gride
                         if (!out->Macros->ContainsKey(kv.Key)) out->Macros[kv.Key] = kv.Value;
                 config->Prebuild = out->ResolveMacros(Attr(configuration, "prebuildStep"));
                 config->Postbuild = out->ResolveMacros(Attr(configuration, "postbuildStep"));
+                // a library: CCS writes its objects into a .lib, which a program links (artifactExtension "lib", or a
+                // buildArtefactType of ...staticLib); its name is artifactName (${ProjName} where it says none)
+                {
+                    String^ ext = Attr(configuration, "artifactExtension")->Trim();
+                    config->IsLibrary = String::Equals(ext, "lib", StringComparison::OrdinalIgnoreCase) ||
+                                        Attr(configuration, "buildArtefactType")->Trim()->EndsWith("staticLib", StringComparison::OrdinalIgnoreCase);
+                    String^ artifact = Attr(configuration, "artifactName")->Trim();
+                    if (artifact->Length == 0) artifact = "${ProjName}";
+                    config->LibraryName = out->ResolveMacros(artifact, config->Name) + "." + (ext->Length > 0 ? ext : Str("lib"));
+                }
                 // GRIDE runs neither: named with what is not honoured, where they were read and dropped without a word -
                 // a post-build step makes the flash image, a pre-build one a header the sources include
                 if (config->Prebuild->Trim()->Length > 0) config->Unsupported->Add("the pre-build step (GRIDE does not run it): " + config->Prebuild->Trim());
@@ -811,7 +826,7 @@ namespace Gride
                     {
                         if (tag == "OUTPUT_FORMAT=COFF") out->Refusals->Add(out->Name + " (" + config->Name + ") builds COFF, and GRIDE's C6000 toolchain makes ELF only");
                         else if (tag == "DEVICE_ENDIANNESS=big") out->Refusals->Add(out->Name + " (" + config->Name + ") is big-endian, and GRIDE's C6000 toolchain is little-endian only");
-                        else if (tag->StartsWith("OUTPUT_TYPE=") && tag != "OUTPUT_TYPE=executable")
+                        else if (tag->StartsWith("OUTPUT_TYPE=") && tag != "OUTPUT_TYPE=executable" && !config->IsLibrary)
                             out->Notes->Add(config->Name + " builds " + tag->Substring(12) + ", and GRIDE builds an executable of it");
                     }
                 XmlNode^ compilerTool = ToolNamed(toolChain, ".compiler");
@@ -911,7 +926,7 @@ namespace Gride
             return said->Length == 0 ? said : "CCS project " + Name + ": " + said;
         }
 
-        // the dialog's text for a configuration: every mapped option, then the two lists, then "edit in CCS"
+        // the dialog's text for a configuration: every mapped option, then the two lists, then where a change is kept
         String^ MappingText(bool debug)
         {
             CcsConfig^ config = Config(debug);
@@ -949,7 +964,8 @@ namespace Gride
                 for each (String^ o in config->OwnInstead) text->Append("  " + o + "\n");
             }
             if (config->Excluded->Count > 0) text->Append("\nexcluded from the build: " + String::Join(", ", config->Excluded) + "\n");
-            text->Append("\nThese are read from the CCS project and cannot be changed here - edit them in CCS.\n");
+            if (config->IsLibrary) text->Append("\na library: GRIDE archives the objects with ar6x into " + config->LibraryName + " - no link, nothing to run\n");
+            text->Append("\nThese are read from the CCS project afresh at every open and build; its files are never written. Include folders, defines, Compiler Options and the files built are changed under Project > Properties and Compiler Options - GRIDE keeps those changes in .gride\\edits.json in the project's folder (a .pjt's in .gride\\<name>.edits.json) and lays them over these.\n");
             return text->ToString();
         }
 

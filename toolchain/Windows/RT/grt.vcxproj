@@ -7,7 +7,8 @@
     grtstart.lib    start\    the four entries (mainCRTStartup, wmainCRTStartup, WinMainCRTStartup,
                               wWinMainCRTStartup), the initialiser tables' markers, __chkstk, _fltused
     grtcompat.lib   compat\   legacy and Microsoft-compatibility names: the 32-bit time functions c90's <time.h>
-                              declares, POSIX's fileno, what cl's /GS objects call
+                              declares, POSIX's fileno, what cl's /GS objects call, and the UCRT's
+                              __stdio_common_* that cl's objects reach <stdio.h> by (grt 1.3)
     grtcxx.lib      cxx\      C++ support: operator new and delete (rts6x-cxx.sources), RTTI, function-local
                               statics, thread_local's initialisers and destructors, _purecall, std::exception's
                               helpers, exceptions

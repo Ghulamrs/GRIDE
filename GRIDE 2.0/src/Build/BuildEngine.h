@@ -348,6 +348,7 @@ namespace Gride
             outDir = project->OutputDirectory();
             objDir = project->ObjectDirectory();
             exePath = OutputFileOf(project);
+            library = project->LibraryFile() != nullptr;
             lines = gcnew List<String^>();
             failedStep = String::Empty;
             optionStore = project->OptionStore();
@@ -383,6 +384,9 @@ namespace Gride
 
         static String^ OutputFileOf(GrideProject^ p)
         {
+            // a CCS library configuration's .lib, archived where its program would go (2026-12-17)
+            String^ lib = p->LibraryFile();
+            if (lib != nullptr) return lib;
             TargetInfo^ t = TargetInfo::Get(p->TargetValue);
             String^ name = String::IsNullOrWhiteSpace(p->OutputName) ? p->Name : p->OutputName->Trim();
             String^ own = Path::Combine(p->OutputDirectory(), String::Concat(name, t->ExeExt));
@@ -615,6 +619,7 @@ namespace Gride
         bool dry;                   // a dry run is being written: no tool runs, nothing is cleaned, written or stamped
         List<String^>^ dryEnvironment;      // the variables said so far in a dry run, each once
         bool usingBlock;            // this build is planned by compile.dll (the native question's second build is too)
+        bool library;               // a CCS library configuration: archived with ar6x, not linked (2026-12-17)
         String^ blockProgram;       // what the block's link wrote: the program the result names
         bool codeViewWarned;        // the missing clang is said once
         bool clangChecked;          // NoClang has looked
@@ -662,7 +667,9 @@ namespace Gride
                                       : action == BuildAction::CompileFile ? GrideBlock::BlockAction::CompileFile : GrideBlock::BlockAction::Build;
             return GrideBlock::Block::Plan(project->FilePath, config->Name, target->Arch, a,
                                            String::IsNullOrEmpty(SingleFile) ? String::Empty : Path::GetFullPath(SingleFile), nativeTools,
-                                           projectDir, true, String::Concat("Grey ", AppInfo::Version));
+                                           projectDir, true, String::Concat("Grey ", AppInfo::Version),
+                                           // a .pjt's changes as held (kept or not): "{}" for none, "" would have the block read the file
+                                           project->IsCcs3 && project->Edits == nullptr ? Str("{}") : CcsEdits::ToJson(project->Edits));
         }
 
         // one step of a plan on a worker: its tool run, everything it wrote kept
@@ -2126,7 +2133,7 @@ namespace Gride
                 return false;
             }
 
-            bool emulateOnly = target->Emulated && project->EmulateOnly;
+            bool emulateOnly = target->Emulated && project->EmulateOnly && !library;     // a library is archived from its objects
             bool stopAtAssembly = target->CrossOnly || emulateOnly;
             bool anyFailed = false;
             bool anyBuilt = false;
@@ -2177,6 +2184,7 @@ namespace Gride
                 if (u->WritesObject) clObjects = true; else otherObjects = true;
                 if (u->CompilerId != nullptr && OwnCodeView(settings->GetTool(u->CompilerId))) ownObjects = true;
             }
+            if (library) return Archive(objs, forceAll || anyBuilt);
             // a Debug build whose CodeView clang carried links with Microsoft's link.exe /DEBUG (the PDB); so do cl's
             // objects in either configuration (they are Microsoft's, with its CRT). One whose compilers all wrote
             // their own CodeView links with the target's linker, GRIDE's link, given /DEBUG for the PDB
@@ -2405,6 +2413,54 @@ namespace Gride
                 sb->Append(flag)->Append(PathUtil::Quote(abs))->Append(L' ');
             }
             return sb->ToString()->Trim();
+        }
+
+        // **A CCS library** (2026-12-17): its objects archived with ar6x (toolchain.json's "archiver", operation "archive":
+        // -r "$(Output)" $(Objects)) into the configuration's .lib, written afresh; no link, no linker command file
+        bool Archive(List<String^>^ objs, bool changed)
+        {
+            ToolDefinition^ ar = RequireTool(ToolIds::TmsArchiver);
+            if (ar == nullptr) return false;
+            // up to date only with the same objects: a source taken out of the project or out of the configuration (GRIDE's
+            // changes) leaves the archive to be made again, without that source's object
+            String^ stampPath = Path::Combine(objDir, LinkStampFileName);
+            String^ stamp = String::Concat(LinkStamp(ar, gcnew List<String^>(), gcnew List<String^>()), "\narchived: ", String::Join("|", objs));
+            String^ oldStamp = File::Exists(stampPath) ? File::ReadAllText(stampPath) : String::Empty;
+            DateTime libTime = TimeOf(exePath);
+            bool need = dry || changed || libTime == DateTime::MinValue || !String::Equals(stamp, oldStamp);
+            if (!need) for each (String^ o in objs) if (TimeOf(o) > libTime) need = true;
+            if (!need) { Out(String::Format("{0} is up to date.", Path::GetFileName(exePath))); return true; }
+            StringBuilder^ objList = gcnew StringBuilder();
+            for each (String^ o in objs) objList->Append(PathUtil::Quote(o))->Append(L' ');
+            if (!dry)
+            {
+                Directory::CreateDirectory(Path::GetDirectoryName(exePath));
+                TryDelete(exePath);
+                TryDelete(stampPath);
+            }
+            Dictionary<String^, String^>^ v = Vars(ar);
+            v["out"] = exePath; v["Output"] = exePath;
+            v["objs"] = objList->ToString()->Trim(); v["Objects"] = v["objs"];
+            String^ name = ToolName(ar);
+            Out(String::Format("$ {0} {1} objects -o {2}", name, objs->Count, Path::GetFileName(exePath)));
+            int rc = RunTool(ar, v, ToolEnvironment(ar));
+            if (rc == ToolRunner::ExitCancelled) return false;
+            if (rc != 0)
+            {
+                failedStep = "archive";
+                if (!token.IsCancellationRequested) Out(String::Concat(name, " did not archive them - see its messages above"));
+                return false;
+            }
+            if (dry) { Out(String::Concat("would build   ", exePath)); return true; }
+            if (!File::Exists(exePath))
+            {
+                AddMessage("error", String::Format("{0} did not produce '{1}'.", ar->DisplayName, exePath), nullptr, 0);
+                failedStep = "archive";
+                return false;
+            }
+            File::WriteAllText(stampPath, stamp);
+            Out(String::Format("[archived {0} - a library: link it into a program, nothing runs it]", exePath));
+            return true;
         }
 
         // the host link (RIDE's linkRecipe): "$ linking with <linker>", then "[built <program>]"; a Shalimar

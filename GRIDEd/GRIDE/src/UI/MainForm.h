@@ -247,6 +247,7 @@ namespace Gride { namespace UI {
         bool HasDocument();
         bool HasProject();
         bool HasWritableProject();
+        bool HasEntryPoint();
         bool HasSelectedFile();
         bool CanBuild();
         bool CanBatch();
@@ -331,6 +332,12 @@ namespace Gride { namespace UI {
         void ApplyCcsStates();
         void RememberCcsState(GrideProject^ p);
         void KeepImportedState(GrideProject^ p);
+        void KeepCcsEdits(GrideProject^ p);
+        void WriteCcsState(GrideProject^ p, JsonValue^ state);
+        bool ccsStateUnsaved;       // settings.json could not be written with a CCS project's state: tried again at the next
+        String^ CcsStateKey(GrideProject^ p);
+        bool RefusedAsLibrary(GrideProject^ p);
+        void ProjectGoToMain();
         bool CcsEnabled();
         void ProjectOpenFolder();
         void ProjectShowProperties();

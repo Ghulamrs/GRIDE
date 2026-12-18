@@ -2,7 +2,7 @@
  *
  * The libraries are layers, each calling only itself and the layers below it:
  *   grtstart   the four entries (mainCRTStartup ...), the initialiser tables, __chkstk, _fltused
- *   grtcompat  legacy and Microsoft-compatibility names (32-bit time, POSIX names, /GS)
+ *   grtcompat  legacy and Microsoft-compatibility names (32-bit time, POSIX names, /GS, the UCRT's __stdio_common_*)
  *   grtcxx     C++ support
  *   grtc       the ISO C library: RTS6x's, and the Windows stream layer (c\Stream*.cpp)
  *   grtwin     the Windows layer, the only importer of kernel32: descriptors, the heap, errno's storage,

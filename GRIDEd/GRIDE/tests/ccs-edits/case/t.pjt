@@ -1,0 +1,19 @@
+; Code Composer Project File, Version 2.0 (do not modify or remove this line)
+
+[Project Settings]
+ProjectDir="."
+ProjectType=Executable
+CPUFamily=TMS320C67XX
+Tool="Compiler"
+Tool="Linker"
+Config="Debug"
+Config="Release"
+
+[Source Files]
+Source="main.c"
+
+["Compiler" Settings: "Debug"]
+Options=-g -i"inc" -d"BOARD=2"
+
+["Compiler" Settings: "Release"]
+Options=-i"inc"

@@ -51,6 +51,14 @@ namespace GrideBlock {
             catch (Exception^) { return AppDomain::CurrentDomain->BaseDirectory; }
         }
 
+        // the files every call reads: the installed layout, with the settings file the outlook loaded (compile 1.16)
+        bc::Paths PathsOf(const std::string &whose)
+        {
+            bc::Paths paths = bc::defaultPaths(Narrow(AppFolder()), whose);
+            if (!String::IsNullOrEmpty(Block::SettingsFile)) paths.settings = Narrow(Block::SettingsFile);
+            return paths;
+        }
+
         // the DLL's own word for itself; in a function of its own so that a DLL that cannot be loaded fails here
         String^ DllVersion() { return Wide(bc::version()); }
     }
@@ -80,10 +88,16 @@ namespace GrideBlock {
     BlockPlan^ Block::Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
                            bool native, String^ workspaceFolder, bool showCommands, String^ outlook)
     {
+        return Plan(project, configuration, arch, action, file, native, workspaceFolder, showCommands, outlook, nullptr);
+    }
+
+    BlockPlan^ Block::Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
+                           bool native, String^ workspaceFolder, bool showCommands, String^ outlook, String^ edits)
+    {
         if (Problem != nullptr) return nullptr;
         // whose old settings keys are read first: the outlook's own - the head's word before the number
         String^ whose = String::IsNullOrEmpty(outlook) ? String::Empty : outlook->Split(L' ')[0];
-        bc::Paths paths = bc::defaultPaths(Narrow(AppFolder()), Narrow(whose));
+        bc::Paths paths = PathsOf(Narrow(whose));
         bc::Workspace workspace = bc::Workspace::load(paths, bc::systemFileSystem(), bc::systemEnvironment());
         bc::Request request;
         request.project = Narrow(project);
@@ -94,6 +108,7 @@ namespace GrideBlock {
         request.file = Narrow(file);
         request.native = native;
         request.workspaceFolder = Narrow(workspaceFolder);
+        request.edits = Narrow(edits);
 
         bc::Plan *plan = new bc::Plan(workspace.plan(request));
         BlockPlan^ r = gcnew BlockPlan();
@@ -179,7 +194,7 @@ namespace GrideBlock {
         // the workspace these calls ask: toolchain.json says which languages are compiled as one run
         bc::Workspace Loaded()
         {
-            return bc::Workspace::load(bc::defaultPaths(Narrow(AppFolder()), std::string()), bc::systemFileSystem(), bc::systemEnvironment());
+            return bc::Workspace::load(PathsOf(std::string()), bc::systemFileSystem(), bc::systemEnvironment());
         }
     }
 
@@ -243,14 +258,42 @@ namespace GrideBlock {
         return Answer(Loaded().asPatterns(Narrow(project), Held(held)));
     }
 
-    String^ Block::ProjectText(String^ project, List<String^>^ notes)
+    String^ Block::ProjectText(String^ project, List<String^>^ notes) { return ProjectText(project, nullptr, notes); }
+
+    String^ Block::ProjectText(String^ project, String^ edits, List<String^>^ notes)
     {
         if (Problem != nullptr) return nullptr;
         std::string text, problem;
         std::vector<std::string> said;
-        if (!bc::projectAsPro(Narrow(project), text, said, problem)) throw gcnew IOException(Wide(problem));
+        if (!bc::projectAsPro(Narrow(project), Narrow(edits), text, said, problem)) throw gcnew IOException(Wide(problem));
         if (notes != nullptr) notes->AddRange(Lines(said));
         return Wide(text);
+    }
+
+    String^ Block::CcsEditsFile(String^ project)
+    {
+        if (Problem != nullptr) return nullptr;
+        return Wide(bc::ccsEditsFile(Narrow(project)));
+    }
+
+    String^ Block::ReadCcsEdits(String^ project, String^ name, String^ kind, String^% problem)
+    {
+        problem = nullptr;
+        if (Problem != nullptr) { problem = Problem; return nullptr; }
+        std::string edits, why;
+        if (!bc::readCcsEdits(Narrow(project), Narrow(name), Narrow(kind), edits, why)) { problem = Wide(why); return nullptr; }
+        return Wide(edits);
+    }
+
+    bool Block::WriteCcsEdits(String^ project, String^ name, String^ kind, String^ edits, String^% said, String^% problem)
+    {
+        said = String::Empty; problem = nullptr;
+        if (Problem != nullptr) { problem = Problem; return false; }
+        std::string done, why;
+        bool ok = bc::writeCcsEdits(Narrow(project), Narrow(name), Narrow(kind), Narrow(edits), done, why);
+        said = Wide(done);
+        if (!ok) problem = Wide(why);
+        return ok;
     }
 
     BlockPlan::!BlockPlan()

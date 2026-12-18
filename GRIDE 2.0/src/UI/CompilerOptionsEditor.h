@@ -142,6 +142,14 @@ namespace Gride
         // the draft into the store it came from
         void Commit() { if (original != nullptr) original->CopyFrom(draft); }
 
+        // **A CCS project's options** (2026-12-17): the values its CCS files mean, which the reset button takes again for the
+        // configuration shown ("Back to CCS") in place of toolchain.json's defaults
+        void SetResetTo(CompilerOptionStore^ values, String^ label)
+        {
+            resetTo = values;
+            reset->Text = label;
+        }
+
     private:
         literal int ListHeight = 96;        // a list's box: six lines
         CompilerOptionStore^ original;
@@ -155,6 +163,7 @@ namespace Gride
         TabControl^ tabs;
         TextBox^ preview;
         Button^ reset;
+        CompilerOptionStore^ resetTo;       // nullptr: the defaults
 
         // the draft's values for the configuration shown, into the controls; the tips and the greying
         void Push()
@@ -219,20 +228,41 @@ namespace Gride
         }
         void OnConfigChosen(Object^ sender, EventArgs^ e) { Push(); }
         void OnTabChosen(Object^ sender, EventArgs^ e) { ShowPreview(); }
-        void OnRestore(Object^ sender, EventArgs^ e) { draft->Reset(Config); Push(); }
+        void OnRestore(Object^ sender, EventArgs^ e)
+        {
+            draft->Reset(Config);
+            if (resetTo != nullptr)
+                for each (String^ id in controls->Keys) draft->Set(Config, id, resetTo->Value(Config, id));
+            Push();
+        }
     };
 
     // Project > Compiler Options: the editor on a project's store, OK keeps it
     public ref class CompilerOptionsDialog : public Form
     {
     public:
-        CompilerOptionsDialog(GrideProject^ project)
+        CompilerOptionsDialog(GrideProject^ project) { Make(project, project->OptionStore(), nullptr); }
+
+        // **A CCS project's** (2026-12-17): the options shown are CCS's with GRIDE's changes over them (`shown`), and the
+        // reset button takes CCS's again (`ccs`); OK keeps the store, which the window turns into GRIDE's changes
+        CompilerOptionsDialog(GrideProject^ project, CompilerOptionStore^ shown, CompilerOptionStore^ ccs) { Make(project, shown, ccs); }
+
+        // the store after OK (the differences from the defaults only)
+        property CompilerOptionStore^ Result { CompilerOptionStore^ get() { return store; } }
+        property CompilerOptionsEditor^ Editor { CompilerOptionsEditor^ get() { return editor; } }
+
+    private:
+        CompilerOptionStore^ store;
+        CompilerOptionsEditor^ editor;
+
+        void Make(GrideProject^ project, CompilerOptionStore^ shown, CompilerOptionStore^ ccs)
         {
-            Ui::SetupDialog(this, String::Format("{0} - Compiler Options", project->Name), 700, 520);
+            Ui::SetupDialog(this, String::Format(ccs != nullptr ? Str("{0} - Compiler Options (CCS's, with GRIDE's changes)") : Str("{0} - Compiler Options"), project->Name), 700, 520);
             FormBorderStyle = System::Windows::Forms::FormBorderStyle::Sizable;
             MinimumSize = System::Drawing::Size(560, 420);
-            store = project->OptionStore();
+            store = shown;
             editor = gcnew CompilerOptionsEditor(store, project->ActiveConfig()->Name, project->TargetValue);
+            if (ccs != nullptr) editor->SetResetTo(ccs, "Back to CCS");
 
             FlowLayoutPanel^ bottom = gcnew FlowLayoutPanel();
             bottom->Dock = DockStyle::Bottom;
@@ -256,14 +286,6 @@ namespace Gride
             AcceptButton = ok;
             CancelButton = cancel;
         }
-
-        // the store after OK (the differences from the defaults only)
-        property CompilerOptionStore^ Result { CompilerOptionStore^ get() { return store; } }
-        property CompilerOptionsEditor^ Editor { CompilerOptionsEditor^ get() { return editor; } }
-
-    private:
-        CompilerOptionStore^ store;
-        CompilerOptionsEditor^ editor;
 
         void OnOk(Object^ sender, EventArgs^ e)
         {

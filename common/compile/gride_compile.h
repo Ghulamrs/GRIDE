@@ -78,8 +78,23 @@
 // linked as 1.14 linked it; $(Optimise) stays a placeholder, filled with nothing as it always was and said where a
 // template names it - taken away, it stopped every build of a machine whose toolchain.json names it; a folder with a
 // slash at its end is the same folder, and a list of blank entries says nothing.
-#define GRIDE_COMPILE_MINOR 15
-#define GRIDE_COMPILE_NUMBER "1.15"
+//
+// 1.16 (2026-12-16, the audit's I5, I6 and I17): the settings file the build reads is the one the outlook loaded -
+// Paths::settings, which Black and Grey now fill (Block::SettingsFile) as White did: in a portable copy the
+// settings.json beside GRIDE.exe, not %APPDATA%'s. A .pro's "activeConfiguration", "indent" and "tabs", which the
+// outlooks write, are known keys. The note that the settings hold "compilerOptions", printed on every build, is gone.
+// gride-plan says when the file its -settings names is not there.
+//
+// 1.17 (2026-12-17, the user's "on opening an imported ccs project, it leave it read-only, which hinders in compilation
+// process" and "Keep changes in workspace"): a CCS project stays CCS's and its files are never written, but GRIDE's own
+// changes to it - per configuration its include folders, its defines, its Compiler Options and which files it builds,
+// and the files it holds - are kept in a file beside the project, .gride\edits.json (the user's "file beside the
+// project", 2026-12-18: ccsEditsFile), and laid over what the CCS files say (Request::edits,
+// projectAsPro's `edits`; and the libraries a configuration links, the user's "add the Libraries field"). A value the user has not changed still follows the CCS files. The block plans a CCS 3.x
+// project (.pjt) with them; the outlooks read a CCS 7.4 / 5.5 project themselves and lay the same changes over it. A
+// configuration of a .pro may now say its own "excludeFromBuild", beside the project's.
+#define GRIDE_COMPILE_MINOR 17
+#define GRIDE_COMPILE_NUMBER "1.17"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -101,6 +116,9 @@ struct FileSystem {
     virtual bool write(const std::string &path, const std::string &bytes) = 0;     // makes the folders above it
     virtual long long modified(const std::string &path) = 0;                       // 0 when it is not there
     virtual std::vector<std::string> list(const std::string &folder) = 0;          // names; a folder's ends in '\'
+    // 1.17: a file taken away, or given another name (one already there replaced); false where it cannot be
+    virtual bool remove(const std::string &) { return false; }
+    virtual bool move(const std::string &, const std::string &) { return false; }
 };
 
 struct Environment {
@@ -117,7 +135,8 @@ GRIDE_COMPILE_API Environment &systemEnvironment();
 struct Paths {
     std::string shippedToolchain;     // <program folder>\toolchain.json
     std::string userToolchain;        // %APPDATA%\GRIDE\toolchain.json - may be absent
-    std::string settings;             // %APPDATA%\GRIDE\settings.json - may be absent
+    std::string settings;             // the settings file the outlook loaded (portable: beside GRIDE.exe); defaultPaths()
+                                      // gives %APPDATA%\GRIDE\settings.json - may be absent
     std::string programFolder;        // where GRIDE.exe and the tools are
     std::string outlook;              // "Black", "Grey", "White", or "" - whose old settings keys are read first
 };
@@ -137,6 +156,10 @@ struct Request {
     std::vector<std::string> arguments;
     bool native;                      // the user's yes to the native-tools question (Plan::asksNative)
     std::string workspaceFolder;      // Black's workspace folder, for $(WorkspaceDir); "" is the project's
+    // GRIDE's own changes to a CCS 3.x project (.pjt): the JSON of its "edits" (1.17, projectAsPro below), as the outlook
+    // holds them now - "{}" for none. "": the block reads them from the project's own folder (ccsEditsFile below), as
+    // gride-plan does; a .pro is GRIDE's own and takes none.
+    std::string edits;
     Request() : action(Build), native(false) {}
 };
 
@@ -315,6 +338,38 @@ GRIDE_COMPILE_API std::vector<std::string> splitCommandLine(const std::string &l
 // .pro it means, with what GRIDE does not honour of it in `notes`. False, with `problem` said, when it cannot be
 // read. An outlook opens a .pjt from this as a read-only project, and the block plans its builds from the .pjt.
 GRIDE_COMPILE_API bool projectAsPro(const std::string &file, std::string &text, std::vector<std::string> &notes, std::string &problem);
+// The same with GRIDE's own changes to a .pjt laid over it (1.17): `edits` is the JSON of the "edits" an outlook holds
+// for the project (readCcsEdits below), "" for none -
+//   { "files": { "add": [...], "remove": [...] },
+//     "configurations": { "Debug": { "includes": { "add": [...], "remove": [...] }, "defines": { "add", "remove" },
+//                                    "options": { "cpp11.opt": "-O1" }, "exclude": { "add": [...], "remove": [...] },
+//                                    "libraries": { "add", "remove" } },
+//                         "Release": { ... } } }
+// Paths are the project folder's, '/' between folders, or absolute; one is the same as another where both name one
+// place (case aside). A list is CCS's less its "remove", then its "add" not already there; "exclude"'s "add" leaves a
+// file out of that configuration, its "remove" builds one CCS leaves out. What the edits name that is not there is said.
+GRIDE_COMPILE_API bool projectAsPro(const std::string &file, const std::string &edits, std::string &text, std::vector<std::string> &notes,
+                                    std::string &problem);
+
+// **Where GRIDE keeps its changes to a CCS project** (1.17, the user's "file beside the project"): one file in the
+// project's own folder, read and written by the three outlooks and read by the block - CCS's own files are never
+// written, and GRIDE writes nothing there but inside its .gride folder, where it builds too:
+//   <folder>\.gride\edits.json              a CCS 7.4 / 5.5 project (`project`: its folder or its .project)
+//   <folder>\.gride\<name>.edits.json       a CCS 3.x project (`project`: its .pjt), a folder holding more than one
+//   { "gride": "ccs-edits", "project": "<name>", "kind": "ccs7" | "ccs3", "edits": { ...the shape above... } }
+// The project's name and kind say whose the file is: a copy brought from another project is not taken.
+GRIDE_COMPILE_API std::string ccsEditsFile(const std::string &project);
+// The edits the file holds, as JSON ("" when there is no file, or it holds none). False, with `problem` said, when the
+// file is there and cannot be taken - not JSON, not GRIDE's, another project's: CCS's own values then stand. `name`
+// "" takes any project's name.
+GRIDE_COMPILE_API bool readCcsEdits(const std::string &project, const std::string &name, const std::string &kind, std::string &edits,
+                                    std::string &problem);
+// The edits into the file: written only when what it would hold differs from what it holds; taken away when the edits
+// are none ("" or "{}"; the .gride folder stays). A file there that cannot be taken is never overwritten: it is kept
+// as <file>.bad first. `said` is what was done ("" for nothing); false, with `problem` said, when the folder cannot
+// be written - the change is then the outlook's until it closes.
+GRIDE_COMPILE_API bool writeCcsEdits(const std::string &project, const std::string &name, const std::string &kind, const std::string &edits,
+                                     std::string &said, std::string &problem);
 
 }}
 

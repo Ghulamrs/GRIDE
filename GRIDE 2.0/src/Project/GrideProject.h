@@ -352,12 +352,48 @@ namespace Gride
         // the .pro's "paths": NAME -> value, which its lists use as $(NAME); kept in the file as it is, null when it has none
         property Dictionary<String^, String^>^ Paths;
         property bool IsVs { bool get() { return Vs != nullptr; } }
-        property bool IsImported { bool get() { return IsCcs || IsVs; } }   // read from another IDE: read-only, built, its state in the settings
-        // a CCS 3.x project (.pjt): the block reads it as the .pro it means and plans its builds; read-only, its
-        // sources edited here. What GRIDE does not honour of it, as the block said it; null for any other project.
+        property bool IsImported { bool get() { return IsCcs || IsVs; } }   // read from another IDE: its files never written, built, its state in the settings
+        // a CCS 3.x project (.pjt): the block reads it as the .pro it means and plans its builds; its .pjt never written,
+        // its sources edited here. What GRIDE does not honour of it, as the block said it; null for any other project.
         property List<String^>^ Ccs3Notes;
         property bool IsCcs3 { bool get() { return Ccs3Notes != nullptr; } }
         List<String^>^ ImportReportLines() { return IsVs ? Vs->ReportLines : CcsReportLines; }
+
+        // **GRIDE's own changes to a CCS project** (2026-12-17, "Keep changes in workspace"): a CCS 7.4 / 5.5 or a CCS 3.x
+        // project takes them - its include folders, defines, Compiler Options and the files built per configuration, and the
+        // files it holds - kept in the file beside it (.gride\edits.json, CcsEditsStore), never in CCS's files, and laid over
+        // what those say each time they are read. A Visual Studio project does not take them.
+        property bool TakesCcsEdits { bool get() { return IsCcs || IsCcs3; } }
+        property CcsEdits^ Edits;                              // the changes as they are laid over now, or nullptr
+        // the .pro's "template" ("CCS 3.3 Library" for a CCS 3.x library, as the block reads it), "" for none
+        property String^ Template;
+
+        // **A library has no program** (2026-12-17): a CCS 7.4 configuration that builds a static library (CcsReading's
+        // IsLibrary) is archived into this file, in the configuration's output folder; nullptr for any other
+        CcsConfig^ CcsLibraryConfig(String^ config)
+        {
+            if (!IsCcs) return nullptr;
+            BuildConfiguration^ b = config == nullptr ? ActiveConfig() : FindConfig(config);
+            if (b == nullptr) return nullptr;
+            CcsConfig^ c = Ccs->Config(!String::Equals(b->Name, "Release", StringComparison::OrdinalIgnoreCase));
+            return c != nullptr && c->IsLibrary ? c : nullptr;
+        }
+        String^ LibraryFile()
+        {
+            CcsConfig^ c = CcsLibraryConfig(nullptr);
+            return c == nullptr ? nullptr : Path::Combine(OutputDirectory(), c->LibraryName);
+        }
+        // a project with no entry point for a configuration: its template says Library (a CCS 3.x library, as the block
+        // reads it), a CCS 7.4 configuration builds a library, or the Visual Studio configuration is a StaticLibrary or
+        // a DynamicLibrary
+        bool IsLibraryIn(String^ config)
+        {
+            if (Template != nullptr && Template->IndexOf("Library", StringComparison::OrdinalIgnoreCase) >= 0) return true;
+            if (CcsLibraryConfig(config) != nullptr) return true;
+            BuildConfiguration^ b = config == nullptr ? ActiveConfig() : FindConfig(config);
+            return IsVs && b != nullptr && b->VsConfig != nullptr && b->VsConfig->ConfigurationType != nullptr &&
+                   b->VsConfig->ConfigurationType->EndsWith("Library", StringComparison::OrdinalIgnoreCase);
+        }
 
         // where a CCS project's program goes: the temporary directory, never the CCS folder (RIDE's ride-ccs-<name>)
         // By the name and by where the project is: two projects called Hello - two checkouts, or the installed example
@@ -655,15 +691,17 @@ namespace Gride
             return p;
         }
 
-        static GrideProject^ Load(String^ path)
+        static GrideProject^ Load(String^ path) { return Load(path, nullptr); }
+        // `edits`: GRIDE's own changes to a CCS 3.x project, laid over the .pjt by the block (compile 1.17)
+        static GrideProject^ Load(String^ path, CcsEdits^ edits)
         {
-            // a CCS 3.x project (.pjt) is read by the block as the .pro it means, and is opened read-only
+            // a CCS 3.x project (.pjt) is read by the block as the .pro it means; GRIDE never writes the .pjt
             List<String^>^ ccs3 = nullptr;
             JsonValue^ j;
             if (String::Equals(Path::GetExtension(path), ".pjt", StringComparison::OrdinalIgnoreCase))
             {
                 ccs3 = gcnew List<String^>();
-                String^ text = GrideBlock::Block::ProjectText(path, ccs3);
+                String^ text = GrideBlock::Block::ProjectText(path, CcsEdits::ToJson(edits), ccs3);
                 if (text == nullptr) throw gcnew IOException(String::Concat("a CCS 3.x project is read by compile.dll, which cannot be used: ", GrideBlock::Block::Problem));
                 j = JsonParser::Parse(text);
             }
@@ -676,17 +714,19 @@ namespace Gride
             p->FilePath = Path::GetFullPath(path);
             p->IsReadOnly = ccs3 != nullptr;
             p->Ccs3Notes = ccs3;
+            if (ccs3 != nullptr) p->Edits = CcsEdits::Tidy(CcsEdits::Copy(edits));
             p->ResolveFiles();           // what the entries give - the files - now that the folder is known (3.4)
             // The language of a project that says none is its files', and the files are known only now: read before,
             // a project of "*.cpp" was C90, and the next save wrote that into the .pro (the review of 2026-12-02).
             if (!j->Has("language")) p->Language = Names::LanguageName(LanguageOfFiles(p->SourceFiles));
             p->Normalize();
+            if (ccs3 != nullptr) p->Ccs3Exclusions();
             return p;
         }
 
         void Save()
         {
-            if (IsReadOnly) throw gcnew InvalidOperationException("Imported CCS projects are read-only.");
+            if (IsReadOnly) throw gcnew InvalidOperationException("GRIDE does not write a CCS or Visual Studio project's own files; GRIDE's changes to a CCS project are kept in .gride\\edits.json beside it.");
             Normalize();
             if (!String::IsNullOrWhiteSpace(VisualStudio)) { JsonSave<GrideProject>(FilePath, this); return; }
             // A list of names is written as patterns when the names are every file of their kind in their folder:
@@ -709,6 +749,7 @@ namespace Gride
             GrideProject^ p = gcnew GrideProject();
             p->Name = j->GetString("name", Path::GetFileNameWithoutExtension(path));
             p->Toolchain = j->GetString("toolchain", "auto");
+            p->Template = j->GetString("template", String::Empty);
             p->Target = Names::TargetName(TargetOfArch(j->GetString("arch", String::Empty)));
             p->SourceFiles = gcnew List<String^>();
             p->Groups = gcnew List<String^>();
@@ -920,6 +961,31 @@ namespace Gride
                     !String::Equals(c->OutputDir, BuildConfiguration::DefaultOutputDir)) return false;
             }
             return true;
+        }
+
+        // ---- a CCS 3.x project's configurations, as the block reads the .pjt (Black's form: "Debug|tms6747") -----------
+        // the entry of a configuration, or nullptr
+        JsonValue^ Ccs3Entry(String^ config)
+        {
+            JsonValue^ cfgs = raw != nullptr && raw->IsObject ? raw->Get("configurations") : nullptr;
+            if (cfgs == nullptr || !cfgs->IsObject || config == nullptr) return nullptr;
+            String^ wanted = (String::Equals(config, "Release", StringComparison::OrdinalIgnoreCase) ? Str("Release") : Str("Debug")) + "|tms6747";
+            for each (String^ k in cfgs->KeyNames)
+                if (String::Equals(k, wanted, StringComparison::OrdinalIgnoreCase)) { JsonValue^ e = cfgs->Get(k); return e != nullptr && e->IsObject ? e : nullptr; }
+            return nullptr;
+        }
+        // the files each configuration leaves out (the project's "excludeFromBuild" and its configuration's), as full
+        // paths: the tree greys them, and main()'s mark says so (not saved: a .pjt is never written)
+        void Ccs3Exclusions()
+        {
+            List<String^>^ everywhere = raw != nullptr && raw->IsObject ? raw->GetStringList("excludeFromBuild") : gcnew List<String^>();
+            for each (BuildConfiguration^ b in Configurations)
+            {
+                b->ExcludedFiles = gcnew List<String^>();
+                for each (String^ x in everywhere) b->ExcludedFiles->Add(ResolvePath(x));
+                JsonValue^ e = Ccs3Entry(b->Name);
+                if (e != nullptr) for each (String^ x in e->GetStringList("excludeFromBuild")) b->ExcludedFiles->Add(ResolvePath(x));
+            }
         }
 
         // ---- Black's form of the configurations -------------------------------------------------------------------

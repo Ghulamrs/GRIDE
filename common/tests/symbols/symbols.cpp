@@ -70,5 +70,12 @@ int main(int argc, char **argv) {
         if (found) std::printf("%s:%d:%d %s\n", p.file.c_str(), p.symbol.line, p.symbol.column, kindName(p.symbol.kind));
         else std::printf("not found\n");
     }
+    // where a program starts (the project tree's mark, 2026-12-17): every definition of main, wmain, WinMain ... - not
+    // entry.c's prototype and call, nor its c_int00, nor entry.cpp's App::main or static main
+    std::printf("== entry points\n");
+    std::vector<Place> entries;
+    index.entryPoints(entries);
+    for (std::size_t k = 0; k < entries.size(); ++k)
+        std::printf("%s:%d:%d %s\n", entries[k].file.c_str(), entries[k].symbol.line, entries[k].symbol.column, entries[k].symbol.name.c_str());
     return 0;
 }

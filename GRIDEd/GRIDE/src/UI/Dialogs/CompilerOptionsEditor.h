@@ -22,6 +22,28 @@ namespace Gride { namespace UI {
     public:
         CompilerOptionsEditor(CompilerOptionStore^ store, String^ config, Target target, bool readOnly)
         {
+            Make(store, config, target, readOnly, nullptr);
+        }
+
+        // a CCS project's (2026-12-17): its options are changed here and kept beside the project (.gride\edits.json); `ccs` is what the CCS files
+        // say, a value changed from it is shown bold, and Restore is Back to CCS
+        CompilerOptionsEditor(CompilerOptionStore^ store, String^ config, Target target, CompilerOptionStore^ ccs)
+        {
+            Make(store, config, target, false, ccs);
+        }
+
+        // the configuration's values back to the CCS project's
+        void BackToCcs(String^ config)
+        {
+            if (ccs == nullptr) return;
+            for each (String^ id in controls->Keys) draft->Set(config, id, ccs->Value(config, id));
+            Push();
+        }
+
+    private:
+        void Make(CompilerOptionStore^ store, String^ config, Target target, bool readOnly, CompilerOptionStore^ ccs)
+        {
+            this->ccs = ccs;
             original = store;
             draft = store == nullptr ? gcnew CompilerOptionStore() : store->Clone();
             this->target = target;
@@ -120,7 +142,7 @@ namespace Gride { namespace UI {
             preview->Anchor = static_cast<AnchorStyles>(AnchorStyles::Left | AnchorStyles::Right | AnchorStyles::Top);
             bottom->Controls->Add(preview);
             reset = gcnew Button();
-            reset->Text = "Restore defaults"; reset->SetBounds(4, 68, 140, 26);
+            reset->Text = ccs != nullptr ? "Back to CCS" : "Restore defaults"; reset->SetBounds(4, 68, 140, 26);
             reset->Click += gcnew EventHandler(this, &CompilerOptionsEditor::OnRestore);
             reset->Enabled = !readOnly;
             bottom->Controls->Add(reset);
@@ -132,6 +154,7 @@ namespace Gride { namespace UI {
             SetTarget(target);
         }
 
+    public:
         property CompilerOptionStore^ Draft { CompilerOptionStore^ get() { return draft; } }
         property String^ Config { String^ get() { return safe_cast<String^>(configPick->SelectedItem); } }
 
@@ -155,6 +178,8 @@ namespace Gride { namespace UI {
         CompilerOptionStore^ draft;
         Target target;
         bool readOnly;
+        CompilerOptionStore^ ccs;      // a CCS project's options as its files say them; null for any other
+        SD::Font^ changedFont;
         bool pushing;
         Dictionary<String^, Control^>^ controls;
         ToolTip^ tips;
@@ -181,9 +206,11 @@ namespace Gride { namespace UI {
                 String^ why;
                 bool usable = RideToolchain::OptionAvailable(pair.Key, target, why);
                 CompilerOptionDefinition^ o = ToolchainDefinitions::Current->CompilerOption(pair.Key);
-                String^ tip = readOnly ? "Read from the CCS project - edit it in CCS" : usable ? (o == nullptr ? String::Empty : o->Hint) : "Unavailable: " + why;
+                String^ tip = readOnly ? "Read from the project - GRIDE does not change it" : usable ? (o == nullptr ? String::Empty : o->Hint) : "Unavailable: " + why;
+                if (ccs != nullptr && usable) tip = CcsTip(pair.Key) + (tip->Length > 0 ? "\n" + tip : String::Empty);
                 pair.Value->Enabled = usable && !readOnly;
                 tips->SetToolTip(pair.Value, tip);
+                MarkChanged(pair.Key, pair.Value);
             }
             pushing = false;
             ShowPreview();
@@ -199,6 +226,24 @@ namespace Gride { namespace UI {
             String^ value = box != nullptr ? (box->Checked ? "1" : "0") : pick != nullptr ? dynamic_cast<String^>(pick->SelectedItem) :
                             field != nullptr ? (field->Multiline ? CompilerOptionStore::FromLines(field->Text) : field->Text) : nullptr;
             if (value != nullptr) draft->Set(Config, id, value);
+            MarkChanged(id, c);
+            if (ccs != nullptr) tips->SetToolTip(c, CcsTip(id));
+        }
+
+        // a CCS project's value: bold where GRIDE has changed it
+        void MarkChanged(String^ id, Control^ c)
+        {
+            if (ccs == nullptr) return;
+            if (changedFont == nullptr) changedFont = gcnew SD::Font(Font, SD::FontStyle::Bold);
+            bool changed = !String::Equals(draft->Value(Config, id), ccs->Value(Config, id));
+            c->Font = changed ? changedFont : Font;
+        }
+
+        String^ CcsTip(String^ id)
+        {
+            String^ said = ccs->Value(Config, id);
+            if (String::Equals(draft->Value(Config, id), said)) return "From the CCS project";
+            return "Changed in GRIDE, kept beside the project (.gride\\edits.json) - the CCS project says " + (said->Length == 0 ? "nothing" : "\"" + said + "\"") + "; Back to CCS takes its value again";
         }
 
         // the tab's compiler and the flags it would be given (RIDE's preview line)
@@ -228,6 +273,6 @@ namespace Gride { namespace UI {
         }
         void OnConfigChosen(Object^ sender, EventArgs^ e) { Push(); }
         void OnTabChosen(Object^ sender, EventArgs^ e) { ShowPreview(); }
-        void OnRestore(Object^ sender, EventArgs^ e) { draft->Reset(Config); Push(); }
+        void OnRestore(Object^ sender, EventArgs^ e) { if (ccs != nullptr) BackToCcs(Config); else { draft->Reset(Config); Push(); } }
     };
 }}

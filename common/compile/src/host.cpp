@@ -80,6 +80,10 @@ struct SystemFiles : FileSystem {
         FindClose(h);
         return r;
     }
+    bool remove(const std::string &path) { return DeleteFileW(wide(path).c_str()) != 0; }
+    bool move(const std::string &from, const std::string &to) {
+        return MoveFileExW(wide(from).c_str(), wide(to).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    }
 };
 
 struct SystemEnvironment : Environment {

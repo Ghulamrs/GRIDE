@@ -111,6 +111,8 @@ namespace Gride { namespace UI {
         c = Cmd("Project.Rename", "Re&name", "F2", nullptr, DO(ProjectRename)); c->CanExecute = WHEN(HasSelectedFile); c->SetDisplayOnly();
         c = Cmd("Project.Exclude", "E&xclude From Build", nullptr, nullptr, DO(ProjectExclude));
         c->CanExecute = WHEN(HasSelectedFile); c->IsChecked = WHEN(IsSelectedExcluded);
+        // the file that defines main (wmain, WinMain ...) opened at its line: the tree's mark, as a command
+        c = Cmd("Project.GoToMain", "Go To &main()", nullptr, nullptr, DO(ProjectGoToMain)); c->CanExecute = WHEN(HasEntryPoint);
         Cmd("Project.AddProject", "Add Project to &Workspace...", nullptr, "project", DO(ProjectAddProject));
         c = Cmd("Project.RemoveProject", "Remove Project from Workspace", nullptr, nullptr, DO(ProjectRemoveProject)); c->CanExecute = WHEN(HasProject);
         c = Cmd("Project.SetStartup", "Set as &Startup Project", nullptr, nullptr, DO(ProjectSetStartup)); c->CanExecute = WHEN(HasProject);
@@ -288,7 +290,7 @@ namespace Gride { namespace UI {
         // ---- Project
         ToolStripMenuItem^ project = TopMenu("&Project");
         AddItems(project, gcnew array<String^>{ "Project.AddNewItem", "Project.AddExisting", "Project.NewFolder", "Project.Remove",
-                                                "Project.Rename", "Project.Exclude", "-", "Project.AddProject", "Project.RemoveProject",
+                                                "Project.Rename", "Project.Exclude", "Project.GoToMain", "-", "Project.AddProject", "Project.RemoveProject",
                                                 "Project.SetStartup", "-", "Project.Dependencies", "Project.BuildOrder", "-",
                                                 "Project.RefreshCcs", "Project.CcsMapping", "Project.OpenFolder", "-", "Project.CompilerOptions", "Project.Properties" });
 
@@ -451,10 +453,10 @@ namespace Gride { namespace UI {
             "Build.CleanWorkspace", "Build.DryRunWorkspace", "-", "File.NewProject", "Project.AddProject", "File.ImportCcs", "-", "Build.ConfigManager",
             "Project.Dependencies", "Project.BuildOrder", "-", "Project.OpenFolder" });
         explorer->ProjectMenu = MakeContextMenu(gcnew array<String^>{ "Build.BuildProject", "Build.RebuildProject", "Build.CleanProject", "Build.DryRun",
-            "-", "Project.SetStartup", "-", "Project.AddNewItem", "Project.AddExisting", "Project.NewFolder", "-",
+            "-", "Project.SetStartup", "Project.GoToMain", "-", "Project.AddNewItem", "Project.AddExisting", "Project.NewFolder", "-",
             "Project.RefreshCcs", "Project.CcsMapping", "Project.Dependencies", "Project.RemoveProject", "-", "Project.OpenFolder", "Project.CompilerOptions", "Project.Properties" });
         explorer->FolderMenu = MakeContextMenu(gcnew array<String^>{ "Project.AddNewItem", "Project.AddExisting", "-", "Project.OpenFolder" });
-        explorer->FileMenu = MakeContextMenu(gcnew array<String^>{ "File.OpenSelected", "Build.Compile", "Build.Preprocess", "-", "Project.Exclude",
+        explorer->FileMenu = MakeContextMenu(gcnew array<String^>{ "File.OpenSelected", "Project.GoToMain", "Build.Compile", "Build.Preprocess", "-", "Project.Exclude",
             "Project.Rename", "Project.Remove", "-", "Tools.CToShalimar", "Tools.ShalimarToC", "-", "Project.OpenFolder", "View.Properties" });
     }
 
@@ -656,7 +658,9 @@ namespace Gride { namespace UI {
     bool MainForm::HasWorkspace() { return workspace != nullptr; }
     bool MainForm::HasDocument() { return docs->Active != nullptr; }
     bool MainForm::HasProject() { return ContextProject() != nullptr; }
-    bool MainForm::HasWritableProject() { GrideProject^ p = ContextProject(); return p != nullptr && !p->IsReadOnly; }
+    // a CCS project's files are added and taken out in GRIDE, kept beside the project in .gride\edits.json (CcsEdits.h)
+    bool MainForm::HasWritableProject() { GrideProject^ p = ContextProject(); return p != nullptr && (!p->IsReadOnly || p->TakesCcsEdits); }
+    bool MainForm::HasEntryPoint() { return explorer->SelectedEntry != nullptr || explorer->EntryOf(ContextProject()) != nullptr; }
     bool MainForm::HasSelectedFile() { return explorer->SelectedFile != nullptr; }
     bool MainForm::CanBuild() { Workspace^ w = BuildSpace(); return w != nullptr && w->Projects->Count > 0 && !engine->IsBuilding && !debugger->IsActive && !runner->IsRunning && !ProgramRunner::IsVerifying; }
     bool MainForm::CanBatch() { return workspace != nullptr && CanBuild(); }     // a lone file has no batch
@@ -674,7 +678,7 @@ namespace Gride { namespace UI {
     {
         String^ f = explorer->SelectedFile;
         GrideProject^ p = explorer->SelectedProject;
-        return f != nullptr && p != nullptr && p->IsExcluded(f);
+        return f != nullptr && p != nullptr && p->IsExcludedIn(f, p->TakesCcsEdits ? CurrentConfig() : nullptr);
     }
     String^ MainForm::CurrentTheme() { return settings->Env->Theme; }
 }}

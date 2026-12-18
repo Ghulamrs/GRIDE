@@ -55,6 +55,7 @@ namespace Gride { namespace UI {
         property bool Excluded
         {
             bool get() { return project != nullptr && project->IsExcluded(path); }
+            // a CCS project's exclusions are per configuration: Project > Exclude From Build changes them
             void set(bool v) { if (project != nullptr && !project->IsReadOnly) { project->SetExcluded(path, v); project->Save(); } }
         }
 
@@ -93,8 +94,28 @@ namespace Gride { namespace UI {
             }
         }
 
-        GR_CAT("Project") GR_RO GR_NAME("Read-only (CCS / Visual Studio)")
+        GR_CAT("Project") GR_RO GR_NAME("Files never written (CCS / Visual Studio)")
+        GR_DESC("GRIDE never writes CCS's or Visual Studio's files. A CCS project's include folders, defines, libraries, Compiler Options and files are changed in GRIDE all the same, and kept beside the project (.gride\\edits.json).")
         property bool ReadOnlyCcs { bool get() { return project->IsReadOnly; } }
+
+        GR_CAT("Code Composer Studio") GR_RO GR_NAME("Changed in GRIDE")
+        GR_DESC("What GRIDE lays over the CCS files, kept beside the project (.gride\\edits.json); Project > Properties takes a value back to CCS's.")
+        property String^ CcsChanges
+        {
+            String^ get() { List<String^>^ l = CcsEdits::Lines(project); return project->TakesCcsEdits ? (l->Count == 0 ? "nothing - as the CCS files say" : String::Join("; ", l)) : String::Empty; }
+        }
+
+        GR_CAT("Code Composer Studio") GR_RO GR_NAME("Library")
+        GR_DESC("A configuration whose artifactExtension is lib (or a staticLib artefact): GRIDE archives its objects with ar6x - no link, nothing to run.")
+        property String^ CcsLibrary
+        {
+            String^ get()
+            {
+                String^ d = project->CcsLibraryName("Debug"), ^ r = project->CcsLibraryName("Release");
+                if (d == nullptr && r == nullptr) return project->IsCcs ? "no - a program" : String::Empty;
+                return "Debug: " + (d == nullptr ? "a program" : d) + ", Release: " + (r == nullptr ? "a program" : r);
+            }
+        }
 
         GR_CAT("Visual Studio") GR_RO GR_NAME("Version")
         property String^ VsVersion { String^ get() { return project->Vs != nullptr ? project->Vs->Version : String::Empty; } }
@@ -154,7 +175,7 @@ namespace Gride { namespace UI {
         GR_CAT("Linker") GR_NAME("Linker Command File") GR_DESC("Memory map for the DSP target. Empty: a .cmd among the project's files, else GRIDE's own one flat memory.")
         property String^ LinkerCmd { String^ get() { return cfg->LinkerCmd; } void set(String^ v) { cfg->LinkerCmd = v; } }
 
-        GR_CAT("Linker") GR_NAME("Libraries") GR_DESC("Separate with ';' (e.g. rts6747.lib).")
+        GR_CAT("Linker") GR_NAME("Libraries") GR_DESC("This configuration's own, separated by ';' - beside the project's Libraries to link, which every configuration links.")
         property String^ Libs { String^ get() { return Join(cfg->Libs); } void set(String^ v) { cfg->Libs = Split(v); } }
 
         GR_CAT("Linker") GR_NAME("Library Directories") GR_DESC("Separate with ';'.")
@@ -165,6 +186,68 @@ namespace Gride { namespace UI {
 
     private:
         BuildConfiguration^ cfg;
+        static String^ Join(List<String^>^ l) { return String::Join(";", l); }
+        static List<String^>^ Split(String^ v)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            if (v == nullptr) return r;
+            for each (String^ s in v->Split(L';'))
+                if (s->Trim()->Length > 0) r->Add(s->Trim());
+            return r;
+        }
+    };
+
+    // ---- a CCS project's configuration (Project > Properties, 2026-12-17) ----------
+    // The include folders and defines as the CCS project says them, changed here: a change is kept beside the project (.gride\edits.json)
+    // (CcsEdits.h), never in CCS's files, and shown bold; right-click > Reset takes CCS's value again. The libraries are
+    // changed in the dialog's Libraries to link; the rest is shown as read.
+    public ref class CcsConfigurationView
+    {
+    public:
+        CcsConfigurationView(GrideProject^ p, BuildConfiguration^ c, BuildConfiguration^ fromCcs) { project = p; cfg = c; ccs = fromCcs; }
+
+        GR_CAT("General") GR_RO
+        property String^ Configuration { String^ get() { return cfg->Key; } }
+
+        GR_CAT("General") GR_RO GR_NAME("Output Directory") GR_DESC("Where GRIDE builds a CCS project: under .gride, beside CCS's own.")
+        property String^ OutDir { String^ get() { return cfg->OutDir; } }
+
+        GR_CAT("Compiler") GR_NAME("Preprocessor Definitions")
+        GR_DESC("Separate with ';'. From the CCS project; a change is kept beside the project (.gride\\edits.json) and shown bold - right-click > Reset takes CCS's again.")
+        property String^ Defines { String^ get() { return Join(cfg->Defines); } void set(String^ v) { cfg->Defines = Split(v); } }
+        bool ShouldSerializeDefines() { return CcsEdits::Difference(project, ccs->Defines, cfg->Defines, false) != nullptr; }
+        void ResetDefines() { cfg->Defines = gcnew List<String^>(ccs->Defines); }
+
+        GR_CAT("Compiler") GR_NAME("Include Directories")
+        GR_DESC("Separate with ';'; relative to the project folder. From the CCS project; a change is kept beside the project (.gride\\edits.json) and shown bold - right-click > Reset takes CCS's again.")
+        property String^ IncludeDirs { String^ get() { return Join(cfg->IncludeDirs); } void set(String^ v) { cfg->IncludeDirs = Split(v); } }
+        bool ShouldSerializeIncludeDirs() { return CcsEdits::Difference(project, ccs->IncludeDirs, cfg->IncludeDirs, true) != nullptr; }
+        void ResetIncludeDirs() { cfg->IncludeDirs = gcnew List<String^>(ccs->IncludeDirs); }
+
+        GR_CAT("Compiler") GR_RO GR_NAME("Additional Options") GR_DESC("The undefines, as read from the CCS project.")
+        property String^ CompileFlags { String^ get() { return cfg->ExtraCompileFlags; } }
+
+        GR_CAT("Linker") GR_RO GR_NAME("Linker Command File")
+        property String^ LinkerCmd { String^ get() { return cfg->LinkerCmd; } }
+
+        GR_CAT("Linker") GR_RO GR_NAME("Library Search Paths")
+        property String^ LibDirs { String^ get() { return Join(cfg->LibDirs); } }
+
+        GR_CAT("Linker") GR_RO GR_NAME("Additional Options")
+        property String^ LinkFlags { String^ get() { return cfg->ExtraLinkFlags; } }
+
+        // this configuration's include folders, defines and libraries as the CCS project says them
+        void BackToCcs()
+        {
+            cfg->Defines = gcnew List<String^>(ccs->Defines);
+            cfg->IncludeDirs = gcnew List<String^>(ccs->IncludeDirs);
+            cfg->Libs = gcnew List<String^>(ccs->Libs);
+        }
+
+    private:
+        GrideProject^ project;
+        BuildConfiguration^ cfg;
+        BuildConfiguration^ ccs;
         static String^ Join(List<String^>^ l) { return String::Join(";", l); }
         static List<String^>^ Split(String^ v)
         {

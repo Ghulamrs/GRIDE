@@ -45,9 +45,10 @@ struct Symbol {
     bool definition;    // a function with its body, an object that is not extern, a tag with its members
     std::string owner;  // the class a method or field belongs to, where it is written (A::f, or in A's body)
     bool fileStatic;    // `static` at file scope: the name is its own file's, not the project's
+    bool inNamespace;   // written inside `namespace N { }` or `namespace { }` (not `extern "C" { }`): N::name, not the global one
     int scopeFrom;      // a local or parameter: the lines it can be named on; 0 for everything else
     int scopeTo;
-    Symbol() : kind(KindVariable), line(0), column(0), definition(false), fileStatic(false), scopeFrom(0), scopeTo(0) {}
+    Symbol() : kind(KindVariable), line(0), column(0), definition(false), fileStatic(false), inNamespace(false), scopeFrom(0), scopeTo(0) {}
 };
 
 // ------------------------------------------------------------------------------------------------ the tokens
@@ -340,9 +341,10 @@ private:
         std::vector<Token> st;            // the statement read so far at this level
         std::vector<Token> saved;         // a class or initialiser's statement, taken up again after its '}'
         int parens;
+        bool named;                       // a namespace scope: a real `namespace`, not `extern "C" { }`
         std::string owner;                // a class scope's name
         std::vector<std::size_t> locals;  // the symbols whose scope ends with this one's '}'
-        Scope() : kind(ScopeFile), parens(0) {}
+        Scope() : kind(ScopeFile), parens(0), named(false) {}
     };
     std::vector<Symbol> &out_;
     std::vector<Scope> scopes_;
@@ -387,6 +389,7 @@ private:
         s.definition = definition;
         s.owner = owner;
         s.fileStatic = fileStatic;
+        for (std::size_t k = 0; k < scopes_.size() && !s.inNamespace; ++k) s.inNamespace = scopes_[k].kind == ScopeNamespace && scopes_[k].named;
         out_.push_back(s);
         return out_.size() - 1;
     }
@@ -672,6 +675,7 @@ private:
         const bool hasParen = topLevel(st, "(", at) >= 0;
         if (!code && at < st.size() && st[at].text == "namespace") {
             next.kind = ScopeNamespace;
+            next.named = true;
             scopes_.push_back(next);
             return;
         }
@@ -1075,7 +1079,38 @@ public:
         std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), Reference::before);
     }
 
+    // **Where a program starts** (the user, 2026-12-17: "Among many files, how could we find which .c file contains the
+    // main() function, the entry point to the project?"): every definition the index holds of a function that is an
+    // entry point - main, and Windows' wmain, WinMain and wWinMain, and <tchar.h>'s _tmain and _tWinMain, which are one
+    // of those by a macro the scanner does not expand. A definition, with its body: not a prototype, not a call (no
+    // symbol at all). Not a method (App::main), nor a `static` one, which no linker starts, nor one written in a namespace
+    // (app::main, or an unnamed namespace's: the review of 2026-12-17) - `extern "C" { int main() }` is the global one. Not the C6747's c_int00:
+    // that is TI's runtime's boot (rts6740's boot.c), which sets up the C environment and calls main - a project
+    // that writes its own is rare, and its main is still where its code starts. By file, then line.
+    void entryPoints(std::vector<Place> &out) const {
+        static const char *const names[] = { "main", "wmain", "WinMain", "wWinMain", "_tmain", "_tWinMain" };
+        const std::size_t first = out.size();
+        for (std::size_t n = 0; n < sizeof names / sizeof names[0]; ++n) {
+            const std::pair<Names::const_iterator, Names::const_iterator> r = byName_.equal_range(names[n]);
+            for (Names::const_iterator it = r.first; it != r.second; ++it) {
+                const Symbol &s = it->second.first->symbols[it->second.second];
+                if (s.kind != KindFunction || !s.definition || !s.owner.empty() || s.fileStatic || s.inNamespace) continue;
+                Place p;
+                p.file = it->second.first->path;
+                p.symbol = s;
+                out.push_back(p);
+            }
+        }
+        std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), placeBefore);
+    }
+
 private:
+    static bool placeBefore(const Place &a, const Place &b) {
+        const std::string ka = key(a.file), kb = key(b.file);
+        if (ka != kb) return ka < kb;
+        return a.symbol.line != b.symbol.line ? a.symbol.line < b.symbol.line : a.symbol.column < b.symbol.column;
+    }
+
     struct Entry;
     typedef std::multimap<std::string, std::pair<const Entry *, std::size_t> > Names;
     // a name's use in a file: in its code, after `.` or `->`, or in a directive's line
