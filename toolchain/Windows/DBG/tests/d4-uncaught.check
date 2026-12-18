@@ -1,0 +1,6 @@
++ ^caught too big
++ ^\(pid\.tid\): C\+\+ EH exception - code e06d7363 \(!!! second chance !!!\) - thrown: std::runtime_error, what\(\): "too big"
++ ^ntdll!NtTerminateProcess\+0x14:
++ ^No runnable debuggees
+- ^Breakpoint 0 hit
+- ^after$

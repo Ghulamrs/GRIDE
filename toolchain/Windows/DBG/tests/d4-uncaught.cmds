@@ -1,0 +1,6 @@
+# source: t2
+bp main.cpp:11
+g
+g
+g
+q

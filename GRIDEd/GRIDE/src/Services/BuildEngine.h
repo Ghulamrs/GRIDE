@@ -164,6 +164,29 @@ namespace Gride { namespace Services {
             return Path::Combine(p->ToAbsolute(cfg->OutDir), name + TargetInfo::ProgramExtension(cfg->TargetKind));
         }
 
+        // **The linker command file of a build by Black's own planner** (Link Only, Assemble Only, a changed Toolchains
+        // page): the configuration's, else - as the block takes it (plan.cpp, projectCmds_) - the first .cmd among the
+        // files the project builds that speaks of MEMORY or SECTIONS; "" for GRIDE's own flat memory. Until the audit's
+        // I2 every C6747 configuration named "c6747.cmd", so the file Black's template writes was linked here by that
+        // name; with no name given it was not, and Link Only linked another memory than Build (the approval review of
+        // WP1.3, F2).
+        static String^ LinkerCmdOf(GrideProject^ p, BuildConfiguration^ cfg)
+        {
+            if (!String::IsNullOrEmpty(cfg->LinkerCmd)) return p->ToAbsolute(cfg->LinkerCmd);
+            if (cfg->TargetKind != Target::C6747 || p->IsImported) return String::Empty;
+            for each (String^ f in p->AllFiles())
+            {
+                try
+                {
+                    if (!PathUtil::HasExtension(f, ".cmd") || !p->IsBuilt(f) || p->IsExcludedIn(f, cfg->Config) || !File::Exists(f)) continue;
+                    String^ text = File::ReadAllText(f);
+                    if (text->Contains("MEMORY") || text->Contains("SECTIONS")) return f;
+                }
+                catch (Exception^) { }
+            }
+            return String::Empty;
+        }
+
         // include files are never compiled or assembled ( .inc is an assembler include )
         static bool IsHeader(String^ path)
         {
@@ -1431,7 +1454,7 @@ namespace Gride { namespace Services {
             }
 
             ToolchainSettings^ tc = settings->Toolchain(t);
-            BuildConfiguration^ cfg = p->GetConfiguration(r->Config, t);
+            BuildConfiguration^ cfg = p->ConfigurationFor(r->Config, t);
             p->Names = NamesOf(p, cfg, tc, r);
             if (r->Action != BuildAction::Clean && !NamesKnown(p, cfg, tc)) return -1;
             String^ objDir = p->ToAbsolute(cfg->ObjDir);
@@ -1711,7 +1734,7 @@ namespace Gride { namespace Services {
             // the libraries and the flags. A source taken out of the project, an edited .cmd or another heap size linked
             // nothing, and the program still held the old (the review of 2026-12-02).
             List<String^>^ linkParts = gcnew List<String^>(objects);
-            String^ ownCmd = String::IsNullOrEmpty(cfg->LinkerCmd) ? String::Empty : p->ToAbsolute(cfg->LinkerCmd);
+            String^ ownCmd = LinkerCmdOf(p, cfg);
             linkParts->Add(ownCmd);
             try { if (ownCmd->Length > 0 && File::Exists(ownCmd)) linkParts->Add(File::GetLastWriteTimeUtc(ownCmd).Ticks.ToString()); } catch (Exception^) { }
             if (cfg->Libs != nullptr) linkParts->Add(String::Join(";", cfg->Libs));
@@ -1936,7 +1959,7 @@ namespace Gride { namespace Services {
                 }
             }
             // the linker command file: the project's where it is there, else RIDE's flat memory map
-            String^ cmdFile = String::IsNullOrEmpty(cfg->LinkerCmd) ? String::Empty : p->ToAbsolute(cfg->LinkerCmd);
+            String^ cmdFile = LinkerCmdOf(p, cfg);
             bool ownCmd = cmdFile->Length > 0 && File::Exists(cmdFile);
             if (!ownCmd)
             {
@@ -2222,10 +2245,9 @@ namespace Gride { namespace Services {
             String^ program = BuildEngine::ProgramPath(p, cfg);
             mx->Set("Output", program);
             mx->Set("Program", program);
-            mx->Set("Optimise", cfg->Optimise);
             mx->Set("CompileFlags", cfg->ExtraCompileFlags);
             mx->Set("LinkFlags", cfg->ExtraLinkFlags);
-            mx->Set("LinkerCmd", String::IsNullOrEmpty(cfg->LinkerCmd) ? String::Empty : p->ToAbsolute(cfg->LinkerCmd));
+            mx->Set("LinkerCmd", LinkerCmdOf(p, cfg));
 
             List<String^>^ inc = gcnew List<String^>();
             for each (String^ d in cfg->IncludeDirs) inc->Add(p->ToAbsolute(d));

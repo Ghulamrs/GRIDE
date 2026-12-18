@@ -683,11 +683,7 @@ namespace Gride { namespace UI {
             if (e == ".c") c++; else if (e == ".cpp") cpp++; else if (e == ".shl") shl++;
         }
         p->Lang = cpp > c && cpp >= shl ? Language::Cpp11 : (shl > c ? Language::Shalimar : Language::C90);
-        for each (Target t in p->Targets)
-        {
-            p->Configurations->Add(gcnew BuildConfiguration("Debug", t));
-            p->Configurations->Add(gcnew BuildConfiguration("Release", t));
-        }
+        // no configuration is stored for it: the defaults are what a project without one has (2026-12-16)
         p->Save();
         output->Append("Tools", String::Format("Created {0} with {1} file(s)", pro, p->AllFiles()->Count));
         if (workspace != nullptr && !workspace->IsTemporary)

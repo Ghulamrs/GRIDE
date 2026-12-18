@@ -36,12 +36,17 @@ namespace Gride
     public ref class StopInfo
     {
     public:
-        StopInfo(String^ file, int line, String^ reason) { File = file; Line = line; Reason = reason; Function = String::Empty; }
-        StopInfo(String^ file, int line, String^ reason, String^ function) { File = file; Line = line; Reason = reason; Function = function == nullptr ? String::Empty : function; }
+        StopInfo(String^ file, int line, String^ reason) { File = file; Line = line; Reason = reason; Function = String::Empty; Fault = String::Empty; }
+        StopInfo(String^ file, int line, String^ reason, String^ function) { File = file; Line = line; Reason = reason; Function = function == nullptr ? String::Empty : function; Fault = String::Empty; }
         property String^ File;
         property int Line;          // 1-based
-        property String^ Reason;    // "breakpoint", "step", ...
+        property String^ Reason;    // "breakpoint", "step", ..., "fault"
         property String^ Function;  // the function it stopped in, when the engine says ("main"); "" for a Shalimar stop
+        // a "fault" stop: the exception or signal it stopped on, in the debugger's words ("Access violation (code
+        // c0000005)", "SIGSEGV, Segmentation fault: a 4-byte store at 0x00000000, ..."); File is "" and Line 0 when
+        // the program has no source where it stopped (a crash stop); "" for any other stop
+        property String^ Fault;
+        property bool IsFault { bool get() { return !String::IsNullOrEmpty(Fault); } }
     };
 
     public ref class RegisterValue
@@ -55,7 +60,10 @@ namespace Gride
     public ref class DebugFrame
     {
     public:
-        DebugFrame(String^ fn, String^ file, int line) { Function = fn; File = file; Line = line; }
+        DebugFrame(String^ fn, String^ file, int line) { Function = fn; File = file; Line = line; Number = -1; }
+        // the frame's number as the debugger counts it, frames without source among them (gdb's #N, the row of
+        // cdb's k); -1 when it is the frame's place in the list
+        property int Number;
         property String^ Function;
         property String^ File;
         property int Line;
@@ -109,6 +117,9 @@ namespace Gride
         // the frame the variables belong to (0 = where it stopped), and the status when the program ended
         property int CurrentFrame { int get() { return currentFrame; } }
         property int ExitStatus { int get() { return exitStatus; } }
+        // how the session ended, as the Debug pane said it ("the program was ended by its Access violation (code
+        // c0000005) - exit code ..."), for the status bar; "" while it runs and when it was stopped
+        property String^ EndText { String^ get() { return endText; } }
         property bool Exited { bool get() { return exited; } }
 
         // program = linked output, entryFile/entryLine = where main() starts
@@ -226,7 +237,7 @@ namespace Gride
             breakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
             sources = gcnew List<String^>();
             watches = gcnew List<DebugWatch^>();
-            currentFrame = 0; exitStatus = 0; exited = false;
+            currentFrame = 0; exitStatus = 0; exited = false; endText = String::Empty;
             StopAtEntry = false;
         }
 
@@ -238,15 +249,18 @@ namespace Gride
         int currentFrame;
         int exitStatus;
         bool exited;
+        String^ endText;
 
         void SetState(DebugState s) { state = s; StateChanged(s); }
         void Print(String^ s) { Output(s); }
         void PrintProgram(String^ s) { ProgramOutput(s); }
         void StopAt(String^ file, int line, String^ reason) { StopAt(file, line, reason, String::Empty); }
-        void StopAt(String^ file, int line, String^ reason, String^ function)
+        void StopAt(String^ file, int line, String^ reason, String^ function) { StopAt(gcnew StopInfo(file, line, reason, function), 0); }
+        // a stop whose place is an outer frame's (a fault shown where the program's own code is): that frame looked at
+        void StopAt(StopInfo^ info, int frame)
         {
-            location = gcnew StopInfo(file, line, reason, function);
-            currentFrame = 0;
+            location = info;
+            currentFrame = frame < 0 ? 0 : frame;
             state = DebugState::Break;
             // RIDE: a watch is read again at every stop - here, once stopped (GRIDEd read them just before, while
             // still running, so a watch added before the stop said "not running" at it; found on the way in R10)
@@ -263,7 +277,7 @@ namespace Gride
     public ref class DebugStop
     {
     public:
-        DebugStop() { Stopped = false; Exited = false; Status = 0; File = String::Empty; Line = 0; Function = String::Empty; Said = String::Empty; }
+        DebugStop() { Stopped = false; Exited = false; Status = 0; File = String::Empty; Line = 0; Function = String::Empty; Said = String::Empty; Fault = String::Empty; Frame = 0; Fatal = false; }
         property bool Stopped;
         property bool Exited;
         property int Status;
@@ -271,6 +285,14 @@ namespace Gride
         property int Line;
         property String^ Function;
         property String^ Said;
+        // why the program stopped when it was not a breakpoint or a step: an exception or a signal, as the debugger
+        // said it ("Access violation (code c0000005)", "SIGSEGV, Segmentation fault: a 4-byte store at ..."); of an
+        // end, what ended the program ("signal SIGSEGV, Segmentation fault"); "" for none
+        property String^ Fault;
+        // the frame the place is of, when the debugger showed an outer one (gdb's "#1  0x... in main () at main.c:12")
+        property int Frame;
+        // the fault ends the program: the next move goes no further (cdb's second chance, gdb's signal)
+        property bool Fatal;
     };
 
     // ---- reading what a debugger said -----------------------------------------------------------
@@ -355,12 +377,26 @@ namespace Gride
                     if (at >= 0) stop->Status = ParseInt(line->Substring(at), base);
                     continue;
                 }
+                // gdb's stop on a signal (sim6747 1.13, vm6747 1.8): the reason, then the frame line as its place
+                String^ signal = GdbSignal(line);
+                if (signal->Length > 0) { if (stop->Fault->Length == 0) { stop->Fault = signal; stop->Fatal = true; } continue; }
+                // and the end that going on from it gives: "Program terminated with signal SIGSEGV, Segmentation fault."
+                String^ ended = GdbEndSignal(line);
+                if (ended->Length > 0)
+                {
+                    stop->Exited = true;
+                    stop->Stopped = false;
+                    stop->Fault = "signal " + ended;
+                    stop->Status = SignalStatus(ended);
+                    continue;
+                }
                 if (line->StartsWith("Run till exit from")) continue;
                 bool interesting = kind == DebuggerKind::Lldb ? line->Contains("frame #0:") : line->Contains(" at ");
-                if (!interesting || stop->Stopped) continue;
+                if (!interesting || stop->Stopped || stop->Exited) continue;
                 String^ file; int ln; String^ fn;
                 if (!PlaceIn(line, file, ln, fn)) continue;
                 stop->File = file; stop->Line = ln; stop->Function = fn; stop->Stopped = true;
+                stop->Frame = GdbFrameNumber(line);
             }
             if (!stop->Stopped && !stop->Exited)
                 for each (String^ raw in all)
@@ -384,7 +420,8 @@ namespace Gride
             for (int i = 0; i < all->Length; i++)
             {
                 String^ line = WithoutPrompt(all[i])->Trim();
-                int ended = line->IndexOf("Exit process");
+                // the event line of an exception is not the end, whatever the program's own text in it says
+                int ended = CdbExceptionEvent(line) ? -1 : line->IndexOf("Exit process");
                 if (ended >= 0)
                 {
                     stop->Exited = true; stop->Stopped = false;
@@ -393,6 +430,10 @@ namespace Gride
                     continue;
                 }
                 if (line->Contains("No runnable debuggees")) { stop->Exited = true; continue; }
+                // WinDbg's event line (gride-dbg 1.4): "(pid.tid): Access violation - code c0000005 (!!! second chance !!!)"
+                bool unhandled;
+                String^ fault = CdbFault(line, unhandled);
+                if (fault->Length > 0) { if (stop->Fault->Length == 0) { stop->Fault = fault; stop->Fatal = unhandled; } continue; }
                 if (stop->Stopped || stop->Exited) continue;
                 int open = line->LastIndexOf(L'(');
                 if (open <= 0) continue;
@@ -420,6 +461,106 @@ namespace Gride
                 }
             }
             return stop;
+        }
+
+        // ---- why it stopped, when it was not a breakpoint or a step ----
+        // WinDbg's event line, as gride-dbg 1.4 says it at an exception: "(pid.tid): <name> - code <8 hex> (first chance)"
+        // or "(!!! second chance !!!)", and for a C++ exception " - thrown: <type>[, what(): "<text>"]" after it. The
+        // reason in RIDE's words: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access violation (code
+        // c0000005)"; unhandled: a second chance, which nothing in the program catches. "" for any other line, and for
+        // the breakpoint and single-step events (80000003, 80000004), which are stops of the debugger's own
+        static String^ CdbFault(String^ line, bool% unhandled)
+        {
+            unhandled = false;
+            System::Text::RegularExpressions::Match^ m = System::Text::RegularExpressions::Regex::Match(line, "^\\([0-9a-fA-F]+\\.[0-9a-fA-F]+\\): (.+?) - code ([0-9a-fA-F]{8}) \\((first chance|!!! second chance !!!)\\)(?: - thrown: (.*))?$");
+            if (!m->Success) return String::Empty;
+            String^ name = m->Groups[1]->Value->Trim();
+            String^ code = m->Groups[2]->Value->ToLowerInvariant();
+            if (code == "80000003" || code == "80000004") return String::Empty;
+            unhandled = m->Groups[3]->Value->StartsWith("!!!");
+            String^ thrown = m->Groups[4]->Success ? m->Groups[4]->Value->Trim() : String::Empty;
+            if (code == "e06d7363")
+                return (unhandled ? "unhandled C++ exception" : "C++ exception") + (thrown->Length > 0 ? " " + thrown : String::Empty) +
+                       (unhandled ? String::Empty : " (first chance)");
+            return name + " (code " + code + (unhandled ? ")" : ", first chance)");
+        }
+        // gride-dbg's exception event, as a move says it ("(pid.tid): <name> - code <8 hex> (... chance)...") and as
+        // .lastevent repeats it ("Last event: pid.tid: <name> - code ..."). What follows the chance is the program's own
+        // text - the thrown type, its what() - and is never read for the debugger's words: a what() of "Exit process
+        // 0:1, code 0" is not the program's end (the review of WP1.4, N8; the review of WP1.6, F2)
+        static bool CdbExceptionEvent(String^ line)
+        {
+            return System::Text::RegularExpressions::Regex::IsMatch(line->Trim(),
+                "^(?:Last event: [0-9a-fA-F]+\\.[0-9a-fA-F]+: |\\([0-9a-fA-F]+\\.[0-9a-fA-F]+\\): ).+? - code [0-9a-fA-F]{8} \\((?:first chance|!!! second chance !!!)\\)");
+        }
+        // .lastevent's answer says the program ended: "Last event: pid.tid: Exit process 0:pid, code N"
+        static bool CdbSaysExit(String^ said)
+        {
+            for each (String^ raw in Lines(said))
+            {
+                String^ line = WithoutPrompt(raw)->Trim();
+                if (line->Contains("Exit process") && !CdbExceptionEvent(line)) return true;
+            }
+            return false;
+        }
+        // a row of cdb's k, a frame with a symbol or with none: "<Child-SP> <RetAddr> <call site>", the two addresses as
+        // 00000000`0014f8a0 (cdb's own k has the row's number before them); .frame N counts every such row
+        static bool CdbStackRow(String^ line)
+        {
+            return System::Text::RegularExpressions::Regex::IsMatch(line, "^(?:[0-9a-fA-F]+ )?[0-9a-fA-F]{8}`[0-9a-fA-F]{8} [0-9a-fA-F]{8}`[0-9a-fA-F]{8}(?:\\s|$)");
+        }
+        // gdb's "Program received signal SIGSEGV, Segmentation fault: a 4-byte store at 0x00000000, where the C6747 has no
+        // memory." -> what follows "signal ", without the full stop; "" for any other line
+        static String^ GdbSignal(String^ line)
+        {
+            String^ bare = line->Trim();
+            if (!bare->StartsWith("Program received signal ")) return String::Empty;
+            return bare->Substring(24)->Trim()->TrimEnd(L'.');
+        }
+        // "Program terminated with signal SIGSEGV, Segmentation fault." -> "SIGSEGV, Segmentation fault"
+        static String^ GdbEndSignal(String^ line)
+        {
+            String^ bare = line->Trim();
+            if (!bare->StartsWith("Program terminated with signal ")) return String::Empty;
+            return bare->Substring(31)->Trim()->TrimEnd(L'.');
+        }
+        // the session's status when a signal ended the program, as sim6747 and vm6747 give it: 134 for SIGABRT, 70 else
+        static int SignalStatus(String^ signal) { return signal->StartsWith("SIGABRT") ? 134 : 70; }
+        // "#5  0x... in parse () at main.cpp:9" -> 5; 0 for a line without gdb's frame number
+        static int GdbFrameNumber(String^ line)
+        {
+            String^ bare = line->Trim();
+            if (bare->Length < 2 || bare[0] != L'#') return 0;
+            int i = 1;
+            while (i < bare->Length && Char::IsDigit(bare[i])) i++;
+            return i == 1 ? 0 : ParseInt(bare->Substring(1, i - 1), 10);
+        }
+        // lldb's "  frame #2: 0x... a.out`main at main.c:12" -> 2; -1 without one
+        static int LldbFrameNumber(String^ line)
+        {
+            int at = line->IndexOf("frame #");
+            if (at < 0) return -1;
+            int i = at + 7, from = i;
+            while (i < line->Length && Char::IsDigit(line[i])) i++;
+            return i == from ? -1 : ParseInt(line->Substring(from, i - from), 10);
+        }
+        // a fault stop as the Debug pane says it: "stopped: Access violation (code c0000005) - main.c:17 in main"
+        static String^ FaultLine(String^ fault, String^ file, int line, String^ function)
+        {
+            if (String::IsNullOrEmpty(file) || line <= 0) return "stopped: " + fault + " - where there is no source to show";
+            return "stopped: " + fault + " - " + Path::GetFileName(file) + ":" + line + (String::IsNullOrEmpty(function) ? String::Empty : " in " + function);
+        }
+        // an exit status as said: a Windows exception's code in hex beside it ("-1073741819 (0xC0000005)")
+        static String^ StatusText(int status)
+        {
+            if (status < 0 || status > 0xFFFF) return status + " (0x" + ((UInt32)status).ToString("X8") + ")";
+            return status.ToString();
+        }
+        // the end of the program as the Debug pane says it; endedBy: the fault it stopped on, or the signal that ended it
+        static String^ EndLine(int status, String^ endedBy)
+        {
+            if (String::IsNullOrEmpty(endedBy)) return "the program ran to the end and returned " + StatusText(status);
+            return "the program was ended by its " + endedBy + " - exit code " + StatusText(status);
         }
 
         // "... in main () at file.c:11[:col]" -> file, line (never the column), function (RIDE's placeIn)
@@ -460,6 +601,7 @@ namespace Gride
         {
             if (kind != DebuggerKind::Lldb && kind != DebuggerKind::Cdb) return false;
             if (before == nullptr || after == nullptr || !before->Stopped || !after->Stopped || after->Exited) return false;
+            if (after->Fault->Length > 0) return false;     // a fault on the line is a stop of its own: a step more would end the program
             if (after->File->Length == 0 || after->Function->Length == 0 || after->Line == 0) return false;
             if (after->File != before->File || after->Line != before->Line) return false;
             if (after->Function != before->Function) return false;
@@ -528,21 +670,28 @@ namespace Gride
         static List<DebugFrame^>^ ReadFrames(DebuggerKind kind, String^ said, String^ marker)
         {
             List<DebugFrame^>^ found = gcnew List<DebugFrame^>();
+            int row = -1;       // cdb's k numbers no rows: the row a frame is, those without source or symbol counted
             for each (String^ raw in Lines(said))
             {
                 String^ line = WithoutPrompt(raw)->Trim();
                 if (line->Length == 0 || line == marker) continue;
                 String^ file; int ln; String^ fn;
+                int number;
                 if (kind == DebuggerKind::Cdb)
                 {
+                    if (CdbStackRow(line)) row++;
                     if (!CdbFrameIn(line, file, ln, fn)) continue;
+                    number = row;
                 }
                 else
                 {
                     String^ rest = AfterFrameNumber(kind, line);
                     if (rest->Length == 0 || !PlaceIn(rest, file, ln, fn)) continue;
+                    number = kind == DebuggerKind::Lldb ? LldbFrameNumber(line) : GdbFrameNumber(line);
                 }
-                found->Add(gcnew DebugFrame(fn, file, ln));
+                DebugFrame^ frame = gcnew DebugFrame(fn, file, ln);
+                frame->Number = number;
+                found->Add(frame);
                 if (fn == "main") break;
             }
             return found;
@@ -882,6 +1031,14 @@ namespace Gride
         {
             if (line->StartsWith("Starting program:") || line->StartsWith("Continuing.") || line->StartsWith("Breakpoint ") || line->StartsWith("[") ||
                 line->StartsWith("Using host ") || line->StartsWith("Reading symbols")) return true;
+            // a signal's stop and end (sim6747 1.13, vm6747 1.8), and the frame line a stop shows: "#1  0x... in main () at
+            // main.c:12", "0xc0001234 in put ()" - a frame number, an address or a place makes it the debugger's
+            if (GdbSignal(line)->Length > 0 || GdbEndSignal(line)->Length > 0 || line->StartsWith("The program no longer exists.") ||
+                line->StartsWith("The program is not being run.")) return true;
+            // the place is the whole path the source was compiled by, spaces and all ("... at D:/My Documents/p/main.c:8", with
+            // backslashes); with a place the line is the debugger's without a number or an address too ("put () at main.c:8")
+            if (System::Text::RegularExpressions::Regex::IsMatch(line->Trim(), "^(#\\d+\\s+(0x[0-9a-fA-F]+ in )?|0x[0-9a-fA-F]+ in )\\S+ \\(.*\\)( at .+:\\d+)?$")) return true;
+            if (System::Text::RegularExpressions::Regex::IsMatch(line->Trim(), "^\\S+ \\(.*\\) at .+:\\d+$")) return true;
             return line->StartsWith("Missing ") && (line->Contains("debuginfo") || line->Contains("try:"));
         }
         static bool OurCdbCommand(String^ bare)
@@ -1340,6 +1497,7 @@ namespace Gride
             gate = gcnew Object();
             Said = gcnew StringBuilder();
             entryFile = nullptr; entryLine = 0;
+            faultSeen = String::Empty;
         }
 
         property String^ Name { virtual String^ get() override { return launch->Backend + " (" + (session == nullptr ? "no session" : session->Dialect) + ")"; } }
@@ -1368,6 +1526,7 @@ namespace Gride
             if (session == nullptr) { Print(launch->WhyNot->Length > 0 ? launch->WhyNot : "no session"); return false; }
             Stop();
             exited = false; exitStatus = 0; currentFrame = 0; last = gcnew DebugStop();
+            endText = String::Empty; faultSeen = String::Empty;
             proc = gcnew DebugProcess();
             String^ why;
             Print("[" + launch->Backend + "] " + launch->Command + (onConsole ? "   (on a pseudo-console)" : String::Empty));
@@ -1460,11 +1619,19 @@ namespace Gride
         virtual bool SelectFrame(int index) override
         {
             if (state != DebugState::Break || !session->Has("frame")) return false;
-            String^ said = Ask(session->Command("frame")->Replace("$(N)", index.ToString()));
+            String^ said = Ask(session->Command("frame")->Replace("$(N)", DebuggerFrame(index).ToString()));
             if (said->Contains("error:") || said->Contains("No frame at level") || said->Contains("Invalid frame")) return false;
             currentFrame = index;
             ReadWatches();
             return true;
+        }
+
+        // the list's frame index (frames without source are not in it) as the debugger numbers its frames: a fault's
+        // stack has the system's and the run-time's frames above the program's
+        int DebuggerFrame(int index)
+        {
+            List<DebugFrame^>^ frames = DebugTranscript::ReadFrames(dialect, Ask(session->Command("frames")), session->Marker);
+            return index >= 0 && index < frames->Count && frames[index]->Number >= 0 ? frames[index]->Number : index;
         }
 
         virtual String^ Evaluate(String^ expression) override
@@ -1573,6 +1740,7 @@ namespace Gride
         bool onConsole;
         String^ entryFile;      // where main() starts (Start's), for the stop there
         int entryLine;
+        String^ faultSeen;      // the fault the program stopped on that going on ends it with: the end's cause
 
         String^ Fill(String^ templ, String^ file, int line)
         {
@@ -1623,13 +1791,14 @@ namespace Gride
             {
                 if (state != DebugState::Running) state = DebugState::Running;
                 DebugStop^ stop = commandId == "runToEntry" ? ToEntry() : stepping ? AfterStepping(commandId) : AfterMoving(commandId);
-                if (commandId == "stepInto" && dialect == DebuggerKind::Cdb && stop->Stopped && AtFunctionEntry(stop->Said))
+                if (commandId == "stepInto" && dialect == DebuggerKind::Cdb && stop->Stopped && stop->Fault->Length == 0 && AtFunctionEntry(stop->Said))
                 {
                     DebugStop^ first = AfterStepping("stepOver");
                     first->Said = stop->Said + "\n" + first->Said;
                     stop = first;
                 }
-                Announce(stop);
+                int frame = PlaceFault(stop);
+                Announce(stop, frame);
                 return stop;
             }
             finally { moving = false; }
@@ -1707,7 +1876,7 @@ namespace Gride
                 String^ ev = Ask(session->Command("afterMove"));
                 said += "\n" + ev;
                 untold += "\n" + ev;
-                if (!ev->Contains("Exit process") && session->Has("where"))
+                if (!DebugTranscript::CdbSaysExit(ev) && session->Has("where"))
                 {
                     String^ where = Ask(session->Command("where"));
                     said += "\n" + where;
@@ -1761,9 +1930,82 @@ namespace Gride
             return dash > 0 ? m->Substring(0, dash) : m;
         }
 
-        // the stop or the end, as RIDE's window says them
-        void Announce(DebugStop^ stop)
+        // ---- a fault stop (D5): where to show it ----
+        // A source of the program's own: there, and not the run-time's - those the session's step filter names by
+        // their folders (gride-dbg's "*\toolchain\Windows\RT\*") - nor a header of the system's.
+        bool OwnSource(String^ named)
         {
+            if (String::IsNullOrEmpty(named)) return false;
+            String^ file = ResolveFile(named);
+            try { if (!File::Exists(file)) return false; } catch (Exception^) { return false; }
+            if (RuntimeSource(file)) return false;
+            if (sources->Count == 0) return true;
+            for each (String^ f in sources) if (String::Compare(f, file, true) == 0) return true;
+            return false;
+        }
+        bool RuntimeSource(String^ file)
+        {
+            for each (String^ line in session->Preamble)
+            {
+                if (!line->StartsWith(".step_filter")) continue;
+                int open = line->IndexOf('"'), close = line->LastIndexOf('"');
+                if (open < 0 || close <= open) continue;
+                for each (String^ p in line->Substring(open + 1, close - open - 1)->Split(';'))
+                {
+                    String^ pattern = p->Trim();
+                    if (pattern->IndexOfAny(gcnew array<wchar_t>{ L'\\', L'/' }) < 0) continue;
+                    String^ re = "^" + System::Text::RegularExpressions::Regex::Escape(pattern)->Replace("\\*", ".*")->Replace("\\?", ".") + "$";
+                    if (System::Text::RegularExpressions::Regex::IsMatch(file, re, System::Text::RegularExpressions::RegexOptions::IgnoreCase)) return true;
+                }
+            }
+            return false;
+        }
+
+        // A fault is shown where the program's own code is. gdb's engines choose that frame themselves (sim6747 shows
+        // "#5  0x... in parse () at main.cpp:9" when frame 0 is the run-time's abort); cdb's stop is where the fault
+        // is, which for an exception nothing catches is KernelBase!RaiseException under grt's throw: the innermost
+        // frame of the program's sources is looked at there (.frame N), and becomes the stop's place. The answer is
+        // that frame's index in CallStack's list, for the panes; 0 for any other stop, or a fault with no such frame.
+        int PlaceFault(DebugStop^ stop)
+        {
+            if (stop->Fault->Length == 0 || stop->Exited || proc == nullptr || !proc->Running || !session->Has("frames")) return 0;
+            if (dialect != DebuggerKind::Cdb && !stop->Stopped) return 0;
+            List<DebugFrame^>^ frames = DebugTranscript::ReadFrames(dialect, Ask(session->Command("frames")), session->Marker);
+            if (stop->Stopped && (dialect != DebuggerKind::Cdb || OwnSource(stop->File)))
+            {
+                for (int i = 0; i < frames->Count; i++) if (frames[i]->Number == stop->Frame) return i;
+                return 0;
+            }
+            for (int i = 0; i < frames->Count; i++)
+            {
+                DebugFrame^ f = frames[i];
+                if (!OwnSource(f->File) || f->Number < 0) continue;
+                if (session->Has("frame")) Ask(session->Command("frame")->Replace("$(N)", f->Number.ToString()));
+                stop->File = f->File; stop->Line = f->Line; stop->Function = f->Function; stop->Frame = f->Number;
+                stop->Stopped = true;
+                last = stop;
+                return i;
+            }
+            return 0;
+        }
+
+        // the stop or the end, as RIDE's window says them; frame: the frame looked at (a fault's, PlaceFault's)
+        void Announce(DebugStop^ stop, int frame)
+        {
+            // a fault is a stop, with its reason - where there is no source too: never silence, never "the debugger
+            // stopped answering" (D5); going on from it ends the program, with its exit code (EndLine)
+            if (stop->Fault->Length > 0 && !stop->Exited && proc != nullptr && proc->Running)
+            {
+                if (stop->Fatal) faultSeen = stop->Fault;
+                String^ file = stop->Stopped ? ResolveFile(stop->File) : String::Empty;
+                int line = stop->Stopped ? stop->Line : 0;
+                String^ function = stop->Stopped ? stop->Function : String::Empty;
+                Print(DebugTranscript::FaultLine(stop->Fault, file, line, function));
+                StopInfo^ info = gcnew StopInfo(file, line, "fault", function);
+                info->Fault = stop->Fault;
+                StopAt(info, frame);
+                return;
+            }
             if (stop->Stopped)
             {
                 String^ file = ResolveFile(stop->File);
@@ -1773,7 +2015,11 @@ namespace Gride
             }
             exited = stop->Exited;
             exitStatus = stop->Status;
-            if (stop->Exited) Print("the program ran to the end and returned " + stop->Status);
+            if (stop->Exited)
+            {
+                endText = DebugTranscript::EndLine(stop->Status, stop->Fault->Length > 0 ? stop->Fault : faultSeen);
+                Print(endText);
+            }
             else if (DebugTranscript::StoppedWithNoSource(stop->Said)) Print("stopped where there is no source to show");
             else Print("the debugger stopped answering");
             ReadWatches();

@@ -84,7 +84,6 @@ namespace Gride { namespace Model {
                     for each (String^ inc in c->IncludeDirs) b->IncludeDirs->Add(Relative(p->ProjectDir, inc));
                     for each (String^ lib in c->Libs) b->Libs->Add(lib);
                     for each (String^ d in c->LibDirs) b->LibDirs->Add(Relative(p->ProjectDir, d));
-                    b->Optimise = OptimiseOf(c);
                     List<String^>^ extra = gcnew List<String^>();
                     for each (String^ u in c->Undefines) extra->Add("-U" + u);
                     if (c->AdditionalOptions->Length > 0) p->Vs->ReportLines->Add("VS project " + r->Name + " (" + c->Name + "): cl's additional options are given to cl only (Project > Properties > Compiler), not to GRIDE's compilers: " + c->AdditionalOptions);
@@ -98,7 +97,6 @@ namespace Gride { namespace Model {
                 }
                 else
                 {
-                    b->Optimise = name == "Debug" ? "O0" : "O2";
                     p->Vs->ReportLines->Add("VS project " + r->Name + ": no " + name + " configuration in the file - GRIDE's defaults for " + name);
                 }
                 p->Configurations->Add(b);
@@ -122,17 +120,6 @@ namespace Gride { namespace Model {
                 for each (VsProjectConfig^ c in r->Configurations)
                     if (String::Compare(c->Configuration, name, true) == 0 && (platform->Length == 0 || String::Compare(c->Platform, platform, true) == 0)) return c;
             return nullptr;
-        }
-
-        // cl's Optimization as GRIDE's -O word: Disabled -O0, MinSpace -O1, MaxSpeed -O2, Full -O3; unsaid: the configuration's kind
-        static String^ OptimiseOf(VsProjectConfig^ c)
-        {
-            String^ o = c->Optimization;
-            if (String::Compare(o, "Disabled", true) == 0) return "O0";
-            if (String::Compare(o, "MinSpace", true) == 0) return "O1";
-            if (String::Compare(o, "MaxSpeed", true) == 0) return "O2";
-            if (String::Compare(o, "Full", true) == 0) return "O3";
-            return c->IsDebugLike ? "O0" : "O2";
         }
 
         static String^ Relative(String^ dir, String^ abs)

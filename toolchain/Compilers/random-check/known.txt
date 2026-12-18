@@ -1,0 +1,19 @@
+# The builds that differ from cl today, as fuzz.sh names them: "seed build" (c90, cpp11; w Windows, 6 the C6747;
+# the level). Found by WP1.0 on 2026-12-16 over seeds 1..160, after C1, C2 and C3 were mended; see README.md.
+# Compilers' differences only: a build the antivirus blocks (seed 91's c90wO2 on this machine) is not listed.
+57 c906O0
+57 c906O2
+57 cpp116O0
+57 cpp116O1
+57 cpp116O2
+90 cpp116O2
+141 c906O0
+141 c906O2
+141 cpp116O0
+141 cpp116O1
+141 cpp116O2
+143 c906O0
+143 c906O2
+143 cpp116O0
+143 cpp116O1
+143 cpp116O2

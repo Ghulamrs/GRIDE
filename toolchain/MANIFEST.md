@@ -42,6 +42,13 @@ cpp11's `tests\conformance\` is this tree's own, not a copy: the conformance sui
 (2026-10-28, its README.md), the measure of the road to strict C++11. copy-toolchain.py only copies, so it
 leaves the folder alone.
 
+So are the other tests the full-scale audit of 2026-12-16 left (kept by WP1.0 of its mending plan): c90's
+`Compilers\Compiler-Ci\tests\` (run-c90.ps1 and its cases, `cases\audit.tsv` among them), sim6747's
+`TI\SIM6747\tests\` (debug.ps1's sessions and sources, programs.ps1 with TI's cl6x-built objects), gride-dbg's
+`Windows\DBG\tests\` (its debug sessions), `Compilers\random-check\` (the random check: gen.js, fuzz.sh) and
+`Compilers\audit-2026-12-16\` (the audit's compiler reproducers, bench\ and kw\). None of them is a copy of a tool
+tree's, and copy-toolchain.py leaves them alone.
+
 Not copied: the tool trees' tests\, docs\, examples\, demo\, review probes, oracle\, tools\ other than RTS6x's ar6x.cpp, *.dat
 (release seals), Makefiles, CMakeLists, .xcodeproj / .xcworkspace, the tools' own .sln and build-vs.cmd /
 check-vs.cmd / generate.py, RTS6x's build.cmd (its steps are Toolchain.targets now), README / CLAUDE.md of the
@@ -62,14 +69,15 @@ they are answered, so the words are written once, in the tool.
 | c2s | 1.2 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.2 - C and Shalimar converter` |
 | masm | 1.0 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.0 - x64 assembler, MASM syntax` |
 | link | 1.0 | Windows\LINK\src\main.cpp, `LINK_VERSION` | `link 1.0 - x64 linker and librarian` |
-| gride-dbg | 1.3 | Windows\DBG\src\main.cpp, `GRIDE_DBG_VERSION` | `gride-dbg 1.3 - GRIDE's Windows x64 debugger` |
+| gride-dbg | 1.4 | Windows\DBG\src\main.cpp, `GRIDE_DBG_VERSION` | `gride-dbg 1.4 - GRIDE's Windows x64 debugger` |
 | grt | 1.2 | Windows\RT\c\version.cpp, `__grt_version` (in grtc.lib, grtcd.lib) | `grt 1.2 - GRIDE's Windows x64 run-time` |
 | asm6x | 1.9 | TI\ASM6x\src\main.cpp | `asm6x 1.9 - TMS320C6000 assembler, TI ELF` |
-| lnk6x | 1.10 | TI\LNK6x\src\main.cpp | `lnk6x 1.10 - TMS320C6000 linker, TI ELF` |
-| sim6747 | 1.11 | TI\SIM6747\src\main.cpp | `sim6747 1.11 - TMS320C6747 simulator, runs .out` |
-| vm6747 | 1.7 | TI\VM6747\src\main.cpp | `vm6747 1.7 - TMS320C6000 emulator, runs assembly` |
+| lnk6x | 1.11 | TI\LNK6x\src\main.cpp | `lnk6x 1.11 - TMS320C6000 linker, TI ELF` |
+| sim6747 | 1.13 | TI\SIM6747\src\main.cpp | `sim6747 1.13 - TMS320C6747 simulator, runs .out` |
+| vm6747 | 1.8 | TI\VM6747\src\main.cpp | `vm6747 1.8 - TMS320C6000 emulator, runs assembly` |
 | RTS6x, printf6x | 1.11 | TI\RTS6x\src\boot\version.s, `__rts6x_version` and `__printf6x_version` (a member of both libraries) | `RTS6x 1.11 - TMS320C6747 run-time support library`, `printf6x 1.11 - RTS6x's formatted output library` |
 | ar6x (installed since compile 1.10) | 1.0 | TI\RTS6x\tools\ar6x\ar6x.cpp | `ar6x 1.0 - TMS320C6000 archiver, TI libraries` |
+| compile (the build block, compile.dll and gride-plan) | 1.15 | ..\common\compile\gride_compile.h, `GRIDE_COMPILE_NUMBER` | `compile 1.15 - plans GRIDE's build commands` |
 
 How a number is given: a part built from another's sources is numbered with it and moves with it - shmrt with
 shalimar, printf6x with RTS6x - and a part with a source tree of its own has a number of its own. masm, link and grt

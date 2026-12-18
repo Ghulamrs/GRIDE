@@ -1,0 +1,2 @@
+# fuzz.sh runs in Git Bash, which reads a CR at a line end as part of the command.
+*.sh text eol=lf

@@ -405,7 +405,10 @@ namespace Gride { namespace UI {
             FormBorderStyle = WF::FormBorderStyle::Sizable;
             MinimumSize = SD::Size(700, 450);
             clones = gcnew List<BuildConfiguration^>();
+            made = gcnew List<BuildConfiguration^>();
             for each (BuildConfiguration^ c in p->Configurations) clones->Add(c->Clone());
+            // the project as it would be written now, to tell at OK whether anything was changed (2026-12-16, the audit's I1)
+            before = p->IsReadOnly ? nullptr : JsonWriter::Write(p->ToJson());
 
             FlowLayoutPanel^ top = gcnew FlowLayoutPanel();
             top->Dock = DockStyle::Top;
@@ -542,14 +545,28 @@ namespace Gride { namespace UI {
         {
             if (!project->IsReadOnly)
             {
+                // The configurations the project stores, and of the ones made here for showing those that no longer hold
+                // the defaults of their Config|Target: an edit is kept however the grid was given it - no event is asked
+                // for - and an entry of defaults alone, which says nothing and hid Grey's configuration from the build, is
+                // never added (I1). A stored one stays as it is, so OK with nothing changed leaves the project as it was
+                // whatever its entries hold; and what is typed is kept as typed, "c6747.cmd" and "rts6x.lib" too (the
+                // approval review of WP1.3, F2 and F4).
                 project->Configurations->Clear();
-                project->Configurations->AddRange(clones);
-                project->Targets->Clear();
+                for each (BuildConfiguration^ c in clones)
+                    if (!made->Contains(c) || !c->IsDefault) project->Configurations->Add(c);
+                // the targets in the project's own order while the same are ticked: the first is its "arch"
+                List<Target>^ ticked = gcnew List<Target>();
                 for (int i = 0; i < targetsList->Items->Count; i++)
                     if (targetsList->GetItemChecked(i))
-                        project->Targets->Add(TargetInfo::Parse(safe_cast<String^>(targetsList->Items[i])));
-                project->DependsOn->Clear();
-                for each (Object^ o in depsList->CheckedItems) project->DependsOn->Add(safe_cast<String^>(o));
+                        ticked->Add(TargetInfo::Parse(safe_cast<String^>(targetsList->Items[i])));
+                bool sameTargets = ticked->Count == project->Targets->Count;
+                for each (Target t in ticked) if (!project->Targets->Contains(t)) sameTargets = false;
+                if (!sameTargets) { project->Targets->Clear(); project->Targets->AddRange(ticked); }
+                List<String^>^ deps = gcnew List<String^>();
+                for each (Object^ o in depsList->CheckedItems) deps->Add(safe_cast<String^>(o));
+                bool sameDeps = deps->Count == project->DependsOn->Count;
+                for each (String^ d in deps) if (!project->DependsOn->Contains(d)) sameDeps = false;
+                if (!sameDeps) { project->DependsOn->Clear(); project->DependsOn->AddRange(deps); }
                 optionsEditor->Commit();
             }
             // the compiler words, the arguments and emulateOnly: a .pro's own, an imported project's kept in
@@ -576,7 +593,9 @@ namespace Gride { namespace UI {
                 project->IsDirty = false;
                 if (workspace != nullptr) workspace->IsDirty = true;
             }
-            else
+            // **OK with nothing changed writes nothing** (2026-12-16, the audit's I1, I2 and I18): the file is written
+            // only when the project as it would be written differs from what it was when the dialog opened
+            else if (before == nullptr || !String::Equals(before, JsonWriter::Write(project->ToJson())))
             {
                 project->IsDirty = true;
                 project->Save();
@@ -588,6 +607,8 @@ namespace Gride { namespace UI {
         GrideProject^ project;
         Workspace^ workspace;
         List<BuildConfiguration^>^ clones;
+        List<BuildConfiguration^>^ made;   // those of `clones` made here to show a configuration the project does not store
+        String^ before;                    // the project as it would have been written when the dialog opened
         ComboBox^ configBox;
         ComboBox^ targetBox;
         ComboBox^ compilerBox;
@@ -642,7 +663,10 @@ namespace Gride { namespace UI {
             String^ key = ConfigName::Make(cfg, t);
             BuildConfiguration^ found = nullptr;
             for each (BuildConfiguration^ c in clones) if (String::Compare(c->Key, key, true) == 0) found = c;
-            if (found == nullptr) { found = gcnew BuildConfiguration(cfg, t); clones->Add(found); }
+            // **the defaults in an object of the dialog's own** (I1): OK keeps it only where a value of it was edited -
+            // by whatever way the grid sets it - since one still holding the defaults of its Config|Target is dropped
+            // there. Showing a configuration added it to the project, and OK wrote it whether or not anything changed.
+            if (found == nullptr) { found = gcnew BuildConfiguration(cfg, t); clones->Add(found); made->Add(found); }
             grid->SelectedObject = gcnew ConfigurationView(found);
             if (optionsEditor != nullptr) optionsEditor->SetTarget(t);
         }

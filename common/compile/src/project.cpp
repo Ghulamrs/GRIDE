@@ -37,43 +37,148 @@ const Group *Project::group(const std::string &n) const {
 
 bool Project::builds(const std::string &g) const { return !namesBuildGroups || contains(buildGroups, g); }
 
-Configuration Project::configuration(const std::string &config, const TargetDef &t) const {
+namespace {
+
+// a folder as a .pro writes it, "out/Debug/Win" or "out\\Debug\\Win\\": one spelling, no slash at its end
+std::string folderAsWritten(const std::string &text) {
+    std::string f = slashes(trim(text));
+    while (!f.empty() && f[f.size() - 1] == '\\') f.erase(f.size() - 1);
+    return f;
+}
+
+// a folder as Black writes it, "out/Debug/Win", against the one it gives a configuration nobody set
+bool blacksFolder(const Json &entry, const char *key, const std::string &top, const std::string &config, const TargetDef &t) {
+    return same(folderAsWritten(entry.get(key).text()), top + "\\" + config + "\\" + t.folder);
+}
+
+// a list's entries that say something: a blank one is none ("defines": [" "] is no define, and hides none of Grey's)
+Words saidList(const Json &j) {
+    Words all = list(j), r;
+    for (size_t i = 0; i < all.size(); ++i) if (!trim(all[i]).empty()) r.push_back(all[i]);
+    return r;
+}
+
+bool emptyList(const Json &entry, const char *key) { return !entry.has(key) || saidList(entry.get(key)).empty(); }
+
+// Black gave every C6747 configuration the linker command file "c6747.cmd" unasked. It is the project's choice only
+// where the project has that file: Black's own template writes one, and a project may keep its own beside its sources
+bool unaskedCmd(const std::string &cmd, const TargetDef &t, bool c6747CmdThere) {
+    return t.arch == "tms6747" && same(cmd, "c6747.cmd") && !c6747CmdThere;
+}
+
+// **An entry Black's Properties dialog wrote unasked** (the audit's I1 and I2): opened and closed with OK, it stored
+// its defaults for the configuration shown - the rule's folders, no define, no folder, no library, "optimise" by the
+// kind, and on the C6747 a "c6747.cmd" where the project has no such file and RTS6x's library, which toolchain.json
+// links already. Such an entry is no choice of the project's, and Black drops it at its next save.
+bool blacksDefaults(const Json &entry, const std::string &config, const TargetDef &t, bool c6747CmdThere) {
+    const bool c6747 = t.arch == "tms6747";
+    for (size_t i = 0; i < entry.size(); ++i) {
+        const std::string &k = entry.keyAt(i);
+        if (k != "outDir" && k != "objDir" && k != "defines" && k != "includeDirs" && k != "libDirs" && k != "libs" &&
+            k != "optimise" && k != "linkerCmd") return false;
+    }
+    if (entry.has("outDir") && !blacksFolder(entry, "outDir", "out", config, t)) return false;
+    if (entry.has("objDir") && !blacksFolder(entry, "objDir", "obj", config, t)) return false;
+    if (!emptyList(entry, "defines") || !emptyList(entry, "includeDirs") || !emptyList(entry, "libDirs")) return false;
+    std::string optimise = trim(entry.get("optimise").text());
+    if (!optimise.empty() && !same(optimise, same(config, "Debug") ? "O0" : "O2")) return false;
+    Words libs = saidList(entry.get("libs"));
+    if (!libs.empty() && !(c6747 && libs.size() == 1 && same(trim(libs[0]), "rts6x.lib"))) return false;
+    std::string cmd = trim(entry.get("linkerCmd").text());
+    return cmd.empty() || unaskedCmd(cmd, t, c6747CmdThere);
+}
+
+}
+
+Configuration Project::configuration(const std::string &config, const TargetDef &t, bool c6747CmdThere) const {
     Configuration c;
-    const Json *j = member(configurations, config + "|" + t.ideTarget);
-    if (!j) j = member(configurations, config + "|" + t.arch);
-    if (!j || !j->is(Json::Object)) {
-        // Grey's form, "buildConfigurations": a list, each entry a name with its defines, flags and output folder -
-        // for every target alike. Its output folder may use $(Target), $(Config) and $(Name), and the objects go
-        // into "obj" under it, as Grey kept them. The folder Grey gave every configuration before the three
-        // shared one rule ("build\$(Target)\$(Config)") is not a choice of the project's: the rule's folders stand.
-        for (size_t i = 0; i < buildConfigurations.size(); ++i) {
-            const Json &b = buildConfigurations.at(i);
-            if (!b.is(Json::Object) || !same(b.get("name").text("Debug"), config)) continue;
-            c.stored = true;
-            c.defines = list(b.get("defines"));
-            c.compileFlags = b.get("flags").text();
-            c.linkFlags = b.get("linkFlags").text();
-            std::string out = slashes(trim(b.get("outputDir").text()));
-            if (!out.empty() && !same(out, "build\\$(Target)\\$(Config)")) {
-                out = replaceAll(replaceAll(replaceAll(replaceAll(out, "$(Target)", t.ideTarget), "$(TargetFolder)", t.folder), "$(Config)", config), "$(Name)", name);
-                c.outDir = out;
-                c.objDir = out + "\\obj";
-            }
-            break;
+    // Grey's form, "buildConfigurations": a list, each entry a name with its defines, flags and output folder - for
+    // every target alike. Its output folder may use $(Target), $(Config) and $(Name), and the objects go into "obj"
+    // under it, as Grey kept them. Two folders are not a choice of the project's, and the rule's folders stand: the
+    // one Grey gave every configuration before the three shared one rule ("build\$(Target)\$(Config)"), and the
+    // rule's own ("out\$(Config)\$(TargetFolder)"), whose objects Grey keeps in obj\$(Config)\$(TargetFolder) (1.15).
+    for (size_t i = 0; i < buildConfigurations.size(); ++i) {
+        const Json &b = buildConfigurations.at(i);
+        if (!b.is(Json::Object) || !same(b.get("name").text("Debug"), config)) continue;
+        c.stored = true;
+        c.greyEntry = b.get("name").text("Debug");
+        c.defines = saidList(b.get("defines"));
+        c.compileFlags = trim(b.get("flags").text());
+        c.linkFlags = trim(b.get("linkFlags").text());
+        c.asmFlags = trim(b.get("asmFlags").text());
+        if (!c.defines.empty()) c.fromGrey.push_back("defines");
+        if (!c.compileFlags.empty()) c.fromGrey.push_back("flags");
+        if (!c.linkFlags.empty()) c.fromGrey.push_back("linkFlags");
+        if (!c.asmFlags.empty()) c.fromGrey.push_back("asmFlags");
+        std::string out = folderAsWritten(b.get("outputDir").text());
+        if (!out.empty() && !same(out, "build\\$(Target)\\$(Config)") && !same(out, "out\\$(Config)\\$(TargetFolder)")) {
+            out = replaceAll(replaceAll(replaceAll(replaceAll(out, "$(Target)", t.ideTarget), "$(TargetFolder)", t.folder), "$(Config)", config), "$(Name)", name);
+            c.outDir = out;
+            c.objDir = out + "\\obj";
+            c.fromGrey.push_back("outputDir");
         }
+        break;
+    }
+
+    // Black's form, "configurations": an object keyed "Debug|Windows", for one target - laid over Grey's field by field
+    std::string key = config + "|" + t.ideTarget;
+    const Json *j = member(configurations, key);
+    if (!j) { key = config + "|" + t.arch; j = member(configurations, key); }
+    if (!j || !j->is(Json::Object) || blacksDefaults(*j, config, t, c6747CmdThere)) {
+        c.fromGrey.clear();                       // said only where both forms are read
         return c;
     }
     c.stored = true;
-    c.outDir = j->get("outDir").text();
-    c.objDir = j->get("objDir").text();
-    c.linkerCmd = j->get("linkerCmd").text();
-    c.compileFlags = j->get("compileFlags").text();
-    c.linkFlags = j->get("linkFlags").text();
-    c.outputName = j->get("outputName").text();
-    c.includeDirs = list(j->get("includeDirs"));
-    c.libDirs = list(j->get("libDirs"));
-    c.libs = list(j->get("libs"));
-    c.defines = list(j->get("defines"));
+    c.blackEntry = key;
+    Words took;
+    struct TextField { const char *key; std::string *into; };
+    const TextField texts[] = { { "linkerCmd", &c.linkerCmd }, { "compileFlags", &c.compileFlags }, { "linkFlags", &c.linkFlags },
+                           { "asmFlags", &c.asmFlags }, { "outputName", &c.outputName } };
+    for (size_t i = 0; i < sizeof texts / sizeof *texts; ++i) {
+        std::string v = trim(j->get(texts[i].key).text());
+        if (v.empty()) continue;
+        // the "c6747.cmd" Black wrote unasked, in an entry that holds a choice beside it: not the project's where it has
+        // no such file - the build warned of it every time, and linked GRIDE's own all the same
+        if (std::string(texts[i].key) == "linkerCmd" && unaskedCmd(v, t, c6747CmdThere)) continue;
+        *texts[i].into = v;
+        took.push_back(texts[i].key);
+    }
+    // Black's own folders for a configuration nobody set are the rule's, and no choice: they do not hide Grey's
+    const char *tops[2] = { "out", "obj" };
+    const char *dirKeys[2] = { "outDir", "objDir" };
+    std::string *dirs[2] = { &c.outDir, &c.objDir };
+    for (int i = 0; i < 2; ++i) {
+        std::string v = trim(j->get(dirKeys[i]).text());
+        if (v.empty() || blacksFolder(*j, dirKeys[i], tops[i], config, t)) continue;
+        *dirs[i] = v;
+        took.push_back(dirKeys[i]);
+    }
+    struct ListField { const char *key; Words *into; };
+    const ListField lists[] = { { "includeDirs", &c.includeDirs }, { "libDirs", &c.libDirs }, { "libs", &c.libs }, { "defines", &c.defines } };
+    for (size_t i = 0; i < sizeof lists / sizeof *lists; ++i) {
+        Words v = saidList(j->get(lists[i].key));
+        if (v.empty()) continue;
+        *lists[i].into = v;
+        took.push_back(lists[i].key);
+    }
+    c.optimise = trim(j->get("optimise").text());
+
+    // what each form gave, said where both are read: a field of Grey's that Black's replaced is Black's. Grey's one
+    // folder gives two - the program's and, as "obj" under it, the objects' - and Black may have replaced one of them
+    if (!c.greyEntry.empty()) {
+        Words grey;
+        for (size_t i = 0; i < c.fromGrey.size(); ++i) {
+            std::string g = c.fromGrey[i];
+            if (g == "outputDir" && contains(took, "outDir") != contains(took, "objDir"))
+                g = contains(took, "outDir") ? "outputDir (objects)" : "outputDir (program)";
+            bool replaced = (g == "defines" && contains(took, "defines")) || (g == "flags" && contains(took, "compileFlags")) ||
+                            (g == "linkFlags" && contains(took, "linkFlags")) || (g == "asmFlags" && contains(took, "asmFlags")) ||
+                            (g == "outputDir" && contains(took, "outDir") && contains(took, "objDir"));
+            if (!replaced) grey.push_back(g);
+        }
+        c.fromGrey = grey;
+        c.fromBlack = took;
+    } else c.fromGrey.clear();
     return c;
 }
 

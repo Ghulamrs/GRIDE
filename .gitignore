@@ -22,6 +22,13 @@ examples/toolchain-demo/out/
 installer/dist/
 # the user's own build settings (ToolchainJobs; toolchain\msbuild\Toolchain.targets)
 /toolchain/msbuild/Toolchain.user.props
+# The objects TI's cl6x built for sim6747's program tests (the full-scale audit of 2026-12-16, C5) are their sources.
+!/toolchain/TI/SIM6747/tests/programs/*.obj
+# sim6747's unaligned test links objects TI's cl6x built (tests\unaligned\ti-src\build.cmd): sources of the test.
+!/toolchain/TI/SIM6747/tests/unaligned/forms.obj
+!/toolchain/TI/SIM6747/tests/unaligned/t822.obj
+!/toolchain/TI/SIM6747/tests/unaligned/t8313.obj
+!/toolchain/TI/SIM6747/tests/unaligned/t850.obj
 # The third-party example's prebuilt library is a source of that example, not build output.
 !/examples/projects/thirdparty-mathx/third_party/mathx/libs/**/*.lib
 # The cppparse example is a whole project of its own: its sandbox\ holds that project's build and test scripts,

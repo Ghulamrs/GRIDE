@@ -16,8 +16,7 @@
       "defines": ["DEBUG"],
       "includeDirs": ["inc"],
       "libDirs": [],
-      "libs": [],
-      "optimise": "O0"
+      "libs": []
     }
   },
   "open": "Math.cpp"

@@ -722,6 +722,7 @@ namespace Gride { namespace UI {
             Breakpoints = gcnew SortedSet<int>();
             Bookmarks = gcnew SortedSet<int>();
             ExecLine = 0;
+            ExecFault = false;
             ShowNumbers = true;
             SetStyle(ControlStyles::AllPaintingInWmPaint | ControlStyles::OptimizedDoubleBuffer | ControlStyles::UserPaint, true);
             Dock = DockStyle::Left;
@@ -732,6 +733,7 @@ namespace Gride { namespace UI {
         property SortedSet<int>^ Breakpoints;   // 1-based
         property SortedSet<int>^ Bookmarks;     // 1-based
         property int ExecLine;                  // 1-based, 0 = none
+        property bool ExecFault;                // the program stopped on a fault at ExecLine: the error colour
         property bool ShowNumbers;
 
         event LineHandler^ LineClicked;
@@ -788,7 +790,18 @@ namespace Gride { namespace UI {
                 int cy = y + lineH / 2;
                 if (Breakpoints->Contains(n)) g->FillEllipse(bpBrush, 3, cy - 6, 12, 12);
                 if (Bookmarks->Contains(n)) g->FillRectangle(bmBrush, 1, cy - 5, 4, 10);
-                if (ExecLine == n)
+                if (ExecLine == n && ExecFault)
+                {
+                    // a fault: the error colour's disc with a white "!" in it, over any breakpoint
+                    SolidBrush^ faultBrush = gcnew SolidBrush(t->ErrorText);
+                    g->FillEllipse(faultBrush, 2, cy - 7, 14, 14);
+                    delete faultBrush;
+                    Pen^ mark = gcnew Pen(Color::White, 2.0f);
+                    g->DrawLine(mark, 9, cy - 4, 9, cy + 1);
+                    g->DrawLine(mark, 9, cy + 3, 9, cy + 4);
+                    delete mark;
+                }
+                else if (ExecLine == n)
                 {
                     g->FillPolygon(exBrush, gcnew array<SD::Point>{ SD::Point(4, cy - 6), SD::Point(14, cy), SD::Point(4, cy + 6) });
                 }

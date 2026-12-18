@@ -1,0 +1,4 @@
++ ^storing
++ ^\(pid\.tid\): Access violation - code c0000005 \(!!! second chance !!!\)
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.c @ 17\]
+- ^stored

@@ -1011,6 +1011,8 @@ private:
     String^ errorFile_;
     String^ stopFile_;
     String^ stopFunction_;
+    String^ stopFault_;       // why it stopped when it was no breakpoint or step - an exception, a signal - or nullptr
+    bool faultStop_;          // the stop is that fault's: its line and bar in red, a red mark in the gutter
     String^ debugSource_;     // the one file being debugged, or nullptr for a project
     String^ lookingFile_;
     int lookingLine_;
@@ -1189,6 +1191,8 @@ private:
         breakNames_ = gcnew System::Collections::Generic::Dictionary<String^, String^>();
         stopFile_ = nullptr;
         stopLine_ = 0;
+        stopFault_ = nullptr;
+        faultStop_ = false;
         lookingFile_ = nullptr;
         lookingLine_ = 0;
         highlightRow_ = -1;
@@ -2761,7 +2765,14 @@ private:
             float top = static_cast<float>(where.Y) + 3.0f;
             bool standingHere = sameFile && stopLine_ == row + 1;
             bool lookingHere = sameLookFile && lookingLine_ == row + 1;
-            if (standingHere || lookingHere) {
+            if (standingHere && faultStop_) {
+                // a fault: a red disc with a white "!" in it
+                e->Graphics->FillEllipse(System::Drawing::Brushes::Red, 2.0f, top - 1.0f, 11.0f, 11.0f);
+                System::Drawing::Pen^ mark = gcnew System::Drawing::Pen(System::Drawing::Color::White, 2.0f);
+                e->Graphics->DrawLine(mark, 7.5f, top + 1.0f, 7.5f, top + 5.5f);
+                e->Graphics->DrawLine(mark, 7.5f, top + 7.0f, 7.5f, top + 8.5f);
+                delete mark;
+            } else if (standingHere || lookingHere) {
                 array<System::Drawing::PointF>^ arrow = gcnew array<System::Drawing::PointF>(3);
                 arrow[0] = System::Drawing::PointF(3.0f, top);
                 arrow[1] = System::Drawing::PointF(12.0f, top + 4.5f);
@@ -2999,7 +3010,8 @@ private:
         try {
             box->Select(start, length);
             box->SelectionBackColor =
-                on ? System::Drawing::Color::FromArgb(214, 234, 255) : box->BackColor;
+                !on ? box->BackColor : faultStop_ ? System::Drawing::Color::FromArgb(255, 214, 214)
+                                                  : System::Drawing::Color::FromArgb(214, 234, 255);
             box->Select(caret, chosen);
             box->Modified = touched;
         } finally {
@@ -3057,6 +3069,7 @@ private:
         if (width <= 0) { stopBar_->Visible = false; return; }
 
         stopBar_->SetBounds(corner.X, corner.Y, width, height);
+        stopBar_->BackColor = faultStop_ ? System::Drawing::Color::FromArgb(255, 214, 214) : System::Drawing::Color::FromArgb(214, 234, 255);
         stopBar_->Visible = true;
         stopBar_->BringToFront();
     }
@@ -6347,6 +6360,8 @@ private:
         if (targetBuilt_ != nullptr) { gride_build_free(targetBuilt_); targetBuilt_ = nullptr; }
         stopFile_ = nullptr;
         stopLine_ = 0;
+        stopFault_ = nullptr;
+        faultStop_ = false;
         lookingFile_ = nullptr;
         lookingLine_ = 0;
         ShowStoppedLine(nullptr, -1);
@@ -6385,18 +6400,39 @@ private:
 
         panel_->SelectedIndex = 2;
 
+        // the end, with its exit code - and what ended it, after a fault (WP1.6)
         if (gride_stop_exited(debugger_) != 0) {
-            int status = gride_stop_status(debugger_);
-            debugView_->ShowMessage(String::Format(
-                "the program ran to the end and returned {0}\r\n\r\n"
-                "F8 starts it again. The breakpoints are still where you put them.", status));
+            String^ ended = FromUtf8(gride_stop_end_text(debugger_));
+            debugView_->ShowMessage(ended + "\r\n\r\n"
+                "F8 starts it again. The breakpoints are still where you put them.");
             debugView_->Forget();
             EndDebugging();
-            what_->Text = String::Format("the program returned {0}", status);
+            what_->Text = ended;
+            return;
+        }
+
+        String^ fault = FromUtf8(gride_stop_fault(debugger_));
+        stopFault_ = fault->Length > 0 ? fault : nullptr;
+        faultStop_ = fault->Length > 0;
+
+        // a crash stop: a fault where the program has no source - a stop with its reason, not silence (D5)
+        if (gride_stop_stopped(debugger_) == 0 && faultStop_ && gride_debugger_running(debugger_) != 0) {
+            stopFile_ = nullptr;
+            stopLine_ = 0;
+            lookingFile_ = nullptr;
+            lookingLine_ = 0;
+            ShowStoppedLine(nullptr, -1);
+            for each (Sheet^ sheet in sheets_) sheet->gutter->Invalidate();
+            Utf8 faultText(fault);
+            debugView_->ShowMessage(FromUtf8(gride_fault_line_text(faultText.c(), "", 0, "")) + "\r\n\r\n"
+                "The program stopped where it has no source. F8 ends it, with its exit code;\r\n"
+                "Stop debugging leaves it.");
+            what_->Text = fault + " - where there is no source; F8 ends the program";
             return;
         }
 
         if (gride_stop_stopped(debugger_) == 0) {
+            faultStop_ = false;
             String^ heard = Lines(FromUtf8(gride_stop_said(debugger_)));
 
             if (gride_stop_no_source(debugger_) != 0) {
@@ -6446,8 +6482,8 @@ private:
         WriteDebugTab();
 
         for each (Sheet^ sheet in sheets_) sheet->gutter->Invalidate();
-        what_->Text = String::Format("{0}:{1}{2}", System::IO::Path::GetFileName(stopFile_),
-                                     stopLine_,
+        what_->Text = String::Format("{0}{1}:{2}{3}", faultStop_ ? String::Concat(stopFault_, " - ") : String::Empty,
+                                     System::IO::Path::GetFileName(stopFile_), stopLine_,
                                      String::IsNullOrEmpty(function) ? "" : " in " + function);
     }
 
@@ -6639,6 +6675,11 @@ private:
     String^ StopLine() {
         pin_ptr<Byte> file = &Utf8Of(stopFile_)[0];
         pin_ptr<Byte> function = &Utf8Of(stopFunction_)[0];
+        if (faultStop_) {
+            pin_ptr<Byte> fault = &Utf8Of(stopFault_)[0];
+            return FromUtf8(gride_fault_line_text(reinterpret_cast<const char*>(fault), reinterpret_cast<const char*>(file),
+                                                  stopLine_, reinterpret_cast<const char*>(function)));
+        }
         return FromUtf8(gride_stop_line_text(reinterpret_cast<const char*>(file), stopLine_,
                                            reinterpret_cast<const char*>(function)));
     }

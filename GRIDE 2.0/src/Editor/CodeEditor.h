@@ -177,6 +177,7 @@ namespace Gride
             gutterDigits = -1;
             breakpoints = nullptr;
             stopLine = 0;
+            stopFault = false;
             lastFirstVisible = -1;
             diskTime = DateTime::MinValue;
 
@@ -292,6 +293,12 @@ namespace Gride
         {
             int get() { return stopLine; }
             void set(int v) { if (stopLine != v) { stopLine = v; gutter->Invalidate(); } }
+        }
+        // the program stopped on a fault at StopLine (an exception, a signal): a red mark, not the step's arrow
+        property bool StopFault
+        {
+            bool get() { return stopFault; }
+            void set(bool v) { if (stopFault != v) { stopFault = v; gutter->Invalidate(); } }
         }
         void RefreshMarks() { gutter->Invalidate(); }
         property int CurrentColumn
@@ -587,6 +594,7 @@ namespace Gride
         GutterPanel^ gutter;
         SortedSet<int>^ breakpoints;
         int stopLine;
+        bool stopFault;
         bool showNumbers;
         System::Windows::Forms::Timer^ highlightTimer;
         System::Windows::Forms::Timer^ burstTimer;
@@ -1238,7 +1246,19 @@ namespace Gride
                 g->SmoothingMode = System::Drawing::Drawing2D::SmoothingMode::AntiAlias;
                 g->FillEllipse(Brushes::Firebrick, 2, top, size, size);
             }
-            if (stopLine == line1)
+            if (stopLine == line1 && stopFault)
+            {
+                // a fault: a red disc with a white "!" in it, over any breakpoint
+                g->SmoothingMode = System::Drawing::Drawing2D::SmoothingMode::AntiAlias;
+                g->FillEllipse(Brushes::Red, 1, top - 1, size + 2, size + 2);
+                g->DrawEllipse(Pens::DarkRed, 1, top - 1, size + 2, size + 2);
+                Pen^ mark = gcnew Pen(Color::White, 2.0f);
+                int cx = 2 + size / 2;
+                g->DrawLine(mark, cx, top + 2, cx, top + size - 5);
+                g->DrawLine(mark, cx, top + size - 3, cx, top + size - 1);
+                delete mark;
+            }
+            else if (stopLine == line1)
             {
                 g->SmoothingMode = System::Drawing::Drawing2D::SmoothingMode::AntiAlias;
                 array<Point>^ arrow = gcnew array<Point>{ Point(1, top + size / 2 - 2), Point(1 + size / 2, top + size / 2 - 2), Point(1 + size / 2, top),

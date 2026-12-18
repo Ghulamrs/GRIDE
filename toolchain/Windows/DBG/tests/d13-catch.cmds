@@ -1,0 +1,8 @@
+# source: t2
+# known-failing: D13, WP2.7 (gride-dbg 1.6)
+bp main.cpp:10
+g
+k
+p
+k
+q

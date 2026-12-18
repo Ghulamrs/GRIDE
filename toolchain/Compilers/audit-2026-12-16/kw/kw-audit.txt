@@ -1,0 +1,74 @@
+f_A0.c c90 6: RUN: sim6747: at 0x00000000, cycle 14703: no instruction at this address (an odd address, or one inside a 32-bit word)
+f_A4.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-23700-0.s" -o "C:\Users\gra\AppData\Local\T
+f_B15.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-30836-0.s" -o "C:\Users\gra\AppData\Local\T
+f_B3.c c90 6: RUN: 41
+f_a4.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-33668-0.s" -o "C:\Users\gra\AppData\Local\T
+f_addr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-30316-0.s(7) : error A2008:syntax error : addr
+f_alias.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-32144-0.s(7) : error A2008:syntax error : alias
+f_b15.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-36608-0.s" -o "C:\Users\gra\AppData\Local\T
+f_catstr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-35240-0.s(7) : error A2008:syntax error : catstr
+f_code.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-35584-0.s(7) : error A2008:syntax error : code
+f_echo.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-21360-0.s(7) : error A2008:syntax error : echo
+f_equ.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-28660-0.s(7) : error A2008:syntax error : equ
+f_exit.c c90 w: BUILD FAIL: libucrt.lib(exit.obj) : error LNK2005: exit already defined in c90-33656-0.obj
+f_extrn.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-31176-0.s(7) : error A2008:syntax error : extrn
+f_frame.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-23020-0.s(7) : error A2008:syntax error : frame
+f_fword.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-3852-0.s(7) : error A2008:syntax error : fword
+f_imagerel.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-34232-0.s(7) : error A2008:syntax error : imagerel
+f_instr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-36936-0.s(7) : error A2008:syntax error : instr
+f_irpc.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-37376-0.s(7) : error A2008:syntax error : irpc
+f_option.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-37716-0.s(8) : error A2008:syntax error : option
+f_purge.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-3572-0.s(8) : error A2008:syntax error : purge
+f_real4.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-32664-0.s(8) : error A2008:syntax error : real4
+f_real8.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-4516-0.s(8) : error A2008:syntax error : real8
+f_repeat.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-33092-0.s(8) : error A2008:syntax error : repeat
+f_sbyte.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-33456-0.s(8) : error A2008:syntax error : sbyte
+f_sdword.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-32436-0.s(8) : error A2008:syntax error : sdword
+f_sectionrel.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-29884-0.s(8) : error A2008:syntax error : sectionrel
+f_str.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-27148-0.s(8) : error A2008:syntax error : str
+f_substr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-6120-0.s(8) : error A2008:syntax error : substr
+f_subtitle.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-29052-0.s(8) : error A2008:syntax error : subtitle
+f_sword.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-20800-0.s(8) : error A2008:syntax error : sword
+f_syscall.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-35504-0.s(8) : error A2008:syntax error : syscall
+f_textequ.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-21576-0.s(8) : error A2008:syntax error : textequ
+f_xmm0.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-37592-0.s(8) : error A2008:syntax error : xmm0
+v_A0.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-31936-0.s" -o "C:\Users\gra\AppData\Local\T
+v_A0.c cpp11 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\cpp11-11216-0\v_A0.s" -o "C:\Users\gra\AppData\
+v_A4.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-5232-0.s" -o "C:\Users\gra\AppData\Local\Te
+v_A4.c cpp11 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\cpp11-35496-0\v_A4.s" -o "C:\Users\gra\AppData\
+v_B15.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-16352-0.s" -o "C:\Users\gra\AppData\Local\T
+v_B15.c cpp11 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\cpp11-32968-0\v_B15.s" -o "C:\Users\gra\AppData
+v_B3.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-30020-0.s" -o "C:\Users\gra\AppData\Local\T
+v_B3.c cpp11 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\cpp11-27484-0\v_B3.s" -o "C:\Users\gra\AppData\
+v_a4.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-21972-0.s" -o "C:\Users\gra\AppData\Local\T
+v_a4.c cpp11 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\cpp11-31016-0\v_a4.s" -o "C:\Users\gra\AppData\
+v_addr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-32736-0.s(7) : error A2008:syntax error : addr
+v_alias.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-31800-0.s(7) : error A2008:syntax error : alias
+v_b15.c c90 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\c90-5484-0.s" -o "C:\Users\gra\AppData\Local\Te
+v_b15.c cpp11 6: BUILD FAIL:   "D:\gra\My Documents\GRIDE3\GRIDEd\x64\Release\asm6x.exe" "C:\Users\gra\AppData\Local\Temp\cpp11-28544-0\v_b15.s" -o "C:\Users\gra\AppData
+v_catstr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-30656-0.s(7) : error A2008:syntax error : catstr
+v_code.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-26996-0.s(7) : error A2008:syntax error : code
+v_echo.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-18208-0.s(7) : error A2008:syntax error : echo
+v_equ.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-35320-0.s(7) : error A2008:syntax error : equ
+v_exit.c c90 w: BUILD FAIL: libucrt.lib(exit.obj) : error LNK2005: exit already defined in c90-34224-0.obj
+v_extrn.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-31632-0.s(7) : error A2008:syntax error : extrn
+v_frame.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-22124-0.s(7) : error A2008:syntax error : frame
+v_fword.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-25132-0.s(7) : error A2008:syntax error : fword
+v_imagerel.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-20840-0.s(7) : error A2008:syntax error : imagerel
+v_instr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-34724-0.s(7) : error A2008:syntax error : instr
+v_irpc.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-32584-0.s(7) : error A2008:syntax error : irpc
+v_option.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-31620-0.s(8) : error A2008:syntax error : option
+v_purge.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-30756-0.s(8) : error A2008:syntax error : purge
+v_real4.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-32932-0.s(8) : error A2008:syntax error : real4
+v_real8.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-35288-0.s(8) : error A2008:syntax error : real8
+v_repeat.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-29672-0.s(8) : error A2008:syntax error : repeat
+v_sbyte.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-6120-0.s(8) : error A2008:syntax error : sbyte
+v_sdword.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-29440-0.s(8) : error A2008:syntax error : sdword
+v_sectionrel.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-34056-0.s(8) : error A2008:syntax error : sectionrel
+v_str.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-36728-0.s(8) : error A2008:syntax error : str
+v_substr.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-29004-0.s(8) : error A2008:syntax error : substr
+v_subtitle.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-37828-0.s(8) : error A2008:syntax error : subtitle
+v_sword.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-31392-0.s(8) : error A2008:syntax error : sword
+v_syscall.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-35480-0.s(8) : error A2008:syntax error : syscall
+v_textequ.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-37604-0.s(8) : error A2008:syntax error : textequ
+v_xmm0.c c90 w: BUILD FAIL: C:\Users\gra\AppData\Local\Temp\c90-204-0.s(8) : error A2008:syntax error : xmm0

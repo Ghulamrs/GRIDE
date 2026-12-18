@@ -254,9 +254,12 @@ user may still change them per target; a template still at its default follows t
 $(Debugger) $(Runtime) $(RuntimeDir) $(ToolDir) $(Source) $(Sources) $(SourceDir) $(Name) $(AsmFile) $(AsmFiles)
 $(ObjFile) $(Objects) $(Output) $(Program) $(ObjDir) $(OutDir) $(Arch) $(ArchFlag) $(ConfigFlags)
 $(AsmSyntaxFlag) $(LangFlags) $(IncludeFlags) $(DefineFlags) $(LibDirFlags) $(LibFlags) $(CrtLibs)
-$(Optimise) $(CompileFlags) $(LinkFlags) $(LinkerCmd) $(Config) $(Target) $(ProjectDir) $(ProjectName)
+$(CompileFlags) $(AsmFlags) $(LinkFlags) $(LinkerCmd) $(Config) $(Target) $(ProjectDir) $(ProjectName)
 $(WorkspaceDir) $(Arguments) $(ShalimarRuntimeDir)` - each explained in the file's `placeholders` section.
 A path placeholder is written without quotes; the template quotes it where the tool wants quotes.
+`$(Optimise)`, which was listed until compile 1.15 and which no shipped command took, is still read in a template of
+the user's file: it is filled with nothing, as it always was, and the build says so - the Compiler Options'
+Optimisation is the one control.
 
 ### libraries - keyed by id
 

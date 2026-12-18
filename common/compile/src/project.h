@@ -17,12 +17,19 @@ struct Group {
     Words entries;                    // names and patterns, as written
 };
 
-// one "Debug|Windows" entry of "configurations"; `stored` says the .pro has it - nothing is invented for one
-// that it has not
+// A configuration as the .pro stores it; `stored` says the .pro has one - nothing is invented for one that it has
+// not. Two outlooks write two forms of it (1.15, the audit's I1): Grey's "buildConfigurations" entry of the name is
+// the base, and Black's "Debug|Windows" entry of "configurations" is laid over it field by field - a field of
+// Black's counts where it is there and not empty (a list of blank entries is empty). An entry of Black's that holds
+// only what its Properties dialog wrote unasked (Setup 1.10.36 and before) is not read: it is no choice of the project's.
 struct Configuration {
     bool stored;
-    std::string outDir, objDir, linkerCmd, compileFlags, linkFlags, outputName;
+    std::string outDir, objDir, linkerCmd, compileFlags, linkFlags, asmFlags, outputName;
     Words includeDirs, libDirs, libs, defines;
+    std::string blackEntry;           // the key of Black's entry read ("Debug|Windows"), or ""
+    std::string greyEntry;            // the name of Grey's entry read ("Debug"), or ""
+    Words fromBlack, fromGrey;        // the fields each form gave, as the .pro spells them, where both forms are read
+    std::string optimise;             // Black's "optimise" of the entry read, which no build reads (1.15, I3)
     Configuration() : stored(false) {}
 };
 
@@ -47,7 +54,9 @@ struct Project {
     std::string programName() const { return target.empty() ? name : target; }
     const Group *group(const std::string &name) const;
     bool builds(const std::string &group) const;
-    Configuration configuration(const std::string &config, const TargetDef &target) const;
+    // `c6747CmdThere`: a file "c6747.cmd" lies in the project's folder - only then is the "linkerCmd": "c6747.cmd"
+    // Black wrote unasked into every C6747 configuration the project's own
+    Configuration configuration(const std::string &config, const TargetDef &target, bool c6747CmdThere = false) const;
     std::string option(const Definitions &d, const std::string &config, const std::string &id) const;
 };
 
