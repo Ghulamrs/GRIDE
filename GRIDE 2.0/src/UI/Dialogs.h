@@ -78,6 +78,11 @@ namespace Gride
             MessageBox::Show(owner, text, AppInfo::Name, MessageBoxButtons::OK, MessageBoxIcon::Information);
         }
 
+        static void Warn(IWin32Window^ owner, String^ text)
+        {
+            MessageBox::Show(owner, text, AppInfo::Name, MessageBoxButtons::OK, MessageBoxIcon::Warning);
+        }
+
         static bool Confirm(IWin32Window^ owner, String^ text)
         {
             return MessageBox::Show(owner, text, AppInfo::Name, MessageBoxButtons::YesNo, MessageBoxIcon::Question)
@@ -509,9 +514,9 @@ namespace Gride
         }
     };
 
-    // a project read from another IDE (CCS, Visual Studio): read-only but for the run - the program's
-    // arguments and RIDE's emulateOnly, kept in GRIDE's settings (RIDE's ccs.projects; a Visual Studio
-    // project's by its project file), never written into the other IDE's files
+    // a project read from Visual Studio: only its run is GRIDE's - the program's arguments, RIDE's emulateOnly and the
+    // compiler, kept in GRIDE's settings (by its project file) or the .pro standing for it, never in Visual Studio's
+    // files. A CCS project's properties are CcsProjectPropertiesView's.
     [DefaultProperty("ProgramArguments")]
     public ref class ImportedProjectPropertiesView
     {
@@ -542,6 +547,153 @@ namespace Gride
         }
 
         void ApplyTo(GrideProject^ p)
+        {
+            p->ProgramArgs = PathUtil::SplitArguments(ProgramArguments);
+            p->EmulateOnly = EmulateOnly;
+            p->Toolchain = ToolWords::Canonical(Toolchain);
+            p->Normalize();
+        }
+    };
+
+    // **A CCS project's properties** (2026-12-17, the user's "Keep changes in workspace"): the active configuration's
+    // include folders, defines and files not built as GRIDE builds them - CCS's, with GRIDE's changes - beside what
+    // CCS's files say. A value changed in GRIDE is shown in bold, and Back to CCS takes CCS's again (the grid's reset).
+    // On OK the lists become GRIDE's changes against CCS's, kept in .gride\edits.json beside the project; CCS's files are never written.
+    public ref class CcsEditsView
+    {
+    public:
+        [Category("Project"), ReadOnly(true), Description("The project's name.")]
+        property String^ Name;
+        [Category("Project"), ReadOnly(true), DisplayName("Read from"), Description("The CCS project's folder (CCS 7.4 / 5.5) or its .pjt (CCS 3.x), read afresh at every open and build. GRIDE never writes its files.")]
+        property String^ ReadFrom;
+        [Category("Project"), ReadOnly(true), Description("The configuration shown and built. Change it from the toolbar.")]
+        property String^ Configuration;
+
+        [Category("Active Configuration"), DisplayName("Include folders"), Description("The configuration's include folders as GRIDE builds with them: CCS's, with GRIDE's changes, separated by ';', relative to the project's folder or absolute. Bold: changed in GRIDE - Back to CCS takes CCS's again. Kept in .gride\\edits.json in the project's folder, never in CCS's files.")]
+        property String^ IncludeFolders;
+        [Category("Active Configuration"), Description("The configuration's defines (NAME or NAME=value) as GRIDE builds with them: CCS's, with GRIDE's changes, separated by ';'. Bold: changed in GRIDE - Back to CCS takes CCS's again. Kept in .gride\\edits.json in the project's folder, never in CCS's files.")]
+        property String^ Defines;
+        [Category("Active Configuration"), DisplayName("Files not built"), Description("The project's files this configuration does not build: what CCS leaves out, with GRIDE's changes, separated by ';'. A file named here is left out; one CCS leaves out and not named here is built. Bold: changed in GRIDE - Back to CCS takes CCS's again.")]
+        property String^ FilesNotBuilt;
+        [Category("Active Configuration"), DisplayName("Libraries to link"), Description("The libraries the configuration links as GRIDE builds it: CCS's (its linker's libraries and the project's own .lib, .a and .obj files), with GRIDE's changes, separated by ';'. A path is relative to the project's folder or absolute; a bare name (libc.a) is looked for in the linker's search folders. Bold: changed in GRIDE - Back to CCS takes CCS's again. Kept in .gride\\edits.json in the project's folder, never in CCS's files.")]
+        property String^ Libraries;
+
+        [Category("From CCS"), ReadOnly(true), DisplayName("Include folders (CCS)"), Description("What the CCS project's files give the active configuration, read afresh.")]
+        property String^ CcsIncludeFolders;
+        [Category("From CCS"), ReadOnly(true), DisplayName("Defines (CCS)"), Description("What the CCS project's files give the active configuration, read afresh.")]
+        property String^ CcsDefines;
+        [Category("From CCS"), ReadOnly(true), DisplayName("Files not built (CCS)"), Description("What the CCS project's files leave out of the active configuration, read afresh.")]
+        property String^ CcsFilesNotBuilt;
+        [Category("From CCS"), ReadOnly(true), DisplayName("Libraries to link (CCS)"), Description("What the CCS project links in the active configuration, read afresh.")]
+        property String^ CcsLibraries;
+
+        [Category("Changed in GRIDE"), ReadOnly(true), DisplayName("Changes kept"), Description("Every change GRIDE keeps for this project, in .gride\\edits.json in its folder (a .pjt's in .gride\\<name>.edits.json) - one file the three GRIDE outlooks share - and never in CCS's files, over what CCS's files say: files added to or taken out of the project (Project > Add / Remove), and per configuration the include folders, defines, files not built, libraries to link and Compiler Options (Project > Compiler Options). A value nobody changed is still CCS's, and follows the CCS files when they change.")]
+        property String^ Changes;
+
+        // every change dropped on OK: All Back to CCS
+        [Browsable(false)] property bool AllBack;
+
+        bool ShouldSerializeIncludeFolders() { return !SameAs(IncludeFolders, CcsIncludeFolders, true); }
+        void ResetIncludeFolders() { IncludeFolders = CcsIncludeFolders; }
+        bool ShouldSerializeDefines() { return !SameAs(Defines, CcsDefines, false); }
+        void ResetDefines() { Defines = CcsDefines; }
+        bool ShouldSerializeFilesNotBuilt() { return !SameAs(FilesNotBuilt, CcsFilesNotBuilt, true); }
+        void ResetFilesNotBuilt() { FilesNotBuilt = CcsFilesNotBuilt; }
+        bool ShouldSerializeLibraries() { return !SameAs(Libraries, CcsLibraries, CcsEditing::Libraries); }
+        void ResetLibraries() { Libraries = CcsLibraries; }
+
+        void AllBackToCcs()
+        {
+            AllBack = true;
+            ResetIncludeFolders(); ResetDefines(); ResetFilesNotBuilt(); ResetLibraries();
+            Changes = "none - every change is dropped on OK";
+        }
+
+        // the project's values: CCS's (`b`) and the active configuration's with GRIDE's changes over them
+        virtual void Fill(GrideProject^ p, CcsBase^ b)
+        {
+            dir = b->Dir;
+            Name = p->Name;
+            ReadFrom = p->IsCcs3 ? p->FilePath : p->ProjectDir;
+            Configuration = p->ActiveConfig()->Name;
+            CcsBaseConfig^ bc = b->Config(Configuration);
+            CcsConfigEdits^ c = p->Edits == nullptr ? nullptr : p->Edits->For(Configuration, false);
+            List<String^>^ none = gcnew List<String^>();
+            CcsIncludeFolders = Shown(bc == nullptr ? none : bc->Includes, true);
+            CcsDefines = Shown(bc == nullptr ? none : bc->Defines, false);
+            CcsFilesNotBuilt = Shown(bc == nullptr ? none : bc->Excluded, true);
+            IncludeFolders = Shown(CcsEditing::Edited(bc == nullptr ? none : bc->Includes, c == nullptr ? nullptr : c->Includes, dir, true), true);
+            Defines = Shown(CcsEditing::Edited(bc == nullptr ? none : bc->Defines, c == nullptr ? nullptr : c->Defines, dir, false), false);
+            FilesNotBuilt = Shown(CcsEditing::Edited(bc == nullptr ? none : bc->Excluded, c == nullptr ? nullptr : c->Exclude, dir, true), true);
+            CcsLibraries = Shown(bc == nullptr ? none : bc->Libraries, CcsEditing::Libraries);
+            Libraries = Shown(CcsEditing::Edited(bc == nullptr ? none : bc->Libraries, c == nullptr ? nullptr : c->Libraries, dir, CcsEditing::Libraries), CcsEditing::Libraries);
+            Changes = CcsEditing::Summary(p->Edits);
+        }
+
+        // GRIDE's changes after OK: the lists shown against CCS's, laid into the project's changes (`now`), kept only
+        // where they change something
+        CcsEdits^ EditsFor(CcsBase^ b, CcsEdits^ now)
+        {
+            CcsEdits^ e = AllBack || now == nullptr ? gcnew CcsEdits() : CcsEdits::Copy(now);
+            CcsBaseConfig^ bc = b->Config(Configuration);
+            if (bc != nullptr)
+            {
+                CcsConfigEdits^ c = e->For(bc->Name, true);
+                c->Includes = CcsEditing::Diff(bc->Includes, Parsed(IncludeFolders, true), dir, true);
+                c->Defines = CcsEditing::Diff(bc->Defines, Parsed(Defines, false), dir, false);
+                c->Exclude = CcsEditing::Diff(bc->Excluded, Parsed(FilesNotBuilt, true), dir, true);
+                c->Libraries = CcsEditing::Diff(bc->Libraries, Parsed(Libraries, CcsEditing::Libraries), dir, CcsEditing::Libraries);
+            }
+            return CcsEditing::Normalized(e, b);
+        }
+
+    protected:
+        String^ dir;
+        String^ Shown(List<String^>^ list, int kind)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            for each (String^ x in list) r->Add(CcsEditing::ShownAs(dir, x, kind));
+            return String::Join("; ", r);
+        }
+        List<String^>^ Parsed(String^ text, int kind)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            if (text == nullptr) return r;
+            for each (String^ s in text->Split(gcnew array<wchar_t>{ L';', L'\r', L'\n' }))
+            {
+                String^ x = s->Trim();
+                if (x->Length > 0) r->Add(CcsEditing::FullAs(dir, x, kind));
+            }
+            return r;
+        }
+        bool SameAs(String^ a, String^ b, int kind)
+        {
+            List<String^>^ x = Parsed(a, kind);
+            List<String^>^ y = Parsed(b, kind);
+            return CcsEditing::Diff(y, x, dir, kind) == nullptr;
+        }
+    };
+
+    // a CCS 7.4 / 5.5 project's: its changes, and the run as before - the program's arguments, emulateOnly and the
+    // compiler, kept in GRIDE's settings with them
+    public ref class CcsProjectPropertiesView : public CcsEditsView
+    {
+    public:
+        [Category("Build"), Description("The compiler: auto (by each file's language: c90, cpp11, shalimar), c90 or cpp11. Kept in GRIDE's settings for this project, never in its files.")]
+        property String^ Toolchain;
+        [Category("Run"), Description("The program's arguments as a command line: separated by spaces, one that holds a space in double quotes. Kept in GRIDE's settings for this project, not in its files.")]
+        property String^ ProgramArguments;
+        [Category("Run"), Description("emulateOnly (a TMS6747 build): the build stops at the assembly, which vm6747 runs - no asm6x, no lnk6x, no .out. Kept in GRIDE's settings for this project.")]
+        property bool EmulateOnly;
+
+        virtual void Fill(GrideProject^ p, CcsBase^ b) override
+        {
+            CcsEditsView::Fill(p, b);
+            Toolchain = p->Toolchain;
+            ProgramArguments = PathUtil::JoinArguments(p->Arguments());
+            EmulateOnly = p->EmulateOnly;
+        }
+        void ApplyRun(GrideProject^ p)
         {
             p->ProgramArgs = PathUtil::SplitArguments(ProgramArguments);
             p->EmulateOnly = EmulateOnly;
@@ -600,15 +752,27 @@ namespace Gride
             FormBorderStyle = System::Windows::Forms::FormBorderStyle::Sizable;
             MinimumSize = System::Drawing::Size(420, 360);
             view = ProjectPropertiesView::FromProject(project);
-            ccsView = project->IsImported ? ImportedProjectPropertiesView::FromProject(project) : nullptr;
-            bool editable = !project->IsReadOnly || ccsView != nullptr;     // an imported project's run settings are GRIDE's
+            // a CCS project takes GRIDE's own changes (2026-12-17): CCS's values and GRIDE's, with Back to CCS
+            ccsEdits = nullptr;
+            ccsBase = nullptr;
+            if (project->TakesCcsEdits)
+            {
+                try { ccsBase = CcsImporter::BaseOf(project); } catch (Exception^) { ccsBase = nullptr; }
+                if (ccsBase != nullptr)
+                {
+                    ccsEdits = project->IsCcs ? gcnew CcsProjectPropertiesView() : gcnew CcsEditsView();
+                    ccsEdits->Fill(project, ccsBase);
+                }
+            }
+            ccsView = project->IsImported && ccsEdits == nullptr ? ImportedProjectPropertiesView::FromProject(project) : nullptr;
+            bool editable = !project->IsReadOnly || ccsView != nullptr || ccsEdits != nullptr;     // an imported project's run settings are GRIDE's
             if (project->IsReadOnly) TypeDescriptor::AddAttributes(view, gcnew ReadOnlyAttribute(true));
 
             grid = gcnew PropertyGrid();
             grid->Dock = DockStyle::Fill;
             grid->ToolbarVisible = false;
             grid->PropertySort = PropertySort::Categorized;
-            grid->SelectedObject = ccsView != nullptr ? safe_cast<Object^>(ccsView) : safe_cast<Object^>(view);
+            grid->SelectedObject = ccsEdits != nullptr ? safe_cast<Object^>(ccsEdits) : ccsView != nullptr ? safe_cast<Object^>(ccsView) : safe_cast<Object^>(view);
 
             // Buttons in a right-to-left flow panel: they always stay visible at the right.
             FlowLayoutPanel^ bottom = gcnew FlowLayoutPanel();
@@ -627,6 +791,22 @@ namespace Gride
             ok->Visible = editable;
             bottom->Controls->Add(cancel);
             bottom->Controls->Add(ok);
+            if (ccsEdits != nullptr)
+            {
+                ToolTip^ tips = gcnew ToolTip();
+                Button^ all = gcnew Button();
+                all->Text = "All Back to CCS";
+                all->Size = System::Drawing::Size(110, 26);
+                all->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::OnAllBack);
+                tips->SetToolTip(all, "Drop every change GRIDE keeps for this project on OK - files, every configuration's lists and Compiler Options");
+                Button^ back = gcnew Button();
+                back->Text = "Back to CCS";
+                back->Size = System::Drawing::Size(96, 26);
+                back->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::OnBack);
+                tips->SetToolTip(back, "The selected value as CCS's files give it");
+                bottom->Controls->Add(all);
+                bottom->Controls->Add(back);
+            }
 
             Controls->Add(grid);
             Controls->Add(bottom);
@@ -636,10 +816,28 @@ namespace Gride
 
         property ProjectPropertiesView^ View { ProjectPropertiesView^ get() { return view; } }
         property ImportedProjectPropertiesView^ ImportedView { ImportedProjectPropertiesView^ get() { return ccsView; } }
+        // a CCS project's (2026-12-17): the view and what CCS gives, from which the changes are made on OK
+        property CcsEditsView^ CcsView { CcsEditsView^ get() { return ccsEdits; } }
+        property CcsBase^ CcsValues { CcsBase^ get() { return ccsBase; } }
 
     private:
         ProjectPropertiesView^ view;
         ImportedProjectPropertiesView^ ccsView;
+        CcsEditsView^ ccsEdits;
+        CcsBase^ ccsBase;
         PropertyGrid^ grid;
+
+        // the selected value as CCS's files give it (the grid's reset: the view's ResetX)
+        void OnBack(Object^ sender, EventArgs^ e)
+        {
+            GridItem^ item = grid->SelectedGridItem;
+            if (item != nullptr && item->PropertyDescriptor != nullptr && item->PropertyDescriptor->CanResetValue(ccsEdits)) grid->ResetSelectedProperty();
+            grid->Refresh();
+        }
+        void OnAllBack(Object^ sender, EventArgs^ e)
+        {
+            ccsEdits->AllBackToCcs();
+            grid->Refresh();
+        }
     };
 }

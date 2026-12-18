@@ -656,6 +656,19 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
         if (config.prebuild.find_first_not_of(" \t\r\n") != std::string::npos) config.unsupported.push_back("the pre-build step (GRIDE does not run it): " + config.prebuild);
         if (config.postbuild.find_first_not_of(" \t\r\n") != std::string::npos) config.unsupported.push_back("the post-build step (GRIDE does not run it): " + config.postbuild);
 
+        // A library configuration (2026-12-17): artifactExtension "lib", or a buildArtefactType ending in staticLib,
+        // case aside. Its objects are archived into ${ProjName}.lib (artifactName and artifactExtension, as CCS names it).
+        {
+            const std::string extension = configuration.attribute("artifactExtension");
+            const std::string kind = path::lower(configuration.attribute("buildArtefactType"));
+            config.isLibrary = path::lower(extension) == "lib" || endsWith(kind, "staticlib");
+            if (config.isLibrary) {
+                std::string stem = configuration.attribute("artifactName");
+                if (stem.find_first_not_of(" \t") == std::string::npos) stem = "${ProjName}";
+                config.libraryName = resolveMacros(stem, out, config.name) + "." + (extension.empty() ? std::string("lib") : extension);
+            }
+        }
+
         found.clear();
         configuration.find("toolChain", found);
         if (found.empty()) { out.notes.push_back("configuration " + config.name + " has no toolChain"); continue; }
@@ -666,7 +679,8 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
                 const std::string& tag = tags->items[k];
                 if (tag == "OUTPUT_FORMAT=COFF") { error = out.name + " (" + config.name + ") builds COFF, and GRIDE's C6000 toolchain makes ELF only"; return false; }
                 if (tag == "DEVICE_ENDIANNESS=big") { error = out.name + " (" + config.name + ") is big-endian, and GRIDE's C6000 toolchain is little-endian only"; return false; }
-                if (tag.compare(0, 12, "OUTPUT_TYPE=") == 0 && tag != "OUTPUT_TYPE=executable")
+                // a library is built as one (ar6x), so its OUTPUT_TYPE=staticLibrary is no difference worth a note
+                if (tag.compare(0, 12, "OUTPUT_TYPE=") == 0 && tag != "OUTPUT_TYPE=executable" && !config.isLibrary)
                     out.notes.push_back(config.name + " builds " + tag.substr(12) + ", and GRIDE builds an executable of it");
             }
 
@@ -815,6 +829,9 @@ std::string mappingText(const Reading& reading, Configuration which) {
         text += "\n";
     }
     if (!config) return text + "no " + configName(which) + " configuration\n";
+    if (config->isLibrary)
+        text += "\n" + config->name + " builds a library, " + config->libraryName + ": GRIDE compiles and assembles its sources and archives the\n"
+                "objects with ar6x - nothing is linked, and there is nothing to run\n";
     text += "\n" + config->name + " - what CCS set, and what GRIDE builds with:\n";
     for (size_t i = 0; i < config->mapped.size(); ++i) text += "  " + config->mapped[i] + "\n";
     if (!config->link.cmdFiles.empty()) text += "  linker command file: " + joinedList(config->link.cmdFiles) + "\n";
@@ -833,7 +850,11 @@ std::string mappingText(const Reading& reading, Configuration which) {
         for (size_t i = 0; i < config->ownInstead.size(); ++i) text += "  " + config->ownInstead[i] + "\n";
     }
     if (!config->excluded.empty()) text += "\nexcluded from the build: " + joinedList(config->excluded) + "\n";
-    text += "\nThese are read from the CCS project and cannot be changed here - edit them in CCS.\n";
+    // GRIDE's own changes (2026-12-18, the user's "one file beside the project"): CCS's files are never written
+    text += "\nThese are read afresh from the CCS project at every open and build, and its files are never written. What you\n"
+            "change in GRIDE - include folders, defines, Compiler Options, the files built, the libraries - GRIDE keeps in\n"
+            "the file beside the project, .gride\\edits.json in its folder (the same file for GRIDEd, GRIDE 2.0 and GRIDE 1.0),\n"
+            "laid over what CCS says; what you leave alone keeps following CCS.\n";
     return text;
 }
 

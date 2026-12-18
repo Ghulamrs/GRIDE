@@ -11,14 +11,19 @@
 // - The wscanf family reads with the same meanings, by RTS6x's scanner over a wide source: the format's
 //   conversions are given their lengths (%s as %ls, %S as %s ...). As there, white space and digits are ASCII's;
 //   the runtime's also take other scripts', and a format's own characters past 0xFF match nothing here.
+// Here are the character functions. The two formatted families are a member to a name (wprintf.cpp, fwprintf.cpp,
+// swprintf.cpp, vswscanf.cpp ... - grt 1.3): the UCRT defines those twelve names inline, so an object cl compiled
+// brings its own, and this member, which a program's fputws or getwchar pulls into the link, would then define
+// them a second time ("wprintf already defined").
 #include <errno.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <wchar.h>
 #include "fmt/Printer.h"
-#include "stdio/InputSource.h"
-#include "stdio/Scanner.h"
 #include "StreamWin.h"
+
+// a stream's next wide character and its return, the stream locked (widein.cpp)
+extern "C" int __grt_get_wide(FILE *f);
+extern "C" void __grt_unget_wide(int c, FILE *f);
 
 namespace {
 
@@ -44,77 +49,7 @@ wint_t putWide(wchar_t c, FILE *f)
     return grt::put(f, two, 2) < 0 ? WEOF : c;
 }
 
-// The format of a wide scanf call as RTS6x's scanner reads it: each code unit a byte (past 0xFF, 0xFF), and each
-// conversion's length made plain - %s %c %[ wide (l), %S %C narrow, w as l. In buf when it fits, else from malloc.
-char *narrowFormat(const wchar_t *format, char *buf, size_t size, char **heap)
-{
-    size_t n = wcslen(format);
-    char *to = buf;
-    *heap = 0;
-    if (2 * n + 1 > size) {
-        *heap = (char *)malloc(2 * n + 1);
-        if (!*heap) __grt_fail_fast();
-        to = *heap;
-    }
-    size_t k = 0;
-    const wchar_t *p = format;
-    while (*p) {
-        wchar_t c = *p++;
-        to[k++] = (char)(c > 0xFF ? 0xFF : c);
-        if (c != L'%') continue;
-        if (*p == L'%') { to[k++] = '%'; p++; continue; }
-        if (*p == L'*') to[k++] = (char)*p++;
-        while (*p >= L'0' && *p <= L'9') to[k++] = (char)*p++;
-        bool sized = false, narrow = false;
-        if (*p == L'w') { to[k++] = 'l'; p++; sized = true; }
-        else if (*p == L'l' || *p == L'h' || *p == L'L' || *p == L'j' || *p == L'z' || *p == L't' || *p == L'q') {
-            narrow = *p == L'h';
-            while (*p == L'l' || *p == L'h' || *p == L'L' || *p == L'j' || *p == L'z' || *p == L't' || *p == L'q')
-                to[k++] = (char)*p++;
-            sized = true;
-        }
-        wchar_t conversion = *p;
-        if (!conversion) break;
-        p++;
-        if (conversion == L'S' || conversion == L'C') {
-            to[k++] = (char)(conversion == L'S' ? 's' : 'c');
-            continue;
-        }
-        if (!sized && !narrow && (conversion == L's' || conversion == L'c' || conversion == L'[')) to[k++] = 'l';
-        to[k++] = (char)conversion;
-        if (conversion == L'[') {
-            if (*p == L'^') to[k++] = (char)*p++;
-            if (*p == L']') to[k++] = (char)*p++;
-            while (*p && *p != L']') { wchar_t s = *p++; to[k++] = (char)(s > 0xFF ? 0xFF : s); }
-            if (*p == L']') to[k++] = (char)*p++;
-        }
-    }
-    to[k] = 0;
-    return to;
-}
-
 }  // namespace
-
-// The wide character the scanner reads next from a stream, locked by the caller (InputSource.cpp), or EOF
-extern "C" int __grt_get_wide(FILE *f)
-{
-    rts6x::Stream in(f);
-    int lo = in.get();
-    if (lo == EOF || textMode(f)) return lo;
-    int hi = in.get();
-    return hi == EOF ? EOF : lo | (hi << 8);
-}
-
-extern "C" void __grt_unget_wide(int c, FILE *f)
-{
-    rts6x::Stream in(f);
-    if (textMode(f)) {
-        in.unget(c);
-        return;
-    }
-    in.unget((c >> 8) & 0xFF);
-    in.unget(c & 0xFF);
-}
 
 extern "C" wint_t fputwc(wchar_t c, FILE *stream)
 {
@@ -198,108 +133,4 @@ extern "C" wchar_t *fgetws(wchar_t *s, int n, FILE *stream)
     if (i == 0 && n > 1) return 0;
     s[i] = 0;
     return s;
-}
-
-extern "C" int vfwprintf(FILE *stream, const wchar_t *format, va_list args)
-{
-    grt::valid(stream);
-    bool held = grt::lock(stream);
-    int n = grt::wprintToStream(stream, format, &args);
-    grt::unlock(stream, held);
-    return n;
-}
-
-extern "C" int fwprintf(FILE *stream, const wchar_t *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    int n = vfwprintf(stream, format, args);
-    va_end(args);
-    return n;
-}
-
-extern "C" int vwprintf(const wchar_t *format, va_list args)
-{
-    return vfwprintf(&_ftable[1], format, args);
-}
-
-extern "C" int wprintf(const wchar_t *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    int n = vfwprintf(&_ftable[1], format, args);
-    va_end(args);
-    return n;
-}
-
-extern "C" int vswprintf(wchar_t *s, size_t n, const wchar_t *format, va_list args)
-{
-    if (!s && n != 0) __grt_fail_fast();
-    return grt::wprintToMemory(s, n, format, &args);
-}
-
-extern "C" int swprintf(wchar_t *s, size_t n, const wchar_t *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    int r = vswprintf(s, n, format, args);
-    va_end(args);
-    return r;
-}
-
-extern "C" int vswscanf(const wchar_t *s, const wchar_t *format, va_list args)
-{
-    if (!s || !format) __grt_fail_fast();
-    char buf[256], *heap;
-    const char *f = narrowFormat(format, buf, sizeof buf, &heap);
-    rts6x::InputSource in(s);
-    int n = rts6x::Scanner(in, &args).run(f);
-    free(heap);
-    return n;
-}
-
-extern "C" int swscanf(const wchar_t *s, const wchar_t *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    int n = vswscanf(s, format, args);
-    va_end(args);
-    return n;
-}
-
-extern "C" int vfwscanf(FILE *stream, const wchar_t *format, va_list args)
-{
-    grt::valid(stream);
-    if (!format) __grt_fail_fast();
-    char buf[256], *heap;
-    const char *f = narrowFormat(format, buf, sizeof buf, &heap);
-    bool held = grt::lock(stream);
-    rts6x::InputSource in(stream, true);
-    int n = rts6x::Scanner(in, &args).run(f);
-    grt::unlock(stream, held);
-    free(heap);
-    return n;
-}
-
-extern "C" int fwscanf(FILE *stream, const wchar_t *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    int n = vfwscanf(stream, format, args);
-    va_end(args);
-    return n;
-}
-
-extern "C" int vwscanf(const wchar_t *format, va_list args)
-{
-    return vfwscanf(&_ftable[0], format, args);
-}
-
-extern "C" int wscanf(const wchar_t *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    int n = vfwscanf(&_ftable[0], format, args);
-    va_end(args);
-    return n;
 }

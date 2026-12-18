@@ -392,12 +392,23 @@ private:
     }
 };
 
+// A row of the CCS page's changes: its key, which goes back to gride_project_ccs_revert, and its text.
+public ref class CcsChange {
+public:
+    String^ key;
+    String^ text;
+    CcsChange(String^ k, String^ t) : key(k), text(t) {}
+    virtual String^ ToString() override { return text; }
+};
+
 public ref class OptionsDialog : public Form {
 public:
     OptionsDialog(GRIDEProject* project, int config, String^ arch, int tab)
         : project_(project), config_(config), arch_(arch), pushing_(false) {
         controls_ = gcnew System::Collections::Generic::Dictionary<String^, Control^>();
+        hints_ = gcnew System::Collections::Generic::Dictionary<String^, String^>();
         tips_ = gcnew ToolTip();
+        ccs_ = project_ != nullptr && gride_project_is_ccs(project_) != 0;
         gride_options_begin(project_);
         Build();
         if (ccsText_ != nullptr) tab = 0;   // the CCS page first: it is what there is to read
@@ -416,7 +427,10 @@ private:
     ComboBox^ configPick_;
     TextBox^ preview_;
     TextBox^ ccsText_;
+    ListBox^ ccsChanges_;
+    bool ccs_;
     System::Collections::Generic::Dictionary<String^, Control^>^ controls_;
+    System::Collections::Generic::Dictionary<String^, String^>^ hints_;   // each control's own tip, before CCS's word
     ToolTip^ tips_;
 
     static array<Byte>^ Z(String^ text) {
@@ -520,6 +534,7 @@ private:
                 String^ tip = usable ? FromUtf8(gride_option_hint(i))
                                      : "Unavailable: " + FromUtf8(gride_options_why(reinterpret_cast<const char*>(k), arch));
                 made->Enabled = usable;
+                hints_[id] = tip;
                 if (tip->Length > 0) tips_->SetToolTip(made, tip);
                 made->Tag = id;
                 page->Controls->Add(made);
@@ -528,23 +543,44 @@ private:
             }
             tabs_->TabPages->Add(page);
         }
-        // A CCS project's options are read from its files and shown, not edited: a page of what
-        // was read and where each option went, every control greyed, and OK keeps nothing (bridge.h).
-        if (gride_project_is_ccs(project_) != 0) {
+        // **A CCS project's options** (2026-12-17, the user's "Keep changes in workspace"): read from its files, and
+        // changed here as for any project - what differs from CCS's reading is kept as GRIDE's change in the file beside
+        // the project, .gride\edits.json (2026-12-18), CCS's files never written. A page of what was read and where each option went, then GRIDE's changes, each of
+        // which goes back to CCS's value; on the other pages a value changed in GRIDE is in bold, its tip naming CCS's.
+        if (ccs_) {
             TabPage^ page = gcnew TabPage("CCS project");
             ccsText_ = gcnew TextBox();
             ccsText_->ReadOnly = true;
             ccsText_->Multiline = true;
             ccsText_->ScrollBars = ScrollBars::Vertical;
             ccsText_->Font = gcnew System::Drawing::Font("Consolas", 9.0f);
-            ccsText_->Dock = DockStyle::Fill;
-            ccsText_->Text = FromUtf8(gride_project_ccs_mapping(project_, config_))->Replace("\n", "\r\n");
+            ccsText_->SetBounds(4, 4, 600, 230);
+            ccsText_->Anchor = AnchorStyles::Top | AnchorStyles::Left | AnchorStyles::Right | AnchorStyles::Bottom;
             page->Controls->Add(ccsText_);
+            Label^ changedLabel = gcnew Label();
+            changedLabel->Text = "Changed in GRIDE (kept in .gride\\edits.json beside the project, CCS's files untouched) - Back to CCS's takes one back at once:";
+            changedLabel->SetBounds(4, 240, 600, 18);
+            changedLabel->Anchor = AnchorStyles::Bottom | AnchorStyles::Left | AnchorStyles::Right;
+            page->Controls->Add(changedLabel);
+            ccsChanges_ = gcnew ListBox();
+            ccsChanges_->SetBounds(4, 260, 600, 82);
+            ccsChanges_->Anchor = AnchorStyles::Bottom | AnchorStyles::Left | AnchorStyles::Right;
+            ccsChanges_->HorizontalScrollbar = true;
+            page->Controls->Add(ccsChanges_);
+            Button^ back = gcnew Button();
+            back->Text = "Back to CCS's";
+            back->SetBounds(4, 346, 120, 26);
+            back->Anchor = AnchorStyles::Bottom | AnchorStyles::Left;
+            back->Click += gcnew EventHandler(this, &OptionsDialog::BackToCcs);
+            page->Controls->Add(back);
+            Button^ allBack = gcnew Button();
+            allBack->Text = "All back to CCS's";
+            allBack->SetBounds(130, 346, 130, 26);
+            allBack->Anchor = AnchorStyles::Bottom | AnchorStyles::Left;
+            allBack->Click += gcnew EventHandler(this, &OptionsDialog::AllBackToCcs);
+            page->Controls->Add(allBack);
             tabs_->TabPages->Insert(0, page);
-            for each (System::Collections::Generic::KeyValuePair<String^, Control^> pair in controls_) {
-                pair.Value->Enabled = false;
-                tips_->SetToolTip(pair.Value, "Read from the CCS project - edit it in CCS");
-            }
+            ShowCcs();
         }
         tabs_->SelectedIndexChanged += gcnew EventHandler(this, &OptionsDialog::TabChosen);
         Controls->Add(tabs_);
@@ -561,10 +597,11 @@ private:
         Controls->Add(preview_);
 
         Button^ reset = gcnew Button();
-        reset->Text = "Restore defaults";
+        // a CCS project's defaults are CCS's own values: the configuration's draft back to what CCS's reading gives
+        reset->Text = ccs_ ? "CCS's values" : "Restore defaults";
         reset->SetBounds(12, 564, 140, 30);
         reset->Click += gcnew EventHandler(this, &OptionsDialog::RestoreDefaults);
-        reset->Enabled = gride_project_is_ccs(project_) == 0;
+        if (ccs_) tips_->SetToolTip(reset, "This configuration's options as the CCS project sets them - OK keeps no change of GRIDE's for them");
         Controls->Add(reset);
         Button^ ok = gcnew Button();
         ok->Text = "OK";
@@ -609,7 +646,76 @@ private:
             else pair.Value->Text = AsLines(value);
         }
         pushing_ = false;
+        MarkCcs();
         ShowPreview();
+    }
+
+    // What CCS's reading gives an option, for the configuration shown.
+    String^ CcsValue(String^ id) {
+        array<Byte>^ key = Z(id);
+        pin_ptr<Byte> k = &key[0];
+        return FromUtf8(gride_project_ccs_option_of_ccs(project_, config_, reinterpret_cast<const char*>(k)));
+    }
+
+    // A value changed in GRIDE in bold, its tip naming CCS's; CCS's own as it was.
+    void MarkCcs() {
+        if (!ccs_) return;
+        for each (System::Collections::Generic::KeyValuePair<String^, Control^> pair in controls_) {
+            String^ theirs = CcsValue(pair.Key);
+            String^ ours = Value(pair.Key);
+            bool same = String::Equals(FromLines(theirs), FromLines(ours));
+            pair.Value->Font = same ? this->Font : gcnew System::Drawing::Font(this->Font, System::Drawing::FontStyle::Bold);
+            String^ hint = hints_->ContainsKey(pair.Key) ? hints_[pair.Key] : "";
+            String^ shown = theirs->Length == 0 ? "(none)" : AsLines(theirs)->Replace("\r\n", "; ");
+            tips_->SetToolTip(pair.Value, (same ? "From the CCS project" : "Changed in GRIDE - CCS's value: " + shown +
+                                                  " (\"CCS's values\" takes the configuration back)") +
+                                              (hint->Length > 0 ? "\r\n" + hint : ""));
+        }
+    }
+
+    // The CCS page: what was read, with GRIDE's changes, and the changes one a row.
+    void ShowCcs() {
+        if (ccsText_ == nullptr) return;
+        ccsText_->Text = FromUtf8(gride_project_ccs_mapping(project_, config_))->Replace("\n", "\r\n");
+        ccsChanges_->Items->Clear();
+        String^ rows = FromUtf8Owned(gride_project_ccs_changes(project_));
+        for each (String^ row in rows->Split(gcnew array<wchar_t>{ '\n' }, StringSplitOptions::RemoveEmptyEntries)) {
+            int tab = row->IndexOf('\t');
+            if (tab < 0) continue;
+            ccsChanges_->Items->Add(gcnew CcsChange(row->Substring(0, tab), row->Substring(tab + 1)));
+        }
+        if (ccsChanges_->Items->Count == 0) ccsChanges_->Items->Add("(nothing - every value is CCS's)");
+    }
+
+    static String^ FromUtf8Owned(char* text) {
+        String^ out = FromUtf8(text);
+        gride_free(text);
+        return out;
+    }
+
+    // A change taken back at once, written to .gride\edits.json; the draft read again from the project as it now is.
+    void Revert(String^ key) {
+        array<Byte>^ k = Z(key);
+        pin_ptr<Byte> pk = &k[0];
+        if (gride_project_ccs_revert(project_, reinterpret_cast<const char*>(pk)) == 0) {
+            MessageBox::Show(this, FromUtf8(gride_outcome_message(project_)), "Back to CCS's", MessageBoxButtons::OK, MessageBoxIcon::Warning);
+            return;
+        }
+        gride_options_begin(project_);
+        Push();
+        ShowCcs();
+    }
+
+    void BackToCcs(Object^, EventArgs^) {
+        CcsChange^ one = dynamic_cast<CcsChange^>(ccsChanges_->SelectedItem);
+        if (one != nullptr) Revert(one->key);
+    }
+
+    void AllBackToCcs(Object^, EventArgs^) {
+        if (MessageBox::Show(this, "Take every change GRIDE keeps for this CCS project back - files, include folders, defines, options, "
+                                   "exclusions - so that every value is CCS's again?", "All back to CCS's",
+                             MessageBoxButtons::OKCancel, MessageBoxIcon::Question) != System::Windows::Forms::DialogResult::OK) return;
+        Revert(String::Empty);
     }
 
     void Pull() {
@@ -634,6 +740,7 @@ private:
     void Changed(Object^, EventArgs^) {
         if (pushing_) return;
         Pull();
+        MarkCcs();
         ShowPreview();
     }
 
@@ -641,19 +748,26 @@ private:
 
     void ConfigChosen(Object^, EventArgs^) {
         if (pushing_) return;
-        if (ccsText_ == nullptr) Pull();
+        Pull();
         config_ = configPick_->SelectedIndex == 1 ? GRIDE_CONFIG_RELEASE : GRIDE_CONFIG_DEBUG;
         Push();
         if (ccsText_ != nullptr) ccsText_->Text = FromUtf8(gride_project_ccs_mapping(project_, config_))->Replace("\n", "\r\n");
     }
 
     void RestoreDefaults(Object^, EventArgs^) {
+        if (ccs_) {
+            // CCS's values for this configuration, into the draft: OK then keeps no option change of GRIDE's for it
+            for each (System::Collections::Generic::KeyValuePair<String^, Control^> pair in controls_) Set(pair.Key, CcsValue(pair.Key));
+            Push();
+            return;
+        }
         gride_options_reset(project_, config_);
         Push();
     }
 
-    void Accepted(Object^, EventArgs^) { if (ccsText_ == nullptr) Pull(); }
+    void Accepted(Object^, EventArgs^) { Pull(); }
 };
+
 
 // Find in Files on a thread of its own: the walk reads files and nothing of the window or a project,
 // and gride_find_stop ends it early.
@@ -703,7 +817,7 @@ public:
 public ref class ProjectFacts {
 public:
     String^ name_; String^ folder_; String^ kind_; String^ target_; String^ configuration_; String^ toolchain_;
-    String^ includes_; String^ libraries_; String^ program_; String^ arguments_; String^ planner_;
+    String^ includes_; String^ libraries_; String^ program_; String^ arguments_; String^ planner_; String^ changes_;
     [System::ComponentModel::Category("General")] property String^ Name { String^ get() { return name_; } }
     [System::ComponentModel::Category("General")] property String^ Folder { String^ get() { return folder_; } }
     [System::ComponentModel::Category("General")] property String^ Kind { String^ get() { return kind_; } }
@@ -722,6 +836,73 @@ public:
     property String^ ProgramArguments { String^ get() { return arguments_; } }
     [System::ComponentModel::Category("Build"), System::ComponentModel::Description("compile.dll's plan, or White's own planner and why.")]
     property String^ Planner { String^ get() { return planner_; } }
+    [System::ComponentModel::Category("CCS"), System::ComponentModel::Description("What is changed in GRIDE and kept in .gride\\edits.json beside the project (the same file for the three outlooks), laid over CCS's files, which are never written; everything else is CCS's. Compiler Options' CCS project page takes a change back.")]
+    property String^ ChangedInGride { String^ get() { return changes_; } }
+};
+
+// **Project > Libraries** (the user, 2026-12-17: "Yes, add the Libraries field to Black and White"): the libraries a
+// project links, ';' between them, as Grey's field has it - a .pro's project-wide "libraries", relative to the project;
+// a CCS project's active configuration's, kept as GRIDE's change. Browse adds a .lib, .a or .obj.
+public ref class LibrariesDialog : public Form {
+public:
+    String^ line;
+    LibrariesDialog(String^ title, String^ note, String^ given, String^ root) : root_(root) {
+        Text = title;
+        FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedDialog;
+        StartPosition = FormStartPosition::CenterParent;
+        MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
+        ClientSize = System::Drawing::Size(560, 150);
+        Label^ label = gcnew Label();
+        label->Text = "Libraries to link, separated by ';'";
+        label->SetBounds(10, 10, 540, 18);
+        Controls->Add(label);
+        box_ = gcnew TextBox();
+        box_->Text = given;
+        box_->SetBounds(10, 32, 450, 24);
+        Controls->Add(box_);
+        Button^ browse = gcnew Button();
+        browse->Text = "Browse...";
+        browse->SetBounds(468, 30, 82, 26);
+        browse->Click += gcnew EventHandler(this, &LibrariesDialog::Browse);
+        Controls->Add(browse);
+        Label^ said = gcnew Label();
+        said->Text = note;
+        said->SetBounds(10, 62, 540, 36);
+        Controls->Add(said);
+        Button^ ok = gcnew Button();
+        ok->Text = "OK";
+        ok->DialogResult = System::Windows::Forms::DialogResult::OK;
+        ok->SetBounds(386, 110, 78, 28);
+        ok->Click += gcnew EventHandler(this, &LibrariesDialog::Accepted);
+        Controls->Add(ok);
+        Button^ cancel = gcnew Button();
+        cancel->Text = "Cancel";
+        cancel->DialogResult = System::Windows::Forms::DialogResult::Cancel;
+        cancel->SetBounds(472, 110, 78, 28);
+        Controls->Add(cancel);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+private:
+    TextBox^ box_;
+    String^ root_;
+    void Accepted(Object^, EventArgs^) { line = box_->Text; }
+    // one or more files, named relative to the project inside it, '/' between the names
+    void Browse(Object^, EventArgs^) {
+        msclr::auto_handle<OpenFileDialog> pick(gcnew OpenFileDialog());
+        pick->Filter = "Libraries and objects (*.lib;*.a;*.obj)|*.lib;*.a;*.obj|All files (*.*)|*.*";
+        pick->Multiselect = true;
+        if (root_ != nullptr && root_->Length > 0) pick->InitialDirectory = root_->Replace('/', '\\');
+        if (pick->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) return;
+        String^ text = box_->Text->Trim();
+        for each (String^ file in pick->FileNames) {
+            String^ named = file->Replace('\\', '/');
+            String^ base = root_ == nullptr ? "" : root_->Replace('\\', '/')->TrimEnd('/') + "/";
+            if (base->Length > 1 && named->StartsWith(base, StringComparison::OrdinalIgnoreCase)) named = named->Substring(base->Length);
+            text = text->Length == 0 ? named : text->TrimEnd(';') + ";" + named;
+        }
+        box_->Text = text;
+    }
 };
 
 // **Project > Properties** (Alt+F7, as Black's and Grey's): the project's settings, and a button for each of White's
@@ -741,14 +922,16 @@ public:
         grid->ToolbarVisible = false;
         grid->SelectedObject = facts;
         Controls->Add(grid);
-        array<String^>^ labels = gcnew array<String^>{ "Include Paths...", "Libraries...", ccs ? "CCS Mapping..." : "Compiler Options..." };
+        // a CCS project's include folders, libraries and options are changed here too (2026-12-17), kept as GRIDE's
+        // changes in .gride\edits.json beside the project
+        array<String^>^ labels = gcnew array<String^>{ "Include Paths...", "Libraries...", "Compiler Options..." };
         for (int i = 0; i < labels->Length; ++i) {
             Button^ b = gcnew Button();
             b->Text = labels[i];
             b->Tag = labels[i];
             b->SetBounds(8 + i * 128, 420, 120, 28);
             b->Anchor = AnchorStyles::Bottom | AnchorStyles::Left;
-            b->Enabled = !ccs || i == 2;
+            b->Enabled = true;
             b->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::Choose);
             Controls->Add(b);
         }
@@ -1379,6 +1562,9 @@ private:
         project->DropDownItems->Add(projLibraries_);
         ccsMappingItem_ = gcnew ToolStripMenuItem("CCS Mapping...", nullptr, gcnew EventHandler(this, &MainForm::OnCcsMapping));
         project->DropDownItems->Add(ccsMappingItem_);
+        // the file where the program starts, as the project pane marks it (2026-12-17)
+        projGoMain_ = gcnew ToolStripMenuItem("Go To main()", nullptr, gcnew EventHandler(this, &MainForm::OnGoToMain));
+        project->DropDownItems->Add(projGoMain_);
         project->DropDownItems->Add(gcnew ToolStripSeparator());
         project->DropDownItems->Add(Item("Properties...", Keys::Alt | Keys::F7, gcnew EventHandler(this, &MainForm::OnProjectProperties)));
         project->DropDownOpening += gcnew EventHandler(this, &MainForm::OnProjectMenuOpening);
@@ -1764,6 +1950,8 @@ private:
         tree_->Indent = 16;
         tree_->NodeMouseDoubleClick +=
             gcnew TreeNodeMouseClickEventHandler(this, &MainForm::OnTreeOpen);
+        // the main() mark's tip: the name, its line, what the configuration does with the file
+        tree_->ShowNodeToolTips = true;
         // One click opens a file, as on macOS; a group's row still only folds and unfolds.
         tree_->NodeMouseClick += gcnew TreeNodeMouseClickEventHandler(this, &MainForm::OnTreeClick);
 
@@ -1777,13 +1965,17 @@ private:
         treeRemove_ = gcnew ToolStripMenuItem("Remove", nullptr, gcnew EventHandler(this, &MainForm::OnRemoveFromProject));
         treeDelete_ = gcnew ToolStripMenuItem("Delete...", nullptr, gcnew EventHandler(this, &MainForm::OnDeleteFile));
         treeShow_ = gcnew ToolStripMenuItem("Show in Explorer", nullptr, gcnew EventHandler(this, &MainForm::OnShowInExplorer));
+        treeGoMain_ = gcnew ToolStripMenuItem("Go To main()", nullptr, gcnew EventHandler(this, &MainForm::OnTreeGoToMain));
+        treeExclude_ = gcnew ToolStripMenuItem("Leave Out of Debug Build", nullptr, gcnew EventHandler(this, &MainForm::OnTreeExclude));
         treeMenu_->Items->Add(treeOpen_);
+        treeMenu_->Items->Add(treeGoMain_);
         treeMenu_->Items->Add(gcnew ToolStripSeparator());
         treeMenu_->Items->Add(treeNewFile_);
         treeMenu_->Items->Add(treeRename_);
         treeMenu_->Items->Add(treeMove_);
         treeMenu_->Items->Add(treeRemove_);
         treeMenu_->Items->Add(treeDelete_);
+        treeMenu_->Items->Add(treeExclude_);
         treeMenu_->Items->Add(gcnew ToolStripSeparator());
         treeMenu_->Items->Add(treeShow_);
         treeMenu_->Opening += gcnew System::ComponentModel::CancelEventHandler(this, &MainForm::OnTreeMenuOpening);
@@ -2549,7 +2741,7 @@ private:
         symbols_->ReadFilesInBackground(files, this, gcnew Action(this, &MainForm::OnSymbolsRead));
     }
 
-    void OnSymbolsRead() { Recolour(); }
+    void OnSymbolsRead() { Recolour(); MarkEntryPoints(false); }
 
     void OnOpenHeader(Object^ sender, EventArgs^) {
         String^ name = safe_cast<String^>(safe_cast<ToolStripItem^>(sender)->Tag);
@@ -3181,6 +3373,7 @@ private:
         settle_->Stop();
         if (symbols_ != nullptr && text_ != nullptr && path_ != nullptr) symbols_->SetText(path_, text_->Text);
         Recolour();
+        MarkEntryPoints(false);
     }
 
     void RecolourLine(int row) {
@@ -3621,6 +3814,7 @@ private:
                 }
                 tree_->Nodes->Add(open);
                 tree_->ExpandAll();
+                ApplyMarks();
             }
             TreeNode^ again = FindNode(tree_->Nodes, chosen);
             if (again != nullptr) tree_->SelectedNode = again;
@@ -3657,7 +3851,20 @@ private:
 
     bool Did(int outcome) {
         what_->Text = FromUtf8(gride_outcome_message(project_));
+        SayCcsEditsFile();
         return outcome != 0;
+    }
+
+    // What the writes of a CCS project's .gride\edits.json did - a file put aside as .bad, the file taken away, the
+    // changes kept or NOT kept (2026-12-18) - on the Console, where the next status line does not take it away.
+    void SayCcsEditsFile() {
+        if (project_ == nullptr || gride_project_is_ccs(project_) == 0) return;
+        char* owned = gride_project_ccs_said(project_);
+        String^ said = FromUtf8(owned);
+        gride_free(owned);
+        if (said->Length == 0) return;
+        String^ before = console_->TextLength > 0 && !console_->Text->EndsWith("\n") ? "\n" : "";
+        Say(before + said + "\n");
     }
 
     String^ OutcomePath() { return FromUtf8(gride_outcome_path(project_)); }
@@ -3918,9 +4125,12 @@ private:
         array<Byte>^ into = Utf8Of(group);
         pin_ptr<Byte> intoPin = &into[0];
 
+        // the file's symbols read with the project's, so the main() mark finds it
         if (Did(gride_add_existing(project_, reinterpret_cast<const char*>(pathPin),
-                                 reinterpret_cast<const char*>(intoPin))))
+                                 reinterpret_cast<const char*>(intoPin)))) {
             FillTree();
+            ReadProjectSymbols();
+        }
     }
 
     // Set once Start() has opened what the command line and the project asked for; LoadProject opens the project's file only after that.
@@ -3981,22 +4191,42 @@ private:
         int kind = gride_resolve(toolKind_, LanguageNow());
         int tab = kind == GRIDE_TOOL_CC1 ? 1 : kind == GRIDE_TOOL_CXX1 ? 2 : kind == GRIDE_TOOL_SHC ? 3 : 0;
         msclr::auto_handle<OptionsDialog> box(gcnew OptionsDialog(project_, config_, arch_, tab));
-        if (box->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) {
+        bool inProject = project_ != nullptr && gride_project_loaded(project_) != 0;
+        bool ccs = inProject && gride_project_is_ccs(project_) != 0;
+        bool accepted = box->ShowDialog(this) == System::Windows::Forms::DialogResult::OK;
+        // a CCS change taken back on the dialog's CCS page is written at once, and may bring files back
+        if (ccs) { FillTree(); ReadProjectSymbols(); SayCcsEditsFile(); }
+        if (!accepted) {
             what_->Text = "compiler options unchanged";
             return;
         }
-        bool inProject = project_ != nullptr && gride_project_loaded(project_) != 0;
         if (box->Commit())
-            what_->Text = inProject ? "compiler options written to the project" : "compiler options written to settings.json";
-        else if (gride_project_is_ccs(project_) != 0)
-            what_->Text = "a CCS project's options are read from it - edit them in CCS";
+            what_->Text = ccs ? FromUtf8(gride_outcome_message(project_))
+                        : inProject ? "compiler options written to the project" : "compiler options written to settings.json";
+        else if (ccs)
+            what_->Text = FromUtf8(gride_outcome_message(project_));
         else
             what_->Text = "compiler options were not written - settings.json may be unreadable, or the project read-only";
+        if (ccs) SayCcsEditsFile();
     }
 
     void OnProjectIncludes(Object^, EventArgs^) {
         if (project_ == nullptr || gride_project_loaded(project_) == 0) {
             what_->Text = "there is no project open - these are a project's own; Shared include paths... is the installation's";
+            return;
+        }
+        if (gride_project_is_ccs(project_) != 0) {
+            // the configuration's own folders, as CCS's with GRIDE's changes; what differs from CCS's is the change kept
+            String^ cfg = config_ == GRIDE_CONFIG_RELEASE ? "Release" : "Debug";
+            String^ were = FromUtf8(gride_project_ccs_includes(project_, config_));
+            String^ want = Ask("Include paths - " + cfg,
+                               cfg + "'s folders, ';' between them, relative to the project - kept as GRIDE's change in .gride\\edits.json, CCS's files untouched",
+                               were);
+            if (want == nullptr) { what_->Text = cfg + "'s include folders are unchanged"; return; }
+            array<Byte>^ ccsBytes = Utf8Of(want);
+            pin_ptr<Byte> ccsPinned = &ccsBytes[0];
+            if (Did(gride_project_set_ccs_includes(project_, config_, reinterpret_cast<const char*>(ccsPinned))))
+                what_->Text = cfg + "'s include folders: " + FromUtf8(gride_project_ccs_includes(project_, config_)) + " - " + what_->Text;
             return;
         }
         String^ line = Ask("Project include paths", "kept in the project's .pro, relative to it, ';' between them",
@@ -4013,13 +4243,34 @@ private:
             what_->Text = "there is no project open - these are a project's own; Shared libraries... is the installation's";
             return;
         }
-        String^ line = Ask("Project libraries", "kept in the project's .pro, relative to it, ';' between them, linked before the shared ones",
-                           FromUtf8(gride_project_libraries(project_)));
-        if (line == nullptr) { what_->Text = "the project's libraries are unchanged"; return; }
-        array<Byte>^ bytes = Utf8Of(line);
+        bool ccs = gride_project_is_ccs(project_) != 0;
+        String^ cfg = config_ == GRIDE_CONFIG_RELEASE ? "Release" : "Debug";
+        msclr::auto_handle<LibrariesDialog> box(gcnew LibrariesDialog(
+            ccs ? "Libraries - " + cfg : "Project libraries",
+            ccs ? cfg + "'s link libraries as CCS sets them, with GRIDE's changes - what differs from CCS's is kept in .gride\\edits.json, CCS's files untouched"
+                : "Kept in the project's .pro (\"libraries\"), relative to it, linked before the shared ones",
+            ccs ? FromUtf8(gride_project_ccs_libraries(project_, config_)) : FromUtf8(gride_project_libraries(project_)),
+            FromUtf8(gride_project_root(project_))));
+        if (box->ShowDialog(this) != System::Windows::Forms::DialogResult::OK || box->line == nullptr) {
+            what_->Text = "the project's libraries are unchanged";
+            return;
+        }
+        array<Byte>^ bytes = Utf8Of(box->line);
         pin_ptr<Byte> pinned = &bytes[0];
-        if (Did(gride_project_set_libraries(project_, reinterpret_cast<const char*>(pinned))))
-            what_->Text = "the project's libraries: " + FromUtf8(gride_project_libraries(project_)) + " - written";
+        const char* line = reinterpret_cast<const char*>(pinned);
+        if (ccs) {
+            if (!Did(gride_project_set_ccs_libraries(project_, config_, line))) return;
+            FillTree();
+        } else if (Did(gride_project_set_libraries(project_, line))) {
+            if (!what_->Text->Contains("unchanged"))
+                what_->Text = "the project's libraries: " + FromUtf8(gride_project_libraries(project_)) + " - written";
+        } else return;
+        // a COFF archive among them: said, not refused - lnk6x is what refuses it
+        String^ warnings = TakeUtf8(gride_project_library_warnings(project_, line))->TrimEnd('\n');
+        if (warnings->Length > 0) {
+            Say((console_->TextLength > 0 && !console_->Text->EndsWith("\n") ? "\n" : "") + warnings + "\n");
+            what_->Text = "WARNING " + warnings->Split('\n')[0];
+        }
     }
 
     // The installation's settings.json: where the shipped headers are.
@@ -4296,8 +4547,8 @@ private:
         return false;
     }
 
-    // As the macOS window decides it: a file item needs a project, the last three a file of it; a CCS
-    // project's own files are CCS's, so what would change them is offered disabled; nothing while a build runs.
+    // As the macOS window decides it: a file item needs a project, the last three a file of it; nothing while a build
+    // runs. A CCS project's are offered too: what they change is kept as GRIDE's changes, CCS's files never written.
     void RefreshProjectMenu() {
         if (projNewFile_ == nullptr || tree_ == nullptr || project_ == nullptr) return;
         bool project = gride_project_loaded(project_) != 0;
@@ -4318,14 +4569,19 @@ private:
         projClose_->Enabled = project && idle;
         // A loose file in front is the File menu's: of the project's file items only Add File, which takes it in.
         bool mode = ProjectMode();
-        projNewFile_->Enabled = mode && !ccs && idle;
-        projAddFile_->Enabled = project && !ccs && idle && fresh;
-        projRemove_->Enabled = mode && held && !ccs && idle;
+        // a CCS project's files are changed as GRIDE's changes, kept in .gride\edits.json (2026-12-18): CCS's files untouched
+        projNewFile_->Enabled = mode && idle;
+        projAddFile_->Enabled = project && idle && fresh;
+        projRemove_->Enabled = mode && held && idle;
         projRename_->Enabled = mode && held && idle;
         projDelete_->Enabled = mode && held && idle;
-        projIncludes_->Enabled = project && !ccs && idle;
+        projIncludes_->Enabled = project && idle;
         if (ccsMappingItem_ != nullptr) ccsMappingItem_->Enabled = ccs;
-        projLibraries_->Enabled = project && !ccs && idle;
+        if (projGoMain_ != nullptr) {
+            projGoMain_->Enabled = project && marks_ != nullptr && marks_->Count > 0;
+            projGoMain_->Text = marks_ != nullptr && marks_->Count > 0 ? "Go To " + marks_[0]->Name + "()" : "Go To main()";
+        }
+        projLibraries_->Enabled = project && idle;
         bool any = false;
         // Available, not Visible: an item of a submenu never shown reads not visible whatever it was set to.
         for each (ToolStripMenuItem^ one in recentItems_) any = any || one->Available;
@@ -4647,6 +4903,121 @@ private:
     ToolStripMenuItem^ treeRemove_;
     ToolStripMenuItem^ treeDelete_;
     ToolStripMenuItem^ treeShow_;
+    ToolStripMenuItem^ treeGoMain_;
+    ToolStripMenuItem^ treeExclude_;
+
+    // a source the build compiles, assembles or links: what a configuration can leave out
+    static bool IsBuildable(String^ file) {
+        String^ ext = System::IO::Path::GetExtension(file)->ToLowerInvariant();
+        return ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".asm" || ext == ".s" ||
+               ext == ".lib" || ext == ".a" || ext == ".obj" || ext == ".o";
+    }
+
+    // Leave Out of <config> Build / Build in <config>: GRIDE's change to a CCS project, kept in .gride\edits.json
+    void OnTreeExclude(Object^, EventArgs^) {
+        TreeNode^ node = tree_->SelectedNode;
+        if (node == nullptr || node->Tag == nullptr || busy_) return;
+        Utf8 f(safe_cast<String^>(node->Tag));
+        bool out = String::Equals(safe_cast<String^>(treeExclude_->Tag), "out");
+        if (Did(gride_project_set_excluded(project_, f.c(), config_, out ? 1 : 0))) { FillTree(); MarkEntryPoints(true); }
+    }
+
+    // **main() in the project tree** (2026-12-17, the user: "Among many files, how could we find which .c file contains
+    // the main() function, the entry point to the project", and their choice "Mark it in the project tree"): the
+    // files that define an entry point, as the symbol index References and Go to definition use has them
+    // (common\Symbols.h, EntryPoints) - nothing read again. Each such file's row says "main()" after its name, in
+    // green where the configuration builds it, grey where it does not, its tip naming the line; built ones first. A
+    // library has none. Asked again when the index changes, the configuration changes, or the tree is filled.
+    System::Collections::Generic::List<GrideSymbols::EntryPoint^>^ marks_;
+    int marksChanges_;
+    int marksConfig_;
+    literal String^ MainMark = "   main()";
+
+    bool BuiltByConfig(String^ file) {
+        if (project_ == nullptr || gride_project_loaded(project_) == 0) return true;
+        Utf8 f(file);
+        return gride_project_builds_file(project_, f.c(), config_) != 0;
+    }
+
+    void MarkEntryPoints(bool again) {
+        if (tree_ == nullptr) return;
+        if (symbols_ == nullptr || project_ == nullptr || gride_project_loaded(project_) == 0) {
+            if (marks_ != nullptr && marks_->Count > 0) { marks_ = nullptr; ApplyMarks(); }
+            return;
+        }
+        if (!again && marks_ != nullptr && symbols_->Changes == marksChanges_ && config_ == marksConfig_) return;
+        marksChanges_ = symbols_->Changes;
+        marksConfig_ = config_;
+        System::Collections::Generic::List<String^>^ files = gcnew System::Collections::Generic::List<String^>();
+        int groups = gride_project_groups(project_);
+        for (int group = 0; group < groups; ++group) {
+            int count = gride_project_files(project_, group);
+            for (int file = 0; file < count; ++file) {
+                Utf8 rel(FromUtf8(gride_project_file(project_, group, file)));
+                files->Add(FromUtf8(gride_project_absolute(project_, rel.c())));
+            }
+        }
+        bool library = gride_project_is_library(project_, config_) != 0;
+        String^ cfg = config_ == GRIDE_CONFIG_RELEASE ? "Release" : "Debug";
+        System::Collections::Generic::List<GrideSymbols::EntryPoint^>^ now =
+            symbols_->EntryPoints(files, gcnew GrideSymbols::BuiltFile(this, &MainForm::BuiltByConfig), cfg, library);
+        if (!again && GrideSymbols::EntryPoint::Same(now, marks_)) return;
+        marks_ = now;
+        ApplyMarks();
+    }
+
+    // the rows of the project's groups (not Open files) as the marks say: the suffix, its colour, its tip
+    void ApplyMarks() {
+        if (tree_ == nullptr) return;
+        tree_->BeginUpdate();
+        try {
+            for each (TreeNode^ group in tree_->Nodes) {
+                if (group->Name == OpenFilesNode) continue;
+                for each (TreeNode^ leaf in group->Nodes) {
+                    if (leaf->Tag == nullptr) continue;
+                    String^ text = leaf->Text;
+                    if (text->EndsWith(MainMark)) text = text->Substring(0, text->Length - MainMark->Length);
+                    GrideSymbols::EntryPoint^ mark = GrideSymbols::EntryPoint::Of(marks_, safe_cast<String^>(leaf->Tag));
+                    if (mark == nullptr) {
+                        if (leaf->Text != text) leaf->Text = text;
+                        leaf->ForeColor = System::Drawing::Color::Empty;
+                        leaf->ToolTipText = String::Empty;
+                        continue;
+                    }
+                    String^ marked = text + MainMark;
+                    if (leaf->Text != marked) leaf->Text = marked;
+                    leaf->ForeColor = mark->Built ? System::Drawing::Color::FromArgb(0x10, 0x7C, 0x10) : System::Drawing::SystemColors::GrayText;
+                    leaf->ToolTipText = mark->Tip + " - double-click goes there";
+                }
+            }
+        } finally {
+            tree_->EndUpdate();
+        }
+    }
+
+    // the file opened at the entry point's line, the caret on its name
+    void GoToEntry(GrideSymbols::EntryPoint^ mark) {
+        if (mark == nullptr) { what_->Text = "no file of the project defines main()"; return; }
+        if (!SamePath(path_, mark->File)) OpenPath(mark->File);
+        if (text_ == nullptr || !SamePath(path_, mark->File)) { what_->Text = mark->File + " could not be opened"; return; }
+        GoTo(mark->Line, 1);
+        int at = text_->GetFirstCharIndexFromLine(mark->Line - 1);
+        if (at >= 0) { text_->Select(Math::Min(at + mark->Column, text_->TextLength), 0); text_->ScrollToCaret(); }
+        text_->Focus();
+        what_->Text = mark->Tip;
+    }
+
+    void OnGoToMain(Object^, EventArgs^) {
+        MarkEntryPoints(false);
+        GoToEntry(marks_ != nullptr && marks_->Count > 0 ? marks_[0] : nullptr);
+    }
+
+    void OnTreeGoToMain(Object^, EventArgs^) {
+        TreeNode^ node = tree_->SelectedNode;
+        GrideSymbols::EntryPoint^ mark = node != nullptr && node->Tag != nullptr ? GrideSymbols::EntryPoint::Of(marks_, safe_cast<String^>(node->Tag)) : nullptr;
+        if (mark == nullptr && marks_ != nullptr && marks_->Count > 0) mark = marks_[0];
+        GoToEntry(mark);
+    }
 
     // As the Project menu decides them, for the row under the right click.
     void OnTreeMenuOpening(Object^, System::ComponentModel::CancelEventArgs^ e) {
@@ -4665,12 +5036,26 @@ private:
         }
         if (!project && file == nullptr) { e->Cancel = true; return; }
         treeOpen_->Enabled = file != nullptr;
-        treeNewFile_->Enabled = project && !ccs && idle;
+        treeNewFile_->Enabled = project && idle;
         treeRename_->Enabled = held && idle;
         treeMove_->Enabled = held && !ccs && idle;
-        treeRemove_->Enabled = held && !ccs && idle;
+        treeRemove_->Enabled = held && idle;
         treeDelete_->Enabled = held && idle;
         treeShow_->Enabled = file != nullptr || project;
+        // a CCS configuration's build: a source left out of it, or built in it again - GRIDE's change (2026-12-17)
+        String^ cfg = config_ == GRIDE_CONFIG_RELEASE ? "Release" : "Debug";
+        bool buildable = held && file != nullptr && IsBuildable(file);
+        bool builds = false;
+        if (buildable) { Utf8 f(file); builds = gride_project_builds_file(project_, f.c(), config_) != 0; }
+        treeExclude_->Visible = ccs;
+        treeExclude_->Enabled = ccs && buildable && idle;
+        treeExclude_->Text = builds || !buildable ? "Leave Out of " + cfg + " Build" : "Build in " + cfg;
+        treeExclude_->Tag = builds ? "out" : "in";
+        // main(): the marked file under the pointer, or any marked one
+        GrideSymbols::EntryPoint^ mark = file != nullptr ? GrideSymbols::EntryPoint::Of(marks_, file) : nullptr;
+        if (mark == nullptr && marks_ != nullptr && marks_->Count > 0) mark = marks_[0];
+        treeGoMain_->Enabled = mark != nullptr;
+        treeGoMain_->Text = mark != nullptr ? "Go To " + mark->Name + "()" : "Go To main()";
     }
 
     void OnTreeMenuOpen(Object^, EventArgs^) {
@@ -4705,6 +5090,9 @@ private:
 
     void OnTreeOpen(Object^, TreeNodeMouseClickEventArgs^ e) {
         if (e->Node == nullptr || e->Node->Tag == nullptr) return;
+        // a row marked main(): the file at that line
+        GrideSymbols::EntryPoint^ mark = GrideSymbols::EntryPoint::Of(marks_, safe_cast<String^>(e->Node->Tag));
+        if (mark != nullptr) { GoToEntry(mark); return; }
         OpenPath(safe_cast<String^>(e->Node->Tag));
     }
 
@@ -4907,8 +5295,10 @@ private:
         // Saved into the project's directory is saved into the project;
         // and a file saved under a name is one to recall from the menu.
         Utf8 saved(pick->FileName);
-        if (gride_adopt_saved(project_, saved.c()) != 0)
+        if (gride_adopt_saved(project_, saved.c()) != 0) {
             what_->Text = FromUtf8(gride_outcome_message(project_));
+            SayCcsEditsFile();
+        }
         gride_remember_file(saved.c());
         RefreshRecentFiles();
         FillTree();
@@ -5567,6 +5957,7 @@ private:
     SplitContainer^ side_;
     ToolStripMenuItem^ propsItem_;
     ToolStripMenuItem^ ccsMappingItem_;
+    ToolStripMenuItem^ projGoMain_;
 
     // File > Save all: every tab with a name and a change; an unnamed one is said, not asked for a name.
     void OnSaveAll(Object^, EventArgs^) {
@@ -5618,12 +6009,22 @@ private:
         ProjectFacts^ f = gcnew ProjectFacts();
         f->name_ = FromUtf8(gride_project_name(project_));
         f->folder_ = FromUtf8(gride_project_root(project_));
-        f->kind_ = gride_project_is_ccs(project_) != 0 ? "CCS project, read-only" : "GRIDE project";
+        bool ccsProject = gride_project_is_ccs(project_) != 0;
+        f->kind_ = ccsProject ? "CCS project - CCS's files are never written; GRIDE's changes are kept in .gride\\edits.json beside it" : "GRIDE project";
+        if (gride_project_is_library(project_, config_) != 0) f->kind_ += ", a library";
+        if (ccsProject) {
+            System::Collections::Generic::List<String^>^ said = gcnew System::Collections::Generic::List<String^>();
+            for each (String^ row in TakeUtf8(gride_project_ccs_changes(project_))->Split(gcnew array<wchar_t>{ '\n' }, StringSplitOptions::RemoveEmptyEntries)) {
+                int tab = row->IndexOf('\t');
+                if (tab >= 0) said->Add(row->Substring(tab + 1));
+            }
+            f->changes_ = said->Count == 0 ? "nothing - every value is CCS's" : said->Count + ": " + String::Join("; ", said);
+        }
         f->target_ = arch_;
         f->configuration_ = config_ == GRIDE_CONFIG_RELEASE ? "Release" : "Debug";
         f->toolchain_ = FromUtf8(gride_toolchain_name(gride_project_toolchain(project_)));
-        f->includes_ = FromUtf8(gride_project_includes(project_));
-        f->libraries_ = FromUtf8(gride_project_libraries(project_));
+        f->includes_ = ccsProject ? FromUtf8(gride_project_ccs_includes(project_, config_)) : FromUtf8(gride_project_includes(project_));
+        f->libraries_ = ccsProject ? FromUtf8(gride_project_ccs_libraries(project_, config_)) : FromUtf8(gride_project_libraries(project_));
         Utf8 arch(arch_);
         array<String^>^ out = TakeUtf8(gride_project_outputs(project_, arch.c(), config_))->Split('\n');
         f->program_ = out[0];
@@ -5644,14 +6045,15 @@ private:
         else OnCompilerOptions(nullptr, nullptr);
     }
 
-    // Project > CCS Mapping: what was read from a CCS project and where each option went - the Compiler options
-    // dialog's first page for such a project, which is read, not edited.
+    // Project > CCS Mapping: what was read from a CCS project and where each option went, and what is changed in
+    // GRIDE - the Compiler options dialog's first page for such a project, where a change goes back to CCS's value.
     void OnCcsMapping(Object^, EventArgs^) {
         if (project_ == nullptr || gride_project_is_ccs(project_) == 0) { what_->Text = "the open project is not a CCS project"; return; }
         OnCompilerOptions(nullptr, nullptr);
     }
 
-    // Project > Import CCS project: a CCS project's folder, or a workspace's, opened read-only as Open does it.
+    // Project > Import CCS project: a CCS project's folder, or a workspace's, opened as Open does it - CCS's files read,
+    // never written, and what is changed in GRIDE kept in settings.json.
     void OnImportCcs(Object^, EventArgs^) {
         msclr::auto_handle<FolderBrowserDialog> pick(gcnew FolderBrowserDialog());
         pick->Description = "The folder of a CCS 7.4 / 5.5 project (its .project, .cproject and .ccsproject), or of a CCS workspace";
@@ -5719,8 +6121,21 @@ private:
         OpenPath(file);
     }
 
+    // **A CCS library configuration has nothing to run** (2026-12-17): its build archives a .lib, and Run, Debug and
+    // Emulate are refused with the line that says so - Build builds it.
+    bool RefusedForLibrary(String^ what) {
+        if (project_ == nullptr || gride_project_loaded(project_) == 0) return false;
+        String^ lib = FromUtf8(gride_project_library_file(project_, config_));
+        if (lib->Length == 0) return false;
+        what_->Text = FromUtf8(gride_project_name(project_)) + " is a library (" + System::IO::Path::GetFileName(lib) +
+                      "): nothing to " + what + " - link it into a program; Build makes it";
+        gride_run_next(GRIDE_RUN_PROGRAM);
+        return true;
+    }
+
     void BuildProject(bool andRun) {
         if (busy_) { what_->Text = StillWorking(); return; }
+        if (andRun && RefusedForLibrary("run")) return;
         ForgetError();
 
         if (gride_project_target_ready(project_) == 0) {
@@ -6127,6 +6542,7 @@ private:
             return;
         }
         if (project ? !InProjectMode() : !InFileMode()) return;
+        if (project && RefusedForLibrary("debug")) return;
         // A debug session builds the program itself: an "Emulate on vm6747" whose build failed left its word standing
         // (only a started run takes it), and this build linked no .out - the session fell back to vm6747.
         gride_run_next(GRIDE_RUN_PROGRAM);
@@ -6884,6 +7300,8 @@ private:
 
 
     void ShowChoices() {
+        // the main() marks follow the configuration: which files it builds, and whether it is a library
+        MarkEntryPoints(false);
         for each (ToolStripMenuItem^ one in targetItems_)
             one->Checked = String::Equals(one->Text, arch_, StringComparison::Ordinal);
         toolAutoItem_->Checked = toolKind_ == GRIDE_TOOL_AUTO;
@@ -6959,7 +7377,8 @@ private:
     }
     bool RefusedForCcs(String^ what) {
         if (!CcsOwnsChoices()) return false;
-        what_->Text = "the " + what + " of a CCS project is CCS's - change it in CCS";
+        what_->Text = "the " + what + " of a CCS project is fixed: it builds for tms6747, its compiler chosen by its sources - "
+                      "its include folders, defines, options and files are changed under Project and Tools, kept as GRIDE's changes";
         return true;
     }
     void OnChoicesOpening(Object^, EventArgs^) {

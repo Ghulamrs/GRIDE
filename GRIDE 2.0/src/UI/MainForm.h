@@ -34,6 +34,11 @@ namespace Gride
         NodeInfo(NodeKind k, String^ p) { Kind = k; FilePath = p; }
         property NodeKind Kind;
         property String^ FilePath;
+        // a file's node as the tree made it, before main()'s mark (2026-12-17), and the mark it has
+        property String^ BaseText;
+        property String^ BaseTip;
+        property System::Drawing::Color BaseColor;
+        property GrideSymbols::EntryPoint^ Entry;
     };
 
     public enum class JobKind { Build, Rebuild, Clean, Run, BuildAndRun, Convert, CompileFile, BuildAndDebug, DryRun };
@@ -67,6 +72,8 @@ namespace Gride
             blockProblem = GrideBlock::Block::Problem;
             String^ warning = nullptr;
             settings = IdeSettings::Load(warning);
+            // the block reads the settings file Grey loaded - beside GRIDE.exe in a portable copy (compile 1.16, the audit's I6)
+            GrideBlock::Block::SettingsFile = IdeSettings::SettingsPath();
             settingsWarning = warning;
             outQueue = gcnew ConcurrentQueue<String^>();
             // what a change of the project's files wrote (a pattern that brought more files, a file put into "exclude",
@@ -285,6 +292,15 @@ namespace Gride
         ToolStripMenuItem^ miViewBottom;
         ToolStripMenuItem^ miLineNumbers;       // View > Line Numbers, as Black's and White's
         ToolStripMenuItem^ miRename;            // Project > Rename, as Black's and White's
+        // **main() marked in the project tree** (2026-12-17): the marks asked of the symbols, Project > Go To main() and
+        // the tree's; Exclude from Build of a CCS project's file in the active configuration (GRIDE's own change)
+        List<GrideSymbols::EntryPoint^>^ entryMarks;
+        int markedChanges;
+        String^ markedConfig;
+        ToolStripMenuItem^ miGoToMain;
+        ToolStripMenuItem^ tmGoToMain;
+        ToolStripMenuItem^ miExclude;
+        ToolStripMenuItem^ tmExclude;
         ToolStripMenuItem^ miConfiguration;     // Build > Configuration, the toolbar's Config on a menu
         ToolStripButton^ tbSave;
         ToolStripButton^ tbSaveAll;
@@ -483,7 +499,10 @@ namespace Gride
             tmRename = gcnew ToolStripMenuItem("Rename...", nullptr, GRIDE_EH(OnRenameFile));
             tmRemove = gcnew ToolStripMenuItem("Remove from Project", nullptr, GRIDE_EH(OnRemoveFile));
             tmProps = gcnew ToolStripMenuItem("Properties...", nullptr, GRIDE_EH(OnProjectProperties));
+            tmGoToMain = gcnew ToolStripMenuItem("Go To main()", nullptr, GRIDE_EH(OnGoToMain));
+            tmExclude = gcnew ToolStripMenuItem("Exclude from Build", nullptr, GRIDE_EH(OnToggleExclude));
             treeMenu->Items->Add(tmOpen);
+            treeMenu->Items->Add(tmGoToMain);
             treeMenu->Items->Add(tmOpenFolder);
             treeMenu->Items->Add(gcnew ToolStripSeparator());
             treeMenu->Items->Add(tmAddNew);
@@ -491,6 +510,7 @@ namespace Gride
             treeMenu->Items->Add(gcnew ToolStripSeparator());
             treeMenu->Items->Add(tmRename);
             treeMenu->Items->Add(tmRemove);
+            treeMenu->Items->Add(tmExclude);
             tmDryRun = gcnew ToolStripMenuItem("Dry Run Project (commands only)", nullptr, GRIDE_EH(OnDryRun));
             treeMenu->Items->Add(gcnew ToolStripSeparator());
             treeMenu->Items->Add(tmDryRun);
@@ -531,7 +551,7 @@ namespace Gride
             AddSep(file);
             AddItem(file, "Open P&roject...", GRIDE_EH(OnOpenProject), Keys::Control | Keys::Shift | Keys::O, nullptr);
             AddItem(file, "&Open File...", GRIDE_EH(OnOpenFile), Keys::Control | Keys::O, nullptr);
-            miImportCcs = AddItem(file, "&Import CCS Project (7.4 / 5.5, read-only)...", GRIDE_EH(OnImportCcs), Keys::None, nullptr);
+            miImportCcs = AddItem(file, "&Import CCS Project (7.4 / 5.5)...", GRIDE_EH(OnImportCcs), Keys::None, nullptr);
             AddSep(file);
             miCloseFile = AddItem(file, "&Close File", GRIDE_EH(OnCloseFile), Keys::Control | Keys::F4, nullptr);
             miCloseProject = AddItem(file, "Close Projec&t", GRIDE_EH(OnCloseProject), Keys::None, nullptr);
@@ -589,6 +609,8 @@ namespace Gride
             miRemove = AddItem(proj, "&Remove from Project", GRIDE_EH(OnRemoveFile), Keys::None, nullptr);
             // F2 renames in the Solution Explorer while it has the focus (OnTreeKeyDown); the menu shows the key
             miRename = AddItem(proj, "Re&name...", GRIDE_EH(OnRenameFile), Keys::None, "F2");
+            miExclude = AddItem(proj, "E&xclude from Build", GRIDE_EH(OnToggleExclude), Keys::None, nullptr);
+            miGoToMain = AddItem(proj, "Go To &main()", GRIDE_EH(OnGoToMain), Keys::None, nullptr);
             proj->DropDownOpening += GRIDE_EH(OnProjectMenuOpening);
             AddSep(proj);
             miProjProps = AddItem(proj, "&Properties...", GRIDE_EH(OnProjectProperties), Keys::Alt | Keys::F7, nullptr);
@@ -755,10 +777,60 @@ namespace Gride
             if (!splitRight->Panel2Collapsed) settings->PropertiesWidth = splitRight->Width - splitRight->SplitterDistance;
         }
 
-        void SaveSettings()
+        // false, with the reason in settingsProblem, when settings.json could not be written
+        bool SaveSettings()
         {
             String^ err = nullptr;
-            if (!settings->Save(err)) SetStatus(String::Format("Could not save settings: {0}", err));
+            if (settings->Save(err)) { settingsProblem = nullptr; return true; }
+            settingsProblem = err;
+            SetStatus(String::Format("Could not save settings: {0}", err));
+            return false;
+        }
+        String^ settingsProblem;
+        bool ccsUnkeptSaid;         // the message below was shown in this session
+        bool ccsUnkept;             // the open CCS project's changes are held here only: their file could not be written
+
+        // **GRIDE's changes to a CCS project that could not be kept** (the review of 2026-12-17, F7; since 2026-12-18 in
+        // the file beside the project): the changes stay in effect while GRIDE is open, and are written at the next
+        // change; that they are not kept is said in the Output pane each time, and in a message the first time.
+        void SayCcsUnkept(GrideProject^ p, String^ problem)
+        {
+            if (p == nullptr) return;
+            String^ said = String::Format("GRIDE's changes to {0} are NOT kept: {1} could not be written ({2}). They stay in effect until GRIDE closes, and are gone at the next start unless a later change can be written.",
+                                          p->Name, CcsEditsStore::FileOf(p), problem);
+            ShowBottom(pageOutput);
+            EnqueueOutput("warning: " + said);
+            SetStatus(String::Format("GRIDE's changes to {0} are not kept: {1} could not be written", p->Name, CcsEditsStore::FileOf(p)));
+            if (!ccsUnkeptSaid) { ccsUnkeptSaid = true; Ui::Warn(this, said); }
+        }
+
+        // the changes kept beside a CCS project, read at its open: a file that cannot be taken is said, and CCS's own
+        // values stand
+        CcsEdits^ ReadCcsEditsFile(String^ project, String^ name, String^ kind)
+        {
+            String^ problem = nullptr;
+            CcsEdits^ e = nullptr;
+            try { e = CcsEditsStore::Read(project, name, kind, problem); }
+            catch (Exception^ ex) { problem = ex->Message; }
+            if (problem != nullptr)
+            {
+                ShowBottom(pageOutput);
+                EnqueueOutput(String::Concat("warning: ", problem));      // the block says the file, why, and that CCS's own values stand
+            }
+            return e;
+        }
+
+        // the open project's changes written beside it; said when they cannot be (and kept here until they can)
+        void WriteCcsEditsFile()
+        {
+            String^ said = nullptr;
+            String^ problem = nullptr;
+            bool ok = false;
+            try { ok = CcsEditsStore::Write(project, project->Edits, said, problem); }
+            catch (Exception^ ex) { problem = ex->Message; }
+            if (!String::IsNullOrEmpty(said)) EnqueueOutput(String::Concat(project->Name, ": ", said));
+            ccsUnkept = !ok;
+            if (!ok) SayCcsUnkept(project, problem);
         }
 
         // ============================================================ UI state
@@ -769,7 +841,9 @@ namespace Gride
             CodeEditor^ ed = ActiveEditor();
             bool hasProject = project != nullptr;
             bool writable = hasProject && !project->IsReadOnly;
-            bool canBuild = (hasProject ? writable || project->IsImported : LoneSource(ed)) && !busy;     // a CCS or Visual Studio project builds, read-only
+            // a CCS project takes GRIDE's own changes - its files, lists and options - kept in .gride\edits.json beside it
+            bool ccsEdits = hasProject && project->TakesCcsEdits;
+            bool canBuild = (hasProject ? writable || project->IsImported : LoneSource(ed)) && !busy;     // a CCS or Visual Studio project builds; its files are never written
 
             miCloseFile->Enabled = ed != nullptr;
             miCloseProject->Enabled = hasProject && !busy;
@@ -780,9 +854,11 @@ namespace Gride
             tbSaveAll->Enabled = miSaveAll->Enabled;
             miUndo->Enabled = ed != nullptr && ed->CanUndo;
             miRedo->Enabled = ed != nullptr && ed->CanRedo;
-            miAddNew->Enabled = writable && !busy;
-            miAddExisting->Enabled = writable && !busy;
-            miRemove->Enabled = writable && !busy;
+            miAddNew->Enabled = (writable || ccsEdits) && !busy;
+            miAddExisting->Enabled = (writable || ccsEdits) && !busy;
+            miRemove->Enabled = (writable || ccsEdits) && !busy;
+            miExclude->Enabled = ccsEdits && !busy;
+            miGoToMain->Enabled = hasProject && entryMarks != nullptr && entryMarks->Count > 0;
             miProjProps->Enabled = hasProject;
             miBuild->Enabled = canBuild;
             miCompileFile->Enabled = canBuild && ed != nullptr && ed->FilePath != nullptr &&
@@ -808,7 +884,7 @@ namespace Gride
             tbBuild->Enabled = canBuild;
             tbRun->Enabled = canRun;
             tbStop->Enabled = busy || programBusy;
-            cboConfig->Enabled = hasProject && (writable || project->IsImported) && !busy;
+            cboConfig->Enabled = hasProject && (writable || project->IsImported || project->IsCcs3) && !busy;
             miCcsMapping->Enabled = hasProject && project->IsImported;
             // the debugger's commands by the session's state (a disabled item leaves its key to the editor)
             bool debugging = debugger != nullptr && debugger->IsActive;
@@ -839,7 +915,11 @@ namespace Gride
             String^ title = AppInfo::Name;
             if (hasProject)
             {
-                String^ ro = project->IsImported || project->IsCcs3 ? String::Format(" [{0}, read-only]", CcsLabel(project)) : project->IsReadOnly ? gcnew String(" [CCS, read-only]") : String::Empty;
+                // a Visual Studio project is read-only; a CCS project's own files are never written, and GRIDE's changes to
+                // it are kept in .gride\edits.json beside it
+                String^ ro = project->IsVs ? String::Format(" [{0}, read-only]", CcsLabel(project))
+                           : project->TakesCcsEdits ? String::Format(" [{0}{1}]", CcsLabel(project), project->Edits != nullptr ? Str(", changed in GRIDE") : String::Empty)
+                           : project->IsReadOnly ? gcnew String(" [read-only]") : String::Empty;
                 title = String::Format("{0}{1} - {2}", project->Name, ro, AppInfo::Name);
             }
             if (ed != nullptr) title = String::Format("{0}{1} - {2}", ed->DisplayName, ed->IsDirty ? gcnew String("*") : String::Empty, title);
@@ -975,6 +1055,8 @@ namespace Gride
                     p = CcsImporter::Import(full);
                     ApplyCcsState(p);
                 }
+                else if (String::Equals(Path::GetExtension(full), ".pjt", StringComparison::OrdinalIgnoreCase))
+                    p = LoadPjt(full);                       // a CCS 3.x project, with GRIDE's changes to it (2026-12-17)
                 else
                     p = VsImporter::LoadPro(full);           // GRIDE's own project, or one standing for a Visual Studio project (R12)
             }
@@ -1004,17 +1086,19 @@ namespace Gride
                 // RIDE's Messages lines about the reading: what is not supported, RIDE's own instead, the sources, the refusals
                 for each (String^ line in project->CcsReportLines) EnqueueOutput(line);
                 if (project->CcsReportLines->Count > 0) ShowBottom(pageOutput);
-                SetStatus(String::Format("Opened CCS project '{0}' (read-only: built as GRIDE builds it, edited in CCS; {1} files)", project->Name, project->SourceFiles->Count));
+                SetStatus(String::Format("Opened CCS project '{0}' ({1} files{2}): its CCS files are read, never written - GRIDE's changes to it are kept in {3}",
+                                         project->Name, project->SourceFiles->Count, project->LibraryFile() != nullptr ? Str(", a library") : String::Empty, CcsEditsStore::FileOf(project)));
             }
             else if (project->IsCcs3)
             {
                 // what GRIDE does not honour of the .pjt, as the block read it
                 for each (String^ line in project->Ccs3Notes) EnqueueOutput(String::Concat(Path::GetFileName(project->FilePath), ": ", line));
                 if (project->Ccs3Notes->Count > 0) ShowBottom(pageOutput);
-                SetStatus(String::Format("Opened CCS 3.x project '{0}' (read-only: built as GRIDE builds it; {1} files)", project->Name, project->SourceFiles->Count));
+                if (project->Edits != nullptr) EnqueueOutput(String::Format("{0}: GRIDE's own changes, kept in {2} (the .pjt is not written): {1}", Path::GetFileName(project->FilePath), CcsEditing::Summary(project->Edits), CcsEditsStore::FileOf(project)));
+                SetStatus(String::Format("Opened CCS 3.x project '{0}' ({1} files): its .pjt is read, never written - GRIDE's changes to it are kept in {2}", project->Name, project->SourceFiles->Count, CcsEditsStore::FileOf(project)));
             }
             else if (project->IsReadOnly)
-                SetStatus(String::Format("Imported CCS project '{0}' (read-only, {1} files)", project->Name, project->SourceFiles->Count));
+                SetStatus(String::Format("Opened project '{0}' ({1} files; GRIDE does not write its files)", project->Name, project->SourceFiles->Count));
             else
                 SetStatus(String::Format("Opened project '{0}'", project->Name));
             // the project's main file comes to the front (the user, 2026-10-21), chosen as GRIDE 1.0 chooses it
@@ -1023,12 +1107,15 @@ namespace Gride
         }
 
         // RIDE's own state for a CCS project lives in the settings (ccs.projects), never in CCS's files: the
-        // configuration chosen, the program's arguments, emulateOnly - what the read-only .project cannot hold;
-        // a Visual Studio project's likewise, by its project file (R08)
+        // configuration chosen, the program's arguments, emulateOnly; a Visual Studio project's likewise, by its project
+        // file (R08). GRIDE's own changes to a CCS project (its files, include folders, defines, libraries, Compiler
+        // Options, files not built) are kept in the file beside it, which the three outlooks share (the user,
+        // 2026-12-18): .gride\edits.json in its folder - read here at every open, with CCS's files read afresh.
         void ApplyCcsState(GrideProject^ p)
         {
             if (p == nullptr || !p->IsImported) return;
             if (p->IsVs && p->Vs->StateFile->Length > 0) return;          // the .pro standing for it keeps its state (R12)
+            if (p->IsCcs) ApplyCcsEdits(p, ReadCcsEditsFile(CcsEditsStore::ProjectOf(p), CcsEditsStore::NameOf(p), "ccs7"));
             CcsProjectState^ st = p->IsVs ? settings->VsState(p->FilePath) : settings->CcsState(p->ProjectDir);
             if (st == nullptr) return;
             if (!String::IsNullOrEmpty(st->Toolchain)) p->Toolchain = st->Toolchain;
@@ -1037,10 +1124,169 @@ namespace Gride
             p->EmulateOnly = st->EmulateOnly;
             p->Normalize();
         }
+        void ApplyCcsEdits(GrideProject^ p, CcsEdits^ edits)
+        {
+            if (edits == nullptr) return;
+            CcsImporter::ApplyEdits(p, edits);
+            p->Normalize();
+        }
+
+        // a CCS 3.x project: the .pjt as the block reads it with GRIDE's changes laid over it - the file's at an open,
+        // `held` when the project is read again after a change - and the configuration chosen
+        GrideProject^ LoadPjt(String^ path) { return LoadPjt(path, ReadCcsEditsFile(path, Path::GetFileNameWithoutExtension(path), "ccs3")); }
+        GrideProject^ LoadPjt(String^ path, CcsEdits^ held)
+        {
+            CcsProjectState^ st = settings->CcsState(path);
+            GrideProject^ p = GrideProject::Load(path, held);
+            if (st != nullptr && p->FindConfig(st->Configuration) != nullptr) p->ActiveConfiguration = p->FindConfig(st->Configuration)->Name;
+            return p;
+        }
+
+        // ---- GRIDE's own changes to a CCS project (2026-12-17, the user's "Keep changes in workspace") -------------
+        // The changes as they now are: made against what CCS gives (kept only where they change something), written to
+        // the file beside the project (.gride\edits.json), and the project read again with them from CCS's files, which
+        // are never written. A file that cannot be written leaves them here until GRIDE closes, said.
+        // nothing is written and nothing read again when the changes come to what is kept already; true when they changed
+        bool SetCcsEdits(CcsEdits^ edits, CcsBase^ b)
+        {
+            if (project == nullptr || !project->TakesCcsEdits) return false;
+            if (b == nullptr) { try { b = CcsImporter::BaseOf(project); } catch (Exception^) { b = nullptr; } }
+            CcsEdits^ now = CcsEditing::Normalized(edits, b);
+            if (String::Equals(CcsEdits::ToJson(now), CcsEdits::ToJson(project->Edits))) return false;
+            project->Edits = now;
+            WriteCcsEditsFile();
+            ReloadCcsProject();
+            return true;
+        }
+
+        // what CCS gives the open project, or nullptr (said) when it cannot be read
+        CcsBase^ CcsValues()
+        {
+            CcsBase^ b = nullptr;
+            try { b = CcsImporter::BaseOf(project); }
+            catch (Exception^ ex) { ShowException("Could not read the CCS project.", ex); return nullptr; }
+            if (b == nullptr) Ui::Error(this, String::Concat("The CCS project could not be read: ", GrideBlock::Block::Problem == nullptr ? Str("the block gave nothing") : GrideBlock::Block::Problem));
+            return b;
+        }
+
+        // the open CCS project read again from CCS's files with the changes as GRIDE holds them now - those just written
+        // beside it, or those that could not be (kept here until GRIDE closes)
+        void ReloadCcsProject()
+        {
+            if (project == nullptr || !project->TakesCcsEdits) return;
+            String^ selected = SelectedFile();
+            CcsEdits^ held = CcsEdits::Copy(project->Edits);
+            GrideProject^ p = nullptr;
+            try
+            {
+                if (project->IsCcs3) p = LoadPjt(project->FilePath, held);
+                else
+                {
+                    p = CcsImporter::Import(project->ProjectDir);
+                    p->ProgramArgs = project->ProgramArgs == nullptr ? nullptr : gcnew List<String^>(project->ProgramArgs);
+                    p->EmulateOnly = project->EmulateOnly;
+                    p->Toolchain = project->Toolchain;
+                    ApplyCcsEdits(p, held);
+                }
+                if (p->FindConfig(project->ActiveConfiguration) != nullptr) p->ActiveConfiguration = p->FindConfig(project->ActiveConfiguration)->Name;
+            }
+            catch (Exception^ ex) { ShowException("Could not read the CCS project again.", ex); return; }
+            project = p;
+            EnqueueOutput(String::Format(ccsUnkept ? "{0}: GRIDE's changes, NOT kept (held until GRIDE closes): {1}" : "{0}: GRIDE's changes, kept in {2} (CCS's files are not written): {1}",
+                                         p->Name, CcsEditing::Summary(p->Edits), CcsEditsStore::FileOf(p)));
+            ReadProjectSymbols();
+            RefreshTree();
+            if (selected != nullptr) SelectFileNode(tree->Nodes, selected);
+            RefreshCombos();
+            RefreshEditorModes();
+            UpdateUi();
+        }
+        bool SelectFileNode(TreeNodeCollection^ nodes, String^ path)
+        {
+            for each (TreeNode^ n in nodes)
+            {
+                NodeInfo^ i = dynamic_cast<NodeInfo^>(n->Tag);
+                if (i != nullptr && i->Kind == NodeKind::File && PathUtil::SamePath(i->FilePath, path)) { tree->SelectedNode = n; return true; }
+                if (SelectFileNode(n->Nodes, path)) return true;
+            }
+            return false;
+        }
+
+        // the files the project holds, changed: GRIDE's change against CCS's list
+        void ChangeCcsFiles(List<String^>^ added, List<String^>^ removed)
+        {
+            CcsBase^ b = CcsValues();
+            if (b == nullptr) return;
+            CcsEdits^ e = project->Edits == nullptr ? gcnew CcsEdits() : CcsEdits::Copy(project->Edits);
+            // a library or an object added is linked by every configuration - Libraries to link, where it is taken out
+            // again - as White and Black add one; one an older GRIDE kept with the files is still linked from there
+            if (added != nullptr)
+            {
+                List<String^>^ files = gcnew List<String^>();
+                for each (String^ a in added)
+                {
+                    String^ ext = Path::GetExtension(a)->ToLowerInvariant();
+                    if (ext != ".lib" && ext != ".a" && ext != ".obj" && ext != ".o") { files->Add(a); continue; }
+                    for each (CcsBaseConfig^ bc in b->Configs)
+                    {
+                        CcsConfigEdits^ c = e->For(bc->Name, true);
+                        List<String^>^ libs = CcsEditing::Edited(bc->Libraries, c->Libraries, b->Dir, CcsEditing::Libraries);
+                        if (!CcsEditing::Has(libs, a, b->Dir, CcsEditing::Libraries)) libs->Add(Path::GetFullPath(a));
+                        c->Libraries = CcsEditing::Diff(bc->Libraries, libs, b->Dir, CcsEditing::Libraries);
+                    }
+                }
+                added = files;
+            }
+            List<String^>^ now = CcsEditing::Edited(b->Files, e->Files, b->Dir, true);
+            if (removed != nullptr) for each (String^ r in removed) for (int i = now->Count - 1; i >= 0; i--) if (CcsEditing::Same(b->Dir, now[i], r, true)) now->RemoveAt(i);
+            if (added != nullptr) for each (String^ a in added) if (!CcsEditing::Has(now, a, b->Dir, true)) now->Add(Path::GetFullPath(a));
+            e->Files = CcsEditing::Diff(b->Files, now, b->Dir, true);
+            // a file taken out and added again is built in every configuration: no configuration's change leaves it out
+            if (added != nullptr && e->Configurations != nullptr)
+                for each (KeyValuePair<String^, CcsConfigEdits^> kv in e->Configurations)
+                    if (kv.Value != nullptr && kv.Value->Exclude != nullptr && kv.Value->Exclude->Add != nullptr)
+                        for each (String^ a in added)
+                            for (int i = kv.Value->Exclude->Add->Count - 1; i >= 0; i--)
+                                if (CcsEditing::Same(b->Dir, kv.Value->Exclude->Add[i], a, true)) kv.Value->Exclude->Add->RemoveAt(i);
+            SetCcsEdits(e, b);
+        }
+
+        // Project > Exclude from Build: the selected file left out of the active configuration, or built again there
+        void OnToggleExclude(Object^ sender, EventArgs^ e)
+        {
+            if (project == nullptr || !project->TakesCcsEdits || busy) return;
+            String^ f = SelectedFile();
+            if (f == nullptr) { Ui::Info(this, "Select a file of the project in Solution Explorer first."); return; }
+            CcsBase^ b = CcsValues();
+            if (b == nullptr) return;
+            String^ config = project->ActiveConfig()->Name;
+            CcsBaseConfig^ bc = b->Config(config);
+            if (bc == nullptr) { Ui::Info(this, String::Format("The CCS project has no {0} configuration.", config)); return; }
+            CcsEdits^ edits = project->Edits == nullptr ? gcnew CcsEdits() : CcsEdits::Copy(project->Edits);
+            CcsConfigEdits^ c = edits->For(bc->Name, true);
+            List<String^>^ now = CcsEditing::Edited(bc->Excluded, c->Exclude, b->Dir, true);
+            bool out = project->ActiveConfig()->Excludes(f);
+            if (out) { for (int i = now->Count - 1; i >= 0; i--) if (CcsEditing::Same(b->Dir, now[i], f, true)) now->RemoveAt(i); }
+            else now->Add(Path::GetFullPath(f));
+            c->Exclude = CcsEditing::Diff(bc->Excluded, now, b->Dir, true);
+            SetCcsEdits(edits, b);
+            if (project->ActiveConfig()->Excludes(f) == out)
+                Ui::Info(this, String::Format("{0} stays {1} in {2}: a folder CCS leaves out holds it - name the folder under Project > Properties > Files not built.",
+                                              Path::GetFileName(f), out ? Str("left out") : Str("built"), config));
+            else if (!ccsUnkept) SetStatus(String::Format("{0} is {1} in {2} - kept in {3}", Path::GetFileName(f), out ? Str("built") : Str("left out"), config, CcsEditsStore::FileOf(project)));
+        }
 
         void RememberCcsState(GrideProject^ p)
         {
-            if (p == nullptr || !p->IsImported) return;
+            if (p == nullptr) return;
+            if (p->IsCcs3)
+            {
+                // a CCS 3.x project's state by its .pjt: the configuration chosen (its changes are in the file beside it)
+                settings->RememberCcsState(p->FilePath, p->ActiveConfiguration, nullptr, false, nullptr);
+                SaveSettings();
+                return;
+            }
+            if (!p->IsImported) return;
             if (p->IsVs && p->Vs->StateFile->Length > 0)
             {
                 // the .pro standing for it (R12); the Visual Studio files are never written
@@ -1058,6 +1304,7 @@ namespace Gride
             if (project == nullptr) return true;
             if (!CloseAllDocuments(nullptr)) return false;
             project = nullptr;
+            ccsUnkept = false;
             if (symbols != nullptr) symbols->Clear();
             props->SelectedObject = nullptr;
             ClearLowerWindows();
@@ -1159,7 +1406,12 @@ namespace Gride
             tree->Nodes->Clear();
             if (project != nullptr)
             {
-                String^ rootText = project->IsReadOnly
+                // a Visual Studio project is read-only; a CCS project's files are never written, GRIDE's changes to it are
+                // kept in .gride\edits.json beside it
+                String^ rootText = project->TakesCcsEdits
+                    ? String::Format("{0}  ({1}{2}{3})", project->Name, CcsLabel(project), project->IsLibraryIn(nullptr) ? Str(", library") : String::Empty,
+                                     project->Edits != nullptr ? Str(", changed in GRIDE") : String::Empty)
+                    : project->IsReadOnly
                     ? String::Format("{0}  ({1}, read-only)", project->Name, CcsLabel(project))
                     : String::Format("{0}  [{1}, {2}]", project->Name, project->Language, project->Target);
                 TreeNode^ root = gcnew TreeNode(rootText);
@@ -1210,7 +1462,16 @@ namespace Gride
                         if (!groupNodes->TryGetValue(g, gn)) { gn = MakeFolderNode(g); groupNodes[g] = gn; root->Nodes->Add(gn); }
                         gn->Nodes->Add(n);
                     }
-                    else if (TargetInfo::IsSource(ext, settings)) srcNode->Nodes->Add(n);
+                    else if (TargetInfo::IsSource(ext, settings))
+                    {
+                        // a CCS project's file the active configuration does not build (CCS's, or GRIDE's change)
+                        if (project->TakesCcsEdits && project->ActiveConfig()->Excludes(full))
+                        {
+                            n->ForeColor = Color::Gray;
+                            n->ToolTipText = String::Format("{0} (not built in {1})", full, project->ActiveConfig()->Name);
+                        }
+                        srcNode->Nodes->Add(n);
+                    }
                     else if (TargetInfo::IsHeader(ext)) hdrNode->Nodes->Add(n);
                     else otherNode->Nodes->Add(n);
                     if (selected != nullptr && PathUtil::SamePath(selected, full)) toSelect = n;
@@ -1224,7 +1485,7 @@ namespace Gride
 
                 if (project->CcsConfigurations != nullptr && project->CcsConfigurations->Count > 0)
                 {
-                    TreeNode^ cc = MakeFolderNode(project->IsVs ? "Visual Studio Configurations (read-only)" : "CCS Build Configurations (read-only)");
+                    TreeNode^ cc = MakeFolderNode(project->IsVs ? "Visual Studio Configurations (read-only)" : "CCS Build Configurations");
                     for each (CcsConfiguration^ c in project->CcsConfigurations)
                     {
                         TreeNode^ cn = cc->Nodes->Add(c->Name);
@@ -1246,7 +1507,98 @@ namespace Gride
                 tree->SelectedNode = toSelect != nullptr ? toSelect : root;
             }
             tree->EndUpdate();
+            MarkEntryPoints(true);
             UpdatePropertyGrid();
+        }
+
+        // ---- main() in the project tree (2026-12-17, the user: "Among many files, how could we find which .c file
+        // contains the main() function, the entry point to the project?" - "Mark it in the project tree")
+        // Grey's mark: "main()" after the file's name in green, its tip naming the line; one the active configuration
+        // does not build is grey, "main(), not built". A double-click or Go To main() opens it at main's line. Asked of the
+        // project's symbols (commonSymbols.h's EntryPoints), kept current in the background and after a pause in
+        // typing; a library has none, and c_int00 is not an entry point there.
+        literal String^ MainMark = "   main()";
+        literal String^ MainMarkNotBuilt = "   main(), not built";
+
+        ref class BuildsIn
+        {
+        public:
+            BuildsIn(GrideProject^ p) : project(p) {}
+            bool Builds(String^ full)
+            {
+                int i = project->IndexOfFile(full);
+                if (i >= 0 && !project->IsBuilt(project->SourceFiles[i])) return false;
+                return !project->ActiveConfig()->Excludes(full);
+            }
+        private:
+            GrideProject^ project;
+        };
+
+        // the marks asked for again where the symbols or the active configuration changed (again: in any case, as after
+        // the tree was made afresh); the nodes are touched only where a mark changed
+        void MarkEntryPoints(bool again)
+        {
+            if (project == nullptr) { entryMarks = nullptr; return; }
+            GrideSymbols::ProjectSymbols^ s = Symbols();
+            String^ config = project->ActiveConfig()->Name;
+            if (!again && s->Changes == markedChanges && String::Equals(config, markedConfig)) return;
+            markedChanges = s->Changes;
+            markedConfig = config;
+            List<String^>^ files = gcnew List<String^>();
+            for each (String^ f in project->SourceFiles)
+            {
+                if (f->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) >= 0) continue;
+                try { files->Add(project->ResolvePath(f)); } catch (Exception^) { }
+            }
+            BuildsIn^ b = gcnew BuildsIn(project);
+            List<GrideSymbols::EntryPoint^>^ marks = s->EntryPoints(files, gcnew GrideSymbols::BuiltFile(b, &BuildsIn::Builds), config, project->IsLibraryIn(nullptr));
+            if (!again && GrideSymbols::EntryPoint::Same(entryMarks, marks)) return;
+            entryMarks = marks;
+            tree->BeginUpdate();
+            try { ApplyMarks(tree->Nodes); }
+            finally { tree->EndUpdate(); }
+            miGoToMain->Enabled = entryMarks->Count > 0;
+        }
+
+        void ApplyMarks(TreeNodeCollection^ nodes)
+        {
+            for each (TreeNode^ n in nodes)
+            {
+                NodeInfo^ i = dynamic_cast<NodeInfo^>(n->Tag);
+                if (i != nullptr && i->Kind == NodeKind::File)
+                {
+                    if (i->BaseText == nullptr) { i->BaseText = n->Text; i->BaseTip = n->ToolTipText; i->BaseColor = n->ForeColor; }
+                    GrideSymbols::EntryPoint^ m = GrideSymbols::EntryPoint::Of(entryMarks, i->FilePath);
+                    i->Entry = m;
+                    String^ text = m == nullptr ? i->BaseText : String::Concat(i->BaseText, m->Built ? MainMark : MainMarkNotBuilt);
+                    if (!String::Equals(n->Text, text)) n->Text = text;
+                    n->ToolTipText = m == nullptr ? i->BaseTip : String::Concat(i->BaseTip, "\n", m->Tip);
+                    n->ForeColor = m == nullptr ? i->BaseColor : m->Built ? Color::FromArgb(0, 120, 60) : Color::Gray;
+                }
+                if (n->Nodes->Count > 0) ApplyMarks(n->Nodes);
+            }
+        }
+
+        // a file at its main's line
+        void OpenAtEntry(GrideSymbols::EntryPoint^ m)
+        {
+            if (m == nullptr) return;
+            CodeEditor^ ed = OpenFile(m->File);
+            if (ed != nullptr) ed->GoToLineColumn(m->Line, m->Column + 1);
+        }
+
+        // Project > Go To main(): the selected file's main, else the first (one the active configuration builds first)
+        void OnGoToMain(Object^ sender, EventArgs^ e)
+        {
+            MarkEntryPoints(false);
+            if (entryMarks == nullptr || entryMarks->Count == 0)
+            {
+                SetStatus(project != nullptr && project->IsLibraryIn(nullptr) ? "A library has no main()" : "No file of the project defines main()");
+                return;
+            }
+            NodeInfo^ ni = SelectedNodeInfo();
+            GrideSymbols::EntryPoint^ m = ni != nullptr && ni->Kind == NodeKind::File ? ni->Entry : nullptr;
+            OpenAtEntry(m != nullptr ? m : entryMarks[0]);
         }
 
         NodeInfo^ SelectedNodeInfo()
@@ -1269,7 +1621,20 @@ namespace Gride
                 props->SelectedObject = gcnew FileInfoView(ni->FilePath, project, settings);
             else if (ni->Kind == NodeKind::Project)
             {
-                // read-only here; edit through Project > Properties
+                // read-only here; edit through Project > Properties (a CCS project's: CCS's values and GRIDE's changes)
+                if (project->TakesCcsEdits)
+                {
+                    CcsBase^ b = nullptr;
+                    try { b = CcsImporter::BaseOf(project); } catch (Exception^) { b = nullptr; }
+                    if (b != nullptr)
+                    {
+                        CcsEditsView^ cv = project->IsCcs ? gcnew CcsProjectPropertiesView() : gcnew CcsEditsView();
+                        cv->Fill(project, b);
+                        TypeDescriptor::AddAttributes(cv, gcnew ReadOnlyAttribute(true));
+                        props->SelectedObject = cv;
+                        return;
+                    }
+                }
                 ProjectPropertiesView^ v = ProjectPropertiesView::FromProject(project);
                 TypeDescriptor::AddAttributes(v, gcnew ReadOnlyAttribute(true));
                 props->SelectedObject = v;
@@ -1280,7 +1645,11 @@ namespace Gride
         void OnTreeDoubleClick(Object^ sender, TreeNodeMouseClickEventArgs^ e)
         {
             NodeInfo^ ni = dynamic_cast<NodeInfo^>(e->Node->Tag);
-            if (ni != nullptr && ni->Kind == NodeKind::File) OpenFile(ni->FilePath);
+            if (ni != nullptr && ni->Kind == NodeKind::File)
+            {
+                if (ni->Entry != nullptr) OpenAtEntry(ni->Entry);      // where the program starts (2026-12-17)
+                else OpenFile(ni->FilePath);
+            }
         }
 
         void OnTreeClick(Object^ sender, TreeNodeMouseClickEventArgs^ e)
@@ -1302,12 +1671,20 @@ namespace Gride
             NodeInfo^ ni = SelectedNodeInfo();
             bool isFile = ni != nullptr && ni->Kind == NodeKind::File;
             bool writable = project != nullptr && !project->IsReadOnly && !busy;
+            // a CCS project takes GRIDE's changes: its files added and taken out, a file left out of a configuration
+            bool ccsEdits = project != nullptr && project->TakesCcsEdits && !busy;
             tmOpen->Enabled = isFile;
+            tmGoToMain->Visible = isFile && ni->Entry != nullptr;
+            tmExclude->Visible = ccsEdits;
+            tmExclude->Enabled = isFile;
+            if (ccsEdits)
+                tmExclude->Text = isFile && project->ActiveConfig()->Excludes(ni->FilePath)
+                    ? String::Format("Build in {0}", project->ActiveConfig()->Name) : String::Format("Exclude from Build in {0}", project->ActiveConfig()->Name);
             tmOpenFolder->Enabled = isFile || (ni != nullptr && ni->Kind == NodeKind::Project);
-            tmAddNew->Enabled = writable;
-            tmAddExisting->Enabled = writable;
+            tmAddNew->Enabled = writable || ccsEdits;
+            tmAddExisting->Enabled = writable || ccsEdits;
             tmRename->Enabled = isFile && writable;
-            tmRemove->Enabled = isFile && writable;
+            tmRemove->Enabled = isFile && (writable || ccsEdits);
             tmProps->Enabled = project != nullptr;
             if (project == nullptr) e->Cancel = true;
         }
@@ -1506,7 +1883,8 @@ namespace Gride
                 ShowException(String::Format("Could not open file:\n{0}", full), ex);
                 return nullptr;
             }
-            ed->IsReadOnly = project != nullptr && project->IsReadOnly && !project->IsCcs3 && project->ContainsFile(full);
+            // a Visual Studio project's files open read-only; a CCS project's sources are edited here (2026-12-17)
+            ed->IsReadOnly = project != nullptr && project->IsReadOnly && !project->TakesCcsEdits && project->ContainsFile(full);
             SortedSet<int>^ marks;
             if (breakpoints->TryGetValue(full, marks)) ed->Breakpoints = marks;
             AddEditorTab(ed);
@@ -2123,7 +2501,7 @@ namespace Gride
         // ============================================================ Project menu
         void OnAddNewFile(Object^ sender, EventArgs^ e)
         {
-            if (project == nullptr || project->IsReadOnly || busy) return;
+            if (project == nullptr || (project->IsReadOnly && !project->TakesCcsEdits) || busy) return;
             SaveFileDialog^ d = gcnew SaveFileDialog();
             d->Title = "Add New File";
             d->Filter = SourceFilter();
@@ -2136,6 +2514,14 @@ namespace Gride
                 if (d->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) return;
                 String^ f = d->FileName;
                 if (!File::Exists(f)) File::WriteAllText(f, NewFileHeader(f), gcnew UTF8Encoding(false));
+                if (project->TakesCcsEdits)
+                {
+                    // into the CCS project as GRIDE's change, kept in .gride\edits.json (CCS's files are not written)
+                    if (project->ContainsFile(f)) SetStatus("The file is already in the project");
+                    else { List<String^>^ one = gcnew List<String^>(); one->Add(f); ChangeCcsFiles(one, nullptr); }
+                    OpenFile(f);
+                    return;
+                }
                 if (!project->AddFile(f)) SetStatus("The file is already in the project");
                 SaveProject();
                 RefreshTree();
@@ -2161,7 +2547,7 @@ namespace Gride
 
         void OnAddExistingFile(Object^ sender, EventArgs^ e)
         {
-            if (project == nullptr || project->IsReadOnly || busy) return;
+            if (project == nullptr || (project->IsReadOnly && !project->TakesCcsEdits) || busy) return;
             OpenFileDialog^ d = gcnew OpenFileDialog();
             d->Title = "Add Existing Files";
             d->Filter = SourceFilter();
@@ -2170,6 +2556,14 @@ namespace Gride
             try
             {
                 if (d->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) return;
+                if (project->TakesCcsEdits)
+                {
+                    List<String^>^ adding = gcnew List<String^>();
+                    for each (String^ f in d->FileNames) if (!project->ContainsFile(f)) adding->Add(f);
+                    if (adding->Count > 0) ChangeCcsFiles(adding, nullptr);
+                    if (!ccsUnkept) SetStatus(String::Format("{0} file(s) added - kept in {1}, CCS's files are not written", adding->Count, CcsEditsStore::FileOf(project)));
+                    return;
+                }
                 int added = 0;
                 for each (String^ f in d->FileNames) if (project->AddFile(f)) added++;
                 SaveProject();
@@ -2182,7 +2576,7 @@ namespace Gride
 
         void OnRemoveFile(Object^ sender, EventArgs^ e)
         {
-            if (project == nullptr || project->IsReadOnly || busy) return;
+            if (project == nullptr || (project->IsReadOnly && !project->TakesCcsEdits) || busy) return;
             String^ f = SelectedFile();
             if (f == nullptr)
             {
@@ -2191,6 +2585,14 @@ namespace Gride
             }
             if (f == nullptr) { Ui::Info(this, "Select a file in Solution Explorer first."); return; }
             if (!Ui::Confirm(this, String::Format("Remove '{0}' from the project?\n(The file stays on disk.)", Path::GetFileName(f)))) return;
+            if (project->TakesCcsEdits)
+            {
+                // out of the CCS project as GRIDE's change, kept in .gride\edits.json; the CCS files still name it
+                List<String^>^ one = gcnew List<String^>();
+                one->Add(f);
+                ChangeCcsFiles(nullptr, one);
+                return;
+            }
             project->RemoveFile(f);
             SaveProject();
             RefreshTree();
@@ -2245,6 +2647,28 @@ namespace Gride
             {
                 if (d->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) return;
                 if (busy) { Ui::Info(this, "Properties cannot be changed while a build is running."); return; }
+                if (project->TakesCcsEdits && d->CcsView != nullptr)
+                {
+                    // the run as before, and the lists as GRIDE's changes against CCS's - kept in .gride\edits.json
+                    CcsProjectPropertiesView^ run = dynamic_cast<CcsProjectPropertiesView^>(d->CcsView);
+                    bool runChanged = false;
+                    if (run != nullptr)
+                    {
+                        String^ before = String::Concat(PathUtil::JoinArguments(project->Arguments()), "|", project->EmulateOnly.ToString(), "|", project->Toolchain);
+                        run->ApplyRun(project);
+                        runChanged = !String::Equals(before, String::Concat(PathUtil::JoinArguments(project->Arguments()), "|", project->EmulateOnly.ToString(), "|", project->Toolchain));
+                    }
+                    String^ dir = d->CcsValues->Dir;
+                    // written only when something changed: the lists (read again with them), else the run alone
+                    if (!SetCcsEdits(d->CcsView->EditsFor(d->CcsValues, project->Edits), d->CcsValues) && runChanged)
+                    {
+                        RememberCcsState(project);
+                        UpdatePropertyGrid();
+                        UpdateUi();
+                    }
+                    SayLibraryProblems(d->CcsView->Libraries, dir);
+                    return;
+                }
                 if (project->IsImported && d->ImportedView != nullptr)
                 {
                     d->ImportedView->ApplyTo(project);
@@ -2260,17 +2684,35 @@ namespace Gride
                 RefreshCombos();
                 RefreshEditorModes();
                 UpdateUi();
+                if (project->TargetValue == TargetKind::TMS6747) SayLibraryProblems(d->View->Libraries, project->ProjectDir);
             }
             finally { delete d; }
         }
 
-        // RIDE's Compiler Options of the project, per configuration; a CCS project's options are its
-        // configurations' (the mapping shows them)
+        // a library the C6747's linker will refuse, said when the Libraries field is set (saved all the same): in the
+        // Output pane and in a message
+        void SayLibraryProblems(String^ field, String^ dir)
+        {
+            List<String^>^ named = gcnew List<String^>();
+            if (field != nullptr)
+                for each (String^ x in field->Split(gcnew array<wchar_t>{ L';', L'\r', L'\n' }))
+                    if (x->Trim()->Length > 0) named->Add(x->Trim());
+            List<String^>^ said = LibraryArchives::Problems(named, dir);
+            if (said->Count == 0) return;
+            ShowBottom(pageOutput);
+            for each (String^ s in said) EnqueueOutput("warning: " + s);
+            Ui::Warn(this, String::Concat(String::Join("\n\n", said), "\n\nThe libraries are kept as you named them."));
+        }
+
+        // RIDE's Compiler Options of the project, per configuration; a CCS project's are its configurations' with GRIDE's
+        // changes over them (2026-12-17): Back to CCS takes CCS's again, and OK keeps what differs from CCS's in GRIDE's
+        // settings; a Visual Studio project's mapping is shown
         void OnCompilerOptions(Object^ sender, EventArgs^ e)
         {
             if (project == nullptr) return;
+            if (project->TakesCcsEdits) { CcsCompilerOptions(); return; }
             if (project->IsImported) { OnCcsMapping(sender, e); return; }
-            if (project->IsReadOnly) { Ui::Info(this, "This project is read-only."); return; }
+            if (project->IsReadOnly) { Ui::Info(this, "GRIDE does not change this project."); return; }
             CompilerOptionsDialog^ d = gcnew CompilerOptionsDialog(project);
             try
             {
@@ -2279,6 +2721,68 @@ namespace Gride
                 project->SetOptionStore(d->Result);
                 SaveProject();
                 UpdatePropertyGrid();
+            }
+            finally { delete d; }
+        }
+
+        void CcsCompilerOptions()
+        {
+            CcsBase^ b = CcsValues();
+            if (b == nullptr) return;
+            // CCS's options and the ones shown: CCS's with GRIDE's changes; a CCS 7.4 configuration's defines are its own
+            // list, shown in c90's and cpp11's Defines
+            CompilerOptionStore^ ccs = gcnew CompilerOptionStore();
+            CompilerOptionStore^ shown = gcnew CompilerOptionStore();
+            for each (CcsBaseConfig^ bc in b->Configs)
+            {
+                CcsConfigEdits^ c = project->Edits == nullptr ? nullptr : project->Edits->For(bc->Name, false);
+                for each (CompilerOptionEntry^ o in ToolchainFile::Current->CompilerOptions)
+                {
+                    String^ v = bc->Options->Value(bc->Name, o->Id);
+                    ccs->Set(bc->Name, o->Id, v);
+                    String^ mine;
+                    shown->Set(bc->Name, o->Id, c != nullptr && c->Options != nullptr && c->Options->TryGetValue(o->Id, mine) ? mine : v);
+                }
+                if (bc->DefinesInOptions)
+                {
+                    String^ defines = String::Join(";", CcsEditing::Edited(bc->Defines, c == nullptr ? nullptr : c->Defines, b->Dir, false));
+                    for each (String^ id in gcnew array<String^>{ "c90.defines", "cpp11.defines" })
+                        if (c == nullptr || c->Options == nullptr || !c->Options->ContainsKey(id)) shown->Set(bc->Name, id, defines);
+                }
+            }
+            CompilerOptionsDialog^ d = gcnew CompilerOptionsDialog(project, shown->Clone(), ccs);     // `shown` stays as it was, for what changed
+            try
+            {
+                if (d->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) return;
+                if (busy) { Ui::Info(this, "Compiler Options cannot be changed while a build is running."); return; }
+                CompilerOptionStore^ chosen = d->Result;
+                CcsEdits^ edits = project->Edits == nullptr ? gcnew CcsEdits() : CcsEdits::Copy(project->Edits);
+                for each (CcsBaseConfig^ bc in b->Configs)
+                {
+                    CcsConfigEdits^ c = edits->For(bc->Name, true);
+                    Dictionary<String^, String^>^ was = c->Options;
+                    c->Options = gcnew Dictionary<String^, String^>();
+                    for each (CompilerOptionEntry^ o in ToolchainFile::Current->CompilerOptions)
+                    {
+                        String^ v = chosen->Value(bc->Name, o->Id);
+                        if (bc->DefinesInOptions && (o->Id == "c90.defines" || o->Id == "cpp11.defines"))
+                        {
+                            if (was != nullptr && was->ContainsKey(o->Id)) { if (!String::Equals(v, ccs->Value(bc->Name, o->Id))) c->Options[o->Id] = v; }
+                            continue;
+                        }
+                        if (!String::Equals(v, ccs->Value(bc->Name, o->Id))) c->Options[o->Id] = v;
+                    }
+                    // the defines typed in c90's (else cpp11's) Defines: the configuration's defines, as GRIDE's change
+                    if (bc->DefinesInOptions)
+                    {
+                        String^ before = shown->Value(bc->Name, "c90.defines");
+                        String^ after = chosen->Value(bc->Name, "c90.defines");
+                        if (String::Equals(before, after)) { before = shown->Value(bc->Name, "cpp11.defines"); after = chosen->Value(bc->Name, "cpp11.defines"); }
+                        if (!String::Equals(before, after) && (was == nullptr || (!was->ContainsKey("c90.defines") && !was->ContainsKey("cpp11.defines"))))
+                            c->Defines = CcsEditing::Diff(bc->Defines, CompilerOptionStore::Entries(after), b->Dir, false);
+                    }
+                }
+                SetCcsEdits(edits, b);
             }
             finally { delete d; }
         }
@@ -2335,10 +2839,12 @@ namespace Gride
 
         void OnConfigChanged(Object^ sender, EventArgs^ e)
         {
-            if (updatingCombos || project == nullptr || (project->IsReadOnly && !project->IsImported) || cboConfig->SelectedItem == nullptr) return;
+            if (updatingCombos || project == nullptr || (project->IsReadOnly && !project->IsImported && !project->IsCcs3) || cboConfig->SelectedItem == nullptr) return;
             project->ActiveConfiguration = safe_cast<String^>(cboConfig->SelectedItem);
-            if (project->IsImported) RememberCcsState(project);
+            if (project->IsImported || project->IsCcs3) RememberCcsState(project);
             else SaveProject();
+            // what the configuration builds: the tree's greyed files and main()'s mark follow it
+            if (project->TakesCcsEdits) RefreshTree();
             UpdatePropertyGrid();
             UpdateUi();
         }
@@ -2441,6 +2947,8 @@ namespace Gride
             if (busy || ProgramBusy()) return;
             GrideProject^ p = BuildProject();
             if (p == nullptr) { Ui::Info(this, NothingToBuild); return; }
+            String^ library = ProgramLauncher::LibraryRefusal(p);
+            if (library != nullptr) { ShowBottom(pageOutput); EnqueueOutput(library); SetStatus(library); return; }
             if (!BuildEngine::IsDebugConfig(p->ActiveConfig()->Name))
             {
                 // RIDE's refusal before anything is built
@@ -2715,9 +3223,9 @@ namespace Gride
             if (busy) return false;
             GrideProject^ p = BuildProject();
             if (p == nullptr) { Ui::Info(this, NothingToBuild); return false; }
-            if (p->IsReadOnly && !p->IsImported)
+            if (p->IsReadOnly && !p->IsImported && !p->IsCcs3)
             {
-                Ui::Info(this, "This project is read-only in GRIDE.");
+                Ui::Info(this, "GRIDE does not build this project.");
                 return false;
             }
             if (settings->SaveBeforeBuild && !SaveAll()) return false;
@@ -2759,6 +3267,7 @@ namespace Gride
             if (p->IsImported)
             {
                 job->Project = p->IsVs ? VsImporter::Read(p->FilePath, p->Vs->SolutionPath) : CcsImporter::Import(p->FilePath);
+                if (p->IsCcs) CcsImporter::ApplyEdits(job->Project, p->Edits);      // GRIDE's own changes, over CCS's files read afresh
                 job->Project->ActiveConfiguration = p->ActiveConfiguration;
                 job->Project->Toolchain = p->Toolchain;
                 if (p->IsVs) job->Project->Vs->StateFile = p->Vs->StateFile;
@@ -2780,6 +3289,10 @@ namespace Gride
                 if (p->BuildGroups != nullptr) job->Project->BuildGroups = gcnew List<String^>(p->BuildGroups);
                 if (p->Paths != nullptr) job->Project->Paths = gcnew Dictionary<String^, String^>(p->Paths, p->Paths->Comparer);
                 job->Project->CAsCpp = p->CAsCpp;
+                // a CCS 3.x project's: GRIDE's changes, which the block lays over the .pjt it reads again (2026-12-17)
+                job->Project->Edits = CcsEdits::Copy(p->Edits);
+                job->Project->Template = p->Template;
+                if (p->IsCcs3) job->Project->Ccs3Notes = gcnew List<String^>(p->Ccs3Notes);
                 job->Project->Normalize();
             }
             job->Settings = JsonClone<IdeSettings>(settings);
@@ -3228,7 +3741,7 @@ namespace Gride
         }
 
         // ---- output / error list (UI thread, timer driven)
-        void OnFlushTick(Object^ sender, EventArgs^ e) { FlushQueues(); }
+        void OnFlushTick(Object^ sender, EventArgs^ e) { FlushQueues(); MarkEntryPoints(false); }
 
         void FlushQueues()
         {

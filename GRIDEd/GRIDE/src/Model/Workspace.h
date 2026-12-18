@@ -15,6 +15,7 @@
 #pragma once
 #include "GrideProject.h"
 #include "CcsProjectReader.h"
+#include "CcsEdits.h"
 #include "VsProjectReader.h"
 
 namespace Gride { namespace Model {
@@ -344,6 +345,7 @@ namespace Gride { namespace Model {
             }
             if (p->ProgramArgs->Count > 0) e->SetList("programArgs", p->ProgramArgs);
             if (p->EmulateOnly) e->SetBool("emulateOnly", true);
+            // a CCS project's changes made in GRIDE are not here: they are in the file beside it (CcsEdits.h)
         }
 
         static void ReadImportedState(JsonValue^ e, GrideProject^ p)

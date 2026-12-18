@@ -52,12 +52,22 @@ struct Fake : FileSystem, Environment {
         for (std::map<std::string, std::string>::iterator it = files.begin(); it != files.end(); ++it) if (startsWith(it->first, f)) return true;
         return false;
     }
+    std::string unreadable;                            // a file there that cannot be read (locked)
     bool read(const std::string &path, std::string &bytes) {
-        if (!isFile(path)) return false;
+        if (!isFile(path) || (!unreadable.empty() && key(path) == key(unreadable))) return false;
         bytes = files[key(path)];
         return true;
     }
-    bool write(const std::string &path, const std::string &bytes) { put(path, bytes); return true; }
+    bool readOnly = false;                             // a folder that cannot be written (1.17's edits file)
+    bool write(const std::string &path, const std::string &bytes) { if (readOnly) return false; put(path, bytes); return true; }
+    bool remove(const std::string &path) { if (readOnly || !isFile(path)) return false; files.erase(key(path)); spelled.erase(key(path)); times.erase(key(path)); return true; }
+    bool move(const std::string &from, const std::string &to) {
+        if (readOnly || !isFile(from)) return false;
+        std::string b = files[key(from)];
+        remove(from);
+        put(to, b);
+        return true;
+    }
     long long modified(const std::string &path) { return isFile(path) ? times[key(path)] : 0; }
     std::vector<std::string> list(const std::string &folder) {
         std::vector<std::string> r;
@@ -893,6 +903,168 @@ void testProjectKeys() {
     equal(packed.program, "C:\\lib\\maths.lib", "plan: the library is what the build writes");
     Plan named = b.plan("{\"name\":\"demo\",\"template\":\"Library\",\"groups\":{\"Sources\":[\"a.c\"]}}");
     equal(named.program, "C:\\p\\out\\Debug\\Box\\demo.lib", "plan: a library project with no library named writes <name>.lib among the outputs");
+
+    // 1.16, the audit's I5: the keys the outlooks write - Grey's activeConfiguration, the project's indent and tabs
+    Plan written = b.plan("{\"name\":\"demo\",\"activeConfiguration\":\"Release\",\"indent\":2,\"tabs\":false,\"groups\":{\"Sources\":[\"main.c\"]}}");
+    check(written.runnable() && problemsOf(written).find("is not a key GRIDE reads") == std::string::npos,
+          "plan: activeConfiguration, indent and tabs are known keys: " + problemsOf(written));
+}
+
+// 1.17: GRIDE's own changes to a CCS 3.x project, kept in the outlook's workspace, laid over what the .pjt says - and a
+// configuration's own excludeFromBuild
+void testCcsEdits() {
+    const std::string pjt =
+        "; Code Composer Project File, Version 2.0 (do not modify or remove this line)\r\n\r\n"
+        "[Project Settings]\r\nProjectType=Executable\r\nCPUFamily=TMS320C67XX\r\nConfig=\"Debug\"\r\nConfig=\"Release\"\r\n\r\n"
+        "[Source Files]\r\nSource=\"main.c\"\r\nSource=\"old.c\"\r\nSource=\"spare.c\"\r\nSource=\"linker.cmd\"\r\n\r\n"
+        "[\"Compiler\" Settings: \"Debug\"]\r\nOptions=-g -i\"..\\include\\\" -i\"C:\\csl\\inc\" -d\"_DEBUG\" -d\"BOARD=2\"\r\n\r\n"
+        "[\"Compiler\" Settings: \"Release\"]\r\nOptions=-i\"..\\include\\\"\r\n\r\n"
+        "[\"spare.c\" Settings: \"Debug\"]\r\nExcludeFromBuild=true\r\n\r\n"
+        "[\"spare.c\" Settings: \"Release\"]\r\nExcludeFromBuild=true\r\n";
+    Json pro;
+    Words notes;
+    std::string problem;
+    check(ccs3AsPro(pjt, "C:\\w\\app\\app.pjt", pro, notes, problem), "edits: the .pjt reads: " + problem);
+    const std::string edits =
+        "{\"files\":{\"add\":[\"extra/util.c\",\"../libs/dsp.lib\"],\"remove\":[\"old.c\",\"gone.c\"]},"
+        "\"configurations\":{\"Debug\":{\"includes\":{\"add\":[\"extra\",\"../include/\"],\"remove\":[\"C:/csl/inc\"]},"
+        "\"defines\":{\"add\":[\"TRACE=1\"],\"remove\":[\"BOARD=2\"]},\"options\":{\"cpp11.opt\":\"-O1\"},\"exclude\":{\"add\":[\"main.c\"],\"remove\":[\"spare.c\"]}},"
+        "\"Release\":{\"defines\":{\"add\":[\"FAST\"]},\"libraries\":{\"add\":[\"C:/ti/mylib.lib\"],\"remove\":[\"../libs/dsp.lib\"]}}}}";
+    Words said;
+    check(applyCcsEdits(pro, "C:\\w\\app", edits, said, problem), "edits: they apply: " + problem);
+    const Json &src = pro.get("groups").get("Sources");
+    Words files;
+    for (size_t i = 0; i < src.size(); ++i) files.push_back(src.at(i).text());
+    equal(join(files, " "), "main.c spare.c linker.cmd extra/util.c", "edits: a file taken out of the project and one added, after CCS's");
+    check(!pro.has("libraries") && pro.get("configurations").get("Debug|tms6747").get("libs").size() == 1 &&
+          pro.get("configurations").get("Debug|tms6747").get("libs").at(0).text() == "../libs/dsp.lib",
+          "edits: a library added goes with the libraries - and Release, which does not link it, leaves it to Debug");
+    check(pro.get("configurations").get("Release|tms6747").get("libs").size() == 1 &&
+          pro.get("configurations").get("Release|tms6747").get("libs").at(0).text() == "C:/ti/mylib.lib", "edits: Release links a library of its own");
+    const Json &dbg = pro.get("configurations").get("Debug|tms6747"), &rel = pro.get("configurations").get("Release|tms6747");
+    Words inc;
+    for (size_t i = 0; i < dbg.get("includeDirs").size(); ++i) inc.push_back(dbg.get("includeDirs").at(i).text());
+    equal(join(inc, " "), "..\\include extra", "edits: CCS's folder kept (../include/ is ..\\include), one taken out, one added");
+    Words def;
+    for (size_t i = 0; i < dbg.get("defines").size(); ++i) def.push_back(dbg.get("defines").at(i).text());
+    equal(join(def, " "), "_DEBUG TRACE=1", "edits: a define taken out, one added");
+    check(rel.get("defines").size() == 1 && rel.get("defines").at(0).text() == "FAST" && rel.get("includeDirs").size() == 1,
+          "edits: Release has its own changes, and keeps CCS's folder");
+    equal(pro.get("options").get("debug").get("cpp11.opt").text(), "-O1", "edits: a Compiler Option of Debug's");
+    check(!pro.get("options").has("release"), "edits: Release's options are CCS's");
+    check(dbg.get("excludeFromBuild").size() == 1 && dbg.get("excludeFromBuild").at(0).text() == "main.c", "edits: Debug leaves main.c out");
+    check(!pro.has("excludeFromBuild") && rel.get("excludeFromBuild").size() == 1 && rel.get("excludeFromBuild").at(0).text() == "spare.c",
+          "edits: spare.c, which CCS leaves out of both, is built in Debug and left out of Release alone");
+    std::string s = join(said, " | ");
+    check(s.find("gone.c out of the project, and the CCS project no longer has it") != std::string::npos, "edits: a file to take out that is not there is said: " + s);
+    check(s.find("BOARD") == std::string::npos, "edits: what was there is not said");
+    Json same;
+    Words none;
+    check(ccs3AsPro(pjt, "C:\\w\\app\\app.pjt", same, none, problem) && applyCcsEdits(same, "C:\\w\\app", "", none, problem) &&
+          same.document() == [&] { Json p; Words n; std::string x; ccs3AsPro(pjt, "C:\\w\\app\\app.pjt", p, n, x); return p.document(); }(),
+          "edits: none leave the project as CCS says it");
+    check(!applyCcsEdits(same, "C:\\w\\app", "{not json", none, problem), "edits: changes that are no JSON are refused");
+
+    // through the planner, as an outlook asks for a build: the request's edits, and the configuration's own exclusions
+    Fake fs;
+    fs.put("C:\\w\\app\\app.pjt", pjt);
+    Project p;
+    std::string why;
+    check(readProject("C:\\w\\app\\app.pjt", fs, p, why, edits) && p.foreign, "edits: readProject takes them: " + why);
+    check(p.groups.size() == 1 && words(p.groups[0].entries) == "main.c|spare.c|linker.cmd|extra/util.c", "edits: the project read holds the files as changed");
+    Bench b;
+    b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\debugonly.c");
+    Plan d = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"debugonly.c\"]},\"configurations\":{\"Release|Box\":{\"excludeFromBuild\":[\"debugonly.c\"]}}}");
+    Plan r = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"debugonly.c\"]},\"configurations\":{\"Release|Box\":{\"excludeFromBuild\":[\"debugonly.c\"]}}}", "Release");
+    check(d.steps.size() == 5 && r.steps.size() == 3, "edits: a configuration's own excludeFromBuild leaves the file out of it alone - " +
+          std::to_string(d.steps.size()) + " and " + std::to_string(r.steps.size()) + " steps");
+}
+
+// 1.17, the user's "file beside the project": GRIDE's changes to a CCS project kept in .gride\\edits.json in its folder
+void testCcsEditsFile() {
+    equal(ccsEditsFile("C:\\w\\app\\app.pjt"), "C:\\w\\app\\.gride\\app.edits.json", "edits file: a .pjt's is named after it");
+    equal(ccsEditsFile("C:\\w\\Hello\\.project"), "C:\\w\\Hello\\.gride\\edits.json", "edits file: a CCS 7.4 project's, from its .project");
+    equal(ccsEditsFile("C:\\w\\Hello"), "C:\\w\\Hello\\.gride\\edits.json", "edits file: a CCS 7.4 project's, from its folder");
+    Fake fs;
+    const std::string file = "C:\\w\\Hello\\.gride\\edits.json";
+    std::string said, problem, back;
+    check(writeCcsEditsTo(fs, "C:\\w\\Hello", "Hello", "ccs7", "{}", said, problem) && !fs.isFile(file) && said.empty(), "edits file: no change, no file");
+    const std::string edits = "{\"configurations\":{\"Debug\":{\"includes\":{\"add\":[\"extra\"]}}}}";
+    check(writeCcsEditsTo(fs, "C:\\w\\Hello", "Hello", "ccs7", edits, said, problem) && fs.isFile(file) && said.find("kept in") != std::string::npos,
+          "edits file: written - " + said + problem);
+    std::string text;
+    fs.read(file, text);
+    check(text.find("\"gride\": \"ccs-edits\"") != std::string::npos && text.find("\"project\": \"Hello\"") != std::string::npos &&
+          text.find("\"kind\": \"ccs7\"") != std::string::npos, "edits file: says whose it is - " + text);
+    std::string error;
+    check(readCcsEditsFrom(fs, "C:\\w\\Hello\\.project", "Hello", "ccs7", back, problem) && Json::parse(back, error).write() == Json::parse(edits, error).write(),
+          "edits file: read back the same - " + back);
+    const long long when = fs.modified(file);
+    check(writeCcsEditsTo(fs, "C:\\w\\Hello", "Hello", "ccs7", edits, said, problem) && said.empty() && fs.modified(file) == when, "edits file: the same again is not written");
+    check(!readCcsEditsFrom(fs, "C:\\w\\Hello", "Other", "ccs7", back, problem) && back.empty() && problem.find("another project (Hello, ccs7)") != std::string::npos,
+          "edits file: another project's is not taken - " + problem);
+    fs.readOnly = true;
+    check(!writeCcsEditsTo(fs, "C:\\w\\Hello", "Hello", "ccs7", "{\"files\":{\"add\":[\"x.c\"]}}", said, problem) && problem.find("cannot be written") != std::string::npos,
+          "edits file: a folder that cannot be written is said - " + problem);
+    fs.readOnly = false;
+    fs.unreadable = file;
+    check(!writeCcsEditsTo(fs, "C:\\w\\Hello", "Hello", "ccs7", "{\"files\":{\"add\":[\"x.c\"]}}", said, problem) && problem.find("cannot be read") != std::string::npos &&
+          !fs.isFile(file + ".bad"), "edits file: one that cannot be read is neither put aside nor written over - " + problem);
+    fs.unreadable.clear();
+    fs.put(file, "{ not json");
+    check(!readCcsEditsFrom(fs, "C:\\w\\Hello", "Hello", "ccs7", back, problem) && problem.find("is not JSON") != std::string::npos, "edits file: unreadable is said - " + problem);
+    check(writeCcsEditsTo(fs, "C:\\w\\Hello", "Hello", "ccs7", edits, said, problem) && fs.isFile(file + ".bad") && said.find(".bad") != std::string::npos,
+          "edits file: unreadable is kept as .bad, never written over - " + said);
+    std::string bad;
+    fs.read(file + ".bad", bad);
+    equal(bad, "{ not json", "edits file: .bad holds what was there");
+    check(writeCcsEditsTo(fs, "C:\\w\\Hello", "Hello", "ccs7", "{}", said, problem) && !fs.isFile(file) && said.find("taken away") != std::string::npos,
+          "edits file: every change taken back, the file is taken away - " + said);
+    // the planner of a .pjt reads it when the request gives none, and the request's win when it does
+    Bench b;
+    b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\spare.c");
+    b.fs.put("C:\\p\\app.pjt", "; Code Composer Project File, Version 2.0\r\n[Project Settings]\r\nProjectType=Executable\r\nCPUFamily=TMS320C67XX\r\n"
+             "Config=\"Debug\"\r\nConfig=\"Release\"\r\n\r\n[Source Files]\r\nSource=\"main.c\"\r\nSource=\"spare.c\"\r\n");
+    Request q;
+    q.project = "C:\\p\\app.pjt";
+    q.configuration = "Debug";
+    q.target = "box";
+    // (the tests' toolchain builds no tms6747, so the plan stops after reading: its notes say what it read)
+    b.fs.put("C:\\p\\.gride\\app.edits.json", "garbage");
+    Plan g = Workspace::load(b.paths, b.fs, b.fs).plan(q);
+    check(words(g.notes).find("app.edits.json is not JSON") != std::string::npos, "edits file: the plan of a .pjt reads it, and says one that is not JSON - " + words(g.notes));
+    q.edits = "{}";
+    Plan h = Workspace::load(b.paths, b.fs, b.fs).plan(q);
+    check(words(h.notes).find("edits.json") == std::string::npos, "edits file: the request's edits stand before the file's");
+    q.edits.clear();
+    check(writeCcsEditsTo(b.fs, "C:\\p\\app.pjt", "other", "ccs3", "{\"files\":{\"add\":[\"x.c\"]}}", said, problem), "edits file: one of another name written over .bad");
+    Plan o = Workspace::load(b.paths, b.fs, b.fs).plan(q);
+    check(words(o.notes).find("another project (other, ccs3), not of app") != std::string::npos, "edits file: the plan takes no other project's - " + words(o.notes));
+}
+
+// 1.16, the audit's I6 and I17: the settings file read is the one Paths names - the one the outlook loaded, beside
+// GRIDE.exe in a portable copy - and its "compilerOptions" bring no note
+void testSettingsFile() {
+    Bench b;
+    b.fs.put("C:\\p\\main.c");
+    b.fs.put("D:\\shared\\inc\\x.h");
+    b.fs.put("C:\\elsewhere\\y.h");
+    b.fs.put("C:\\u\\settings.json", "{\"includes\":[\"C:\\\\elsewhere\"]}");
+    b.fs.put("D:\\portable\\settings.json", "{\"includes\":[\"D:\\\\shared\\\\inc\"],\"compilerOptions\":{\"cc.opt\":\"-O2\"}}");
+    const std::string pro = "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}}";
+    b.paths.settings = "D:\\portable\\settings.json";
+    Plan portable = b.plan(pro);
+    check(portable.runnable() && !portable.steps.empty(), "settings file: the plan is made: " + problemsOf(portable));
+    const std::string cc = portable.steps.empty() ? std::string() : line(portable.steps.front());
+    check(cc.find("D:\\shared\\inc") != std::string::npos && cc.find("elsewhere") == std::string::npos,
+          "settings file: the shared include folder is the named file's: " + cc);
+    const std::string notes = join(portable.notes, " | ");
+    check(notes.find("compilerOptions") == std::string::npos, "settings file: its compilerOptions bring no note: " + notes);
+    b.paths.settings = "C:\\u\\settings.json";
+    Plan other = b.plan(pro);
+    const std::string cc2 = other.steps.empty() ? std::string() : line(other.steps.front());
+    check(cc2.find("elsewhere") != std::string::npos && cc2.find("D:\\shared\\inc") == std::string::npos,
+          "settings file: another file named, its folder is given instead: " + cc2);
 }
 
 void testLog() {
@@ -1307,6 +1479,9 @@ int main(int argc, char **argv) {
     testNamesAndCppRule();
     testLog();
     testProjectKeys();
+    testSettingsFile();
+    testCcsEdits();
+    testCcsEditsFile();
     testStamps();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

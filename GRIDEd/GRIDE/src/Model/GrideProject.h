@@ -8,7 +8,8 @@
 //      Project1\src\*.c             <- sources, stored as "src/main.c" (group src)
 //      Project1\inc\*.h             <- headers (group inc); "include": ["inc"]
 //  A read-only project imported from Code Composer Studio 7.4 uses the same
-//  class (Kind = "ccs7", IsReadOnly = true) - see CcsProjectReader.h.
+//  class (Kind = "ccs7", IsReadOnly = true: its files are never written) - see
+//  CcsProjectReader.h; GRIDE's own changes to it are kept beside it (CcsEdits.h).
 //
 //  **One .pro format for the three outlooks** (2026-10-20): White's, which is
 //  RIDE's - "groups" (a folder each, a list of files or { files, toolchain }),
@@ -177,6 +178,7 @@ namespace Gride { namespace Model {
             IsReadOnly = false;
             Ccs = nullptr;
             Vs = nullptr;
+            CcsBase = nullptr;
             raw = nullptr;
             IsDirty = false;
             FilesEdited = false;
@@ -268,6 +270,59 @@ namespace Gride { namespace Model {
         property List<String^>^ Ccs3Notes;    // what GRIDE does not honour of the .pjt, as the block said it
         // a project read from another IDE's files, shown and built but never written (CCS, Visual Studio)
         property bool IsImported { bool get() { return IsCcs || IsVs; } }
+        // **A CCS project's own changes** (2026-12-17, the user's "keep changes in workspace"): the project as the CCS files
+        // alone say it, read beside this one. Its include folders, defines, libraries, Compiler Options, files and their
+        // exclusions are changed here, in this model; what differs from CcsBase is kept in .gride\edits.json beside it
+        // (CcsEdits.h) and laid over the CCS files at the next open. Null for every other project.
+        property GrideProject^ CcsBase;
+        property bool TakesCcsEdits { bool get() { return (IsCcs || IsCcs3) && CcsBase != nullptr; } }
+        // the file beside it has been read into this model (CcsEdits::Load)
+        property bool CcsEditsRead;
+        // its changes could not be written to that file: they are this model's alone until GRIDE closes, and a reload
+        // carries them over in place of the file's
+        property bool CcsEditsUnkept;
+        // a CCS 7.4/5.5 configuration that makes a library (artifactExtension "lib", or a ...staticLib artefact): the
+        // .lib its objects are archived into; null for one that makes a program
+        String^ CcsLibraryName(String^ config)
+        {
+            if (!IsCcs || Ccs == nullptr || Ccs->Reading == nullptr) return nullptr;
+            CcsConfig^ c = Ccs->Reading->Config(String::Compare(config, "Release", true) != 0);
+            return c != nullptr && c->IsLibrary ? c->LibraryName : nullptr;
+        }
+        // the folder a CCS project shows a file under: CCS 7.4's by where it lies, a .pjt's Sources
+        String^ CcsFolderFor(String^ abs)
+        {
+            if (IsCcs3) return "Sources";
+            String^ rel = ToRelative(abs);
+            if (Path::IsPathRooted(rel) || rel->StartsWith("..")) return "(linked)";
+            String^ folder = Path::GetDirectoryName(rel->Replace(L'/', L'\\'));
+            return String::IsNullOrEmpty(folder) ? "(project root)" : folder->Replace(L'\\', L'/');
+        }
+        static bool IsLinkable(String^ path)
+        {
+            return PathUtil::HasExtension(path, ".lib") || PathUtil::HasExtension(path, ".a") || PathUtil::HasExtension(path, ".obj");
+        }
+        // a CCS project's file left out of one configuration, or built there again
+        void SetExcludedIn(String^ abs, String^ configName, bool excluded)
+        {
+            String^ rel = ToRelative(abs)->Replace(L'/', L'\\');
+            List<String^>^ own;
+            if (!ExcludedByConfig->TryGetValue(configName, own)) { own = gcnew List<String^>(); ExcludedByConfig[configName] = own; }
+            if (excluded) { if (!IsExcludedIn(abs, configName)) own->Add(rel); }
+            else
+            {
+                // left out everywhere: built here, and still left out of the others
+                if (IsExcluded(abs))
+                {
+                    SetExcluded(abs, false);
+                    for each (BuildConfiguration^ c in Configurations)
+                        if (String::Compare(c->Config, configName, true) != 0) SetExcludedIn(abs, c->Config, true);
+                }
+                for (int i = own->Count - 1; i >= 0; i--)
+                    if (String::Compare(own[i]->Replace(L'/', L'\\'), rel, true) == 0) own->RemoveAt(i);
+            }
+            IsDirty = true;
+        }
         // the report lines of an imported project, for the Output pane
         List<String^>^ ImportReportLines()
         {
@@ -434,6 +489,7 @@ namespace Gride { namespace Model {
 
         bool AddFile(String^ abs, String^ folderName)
         {
+            if (TakesCcsEdits) return AddCcsFile(abs);
             if (IsReadOnly || ContainsFile(abs)) return false;
             if (String::IsNullOrEmpty(folderName)) folderName = DefaultFolderFor(abs);
             ProjectFolder^ f = GetOrAddFolder(folderName);
@@ -449,8 +505,51 @@ namespace Gride { namespace Model {
             return true;
         }
 
+        // a CCS project's file added here: shown where CCS would show it; a library or object is linked by every
+        // configuration besides (its Libraries), as CCS links one lying in the project
+        bool AddCcsFile(String^ abs)
+        {
+            bool added = false;
+            if (IsLinkable(abs))
+                for each (BuildConfiguration^ c in Configurations)
+                {
+                    bool there = false;
+                    for each (String^ l in c->Libs) if (PathUtil::SamePath(ToAbsolute(l), abs)) there = true;
+                    if (!there) { c->Libs->Add(ToRelative(abs)->Replace(L'\\', L'/')); added = true; }
+                }
+            if (!ContainsFile(abs))
+            {
+                ProjectFolder^ f = GetOrAddFolder(CcsFolderFor(abs));
+                String^ rel = ToRelative(abs)->Replace(L'\\', L'/');
+                f->Files->Add(rel);
+                if (IsCcs3) f->Entries->Add(rel);
+                added = true;
+            }
+            if (added) IsDirty = true;
+            return added;
+        }
+
+        bool RemoveCcsFile(String^ abs)
+        {
+            bool removed = false;
+            for each (ProjectFolder^ f in Folders)
+            {
+                for (int i = f->Files->Count - 1; i >= 0; i--)
+                    if (PathUtil::SamePath(ToAbsolute(f->Files[i]), abs)) { f->Files->RemoveAt(i); removed = true; }
+                for (int i = f->Entries->Count - 1; i >= 0; i--)
+                    if (PathUtil::SamePath(ToAbsolute(f->Entries[i]), abs)) f->Entries->RemoveAt(i);
+            }
+            if (IsLinkable(abs))
+                for each (BuildConfiguration^ c in Configurations)
+                    for (int i = c->Libs->Count - 1; i >= 0; i--)
+                        if (PathUtil::SamePath(ToAbsolute(c->Libs[i]), abs)) { c->Libs->RemoveAt(i); removed = true; }
+            if (removed) IsDirty = true;
+            return removed;
+        }
+
         bool RemoveFile(String^ abs)
         {
+            if (TakesCcsEdits) return RemoveCcsFile(abs);
             if (IsReadOnly) return false;
             // a named entry is taken out; a file a pattern gives goes into "exclude"
             GrideBlock::BlockEntries^ a = nullptr;
@@ -588,6 +687,15 @@ namespace Gride { namespace Model {
         // ---- load / save --------------------------------------------------------
         static GrideProject^ Load(String^ path)
         {
+            GrideProject^ p = LoadOne(path);
+            // a .pjt's changes made in GRIDE are measured against the project as the .pjt alone says it
+            if (p->IsCcs3) p->CcsBase = LoadOne(path);
+            return p;
+        }
+
+    private:
+        static GrideProject^ LoadOne(String^ path)
+        {
             // a CCS 3.x project (.pjt) is read by the block as the .pro it means, and is opened read-only
             List<String^>^ ccs3 = nullptr;
             JsonValue^ j;
@@ -673,7 +781,19 @@ namespace Gride { namespace Model {
                 p->BuildGroups->Add(p->FindFolder("Sources")->Name);
             }
             p->Options->FromJson(j->GetObject("options"));
-            if (ccs3 != nullptr) { p->Kind = "ccs3"; p->IsReadOnly = true; p->Ccs3Notes = ccs3; }
+            if (ccs3 != nullptr)
+            {
+                p->Kind = "ccs3"; p->IsReadOnly = true; p->Ccs3Notes = ccs3;
+                // its per-configuration exclusions, and its own libraries as every configuration's: the Libraries field edits
+                // what a configuration links (CcsEdits.h), as a CCS 7.4 project's
+                for each (BuildConfiguration^ c in p->Configurations)
+                {
+                    JsonValue^ e = cfgs == nullptr ? nullptr : cfgs->GetObject(c->Key);
+                    if (e != nullptr && e->Has("excludeFromBuild")) p->ExcludedByConfig[c->Config] = e->GetStringList("excludeFromBuild");
+                    c->Libs->InsertRange(0, p->Libraries);
+                }
+                p->Libraries->Clear();
+            }
             JsonValue^ ft = j->GetObject("folderToolchains");
             if (ft != nullptr)
                 for each (String^ name in ft->KeyNames)
@@ -686,6 +806,7 @@ namespace Gride { namespace Model {
             return p;
         }
 
+    public:
         JsonValue^ ToJson()
         {
             // start from the file we loaded so unknown keys survive a save (White's "indent", "tabs", "open")

@@ -130,7 +130,7 @@ stdio/*.cpp
 -stdio/_snprintf.cpp
 -stdio/_vsnprintf.cpp
 # setvbuf and setbuf are c\setvbuf.cpp (the stream layer's buffer), fgetpos and fsetpos c\fpos.cpp, tmpnam
-# c\tmpnam.cpp and the vscanf three c\vscanf.cpp (RTS6x 1.4 has its own)
+# c\tmpnam.cpp and the vscanf three c\vscanf.cpp, c\vfscanf.cpp and c\vsscanf.cpp (RTS6x 1.4 has its own)
 -stdio/setvbuf.cpp
 -stdio/setbuf.cpp
 -stdio/fgetpos.cpp

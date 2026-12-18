@@ -1,0 +1,108 @@
+printf -42 abc  3.14 ff z|
+fprintf 1099511627776 0000000000000000
+printf_s 3 three
+printf_s answered 17
+fprintf_s 4
+fprintf_s answered 12
+sprintf          7 [7-seven\x00########]
+snprintf over   10 [abcdefg\x00########]
+snprintf fill    7 [abcdefg\x00########]
+snprintf fit     3 [abc\x00############]
+snprintf count 6
+_snprintf over  -1 [abcdefgh########]
+_snprintf full   8 [abcdefgh########]
+_snprintf fit    3 [abc\x00############]
+vsnprintf        7 [12345\x00##########]
+vsprintf         5 [00042\x00##########]
+_scprintf 6 _vscprintf 9
+sprintf_s        6 [safe|9\x00#########]
+_snprintf_s tr  -1 [abcdefg\x00########]
+_snprintf_s 3   -1 [abc\x00############]
+_snprintf_s fit   3 [abc\x00############]
+sscanf 4 12 34 word 2.5
+vsscanf 1 77
+sscanf_s 2 88 abc
+fscanf 3 5 six 7.25
+fscanf_s 1 5
+wprintf 5 wide
+fwprintf 6
+wprintf_s 7
+wprintf_s answered 12
+fwprintf_s eight
+fwprintf_s answered 17
+fputws beside wprintf
+!
+swprintf         7 [8-eight\x00########]
+swprintf over   -1 [abcde\x00##########]
+_snwprintf over  -1 [abcdef##########]
+_snwprintf fit   3 [abc\x00############]
+swprintf_s       2 [99\x00#############]
+_snwprintf_s tr  -1 [abcde\x00##########]
+_scwprintf 5
+swscanf 2 31 41
+_vsnprintf_s without a buffer 0, _vsnwprintf_s 0
+s fits           2 [hello\x00######]
+  i 5
+s exact          2 [hello\x00######]
+  i 5
+s over           0 [\x00ell########]
+  i -9
+s size 1         0 [\x00###########]
+  i -9
+s size 0         0 [############]
+s over at end   -1 [\x00e##########]
+3s               1 [hel\x00########]
+  i -9
+9s size 4        0 [\x00el#########]
+  i -9
+d s over d       1 [\x00e##########]
+  j 7 i -9
+c 1              1 [x###########]
+3c 3             1 [xyz#########]
+3c 2            -1 [\x00y##########]
+3c 2 more        0 [\x00y##########]
+  i -9
+set fits         2 [abc\x00########]
+  i 123
+set over         0 [\x00b##########]
+  i -9
+set size 1       0 [\x00###########]
+  i -9
+two a            2 [ab\x00#########]
+two c            2 [cd\x00#########]
+  n 5
+second over a    1 [ab\x00#########]
+second over c    1 [\x00d##########]
+n after          3 [abcdef\x00#####]
+  i 12 n 9 j 7
+input ends       1 [############]
+  i 5
+empty           -1 [############]
+ls fits          2 [wide\x00#######]
+  i 3
+ls over          0 [\x00i##########]
+  i -9
+S over           0 [\x00i##########]
+  i -9
+S fits           2 [wide\x00#######]
+  i 3
+w s fits         2 [hello\x00######]
+  i 5
+w s over         0 [\x00el#########]
+  i -9
+w hs over        0 [\x00e##########]
+  i -9
+w hs fits        2 [hello\x00######]
+  i 5
+w 2c 1           0 [\x00###########]
+w set over       0 [\x00###########]
+  i -9
+fscanf_s fits    2 [word\x00#######]
+  i 42
+fscanf_s over    0 [\x00a##########]
+fscanf after     1 [l\x00##########]
+fwscanf          0 [############]
+  i -9
+fwscanf_s over   0 [\x00\x6472##########]
+fwscanf_s after   1 [\x2032\x6174\x6c69\x330a\x2031\x6977\x6564\x00####]
+exit 0

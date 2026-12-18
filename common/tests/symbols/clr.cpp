@@ -26,6 +26,96 @@ public:
 static int failures = 0;
 static void Expect(bool ok, String^ what) { Console::WriteLine((ok ? "ok    " : "FAIL  ") + what); if (!ok) ++failures; }
 
+// a configuration that leaves out the files whose names hold "test"
+ref class LeavesOutTests {
+public:
+    static bool Builds(String^ path) { return IO::Path::GetFileName(path)->IndexOf("test", StringComparison::OrdinalIgnoreCase) < 0; }
+};
+
+static String^ Marks(System::Collections::Generic::List<GrideSymbols::EntryPoint^>^ m)
+{
+    String^ s = String::Empty;
+    for each (GrideSymbols::EntryPoint^ e in m) s += (s->Length > 0 ? ", " : "") + IO::Path::GetFileName(e->File) + ":" + e->Line + (e->Built ? "" : " (not built)");
+    return s->Length > 0 ? s : "none";
+}
+
+// **Which file holds main** (the project tree's mark, 2026-12-17): ProjectSymbols::EntryPoints over projects of a few
+// files each, their texts given as an editor gives them - nothing on disk
+static void EntryPoints()
+{
+    typedef System::Collections::Generic::List<GrideSymbols::EntryPoint^> Marks_t;
+    String^ dir = IO::Path::Combine(IO::Path::GetTempPath(), "gride-entry");
+    String^ app = IO::Path::Combine(dir, "app.c");
+    String^ util = IO::Path::Combine(dir, "util.c");
+    String^ util_h = IO::Path::Combine(dir, "util.h");
+    String^ prog = IO::Path::Combine(dir, "prog.cpp");
+    String^ test = IO::Path::Combine(dir, "test_main.c");
+    String^ win = IO::Path::Combine(dir, "winapp.cpp");
+    GrideSymbols::ProjectSymbols^ s = gcnew GrideSymbols::ProjectSymbols();
+    s->SetText(app, "#include \"util.h\"\n\nint main(void)\n{\n    return twice(21) - 42;\n}\n");
+    s->SetText(util, "#include \"util.h\"\nint twice(int x) { return 2 * x; }\n");
+    s->SetText(util_h, "int main(void);\nint twice(int x);\n");
+
+    // one main
+    Marks_t^ m = s->EntryPoints(gcnew array<String^>{ app, util, util_h }, nullptr, "Debug", false);
+    Expect(m->Count == 1 && m[0]->File == app && m[0]->Line == 3 && m[0]->Column == 4 && m[0]->Name == "main" && m[0]->Built &&
+           m[0]->Tip == "main() at line 3 - where the program starts", "one main: " + Marks(m) + " - " + (m->Count > 0 ? m[0]->Tip : ""));
+    Expect(GrideSymbols::EntryPoint::Of(m, app->Replace(L'\\', L'/')->ToUpperInvariant()) == m[0] && GrideSymbols::EntryPoint::Of(m, util) == nullptr,
+           "the mark found by its file, in any case and with either slash");
+
+    // main in a .cpp
+    s->SetText(prog, "#include <cstdio>\nnamespace { int helper() { return 1; } }\n\nint main(int argc, char **argv)\n{\n    return helper();\n}\n");
+    m = s->EntryPoints(gcnew array<String^>{ prog }, nullptr, "Debug", false);
+    Expect(m->Count == 1 && m[0]->File == prog && m[0]->Line == 4, "main in a .cpp: " + Marks(m));
+
+    // a declaration only - util.h's prototype - and a call are not a definition
+    s->SetText(util, "#include \"util.h\"\nint twice(int x) { return 2 * x; }\nint again(void) { return main(); }\n");
+    m = s->EntryPoints(gcnew array<String^>{ util, util_h }, nullptr, "Debug", false);
+    Expect(m->Count == 0, "a prototype and a call, no definition: " + Marks(m));
+
+    // two mains, both built: each marked, and the tip says the link will find two
+    m = s->EntryPoints(gcnew array<String^>{ app, util, util_h, prog }, nullptr, "Debug", false);
+    Expect(m->Count == 2 && m[0]->File == app && m[1]->File == prog && m[0]->Built && m[1]->Built &&
+           m[0]->Tip->Contains("Debug builds 2 files") && m[0]->Tip->Contains("more than one"), "two mains: " + Marks(m) + " - " + (m->Count > 0 ? m[0]->Tip : ""));
+
+    // a main in a file the configuration leaves out: marked too, after the one it builds, and the tips say which
+    s->SetText(test, "int main(void) { return 0; }\n");
+    GrideSymbols::BuiltFile^ release = gcnew GrideSymbols::BuiltFile(&LeavesOutTests::Builds);
+    m = s->EntryPoints(gcnew array<String^>{ test, app, util, util_h }, release, "Release", false);
+    Expect(m->Count == 2 && m[0]->File == app && m[0]->Built && m[1]->File == test && !m[1]->Built,
+           "a main in a file Release leaves out: " + Marks(m));
+    Expect(m->Count == 2 && m[0]->Tip == "main() at line 3 - where the program starts: of the 2 files that define an entry point, Release builds this one" &&
+           m[1]->Tip == "main() at line 1 - one of 2 files that define an entry point; Release does not build this one",
+           "the tips: " + (m->Count == 2 ? m[0]->Tip + " | " + m[1]->Tip : ""));
+    m = s->EntryPoints(gcnew array<String^>{ test, util }, release, "Release", false);
+    Expect(m->Count == 1 && !m[0]->Built && m[0]->Tip == "main() at line 1 - but Release does not build this file", "only a left-out main: " + (m->Count > 0 ? m[0]->Tip : ""));
+
+    // a library project has no mark, whatever its files hold
+    m = s->EntryPoints(gcnew array<String^>{ app, util }, nullptr, "Debug", true);
+    Expect(m->Count == 0, "a library: " + Marks(m));
+
+    // Windows' entry points; a method named main, a static main and TI's c_int00 are none
+    s->SetText(win, "#include <windows.h>\nstruct App { int main(); };\nint App::main() { return 0; }\nstatic int main(void) { return 1; }\n"
+                    "void c_int00(void) { }\nint WINAPI WinMain(HINSTANCE i, HINSTANCE p, LPSTR c, int n)\n{\n    return 0;\n}\n");
+    m = s->EntryPoints(gcnew array<String^>{ win }, nullptr, "Debug", false);
+    Expect(m->Count == 1 && m[0]->Name == "WinMain" && m[0]->Line == 6 && m[0]->Tip->StartsWith("WinMain() at line 6"), "WinMain counts, App::main, a static main and c_int00 do not: " + Marks(m));
+
+    // a main in a file of no project (one opened on its own) is not this project's
+    m = s->EntryPoints(gcnew array<String^>{ util, util_h }, nullptr, "Debug", false);
+    Expect(m->Count == 0, "the project's own files only: " + Marks(m));
+
+    // the mark follows an edit: main typed into util.c, then taken out of app.c
+    Marks_t^ before = s->EntryPoints(gcnew array<String^>{ app, util, util_h }, nullptr, "Debug", false);
+    int changes = s->Changes;
+    Expect(s->SetText(util, "int twice(int x) { return 2 * x; }\n\nint main(void) { return twice(0); }\n") && s->Changes != changes, "main typed into util.c changes the index");
+    m = s->EntryPoints(gcnew array<String^>{ app, util, util_h }, nullptr, "Debug", false);
+    Expect(m->Count == 2 && !GrideSymbols::EntryPoint::Same(before, m), "and it is marked: " + Marks(m));
+    s->SetText(app, "int unused(void) { return 0; }\n");
+    m = s->EntryPoints(gcnew array<String^>{ app, util, util_h }, nullptr, "Debug", false);
+    Expect(m->Count == 1 && m[0]->File == util && m[0]->Line == 3 && m[0]->Tip == "main() at line 3 - where the program starts", "app.c's main taken out: " + Marks(m));
+    Expect(GrideSymbols::EntryPoint::Same(m, s->EntryPoints(gcnew array<String^>{ util, app }, nullptr, "Debug", false)), "asked again, the same marks");
+}
+
 int main(array<String^>^)
 {
     String^ dir = IO::Path::GetFullPath("cases");
@@ -133,6 +223,7 @@ int main(array<String^>^)
     int start;
     Expect(GrideSymbols::ProjectSymbols::WordAt("  total += sum;", 4, start) == "total" && start == 2, "the name at a character");
     Expect(GrideSymbols::ProjectSymbols::WordAt("x = 10;", 5, start) == nullptr, "no name in a number");
+    EntryPoints();
     Console::WriteLine(failures == 0 ? "clr: as expected" : "clr: " + failures + " failed");
     return failures == 0 ? 0 : 1;
 }

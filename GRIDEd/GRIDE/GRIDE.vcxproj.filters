@@ -80,6 +80,9 @@
     <ClInclude Include="src\Model\BuildConfiguration.h">
       <Filter>Source\Model</Filter>
     </ClInclude>
+    <ClInclude Include="src\Model\CcsEdits.h">
+      <Filter>Source\Model</Filter>
+    </ClInclude>
     <ClInclude Include="src\Model\CcsReading.h">
       <Filter>Source\Model</Filter>
     </ClInclude>

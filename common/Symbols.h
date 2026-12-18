@@ -51,6 +51,44 @@ namespace GrideSymbols {
         bool Declaration;     // or declared (a prototype, an extern)
     };
 
+    // **A file of the project where the program starts** (the user, 2026-12-17: "Among many files, how could we find
+    // which .c file contains the main() function, the entry point to the project?", and their choice: "Mark it in the
+    // project tree"): the project tree's mark, its tip, and where a double-click goes. ProjectSymbols::EntryPoints.
+    public ref class EntryPoint
+    {
+    public:
+        System::String^ File;
+        int Line;             // 1-based
+        int Column;           // 0-based
+        System::String^ Name; // main, wmain, WinMain, wWinMain, _tmain or _tWinMain
+        bool Built;           // the active configuration builds the file
+        System::String^ Tip;  // the mark's tooltip: the name, its line, and what the configuration does with it
+
+        // the same marks, so a tree is touched only when one changed
+        static bool Same(System::Collections::Generic::List<EntryPoint^>^ a, System::Collections::Generic::List<EntryPoint^>^ b)
+        {
+            if (a == nullptr || b == nullptr) return a == b;
+            if (a->Count != b->Count) return false;
+            for (int i = 0; i < a->Count; ++i)
+                if (!System::String::Equals(a[i]->File, b[i]->File, System::StringComparison::OrdinalIgnoreCase) || a[i]->Line != b[i]->Line ||
+                    a[i]->Column != b[i]->Column || a[i]->Built != b[i]->Built || !System::String::Equals(a[i]->Tip, b[i]->Tip)) return false;
+            return true;
+        }
+
+        // the mark of `path` in `marks`, or null
+        static EntryPoint^ Of(System::Collections::Generic::List<EntryPoint^>^ marks, System::String^ path)
+        {
+            if (marks == nullptr || System::String::IsNullOrEmpty(path)) return nullptr;
+            System::String^ k = path->Replace(L'/', L'\\');
+            for each (EntryPoint^ e in marks)
+                if (System::String::Equals(e->File->Replace(L'/', L'\\'), k, System::StringComparison::OrdinalIgnoreCase)) return e;
+            return nullptr;
+        }
+    };
+
+    // whether the active configuration builds a file of the project (its full path)
+    public delegate bool BuiltFile(System::String^ path);
+
     public ref class ProjectSymbols
     {
     public:
@@ -334,6 +372,61 @@ namespace GrideSymbols {
                 parent->DropDownItems->Add(row);
                 ++shown;
             }
+        }
+
+        // **Which files of a project hold main** (2026-12-17, the project tree's mark in the three outlooks): the files
+        // among `files` - the project's, as the outlook lists them - where the index holds the definition of an entry
+        // point (SymbolScan.h's entryPoints: main, wmain, WinMain ...; a definition, not a prototype or a call), one
+        // mark a file at its first. `built` says which the active configuration, `config`, builds (null: all of them);
+        // those come first, then the others, each by path. A library project has none (`library`): it has no entry
+        // point, and a test main left in it is not where anything starts. Nothing is read: the index is asked, as it
+        // is kept current in the background and after a pause in typing, so the marks follow an edit as it does.
+        System::Collections::Generic::List<EntryPoint^>^ EntryPoints(System::Collections::Generic::IEnumerable<System::String^>^ files,
+                                                                      BuiltFile^ built, System::String^ config, bool library)
+        {
+            System::Collections::Generic::List<EntryPoint^>^ marks = gcnew System::Collections::Generic::List<EntryPoint^>();
+            if (library || files == nullptr) return marks;
+            System::Collections::Generic::Dictionary<System::String^, bool>^ own =
+                gcnew System::Collections::Generic::Dictionary<System::String^, bool>(System::StringComparer::OrdinalIgnoreCase);
+            for each (System::String^ f in files)
+                if (!System::String::IsNullOrEmpty(f)) own[f->Replace(L'/', L'\\')] = true;
+            std::vector<gride::symbols::Place> found;
+            index_->entryPoints(found);
+            System::Collections::Generic::List<EntryPoint^>^ others = gcnew System::Collections::Generic::List<EntryPoint^>();
+            System::String^ lastFile = nullptr;
+            for (std::size_t k = 0; k < found.size(); ++k)
+            {
+                System::String^ file = FromUtf8(found[k].file);
+                if (!own->ContainsKey(file->Replace(L'/', L'\\'))) continue;          // an open file of no project, a header read for F12
+                if (System::String::Equals(file, lastFile, System::StringComparison::OrdinalIgnoreCase)) continue;   // a file's first
+                lastFile = file;
+                EntryPoint^ e = gcnew EntryPoint();
+                e->File = file;
+                e->Line = found[k].symbol.line;
+                e->Column = found[k].symbol.column;
+                e->Name = gcnew System::String(found[k].symbol.name.c_str());
+                bool b = true;
+                if (built != nullptr) { try { b = built(file); } catch (System::Exception^) { b = true; } }
+                e->Built = b;
+                (b ? marks : others)->Add(e);
+            }
+            const int inBuild = marks->Count;
+            marks->AddRange(others);
+            System::String^ cfg = System::String::IsNullOrWhiteSpace(config) ? "the active configuration" : config;
+            for each (EntryPoint^ e in marks)
+            {
+                System::String^ head = e->Name + "() at line " + e->Line;
+                if (marks->Count == 1)
+                    e->Tip = e->Built ? head + " - where the program starts"
+                                      : head + " - but " + cfg + " does not build this file";
+                else if (!e->Built)
+                    e->Tip = head + " - one of " + marks->Count + " files that define an entry point; " + cfg + " does not build this one";
+                else if (inBuild == 1)
+                    e->Tip = head + " - where the program starts: of the " + marks->Count + " files that define an entry point, " + cfg + " builds this one";
+                else
+                    e->Tip = head + " - " + cfg + " builds " + inBuild + " files that define an entry point, and the link will find more than one";
+            }
+            return marks;
         }
 
         // **The headers a file includes**, found as the outlook finds them, read in - to `depth` levels, 64 in all; how

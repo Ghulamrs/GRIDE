@@ -1,0 +1,19 @@
+  ~Noisy in cl's thrower
+  ~Noisy in main's try
+main caught cl's Failure 10
+  ~Noisy in main's thrower
+  ~Noisy in cl's catcher
+cl caught main's: 11
+  ~Noisy in cl's thrower
+  ~Noisy in main's try
+main caught cl's Derived 20 21
+  ~Noisy in main's thrower
+  ~Noisy in cl's catcher
+cl caught main's: 45
+  ~Noisy in cl's thrower
+  ~Noisy in main's try
+main caught cl's something else
+  ~Noisy in main's thrower
+  ~Noisy in cl's catcher
+cl caught main's: 1033
+exit 0

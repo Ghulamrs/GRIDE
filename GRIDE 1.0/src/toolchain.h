@@ -83,6 +83,8 @@ struct TiLink {
     std::vector<std::string> libraries;     // -l, libc.a already mapped to rts6740_elf_eh.lib
     int romModel;                           // 1 --rom_model, 0 --ram_model, -1 unsaid
     std::vector<std::string> assembly;      // the configuration's .asm and .s sources, absolute: asm6x makes each an object
+    // A CCS library configuration's .lib, absolute (2026-12-17): the objects are archived into it by ar6x, nothing linked.
+    std::string library;
 
     TiLink() : given(false), romModel(-1) {}
 };

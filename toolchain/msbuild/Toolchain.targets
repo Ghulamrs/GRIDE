@@ -766,6 +766,8 @@ using Microsoft.Build.Utilities;
 // (docs\Runtime_Design.md 9.4, 14.2): every entry done for Target is defined, under its link name, by the library
 // it names in LibDir, and declared by one of the headers it names (in IncludeDirs) - a function as name(, a macro
 // by its name. An entry of kind "entry" is where a program starts: the linker asks for it, and no header declares it.
+// Nor does one declare an entry of kind "abi" (grt 1.3): a name of Microsoft's runtime that objects cl compiled
+// call (the UCRT's __stdio_common_*, behind its <stdio.h>'s inline wrappers) and GRIDE's compilers never do.
 public class CatalogueCheck : Task
 {
     [Required] public string Catalogue { get; set; }
@@ -816,7 +818,7 @@ public class CatalogueCheck : Task
                 Log.LogError("catalogue: " + name + " is not defined by " + library + ".lib (as " + link + ")");
                 faults++;
             }
-            if (kind == "entry") continue;
+            if (kind == "entry" || kind == "abi") continue;
             var headers = Regex.Matches(Regex.Match(line, "\"headers\": \\[([^\\]]*)\\]").Groups[1].Value, "\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value);
             var pattern = new Regex(kind == "macro" ? "\\b" + Regex.Escape(name) + "\\b" : "\\b" + Regex.Escape(name) + "\\s*\\(");
             bool declared = false;

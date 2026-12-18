@@ -124,6 +124,7 @@ int usage() {
     out("");
     out("  gride-plan <project.pro> [-config Debug|Release] [-target <arch>] [-rebuild | -clean | -compile <file>]");
     out("             [-tools <folder>] [-settings <file> | -no-settings] [-outlook <name>] [-native]");
+    out("             [-edits <file.json>]");
     out("             [-steps | -files | -build | -dry | -patterns]");
     out("");
     out("  (nothing)  the build log as it is planned before anything runs");
@@ -136,8 +137,11 @@ int usage() {
     out("  -tools     where toolchain.json and the tools are; default: the folder of this program");
     out("  -settings  another settings.json in place of yours: its folders, shared includes and libraries, its");
     out("             compiler and runtime choices. Its \"compilerOptions\" are what an outlook gives a project it");
-    out("             makes; a build takes the .pro's own options, and the log says so");
+    out("             makes; a build takes the .pro's own options. A file that is not there is said, and GRIDE's");
+    out("             defaults stand");
     out("  -no-settings  none: GRIDE's defaults");
+    out("  -edits     a CCS 3.x project (.pjt): GRIDE's own changes to it - the JSON of an \"edits\" - laid over what the");
+    out("             .pjt says, in place of those the outlooks keep in .gride\\<name>.edits.json beside it (compile 1.17)");
     return 2;
 }
 
@@ -175,6 +179,11 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == "-no-settings") noSettings = true;
         else if (a == "-outlook" && more) outlook = args[++i];
         else if (a == "-native") request.native = true;
+        else if (a == "-edits" && more) {
+            const std::string file = fullPath(args[++i]);
+            if (!systemFileSystem().read(file, request.edits)) { out("gride-plan: cannot read " + file); return 2; }
+            if (request.edits.find_first_not_of(" \t\r\n") == std::string::npos) request.edits = "{}";   // none, not the file's
+        }
         else if (a == "-steps" || a == "-files" || a == "-build" || a == "-dry" || a == "-patterns") mode = a;
         else if (!a.empty() && a[0] != '-' && request.project.empty()) request.project = fullPath(a);
         else return usage();
@@ -183,6 +192,9 @@ int wmain(int argc, wchar_t **argv) {
 
     Paths paths = defaultPaths(tools, outlook);
     if (!settings.empty()) paths.settings = settings;
+    // a name mistyped looked like one that worked: the plan was made with the defaults and nothing said (1.16)
+    if (!settings.empty() && !noSettings && !systemFileSystem().isFile(settings))
+        std::fprintf(stderr, "gride-plan: -settings %s: there is no such file - GRIDE's defaults stand\n", settings.c_str());
     if (noSettings) { paths.settings.clear(); paths.userToolchain.clear(); }
     Workspace workspace = Workspace::load(paths, systemFileSystem(), systemEnvironment());
 

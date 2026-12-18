@@ -1,5 +1,5 @@
 // =============================================================================
-//  CcsProjectReader.h - read-only import of Code Composer Studio 7.4 / 5.5 projects
+//  CcsProjectReader.h - import of Code Composer Studio 7.4 / 5.5 projects
 //
 //  CCS is Eclipse based. A project folder holds three XML files:
 //     .project      Eclipse: project name, linked resources
@@ -8,7 +8,10 @@
 //  CcsReading reads them as RIDE does (every option mapped, named as RIDE's own
 //  instead, or unsupported; TI's definitions for what CCS left unstored); this
 //  turns the reading into an in-memory GrideProject (Kind = "ccs7", IsReadOnly =
-//  true). Nothing is ever written back to the CCS files.
+//  true: its own files are never written). GRIDE's own changes to it - include
+//  folders, defines, libraries, Compiler Options, its files and their exclusions -
+//  are kept beside it (.gride\edits.json) and laid over it (CcsEdits.h); CcsBase is the project
+//  as the CCS files alone say it, which they are measured against.
 // =============================================================================
 #pragma once
 #include "GrideProject.h"
@@ -56,7 +59,14 @@ namespace Gride { namespace Model {
             // settings.json's "paths", read again for each project: a name added there is taken at the next open
             try { CcsReading::UserNames = GrideBlock::Block::UserNames(); } catch (Exception^) { CcsReading::UserNames = nullptr; }
             CcsReading^ r = CcsReading::Read(dir, cgToolRoot, ws);
+            GrideProject^ p = FromReading(r, dir);
+            p->CcsBase = FromReading(r, dir);
+            return p;
+        }
 
+        // the reading as a project, as the CCS files alone say it
+        static GrideProject^ FromReading(CcsReading^ r, String^ dir)
+        {
             GrideProject^ p = gcnew GrideProject();
             p->Kind = "ccs7";
             p->IsReadOnly = true;

@@ -6,7 +6,8 @@
   way: the link alone says whether the runtime defines it. That every name is declared by its header is the
   build's CatalogueCheck. An entry of kind "entry" is where a program starts and calls the program's own function, so
   it cannot sit beside main: each gets a small program that defines that function, the name without CRTStartup, and
-  whose link, given no /entry and no /subsystem, must take that entry.
+  whose link, given no /entry and no /subsystem, must take that entry. An entry of kind "abi" (the UCRT's
+  __stdio_common_*, which objects cl compiled call, grt 1.3) is referenced as a function is.
 
     .\completeness.ps1 [-Bin <toolchain folder>] [-Libs <the runtime's folder>]
 #>

@@ -1136,7 +1136,7 @@ namespace Gride { namespace Services {
                                : r->Action == BuildAction::CompileFile ? BlockAction::CompileFile : BlockAction::Build;
             return Block::Plan(p->FilePath, r->Config, RideToolchain::Arch(r->TargetKind), action,
                                r->SingleFile == nullptr ? String::Empty : Path::GetFullPath(r->SingleFile), native,
-                               r->WorkspaceDir, settings->Env->ShowCommandLines, OutlookWord());
+                               r->WorkspaceDir, settings->Env->ShowCommandLines, OutlookWord(), CcsEdits::Text(p)->Length > 0 ? CcsEdits::Text(p) : "{}");   // a .pjt's changes as this model holds them ("{}" none: not the file's)
         }
 
         // one step of a plan on a worker: its tool run, everything it wrote kept
@@ -1667,7 +1667,9 @@ namespace Gride { namespace Services {
                     }
 
                     if (crossOnly) continue;
-                    if (emulated && p->EmulateOnly) continue;     // the assembly is the program: vm6747 runs it
+                    // the assembly is the program: vm6747 runs it - but a CCS library's objects are what ar6x archives (the review
+                    // of 2026-12-17: with emulateOnly set nothing was assembled, and ar6x was handed objects that were not there)
+                    if (emulated && p->EmulateOnly && p->CcsLibraryName(cfg->Config) == nullptr) continue;
                     if (String::IsNullOrEmpty(tc->AssembleCmd)) continue;
                     Step^ as = AssemblerFor(tc, t, debug, native, tool);
                     if (!File::Exists(as->Path) && !viaSetup)
@@ -1711,6 +1713,40 @@ namespace Gride { namespace Services {
                 return 1;
             }
             if (r->Action == BuildAction::CompileFile || r->Action == BuildAction::AssembleOnly) return 1;
+            // **A CCS library** (2026-12-17): its objects archived with ar6x into the configuration's .lib, written afresh -
+            // no link, no linker command file, nothing to run
+            String^ libraryName = p->CcsLibraryName(cfg->Config);
+            if (libraryName != nullptr)
+            {
+                summary->Program = String::Empty;
+                if (objects->Count == 0) { Report(Severity::Warning, nullptr, "library " + p->Name + " has no source files to archive"); return 1; }
+                String^ library = Path::Combine(p->ToAbsolute(cfg->OutDir), libraryName);
+                String^ archiver = tc->ResolveFor("archiver", "ar6x");
+                String^ signature = String::Join("\n", objects);
+                String^ signatureFile = library + ".sig";
+                bool same = false;
+                try { same = File::Exists(signatureFile) && File::ReadAllText(signatureFile) == signature; } catch (Exception^) { }
+                bool upToDate = !anyWork && same && r->Action == BuildAction::Build && File::Exists(library);
+                if (upToDate)
+                    for each (String^ o in objects)
+                        if (File::Exists(o) && File::GetLastWriteTime(o) > File::GetLastWriteTime(library)) upToDate = false;
+                if (upToDate) { Say(p->Name + " is up to date."); return 0; }
+                if (!dry)
+                {
+                    PathUtil::EnsureDirectory(Path::GetDirectoryName(library));
+                    try { if (File::Exists(library)) File::Delete(library); } catch (Exception^) { }
+                }
+                Say("$ ar6x " + objects->Count + " objects -o " + libraryName);
+                if (RunTool(PathUtil::Quote(archiver) + " -r " + PathUtil::Quote(library) + " " + MacroExpander::JoinQuoted(objects), p->ProjectDir, run, nullptr, "ar6x", tc->Name, false) != 0)
+                {
+                    Say("ar6x did not archive them - see its messages above");
+                    return -1;
+                }
+                if (!dry) { try { File::WriteAllText(signatureFile, signature); } catch (Exception^) { } }
+                Say(dry ? "would build   " + library : "[archived " + library + " - a library: link it into a program, nothing runs it]");
+                // archived: a build that succeeded (0 is "up to date" to the summary, which counted MathLib's first build so)
+                return dry ? 0 : 1;
+            }
             if (emulated && p->EmulateOnly)
             {
                 Say("[no .out: the project says emulateOnly - Run is Emulate on vm6747]");
@@ -2247,6 +2283,9 @@ namespace Gride { namespace Services {
             mx->Set("Program", program);
             mx->Set("CompileFlags", cfg->ExtraCompileFlags);
             mx->Set("LinkFlags", cfg->ExtraLinkFlags);
+            // toolchain.json's assembler line ends in $(AsmFlags) since compile 1.15 (WP1.3): left unset here, asm6x was handed
+            // "$(AsmFlags)" as a second output name and refused every assembly Black's own planner made - a CCS 7.4 project's
+            mx->Set("AsmFlags", cfg->AsmFlags == nullptr ? String::Empty : cfg->AsmFlags);
             mx->Set("LinkerCmd", LinkerCmdOf(p, cfg));
 
             List<String^>^ inc = gcnew List<String^>();

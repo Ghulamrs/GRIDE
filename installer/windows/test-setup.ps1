@@ -101,9 +101,9 @@ foreach ($c in $Choices) {
   $gone = @($whole | Where-Object { -not (Test-Path "$cp\$_") })
   Check ($gone.Count -eq 0 -and -not (Test-Path "$cp\sandbox\vs")) "examples\projects\cppparse: the whole project - include, platform, libcpp, runtime, sandbox's scripts$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
   # 29 .pro projects - the 14 of RIDE's set and cppparse's line, cpp-sampleext (2026-10-27), the showcase's 3, the
-  # classic Shalimar 11 - and the 3 CCS projects; the 11 single-file programs; the one toolchain demo
+  # classic Shalimar 11 - and the 5 CCS projects (MathLib, a C6747 library, since 2026-12-17); the 11 single-file programs; the one toolchain demo
   Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 29) "examples\projects: 29 .pro projects"
-  Check ((Get-ChildItem "$ex\projects\ccs" -Recurse -Filter .project -Force -ErrorAction SilentlyContinue).Count -eq 3) "examples\projects\ccs: the 3 CCS projects"
+  Check ((Get-ChildItem "$ex\projects\ccs" -Recurse -Filter .project -Force -ErrorAction SilentlyContinue).Count -eq 5) "examples\projects\ccs: the 5 CCS projects"
   Check ((Test-Path "$ex\projects\showcase\solve3-cpp11\solve3-cpp11.pro") -and (Test-Path "$ex\projects\shalimar-classic\factorial\factorial.pro")) "the showcase and the classic Shalimar set"
   Check ((Get-ChildItem "$ex\programs" -File -ErrorAction SilentlyContinue).Count -eq 11) "examples\programs: 11 programs"
   Check ((Test-Path "$ex\toolchain-demo\demo.ps1") -and -not (Test-Path "$ex\toolchain-demo\out")) "examples\toolchain-demo, without a run's output"

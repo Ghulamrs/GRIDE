@@ -469,6 +469,28 @@ namespace Gride { namespace UI {
             argsBox->Height = 48;
             argsBox->ScrollBars = WF::ScrollBars::Vertical;
             argsBox->Text = String::Join("\r\n", p->ProgramArgs);
+            // **Libraries to link** (2026-12-17, as Grey's): a .pro's "libraries", which every configuration links, relative
+            // to the project; a CCS project's are the shown configuration's, changed here and kept beside the project (.gride\edits.json)
+            libsBox = gcnew TextBox();
+            libsBox->Dock = DockStyle::Fill;
+            libsBrowse = gcnew Button();
+            libsBrowse->Text = "Browse...";
+            libsBrowse->Dock = DockStyle::Right;
+            libsBrowse->Width = 80;
+            libsBrowse->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::OnBrowseLibraries);
+            Panel^ libsRow = gcnew Panel();
+            libsRow->Dock = DockStyle::Top;
+            libsRow->Height = 26;
+            libsRow->Controls->Add(libsBox);
+            libsRow->Controls->Add(libsBrowse);
+            libsHeading = Heading("Libraries to link, separated by ';'");
+            libsShown = nullptr;
+            if (!p->TakesCcsEdits)
+            {
+                libsBox->Text = String::Join(";", p->Libraries);
+                libsBox->Enabled = !p->IsReadOnly;
+                libsBrowse->Enabled = !p->IsReadOnly;
+            }
             folderGrid = gcnew DataGridView();
             folderGrid->Dock = DockStyle::Top;
             folderGrid->Height = 110;
@@ -493,6 +515,8 @@ namespace Gride { namespace UI {
             split->Panel1->Padding = WF::Padding(8);
             split->Panel1->Controls->Add(depsList);
             split->Panel1->Controls->Add(Heading("Depends on (built first)"));
+            split->Panel1->Controls->Add(libsRow);
+            split->Panel1->Controls->Add(libsHeading);
             split->Panel1->Controls->Add(folderGrid);
             split->Panel1->Controls->Add(Heading("Compiler per folder"));
             split->Panel1->Controls->Add(argsBox);
@@ -513,7 +537,8 @@ namespace Gride { namespace UI {
             TabPage^ cfgPage = gcnew TabPage("Configuration");
             cfgPage->Controls->Add(grid);
             TabPage^ optPage = gcnew TabPage(CompilerOptionsTab);
-            optionsEditor = gcnew CompilerOptionsEditor(p->Options, config, target, p->IsReadOnly);
+            optionsEditor = p->TakesCcsEdits ? gcnew CompilerOptionsEditor(p->Options, config, target, p->CcsBase->Options)
+                                             : gcnew CompilerOptionsEditor(p->Options, config, target, p->IsReadOnly);
             optPage->Controls->Add(optionsEditor);
             pages->TabPages->Add(cfgPage);
             pages->TabPages->Add(optPage);
@@ -524,10 +549,23 @@ namespace Gride { namespace UI {
             Controls->Add(split);
             Controls->Add(top);
             split->BringToFront();
+            // a CCS project's values back to what its files say: the shown configuration's, or every change made in GRIDE
+            if (p->TakesCcsEdits)
+            {
+                Button^ back = gcnew Button();
+                back->Text = "Back to CCS"; back->AutoSize = true; back->Margin = WF::Padding(24, 2, 0, 0);
+                back->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::OnBackToCcs);
+                top->Controls->Add(back);
+                Button^ allBack = gcnew Button();
+                allBack->Text = "All Back to CCS"; allBack->AutoSize = true; allBack->Margin = WF::Padding(6, 2, 0, 0);
+                allBack->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::OnAllBackToCcs);
+                top->Controls->Add(allBack);
+            }
             AddOkCancel("OK");
             // a project read from Visual Studio's or CCS's files: only what GRIDE keeps for it in the workspace
             // can be changed here - its files are never written
             if (p->IsReadOnly) Text = Text + "  " + ReadOnlyNote(p);
+            allBackToCcs = false;
             ShowCurrent();
         }
 
@@ -536,15 +574,39 @@ namespace Gride { namespace UI {
         static String^ ReadOnlyNote(GrideProject^ p)
         {
             if (p->IsVs) return "(read-only Visual Studio project: the compiler, the compiler per folder and the arguments can be changed - kept in the workspace)";
-            if (p->IsCcs) return "(read-only CCS project: the compiler, the compiler per folder, the arguments and Emulate only can be changed - kept in the workspace)";
+            if (p->IsCcs || p->IsCcs3) return "(CCS project: its files are never written - what is changed here is kept beside the project (.gride\\edits.json); bold is changed from CCS)";
             return "(read-only project: the compiler, the compiler per folder and the arguments can be changed - kept in the workspace)";
         }
 
     protected:
         virtual bool OnAccept() override
         {
+            // **A CCS project** (2026-12-17): its include folders, defines, libraries and Compiler Options as changed here,
+            // into the project in GRIDE; the main window keeps what differs from the CCS files in the workspace
+            if (project->TakesCcsEdits)
+            {
+                KeepLibrariesShown();
+                if (allBackToCcs) CcsEdits::Apply(project, nullptr);       // the files and their exclusions too
+                for each (BuildConfiguration^ c in clones)
+                {
+                    if (made->Contains(c)) continue;
+                    for each (BuildConfiguration^ own in project->Configurations)
+                        if (String::Compare(own->Key, c->Key, true) == 0)
+                        {
+                            own->Defines = gcnew List<String^>(c->Defines);
+                            own->IncludeDirs = gcnew List<String^>(c->IncludeDirs);
+                            own->Libs = gcnew List<String^>(c->Libs);
+                        }
+                }
+                optionsEditor->Commit();
+            }
             if (!project->IsReadOnly)
             {
+                // the project's libraries, written only where the list is not what it was (I1)
+                List<String^>^ libs = SplitList(libsBox->Text);
+                bool sameLibs = libs->Count == project->Libraries->Count;
+                for (int i = 0; sameLibs && i < libs->Count; i++) sameLibs = String::Equals(libs[i], project->Libraries[i]);
+                if (!sameLibs) { project->Libraries->Clear(); project->Libraries->AddRange(libs); }
                 // The configurations the project stores, and of the ones made here for showing those that no longer hold
                 // the defaults of their Config|Target: an edit is kept however the grid was given it - no event is asked
                 // for - and an entry of defaults alone, which says nothing and hid Grey's configuration from the build, is
@@ -588,7 +650,7 @@ namespace Gride { namespace UI {
             project->ProgramArgs->Clear();
             for each (String^ a in argsBox->Text->Split(gcnew array<wchar_t>{ L'\r', L'\n' }, StringSplitOptions::RemoveEmptyEntries))
                 if (a->Trim()->Length > 0) project->ProgramArgs->Add(a->Trim());
-            if (project->IsImported)
+            if (project->IsImported || project->IsCcs3)
             {
                 project->IsDirty = false;
                 if (workspace != nullptr) workspace->IsDirty = true;
@@ -620,6 +682,11 @@ namespace Gride { namespace UI {
         PropertyGrid^ grid;
         TabControl^ pages;
         CompilerOptionsEditor^ optionsEditor;
+        TextBox^ libsBox;
+        Button^ libsBrowse;
+        Label^ libsHeading;
+        BuildConfiguration^ libsShown;     // a CCS project's: the configuration whose libraries libsBox shows
+        bool allBackToCcs;
 
         // the compilers as the dialog names them (the definitions' names), and the words behind them
         static String^ ChoiceFor(RideTool t)
@@ -667,11 +734,87 @@ namespace Gride { namespace UI {
             // by whatever way the grid sets it - since one still holding the defaults of its Config|Target is dropped
             // there. Showing a configuration added it to the project, and OK wrote it whether or not anything changed.
             if (found == nullptr) { found = gcnew BuildConfiguration(cfg, t); clones->Add(found); made->Add(found); }
-            grid->SelectedObject = gcnew ConfigurationView(found);
+            BuildConfiguration^ fromCcs = project->TakesCcsEdits && !made->Contains(found) ? CcsEdits::ConfigOf(project->CcsBase, found->Config) : nullptr;
+            if (fromCcs != nullptr) grid->SelectedObject = gcnew CcsConfigurationView(project, found, fromCcs);
+            else grid->SelectedObject = gcnew ConfigurationView(found);
+            if (project->TakesCcsEdits)
+            {
+                KeepLibrariesShown();
+                libsShown = fromCcs != nullptr ? found : nullptr;
+                ShowLibraries();
+            }
             if (optionsEditor != nullptr) optionsEditor->SetTarget(t);
         }
 
         void OnSelectionChanged(Object^ sender, EventArgs^ e) { ShowCurrent(); }
+
+        static List<String^>^ SplitList(String^ text)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            for each (String^ s in (text == nullptr ? String::Empty : text)->Split(L';')) if (s->Trim()->Length > 0) r->Add(s->Trim());
+            return r;
+        }
+
+        // a CCS project's Libraries to link: what the box says, into the configuration it shows, where it was changed
+        void KeepLibrariesShown()
+        {
+            if (libsShown == nullptr) return;
+            if (!String::Equals(libsBox->Text->Trim(), String::Join(";", libsShown->Libs))) libsShown->Libs = SplitList(libsBox->Text);
+        }
+
+        void ShowLibraries()
+        {
+            libsBox->Enabled = libsShown != nullptr;
+            libsBrowse->Enabled = libsShown != nullptr;
+            libsBox->Text = libsShown == nullptr ? String::Empty : String::Join(";", libsShown->Libs);
+            bool changed = libsShown != nullptr && CcsEdits::Difference(project, CcsEdits::ConfigOf(project->CcsBase, libsShown->Config)->Libs, libsShown->Libs, true) != nullptr;
+            libsHeading->Text = libsShown == nullptr ? "Libraries to link" : "Libraries to link (" + libsShown->Config + "), separated by ';' - " + (changed ? "changed in GRIDE" : "from CCS");
+        }
+
+        // Browse: libraries and objects, inside the project folder written relative to it
+        void OnBrowseLibraries(Object^ sender, EventArgs^ e)
+        {
+            OpenFileDialog^ dlg = gcnew OpenFileDialog();
+            dlg->Title = "Libraries to link - " + project->Name;
+            dlg->Multiselect = true;
+            dlg->InitialDirectory = project->ProjectDir;
+            dlg->Filter = "Libraries and objects (*.lib;*.a;*.obj)|*.lib;*.a;*.obj|All files (*.*)|*.*";
+            if (dlg->ShowDialog(this) != WF::DialogResult::OK) return;
+            List<String^>^ libs = SplitList(libsBox->Text);
+            for each (String^ f in dlg->FileNames)
+            {
+                String^ entry = project->ToRelative(f)->Replace(L'\\', L'/');
+                bool there = false;
+                for each (String^ l in libs) if (PathUtil::SamePath(project->ToAbsolute(l), f)) there = true;
+                if (!there) libs->Add(entry);
+            }
+            libsBox->Text = String::Join(";", libs);
+        }
+
+        void OnBackToCcs(Object^ sender, EventArgs^ e)
+        {
+            CcsConfigurationView^ v = dynamic_cast<CcsConfigurationView^>(grid->SelectedObject);
+            if (v != nullptr) v->BackToCcs();
+            optionsEditor->BackToCcs(safe_cast<String^>(configBox->SelectedItem));
+            grid->Refresh();
+            ShowLibraries();
+        }
+
+        void OnAllBackToCcs(Object^ sender, EventArgs^ e)
+        {
+            if (MessageBox::Show(this, "Take every change made in GRIDE to " + project->Name + " back to what the CCS project says - its include folders, "
+                                 "defines, libraries, Compiler Options, the files added or taken out and the files left out of a configuration?\n\n"
+                                 "This is done at OK.", "All Back to CCS", MessageBoxButtons::OKCancel, MessageBoxIcon::Question) != WF::DialogResult::OK) return;
+            allBackToCcs = true;
+            for each (BuildConfiguration^ c in clones)
+            {
+                BuildConfiguration^ fromCcs = made->Contains(c) ? nullptr : CcsEdits::ConfigOf(project->CcsBase, c->Config);
+                if (fromCcs != nullptr) (gcnew CcsConfigurationView(project, c, fromCcs))->BackToCcs();
+            }
+            for each (String^ c in CompilerOptionStore::Configurations()) optionsEditor->BackToCcs(c);
+            grid->Refresh();
+            ShowLibraries();
+        }
     };
 
     // -------------------------------------------------------------------------

@@ -23,6 +23,7 @@
 //   they go to getLocked and putLocked, which take the lock and then the same fast path.
 #ifndef GRT_STREAM_WIN_H
 #define GRT_STREAM_WIN_H
+#include <stdarg.h>
 #include "stdio/Stream.h"
 #include "grt.h"
 namespace grt {
@@ -46,6 +47,13 @@ inline void valid(const FILE *f) { if (!f) __grt_fail_fast(); }
 // The stream locked for one call when the program has threads; whether it was, for unlock.
 bool lock(FILE *f);
 void unlock(FILE *f, bool held);
+// The format of a wide scanf call as RTS6x's scanner reads it (widein.cpp): in buf when it fits, else from malloc,
+// which *heap then holds for the caller to free.
+char *narrowScanFormat(const wchar_t *format, char *buf, size_t size, char **heap);
+// The wscanf family's work (widein.cpp): RTS6x's scanner by a wide format, over a stream read a wide character at a
+// time and locked for the call, or over a wide string.
+int wideScan(FILE *stream, const wchar_t *format, va_list *args);
+int wideScan(const wchar_t *s, const wchar_t *format, va_list *args);
 // __grt_streams' lock (an SRWLOCK): claiming a slot, and the walks of every stream.
 extern void *streamsLock;
 

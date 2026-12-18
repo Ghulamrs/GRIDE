@@ -1141,6 +1141,27 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
         objects.push_back(obj);
     }
 
+    // **A CCS library configuration is archived, not linked** (2026-12-17, the user: "If we are compiling a ccs library
+    // project, where the settings say, it is library"): ar6x, beside GRIDE as lnk6x is, makes the .lib afresh from
+    // these objects - the configuration's own folder under GRIDE's for the project, never CCS's.
+    if (!tool.tiLink.library.empty()) {
+        const std::string lib = tool.tiLink.library;
+        const std::string ar = path::besideProgram("ar6x.exe");
+        if (ar.empty() || !path::exists(ar)) { fail("no ar6x beside " + std::string(product::kName) + " - a CCS library is archived by GRIDE's own ar6x"); return; }
+        path::makeDirectories(path::parent(lib));
+        path::remove(lib);
+        std::string archive = q(ar) + " -r " + q(lib);
+        for (size_t i = 0; i < objects.size(); ++i) archive += " " + q(objects[i]);
+        tell("$ ar6x -r " + path::filename(lib) + " " + std::to_string(objects.size()) + " objects");
+        if (runCaptured(archive, result.output, sink, context) != 0 || !path::exists(lib)) {
+            fail("ar6x did not make " + path::filename(lib) + " - see its messages above");
+            return;
+        }
+        tell("[archived " + lib + "]");
+        result.program = lib;
+        return;
+    }
+
     // **RTS6x unless TI's own compiler directory is named under Tools** (5.1): GRIDE's lnk6x against
     // rts6x.lib beside the editor, so nothing of TI's is on the link line; a CCS found, not named, does not count.
     const std::string named = settings::namedTi(), ours = rts6xRuntimeDir();

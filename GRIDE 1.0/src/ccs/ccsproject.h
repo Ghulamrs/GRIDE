@@ -12,7 +12,8 @@ namespace ccs {
 
 // **A CCS 7.4 or 5.5 project for the TMS320C6747, read as it is.** Nothing is converted and
 // nothing is written: .ccsproject, .cproject and .project are read afresh on every open and every
-// build, so an edit made in CCS is seen at once. What of it GRIDE's own toolchain can honour is
+// build, so an edit made in CCS is seen at once; what the user changes in GRIDE is kept in
+// settings.json and laid over the reading (project.h, "GRIDE's own changes to a CCS project"). What of it GRIDE's own toolchain can honour is
 // mapped (docs/ccs-reference/FORMAT.md, "Proposed mapping"); the rest is named, never dropped
 // in silence. The switch is settings.json's "ccs": { "enabled": true, "root": "C:/ti/ccsv7" }.
 struct Config {
@@ -36,11 +37,16 @@ struct Config {
     std::vector<std::string> unsupported;
     std::vector<std::string> missing;    // include and library folders read and kept, that are not on this machine
     std::vector<std::string> ownInstead;
-    // One line per mapped option, "cl6x -O3 -> cpp11 -O2", for the read-only dialog.
+    // One line per mapped option, "cl6x -O3 -> cpp11 -O2", for the Compiler Options dialog's CCS page.
     std::vector<std::string> mapped;
     std::string prebuild, postbuild;     // as written, macros resolved; not run
+    // **A library configuration** (2026-12-17, the user: "If we are compiling a ccs library project, where the settings
+    // say, it is library"): .cproject's artifactExtension "lib", or a buildArtefactType ending in staticLib. GRIDE then
+    // compiles and assembles as usual and archives the objects with ar6x into libraryName: no link, nothing to run.
+    bool isLibrary;
+    std::string libraryName;             // artifactName (${ProjName} unsaid), macros resolved, "." artifactExtension ("lib")
 
-    Config() : which(ConfigDebug), debug(false), debugSaid(false), noCompress(false), cppDefault(false) {}
+    Config() : which(ConfigDebug), debug(false), debugSaid(false), noCompress(false), cppDefault(false), isLibrary(false) {}
 };
 
 struct Reading {
@@ -91,7 +97,7 @@ std::string report(const Reading& reading, Configuration which);
 // The Messages line about the sources: linked files not on this machine, kinds GRIDE does not build.
 std::string sourceReport(const Reading& reading);
 
-// The dialog's text for a configuration: every mapped option, then the two lists, then "edit in CCS".
+// The dialog's text for a configuration: every mapped option, then the two lists, then where GRIDE's own changes go.
 std::string mappingText(const Reading& reading, Configuration which);
 
 // ${ProjName}, ${PROJECT_ROOT}, ${PROJECT_LOC}, ${CG_TOOL_ROOT}, ${workspace_loc:/P/x}, a build

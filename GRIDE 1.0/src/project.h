@@ -138,8 +138,10 @@ public:
     void setCompilerOptions(const options::Store& store) { options_ = store; }
 
     // **A CCS project opened as it is** (ccs/ccsproject.h): read afresh at every open and every
-    // build, never written - save() keeps GRIDE's own state in settings.json - and its options
-    // read-only. isCcs() says so; the rest answer what was read.
+    // build, never written - save() keeps GRIDE's own state in settings.json. What the user changes
+    // in GRIDE is kept in the file beside the project, <folder>/.gride/edits.json, and laid over
+    // what CCS's files say (below).
+    // isCcs() says so; the rest answer what was read, with GRIDE's changes.
     bool isCcs() const { return ccs_; }
     bool treatsCAsCpp() const;        // a .c file of this project is a C++ source (Tools' option, or CCS's --cpp_default)
     // The CCS workspace the project was opened from through <workspace>/<project>.pro, or "".
@@ -155,6 +157,68 @@ public:
     bool rememberConfiguration(Configuration config);
     // Reads the three CCS files again; a .pro project is left as it is. False, with the reason, when they no longer read.
     bool reloadIfCcs(std::string& error);
+
+    // **GRIDE's own changes to a CCS project** (2026-12-17, the user's "Keep changes in workspace"; the shape the
+    // three outlooks share), kept since 2026-12-18 in ONE file beside the project, <folder>/.gride/edits.json, which
+    // Black, Grey and White all read and write (the block's ccsEditsFile; settings.json's "edits" are no longer read) -
+    //   { "files": { "add": [...], "remove": [...] },
+    //     "configurations": { "Debug": { "includes": {"add","remove"}, "defines": {"add","remove"},
+    //                                    "options": { "<Compiler Options id>": "value" }, "exclude": {"add","remove"} },
+    //                         "Release": { ... } } }
+    // paths with '/', relative to the project's folder when inside it. CCS's list less "remove", then "add" not
+    // already there; an option only where it differs from what the CCS reading gives. Kept normalised: nothing that
+    // CCS already says, no empty object, no "edits" at all when nothing is changed.
+    const ccs::Reading& ccsAsCcsSays() const { return ccsRaw_; }   // the reading before GRIDE's changes
+    const Json& ccsEdits() const { return ccsEdits_; }
+    // The Compiler Options a CCS reading gives, per configuration: what the dialog's "CCS's values" go back to.
+    static options::Store ccsOptionsOf(const ccs::Reading& reading);
+    // The edits replaced: normalised, written to the edits file, laid over a fresh reading of CCS's files.
+    bool setCcsEdits(const Json& edits, std::string& error);
+    // Whether the last setCcsEdits wrote the edits file: false when the changes were what it already held.
+    bool ccsWrote() const { return ccsWrote_; }
+    // The file GRIDE keeps its changes to this CCS project in, as Windows writes it: <folder>\.gride\edits.json.
+    std::string ccsEditsFile() const;
+    // **Changes the edits file could not take** (the review of 2026-12-17, F8): they are laid over the project all the
+    // same and stay through every reload while GRIDE is open - a folder that cannot be written does not leave a CCS
+    // project unchangeable - but they are not kept, which every outcome says (ccsUnkeptNote, with the path tried) until
+    // a later write succeeds: the next change, or the next save of the project's state, tries again.
+    bool ccsUnkept() const { return ccsUnkept_; }
+    std::string ccsUnkeptNote() const;
+    // What the edits file could not be taken for at the last open or reload ("" when it was taken, or is not there):
+    // CCS's own values stood. Said with the report, on the Console.
+    const std::string& ccsEditsProblem() const { return ccsEditsProblem_; }
+    // What the writes of the edits file did since this was last asked - a file put aside as .bad, the file taken
+    // away, the changes kept, or NOT kept - one line each, for the Console; taken, so said once.
+    std::string takeCcsSaid() { std::string said = ccsSaid_; ccsSaid_.clear(); return said; }
+    // The dialog's draft taken as the configuration options' changes (the defines as "defines").
+    bool setCcsCompilerOptions(const options::Store& draft, std::string& error);
+    // A configuration's include folders, absolute or relative to the folder, as the user wants them.
+    bool setCcsIncludes(Configuration config, const std::vector<std::string>& dirs, std::string& error);
+    std::vector<std::string> ccsIncludes(Configuration config) const;   // as built, relative where inside
+    // The libraries a configuration links (Project > Libraries): CCS's - its link libraries and the .lib .a .obj lying
+    // in the project - with GRIDE's changes, as the changes name them; and the list wanted, its difference from CCS's
+    // kept as the configuration's "libraries" { "add", "remove" }. A bare name (libc.a) is the linker's and compares as text.
+    std::vector<std::string> ccsLibraries(Configuration config) const;
+    bool setCcsLibraries(Configuration config, const std::vector<std::string>& libraries, std::string& error);
+    // A library file linked by every configuration, or by none (Add File, Remove on a Libraries row).
+    bool setCcsLibraryEverywhere(const std::string& place, bool linked, std::string& error);
+    // What a list of libraries (as the .pro or the changes name them) holds that lnk6x will refuse: per archive that is
+    // there, a first object member that is not TI ELF (a COFF library) - one line each, nothing when all is well.
+    std::vector<std::string> libraryWarnings(const std::vector<std::string>& libraries) const;
+    // A file left out of a configuration's build, or built in it again.
+    bool setCcsExcluded(const std::string& absolute, Configuration config, bool excluded, std::string& error);
+    // Each change, "key\ttext": the key goes back to ccsRevert, which takes that change back ("" takes all).
+    std::vector<std::string> ccsChanges() const;
+    bool ccsRevert(const std::string& key, std::string& error);
+
+    // Whether the configuration builds a file of the project (absolute): a CCS configuration's own sources, else any
+    // file of a built group. What the main() mark asks.
+    bool builds(const std::string& absolute, Configuration config) const;
+    // A library project has no entry point: a CCS library configuration, or a .pro whose "template" is a Library.
+    bool isLibrary(Configuration config) const;
+    // A CCS library configuration's .lib, absolute: GRIDE's folder for the project, the configuration's name, the
+    // library's (gride-ccs-MathLib/Debug/MathLib.lib); "" for any other.
+    std::string libraryFile(Configuration config) const;
 
     void setIndent(const IndentStyle& style) { indent_ = style; indentSaid_ = true; }
     void setToolchain(ToolchainKind kind) { toolchain_ = kind; }
@@ -220,9 +284,19 @@ private:
     // written back as read.
     Json read_;
     bool ccs_ = false;
-    ccs::Reading ccsReading_;
+    ccs::Reading ccsReading_;     // with GRIDE's changes laid over
+    ccs::Reading ccsRaw_;         // as CCS's files say it
+    Json ccsEdits_;
+    std::vector<std::string> ccsEditNotes_;
+    bool ccsWrote_ = false;   // the last setCcsEdits wrote the edits file
+    bool ccsUnkept_ = false;  // ccsEdits_ holds changes the edits file could not be written with
+    std::string ccsUnkeptWhy_;    // the block's word for it: "<path> cannot be written"
+    std::string ccsEditsProblem_; // the edits file could not be taken at open
+    std::string ccsSaid_;         // the writes' lines for the Console, '\n' between
+    void writeCcsEditsFile();     // ccsEdits_ into the edits file: ccsWrote_, ccsUnkept_, ccsSaid_
     std::string ccsWorkspace_;
     bool loadCcs(const std::string& dir, std::string& error, const std::string& workspace = std::string());
+    void fillFromCcs();           // ccsReading_, groups, target, includes and options from ccsRaw_ and ccsEdits_
     // A .pro of one CCS workspace project: { "ccs": { "workspace": ".", "project": "<name>" } }.
     bool loadWorkspacePro(const std::string& pro, const Json& ccs, std::string& error);
 };

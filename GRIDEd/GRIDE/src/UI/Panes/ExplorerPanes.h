@@ -8,6 +8,7 @@
 #include "../Docking/DockArea.h"
 #include "../../Model/Workspace.h"
 #include "../../Settings/GrideSettings.h"
+#include "../../../../../common/Symbols.h"   // where each project's program starts: the file nodes' mark
 
 namespace Gride { namespace UI {
 
@@ -31,6 +32,8 @@ namespace Gride { namespace UI {
         property GrideProject^ Project;
         property String^ FilePath;
         property String^ Folder;
+        property String^ Label;                      // the node's text without its main() mark
+        property GrideSymbols::EntryPoint^ Entry;    // the file defines the project's main (2026-12-17), or null
         property String^ Key
         {
             String^ get()
@@ -91,14 +94,73 @@ namespace Gride { namespace UI {
             tree->BeforeLabelEdit += gcnew NodeLabelEditEventHandler(this, &ProjectExplorerPane::OnBeforeLabelEdit);
             tree->AfterLabelEdit += gcnew NodeLabelEditEventHandler(this, &ProjectExplorerPane::OnAfterLabelEdit);
             tree->KeyDown += gcnew KeyEventHandler(this, &ProjectExplorerPane::OnKeyDown);
+            tree->ShowNodeToolTips = true;           // a main() mark's tip
             Controls->Add(tree);
             workspace = nullptr;
+            markedChanges = -1;
         }
 
         event FileActivatedHandler^ FileActivated;
         event EventHandler^ SelectionChanged;
         event RenameHandler^ RenameRequested;
         event EventHandler^ RemoveRequested;    // Del pressed on a file while the pane floats
+        event NavigateColumnHandler^ EntryActivated;   // a marked file double-clicked: its main's line
+
+        // **Where each project's program starts** (the user, 2026-12-17: "Among many files, how could we find which .c
+        // file contains the main() function, the entry point to the project?" - "Mark it in the project tree"): the
+        // file that defines main (wmain, WinMain ...) has the theme's accent colour and "main()" after its name, its
+        // tip names the line, and a double-click or Go To main() opens it there. Asked of the workspace's symbols
+        // (common\Symbols.h's EntryPoints), which are kept current in the background and after a pause in typing.
+        property GrideSymbols::ProjectSymbols^ Symbols;
+
+        property GrideSymbols::EntryPoint^ SelectedEntry
+        {
+            GrideSymbols::EntryPoint^ get() { NodeInfo^ n = Selected; return n != nullptr && n->Kind == NodeKind::File ? n->Entry : nullptr; }
+        }
+
+        // a project's main: the first the active configuration builds, else the first marked; null for none
+        GrideSymbols::EntryPoint^ EntryOf(GrideProject^ p)
+        {
+            List<GrideSymbols::EntryPoint^>^ own;
+            if (p == nullptr || marks == nullptr || !marks->TryGetValue(p, own) || own == nullptr || own->Count == 0) return nullptr;
+            for each (GrideSymbols::EntryPoint^ e in own) if (e->Built) return e;
+            return own[0];
+        }
+
+        // the marks asked for again where the symbols or the active configuration changed (`again`: in any case, as
+        // after a change of theme); the nodes are touched only where a mark changed
+        void MarkEntryPoints(bool again)
+        {
+            again = again || marksStale;
+            if (Symbols == nullptr || workspace == nullptr) return;
+            if (IsEditingLabel) { marksStale = true; return; }      // a name being typed in place keeps its text
+            String^ config = workspace->ActiveConfig;
+            if (!again && Symbols->Changes == markedChanges && String::Equals(config, markedConfig)) return;
+            // a CCS project leaves files out per configuration: another configuration shows them anew
+            if (markedConfig != nullptr && !String::Equals(config, markedConfig))
+                for each (GrideProject^ p in workspace->Projects)
+                    if (p->TakesCcsEdits) { markedConfig = config; RefreshTree(); return; }
+            markedChanges = Symbols->Changes;
+            markedConfig = config;
+            Dictionary<GrideProject^, List<GrideSymbols::EntryPoint^>^>^ fresh = gcnew Dictionary<GrideProject^, List<GrideSymbols::EntryPoint^>^>();
+            bool changed = again || marks == nullptr || marks->Count != workspace->Projects->Count;
+            for each (GrideProject^ p in workspace->Projects)
+            {
+                if (fresh->ContainsKey(p)) continue;
+                BuildsIn^ b = gcnew BuildsIn(p, config);
+                List<GrideSymbols::EntryPoint^>^ m = Symbols->EntryPoints(p->AllFiles(), gcnew GrideSymbols::BuiltFile(b, &BuildsIn::Builds),
+                                                                         config, IsLibrary(p, config));
+                fresh[p] = m;
+                List<GrideSymbols::EntryPoint^>^ was;
+                if (marks == nullptr || !marks->TryGetValue(p, was) || !GrideSymbols::EntryPoint::Same(was, m)) changed = true;
+            }
+            marks = fresh;
+            if (!changed) return;
+            marksStale = false;
+            tree->BeginUpdate();
+            try { ApplyMarks(tree->Nodes); }
+            finally { tree->EndUpdate(); }
+        }
 
         // context menus are created by MainForm from its command registry
         property System::Windows::Forms::ContextMenuStrip^ WorkspaceMenu;
@@ -158,8 +220,10 @@ namespace Gride { namespace UI {
                 for each (GrideProject^ p in workspace->Projects)
                 {
                     String^ label = p->Name + "   [" + LanguageInfo::Name(p->Lang) + "]";
-                    if (p->IsCcs) label = p->Name + "   [" + (p->Template != nullptr && p->Template->StartsWith("CCS 5.5") ? "CCS 5.5" : "CCS 7.4") + ", read-only]";
-                    else if (p->IsCcs3) label = p->Name + "   [CCS 3.x, read-only]";
+                    // a CCS project's files are never written; what GRIDE changes of it is kept beside it, .gride\edits.json (CcsEdits.h)
+                    String^ ccsState = p->TakesCcsEdits && CcsEdits::Of(p) != nullptr ? ", changed in GRIDE" : String::Empty;
+                    if (p->IsCcs) label = p->Name + "   [" + (p->Template != nullptr && p->Template->StartsWith("CCS 5.5") ? "CCS 5.5" : "CCS 7.4") + ccsState + "]";
+                    else if (p->IsCcs3) label = p->Name + "   [CCS 3.x" + ccsState + "]";
                     else if (p->IsVs) label = p->Name + "   [" + (p->Vs != nullptr && p->Vs->Version->Length > 0 ? p->Vs->Version->Split(L',')[0] : "Visual Studio") +
                                               (p->Vs != nullptr && p->Vs->Toolset->Length > 0 ? " " + p->Vs->Toolset : String::Empty) + ", read-only]";
                     TreeNode^ pn = MakeNode(label, FileIcons::ForProject(p), gcnew NodeInfo(NodeKind::Project, p, p->FilePath, nullptr));
@@ -188,7 +252,7 @@ namespace Gride { namespace UI {
                         {
                             String^ abs = p->ToAbsolute(rel);
                             String^ text = Path::GetFileName(rel);
-                            if (p->IsExcluded(abs)) text = text + "  (excluded)";
+                            if (p->IsExcludedIn(abs, p->TakesCcsEdits ? workspace->ActiveConfig : nullptr)) text = text + "  (excluded)";
                             if (!File::Exists(abs)) text = text + "  (missing)";
                             fn->Nodes->Add(MakeNode(text, FileIcons::ForFile(rel), gcnew NodeInfo(NodeKind::File, p, abs, f->Name)));
                         }
@@ -200,6 +264,8 @@ namespace Gride { namespace UI {
                 RestoreExpanded(tree->Nodes, expanded, selectedKey);
             }
             tree->EndUpdate();
+            marksStale = true;          // new nodes: each project's main marked again
+            MarkEntryPoints(true);
         }
 
         // the node of a solution folder path ("Libs/Inner"), made with its parents when missing
@@ -232,6 +298,11 @@ namespace Gride { namespace UI {
         TreeView^ tree;
         Workspace^ workspace;
         SD::Font^ boldFont;
+        // the main() marks: each project's, as last asked, and what they were asked at
+        Dictionary<GrideProject^, List<GrideSymbols::EntryPoint^>^>^ marks;
+        int markedChanges;
+        String^ markedConfig;
+        bool marksStale;
 
         TreeNode^ MakeNode(String^ text, String^ icon, NodeInfo^ info)
         {
@@ -239,7 +310,59 @@ namespace Gride { namespace UI {
             n->ImageKey = icon;
             n->SelectedImageKey = icon;
             n->Tag = info;
+            if (info != nullptr) info->Label = text;
             return n;
+        }
+
+        // whether the active configuration builds a file of a project: its folder is one the build names, and neither
+        // the project nor the configuration (a CCS project's) leaves it out - as BuildEngine's BuildableFiles reads it
+        ref class BuildsIn
+        {
+        public:
+            BuildsIn(GrideProject^ p, String^ c) : project(p), config(c) {}
+            bool Builds(String^ file) { return project->IsBuilt(file) && !project->IsExcludedIn(file, config); }
+        private:
+            GrideProject^ project;
+            String^ config;
+        };
+
+        // a library has no entry point: its template says so ("Static Library", a CCS 3.x "Library"), as the block
+        // reads it (plan.cpp), or the Visual Studio configuration it is built from is a StaticLibrary or DynamicLibrary,
+        // or the CCS 7.4 configuration makes a .lib
+        static bool IsLibrary(GrideProject^ p, String^ config)
+        {
+            if (config != nullptr && p->CcsLibraryName(config) != nullptr) return true;
+            if (p->Template != nullptr && p->Template->IndexOf("Library", StringComparison::OrdinalIgnoreCase) >= 0) return true;
+            String^ vsName;
+            if (p->IsVs && p->Vs != nullptr && p->Vs->Reading != nullptr && config != nullptr && p->Vs->MappedConfigs->TryGetValue(config, vsName))
+                for each (VsProjectConfig^ c in p->Vs->Reading->Configurations)
+                    if (String::Equals(c->Name, vsName, StringComparison::OrdinalIgnoreCase))
+                        return c->ConfigurationType != nullptr && c->ConfigurationType->EndsWith("Library", StringComparison::OrdinalIgnoreCase);
+            return false;
+        }
+
+        // Black's mark: "main()" after the file's name in the theme's accent colour; a main the active configuration
+        // does not build in the muted colour, "not built" after it
+        void ApplyMarks(TreeNodeCollection^ nodes)
+        {
+            for each (TreeNode^ n in nodes)
+            {
+                NodeInfo^ i = dynamic_cast<NodeInfo^>(n->Tag);
+                if (i != nullptr && i->Kind == NodeKind::File)
+                {
+                    List<GrideSymbols::EntryPoint^>^ own = nullptr;
+                    if (i->Project != nullptr && marks != nullptr) marks->TryGetValue(i->Project, own);
+                    GrideSymbols::EntryPoint^ e = GrideSymbols::EntryPoint::Of(own, i->FilePath);
+                    i->Entry = e;
+                    String^ text = i->Label;
+                    if (e != nullptr) text = text + "   " + e->Name + "()" + (e->Built ? String::Empty : ", not built");
+                    if (n->Text != text) n->Text = text;
+                    n->ForeColor = e == nullptr ? SD::Color::Empty : e->Built ? ThemeManager::Current->Accent : ThemeManager::Current->MutedText;
+                    n->ToolTipText = e == nullptr ? String::Empty : e->Tip;
+                    continue;
+                }
+                ApplyMarks(n->Nodes);
+            }
         }
 
         void CollectExpanded(TreeNodeCollection^ nodes, HashSet<String^>^ keys)
@@ -278,7 +401,9 @@ namespace Gride { namespace UI {
         void OnDoubleClick(Object^ sender, TreeNodeMouseClickEventArgs^ e)
         {
             NodeInfo^ i = dynamic_cast<NodeInfo^>(e->Node->Tag);
-            if (i != nullptr && (i->Kind == NodeKind::File || i->Kind == NodeKind::SolutionItem)) FileActivated(i->FilePath, i->Project);
+            // the file that defines main opens at main's line
+            if (i != nullptr && i->Kind == NodeKind::File && i->Entry != nullptr) EntryActivated(i->FilePath, i->Entry->Line, i->Entry->Column + 1);
+            else if (i != nullptr && (i->Kind == NodeKind::File || i->Kind == NodeKind::SolutionItem)) FileActivated(i->FilePath, i->Project);
         }
 
         void OnNodeClick(Object^ sender, TreeNodeMouseClickEventArgs^ e)
