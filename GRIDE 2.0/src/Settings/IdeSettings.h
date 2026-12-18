@@ -960,7 +960,7 @@ namespace Gride
             ColorText = "#000000";
             ColorKeyword = "#0000FF";
             ColorType = "#2B91AF";
-            ColorComment = "#A3AFA0";       // faint beside the code (the user, 2026-12-18); #008000 before
+            ColorComment = "#A0A6AD";       // faint grey beside the code (the user, 2026-12-18); #008000, then #A3AFA0, before
             ColorString = "#A31515";
             ColorNumber = "#098658";
             ColorPreprocessor = "#808080";
@@ -1022,8 +1022,9 @@ namespace Gride
             if (String::IsNullOrWhiteSpace(ColorText)) ColorText = d->ColorText;
             if (String::IsNullOrWhiteSpace(ColorKeyword)) ColorKeyword = d->ColorKeyword;
             if (String::IsNullOrWhiteSpace(ColorType)) ColorType = d->ColorType;
-            // the old default, #008000, kept in a settings file, takes the new one (2026-12-18)
-            if (String::IsNullOrWhiteSpace(ColorComment) || String::Equals(ColorComment, "#008000", StringComparison::OrdinalIgnoreCase)) ColorComment = d->ColorComment;
+            // an old default, #008000 or #A3AFA0, kept in a settings file, takes the new one (2026-12-18)
+            if (String::IsNullOrWhiteSpace(ColorComment) || String::Equals(ColorComment, "#008000", StringComparison::OrdinalIgnoreCase)
+                || String::Equals(ColorComment, "#A3AFA0", StringComparison::OrdinalIgnoreCase)) ColorComment = d->ColorComment;
             if (String::IsNullOrWhiteSpace(ColorString)) ColorString = d->ColorString;
             if (String::IsNullOrWhiteSpace(ColorNumber)) ColorNumber = d->ColorNumber;
             if (String::IsNullOrWhiteSpace(ColorPreprocessor)) ColorPreprocessor = d->ColorPreprocessor;

@@ -7,6 +7,7 @@
 
 #import "LineNumbers.h"
 #import "Text.h"
+#include "../../common/CommentMarkers.h"   // a file of no language: its comments greyed (recolourRow)
 
 // ---- the model ------------------------------------------------------------------
 
@@ -1134,13 +1135,25 @@ static NSScrollView* Scroller(NSRect frame) {
 
 // ---- colouring ------------------------------------------------------------------
 
+// **Comments faint** (the user, 2026-12-18: comments "very light to discriminate source from comments"): the one grey of
+// every GRIDE editor - #A0A6AD on a light window, #666D76 on a dark one, as GRIDEm, Black, Grey and White draw them
+static NSColor* CommentColour() {
+    static NSColor* grey = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* appearance) {
+        BOOL dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]]
+                        isEqualToString:NSAppearanceNameDarkAqua];
+        return dark ? [NSColor colorWithSRGBRed:0x66 / 255.0 green:0x6D / 255.0 blue:0x76 / 255.0 alpha:1]
+                    : [NSColor colorWithSRGBRed:0xA0 / 255.0 green:0xA6 / 255.0 blue:0xAD / 255.0 alpha:1];
+    }];
+    return grey;
+}
+
 static NSColor* ColourOf(unsigned char kind) {
     switch (kind) {
         case RIDE_KIND_KEYWORD: return [NSColor systemPinkColor];
         case RIDE_KIND_TYPE:    return [NSColor systemPurpleColor];
         case RIDE_KIND_STRING:  return [NSColor systemRedColor];
         case RIDE_KIND_CHAR:    return [NSColor systemRedColor];
-        case RIDE_KIND_COMMENT: return [NSColor systemGreenColor];
+        case RIDE_KIND_COMMENT: return CommentColour();
         case RIDE_KIND_PREPROC: return [NSColor systemOrangeColor];
         case RIDE_KIND_NUMBER:  return [NSColor systemBlueColor];
         case RIDE_KIND_LABEL:   return [NSColor systemBrownColor];
@@ -1163,7 +1176,25 @@ static NSColor* ColourOf(unsigned char kind) {
     const char* bytes = Utf8(text);
     size_t length = std::strlen(bytes);
     kinds.assign(length + 1, 0);
-    int howMany = ride_highlight(bytes, language, &state, kinds.data(), (int)kinds.size());
+    int howMany;
+    if (language == RIDE_LANG_PLAIN) {
+        // a file of no language: its comments alone, by the markers its kind of file writes (common/CommentMarkers.h,
+        // the table every GRIDE editor reads) - a linker command file's `/* */` and `//`, a makefile's `#` ...
+        bool inBlock = (state & 1) != 0;
+        std::vector<unsigned char> comment;
+        gride::comments::mark(std::string(bytes, length), gride::comments::markersFor(Utf8(current_.path ?: @"")), inBlock, comment);
+        state = inBlock ? 1 : 0;
+        for (size_t i = 0; i < length; ++i) kinds[i] = comment[i] ? RIDE_KIND_COMMENT : 0;
+        howMany = (int)length;
+    } else {
+        howMany = ride_highlight(bytes, language, &state, kinds.data(), (int)kinds.size());
+    }
+    // **Keywords bold** (the user, 2026-12-18: "Keywords should be bold"): the code font's bold face where it keeps the
+    // font's advance, so no column moves. A font is no temporary attribute: it is set on the text, as an attribute change
+    // alone, which posts no textDidChange and enters no undo.
+    NSFont* bold = [self keywordFont];
+    NSTextStorage* storage = code_.textStorage;
+    std::vector<char> wantBold(bold != nil ? line.length : 0, 0);   // written below only where the face differs
 
     // Kinds come a byte of UTF-8 at a time; the view counts UTF-16 units.
     NSUInteger unit = line.location;
@@ -1180,6 +1211,8 @@ static NSColor* ColourOf(unsigned char kind) {
             if (colour != nil && unit > runStart)
                 [layout addTemporaryAttribute:NSForegroundColorAttributeName value:colour
                             forCharacterRange:NSMakeRange(runStart, unit - runStart)];
+            if (bold != nil && runKind == RIDE_KIND_KEYWORD)
+                for (NSUInteger k = runStart; k < unit && k < NSMaxRange(line); ++k) wantBold[k - line.location] = 1;
             runKind = kind;
             runStart = unit;
         }
@@ -1190,6 +1223,46 @@ static NSColor* ColourOf(unsigned char kind) {
     if (colour != nil && unit > runStart && unit <= all.length)
         [layout addTemporaryAttribute:NSForegroundColorAttributeName value:colour
                     forCharacterRange:NSMakeRange(runStart, unit - runStart)];
+    if (bold != nil && runKind == RIDE_KIND_KEYWORD)
+        for (NSUInteger k = runStart; k < unit && k < NSMaxRange(line); ++k) wantBold[k - line.location] = 1;
+    if (bold == nil) return;
+    // the font only where it differs, as GRIDEm's paintRange: a repaint of an unchanged row writes nothing
+    BOOL editing = NO;
+    for (NSUInteger k = 0; k < line.length; ) {
+        NSUInteger e = k + 1;
+        while (e < line.length && wantBold[e] == wantBold[k]) ++e;
+        NSFont* want = wantBold[k] ? bold : codeFont_;
+        for (NSUInteger p = line.location + k; p < line.location + e; ) {
+            NSRange have;
+            NSFont* f = [storage attribute:NSFontAttributeName atIndex:p longestEffectiveRange:&have
+                                   inRange:NSMakeRange(p, line.location + e - p)];
+            NSUInteger stop = MIN(NSMaxRange(have), line.location + e);
+            if (![f isEqual:want]) {
+                if (!editing) { [storage beginEditing]; editing = YES; }
+                [storage addAttribute:NSFontAttributeName value:want range:NSMakeRange(p, stop - p)];
+            }
+            p = stop;
+        }
+        k = e;
+    }
+    if (editing) [storage endEditing];
+}
+
+// the code font's bold face for keywords, or nil where it has none of the same advance (Courier New Bold is 0.6 em,
+// as Courier New; Menlo Bold is Menlo's 7.225 pt at 12)
+- (NSFont*)keywordFont {
+    static NSFont* forFont = nil;
+    static NSFont* bold = nil;
+    if (codeFont_ == forFont) return bold;
+    forFont = codeFont_;
+    bold = nil;
+    if (codeFont_ == nil) return nil;
+    NSFont* b = [[NSFontManager sharedFontManager] convertFont:codeFont_ toHaveTrait:NSBoldFontMask];
+    if (b == nil || [b.fontName isEqualToString:codeFont_.fontName]) return nil;
+    NSString* probe = @"MMMMMMMMMMiiiiiiiiii";
+    if (fabs([probe sizeWithAttributes:@{ NSFontAttributeName : codeFont_ }].width -
+             [probe sizeWithAttributes:@{ NSFontAttributeName : b }].width) < 0.01) bold = b;
+    return bold;
 }
 
 // Only what an edit can have changed (H3): from the first row out of date past the last it reached,
@@ -1202,7 +1275,7 @@ static NSColor* ColourOf(unsigned char kind) {
     int language = [self languageNow];
     NSInteger rows = [code_ lineCount];
     std::vector<int>& states = [current_ states];
-    if (language == RIDE_LANG_PLAIN) {
+    if (language == RIDE_LANG_PLAIN && !gride::comments::markersFor(Utf8(current_.path ?: @"")).any()) {
         [layout removeTemporaryAttribute:NSForegroundColorAttributeName
                        forCharacterRange:NSMakeRange(0, current_.storage.length)];
         states.clear();

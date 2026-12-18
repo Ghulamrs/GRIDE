@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -48,6 +49,7 @@ struct Symbol {
     bool inNamespace;   // written inside `namespace N { }` or `namespace { }` (not `extern "C" { }`): N::name, not the global one
     int scopeFrom;      // a local or parameter: the lines it can be named on; 0 for everything else
     int scopeTo;
+    std::string raw;    // an assembly label as written (`_main`), where `name` is its C name; "" in C and C++
     Symbol() : kind(KindVariable), line(0), column(0), definition(false), fileStatic(false), inNamespace(false), scopeFrom(0), scopeTo(0) {}
 };
 
@@ -856,6 +858,151 @@ inline std::vector<Symbol> scan(const std::string &text) {
     return out;
 }
 
+// ------------------------------------------------------------------------------------------------ assembly
+// **An assembly file's labels, under their C names** (the user, 2026-12-18): `_name` is C's `name` (COFF, Mach-O),
+// `.asg name, _name` says so under EABI, `_Z...` keeps its underscore. An exported label is kept as written too;
+// a label is its file's own unless `.global`, `.def` or `PUBLIC` names it (a MASM proc unless PROC:PRIVATE).
+
+inline bool assemblyPath(const std::string &path) {
+    const std::size_t slash = path.find_last_of("/\\"), dot = path.rfind('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
+    std::string ext = path.substr(dot);
+    for (std::size_t i = 0; i < ext.size(); ++i) ext[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(ext[i])));
+    return ext == ".s" || ext == ".asm" || ext == ".sa";
+}
+
+typedef std::map<std::string, std::string> Aliases;   // an assembly file's .asg: `_name` -> `name`
+
+// the C name an assembly name stands for: the file's .asg first, then one leading underscore taken off
+inline std::string cNameOf(const std::string &name, const Aliases &aliases) {
+    Aliases::const_iterator a = aliases.find(name);
+    if (a != aliases.end()) return a->second;
+    if (name.size() > 1 && name[0] == '_') {
+        const bool mangled = name.size() > 2 && name[1] == 'Z' &&
+                             (std::isdigit(static_cast<unsigned char>(name[2])) || std::isupper(static_cast<unsigned char>(name[2])));
+        if (!mangled) return name.substr(1);
+    }
+    return name;
+}
+
+namespace detail {
+
+inline std::string upper(const std::string &s) {
+    std::string u = s;
+    for (std::size_t i = 0; i < u.size(); ++i) u[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(u[i])));
+    return u;
+}
+
+struct AsmWord { std::string text; int column; bool bracketed; };   // bracketed: in `[ ]`, a TI predicate or an address
+
+// a line of assembly with its comments blanked and its columns kept, as the editors grey them: `;`, `//` and `/* */`
+// anywhere (`inBlock` carried from line to line), `*` in the first column, `#` first on the line or standing alone
+// between blanks (` # note`; `#1` is an immediate). A string in double quotes is stepped over.
+inline std::string asmCode(const std::string &line, bool &inBlock) {
+    std::string code = line;
+    if (!inBlock && !line.empty() && line[0] == '*') return std::string(line.size(), ' ');
+    bool lead = !inBlock;
+    std::size_t i = 0;
+    while (i < line.size()) {
+        if (inBlock) {
+            const std::size_t e = line.find("*/", i);
+            const std::size_t stop = e == std::string::npos ? line.size() : e + 2;
+            for (std::size_t k = i; k < stop; ++k) code[k] = ' ';
+            if (e != std::string::npos) inBlock = false;
+            i = stop;
+            continue;
+        }
+        const char c = line[i];
+        if (c == '"') {
+            std::size_t j = i + 1;
+            while (j < line.size() && line[j] != '"') { if (line[j] == '\\') ++j; ++j; }
+            i = j < line.size() ? j + 1 : line.size();
+            lead = false;
+            continue;
+        }
+        if (c == '/' && i + 1 < line.size() && line[i + 1] == '*') { inBlock = true; lead = false; continue; }
+        const bool blankAfter = i + 1 == line.size() || line[i + 1] == ' ' || line[i + 1] == '\t';
+        const bool hash = c == '#' && (lead || ((line[i - 1] == ' ' || line[i - 1] == '\t') && blankAfter));
+        if (c == ';' || hash || (c == '/' && i + 1 < line.size() && line[i + 1] == '/')) {
+            for (std::size_t k = i; k < line.size(); ++k) code[k] = ' ';
+            break;
+        }
+        if (c != ' ' && c != '\t') lead = false;
+        ++i;
+    }
+    return code;
+}
+
+// a line's words, its strings left out (asmCode has blanked its comments); a directive's leading `.` kept with its name
+inline void asmWords(const std::string &line, std::vector<AsmWord> &out, std::vector<std::string> &strings) {
+    out.clear();
+    strings.clear();
+    std::size_t i = 0;
+    int depth = 0;
+    while (i < line.size()) {
+        const char c = line[i];
+        if (c == ';') break;
+        if (c == '[') ++depth;
+        if (c == ']' && depth > 0) --depth;
+        if (c == '"' || c == '\'') {
+            std::size_t j = i + 1;
+            while (j < line.size() && line[j] != c) ++j;
+            strings.push_back(line.substr(i + 1, j - i - 1));
+            i = j < line.size() ? j + 1 : j;
+            continue;
+        }
+        if (identStart(c) || (c == '.' && i + 1 < line.size() && identStart(line[i + 1]))) {
+            std::size_t j = i + 1;
+            while (j < line.size() && (identChar(line[j]) || line[j] == '.')) ++j;
+            AsmWord w = { line.substr(i, j - i), static_cast<int>(i), depth > 0 };
+            out.push_back(w);
+            i = j;
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(c))) {       // a number, 0x1F and 10h alike: no name
+            while (i < line.size() && identChar(line[i])) ++i;
+            continue;
+        }
+        ++i;
+    }
+}
+
+inline bool masmData(const std::string &u) {
+    static const char *const words[] = { "DB", "DW", "DD", "DQ", "DT", "BYTE", "SBYTE", "WORD", "SWORD", "DWORD", "SDWORD",
+                                         "QWORD", "SQWORD", "REAL4", "REAL8", "REAL10", "OWORD", "XMMWORD", "LABEL" };
+    for (std::size_t k = 0; k < sizeof words / sizeof words[0]; ++k) if (u == words[k]) return true;
+    return false;
+}
+// MASM's words that may stand in the first column and name nothing
+inline bool masmNoLabel(const std::string &u) {
+    static const char *const words[] = { "PUBLIC", "EXTERN", "EXTRN", "END", "INCLUDE", "INCLUDELIB", "OPTION", "TITLE",
+                                         "SUBTITLE", "ALIGN", "IF", "IFDEF", "IFNDEF", "ELSE", "ELSEIF", "ENDIF", "ASSUME",
+                                         "COMMENT", "EVEN", "ORG", "PAGE", "COMM", "COMMON", "EXTERNDEF" };
+    for (std::size_t k = 0; k < sizeof words / sizeof words[0]; ++k) if (u == words[k]) return true;
+    return false;
+}
+
+// the common mnemonics an unindented line may begin with (`ret`, `NOP`, `push rbp`); the first three take no operand
+inline bool asmMnemonic(const std::string &u) {
+    static const char *const words[] = { "RET", "NOP", "IDLE", "PUSH", "POP", "CALL", "JMP", "MOV", "B", "BNOP", "CALLP",
+                                         "ADD", "SUB", "LDW", "STW", "MVK", "MVKL", "MVKH", "END" };
+    for (std::size_t k = 0; k < sizeof words / sizeof words[0]; ++k) if (u == words[k]) return true;
+    return false;
+}
+inline bool asmNoOperand(const std::string &u) { return u == "RET" || u == "NOP" || u == "IDLE"; }
+
+// a column-0 word with no `:` is a label unless it is a mnemonic with its operands after it: so `NOP`, `ret` and
+// `push rbp` are none, while `add` alone on its line, or `add MVK ...` (a label, then a mnemonic or a directive), is one.
+// u1: the next word, upper-cased; alone: nothing follows the word on its line. A TI unit (`.S2`) is no directive.
+inline bool asmColumnLabel(const std::string &u0, const std::string &u1, bool alone) {
+    if (!asmMnemonic(u0)) return true;
+    if (alone) return !asmNoOperand(u0);
+    const bool unit = u1.size() >= 3 && u1[0] == '.' && std::strchr("SLDM", u1[1]) != 0 && (u1[2] == '1' || u1[2] == '2');
+    return asmMnemonic(u1) || (!u1.empty() && u1[0] == '.' && !unit);
+}
+
+} // namespace detail
+
 // ------------------------------------------------------------------------------------------------ a project's index
 // What the editor asks: the files a project names, each scanned, and the one being edited kept as typed.
 //
@@ -895,10 +1042,14 @@ public:
     bool set(const std::string &path, const std::string &text) {
         std::vector<Symbol> fresh;
         Uses uses;
-        try { read(text, fresh, uses); }
+        Aliases aliases;
+        const bool assembly = assemblyPath(path);
+        try { if (assembly) readAssembly(text, fresh, uses, aliases); else read(text, fresh, uses); }
         catch (...) { return false; }             // out of memory on a giant file: what was known of it stays
         Entry &e = files_[key(path)];
         e.path = path;
+        e.assembly = assembly;
+        e.aliases.swap(aliases);
         e.uses.swap(uses);                        // a use added changes no colour, but References sees it
         last_ = 0;
         if (same(e.symbols, fresh) && !e.named.empty()) return false;
@@ -922,6 +1073,21 @@ public:
     }
     void clear() { files_.clear(); byName_.clear(); last_ = 0; }
     bool has(const std::string &path) const { return files_.count(key(path)) != 0; }
+
+    // `name` as the index keeps it: in an assembly file its C name (`_main` is `main`, or what the file's .asg says)
+    std::string asC(const std::string &path, const std::string &name) {
+        const Entry *e = entry(path);
+        if (e != 0) return e->assembly ? cNameOf(name, e->aliases) : name;
+        return assemblyPath(path) ? cNameOf(name, Aliases()) : name;
+    }
+    // `name` met in `path`, as the index knows it: asC's, or where that names nothing the name as written - a C
+    // function that really begins with `_` (`_c_int00`) asked about from assembly. One place for every caller.
+    std::string lookupName(const std::string &path, const std::string &name, int line, bool member = false) {
+        const std::string c = asC(path, name);
+        Place p;
+        if (c == name || definition(c, path, line, p, member)) return c;
+        return definition(name, path, line, p, member) ? name : c;
+    }
     std::size_t files() const { return files_.size(); }
 
     // What `name`, met on `line` of `path`, is: a local or parameter of the function there first, then whatever the
@@ -1095,6 +1261,8 @@ public:
             for (Names::const_iterator it = r.first; it != r.second; ++it) {
                 const Symbol &s = it->second.first->symbols[it->second.second];
                 if (s.kind != KindFunction || !s.definition || !s.owner.empty() || s.fileStatic || s.inNamespace) continue;
+                // in assembly only the label written as the entry's own name: `_main:` is no main under EABI
+                if (it->second.first->assembly && s.raw != names[n]) continue;
                 Place p;
                 p.file = it->second.first->path;
                 p.symbol = s;
@@ -1123,7 +1291,145 @@ private:
         std::multimap<std::string, std::size_t> locals;   // a local's or parameter's name: one look-up, not a walk
         std::vector<Names::iterator> named;               // its entries in byName_, to take out when it changes
         Uses uses;                                        // every name it uses that is not a keyword, for References
+        bool assembly;                                    // a .s, .asm or .sa: its names are kept under their C names
+        Aliases aliases;                                  // its .asg, `_name` -> `name`
+        Entry() : assembly(false) {}
     };
+
+    // an assembly file's labels and its names' uses, every name under its C name (cNameOf): a label is a name before `:`
+    // or in the first column by asmColumnLabel's rule, not `NAME .set`/`= 1`/`EQU`; `.bss`/`COMM name` a datum;
+    // a line's uses are its label and operands, not its mnemonic (C's `add` is not `add eax, ebx`)
+    static void readAssembly(const std::string &text, std::vector<Symbol> &symbols, Uses &uses, Aliases &aliases) {
+        std::vector<std::string> lines;
+        for (std::size_t from = 0; from <= text.size(); ) {
+            std::size_t to = text.find('\n', from);
+            if (to == std::string::npos) to = text.size();
+            std::string l = text.substr(from, to - from);
+            if (!l.empty() && l[l.size() - 1] == '\r') l.erase(l.size() - 1);
+            lines.push_back(l);
+            from = to + 1;
+        }
+        std::vector<detail::AsmWord> w;
+        std::vector<std::string> strs;
+        std::set<std::string> exported;
+        bool procPrivate = false;                                     // MASM's `OPTION PROC:PRIVATE`
+        bool inBlock = false;
+        for (std::size_t i = 0; i < lines.size(); ++i) {              // the .asg and the names exported, wherever written
+            detail::asmWords(detail::asmCode(lines[i], inBlock), w, strs);
+            for (std::size_t k = 0; k < w.size(); ++k) {
+                const std::string u = detail::upper(w[k].text);
+                if (u == ".ASG") {                                    // a quoted string only where all of it is a name
+                    if (k + 2 < w.size()) aliases[w[k + 2].text] = w[k + 1].text;
+                    else if (k + 1 < w.size() && !strs.empty() && wholeName(strs[0])) aliases[w[k + 1].text] = strs[0];
+                    break;
+                }
+                if (u == ".GLOBAL" || u == ".GLOBL" || u == ".DEF" || u == "PUBLIC") {
+                    for (std::size_t n = k + 1; n < w.size(); ++n) exported.insert(w[n].text);
+                    break;
+                }
+                if (u == "OPTION" && k + 2 < w.size() && detail::upper(w[k + 1].text) == "PROC" &&
+                    detail::upper(w[k + 2].text) == "PRIVATE") { procPrivate = true; break; }
+            }
+        }
+        bool data = false;
+        inBlock = false;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const std::string line = detail::asmCode(lines[i], inBlock);
+            detail::asmWords(line, w, strs);
+            if (w.empty()) continue;
+            const int lineNo = static_cast<int>(i) + 1;
+            const std::string u0 = detail::upper(w[0].text);
+            const std::string u1 = w.size() > 1 ? detail::upper(w[1].text) : std::string();
+            for (std::size_t k = 0; k < w.size(); ++k) {              // the section the lines after this are in
+                const std::string u = detail::upper(w[k].text);
+                if (u == ".TEXT" || u == ".CODE") data = false;
+                else if (u == ".DATA" || u == ".CONST" || u == ".RODATA" || u == ".CINIT" || u == ".FARDATA") data = true;
+                else if (u == ".BSS" && k + 1 == w.size()) data = true;
+                else if (u == ".SECT" || u == ".SECTION") {
+                    data = detail::upper(sectionName(line, w, k)).find("TEXT") == std::string::npos;
+                    break;
+                }
+                else if (u == "SEGMENT" && k == 1) data = u0 != "_TEXT";
+            }
+            std::size_t defined = w.size();                           // the word a label or datum is, if any
+            const std::string &first = w[0].text;
+            std::size_t after = static_cast<std::size_t>(w[0].column) + first.size();
+            while (after < line.size() && (line[after] == ' ' || line[after] == '\t')) ++after;
+            const bool colon = after < line.size() && line[after] == ':';
+            const bool equated = (after < line.size() && line[after] == '=') || u1 == ".SET" || u1 == ".EQU" ||
+                                 u1 == ".EQUIV" || u1 == "EQU" || u1 == "TEXTEQU";
+            const bool alone = after == line.size();
+            const bool labelField = !w[0].bracketed && (colon || (w[0].column == 0 && detail::asmColumnLabel(u0, u1, alone))) &&
+                                    first[0] != '.' && !detail::masmNoLabel(u0);
+            if (labelField && !equated && first.find('$') == std::string::npos &&
+                u1 != "SEGMENT" && u1 != "ENDS" && u1 != "ENDP" && u1 != "MACRO" && u1 != "ENDM" &&
+                u1 != "STRUCT" && u1 != "STRUC" && u1 != "RECORD" && u1 != "TYPEDEF" && u1 != "PROTO")
+                defined = 0;
+            Kind kind = data ? KindVariable : KindFunction;
+            if (u1 == "PROC") kind = KindFunction;
+            else if (detail::masmData(u1) || u1 == ".USECT" || u1 == ".WORD" || u1 == ".INT" || u1 == ".LONG" ||
+                     u1 == ".FLOAT" || u1 == ".DOUBLE" || u1 == ".BYTE" || u1 == ".SHORT" || u1 == ".HALF" ||
+                     u1 == ".STRING" || u1 == ".SPACE") kind = KindVariable;
+            const bool common = u0 == ".COMM" || u0 == "COMM" || u0 == "COMMON";
+            if (defined == w.size() && (u0 == ".BSS" || u0 == ".LCOMM" || common) && w.size() > 1) {
+                defined = 1;                                          // `.bss name, size`: a datum, in no label
+                kind = KindVariable;
+            }
+            if (defined < w.size()) {
+                const std::string &raw = w[defined].text;
+                Symbol s;
+                s.name = cNameOf(raw, aliases);
+                s.raw = raw;
+                s.kind = kind;
+                s.line = lineNo;
+                s.column = w[defined].column;
+                s.definition = true;
+                const bool exports = exported.count(raw) != 0 || exported.count(s.name) != 0 || common ||
+                                     (u1 == "PROC" && !procPrivate);
+                s.fileStatic = !exports;
+                symbols.push_back(s);
+                if (exports && raw != s.name) { s.name = raw; symbols.push_back(s); }   // C's own `_c_int00`
+            }
+            // the uses: the label field, then past a TI predicate (`[A1]`) the mnemonic, left out, then the operands
+            std::size_t op = labelField ? 1 : 0;
+            while (op < w.size() && w[op].bracketed) ++op;
+            if (after < line.size() && line[after] == '=') op = w.size();   // `tv64 = 32`: no mnemonic
+            for (std::size_t k = 0; k < w.size(); ++k) {
+                if (w[k].text[0] == '.' || k == op) continue;                    // a directive or a mnemonic
+                Use use = { lineNo, w[k].column, UseCode };
+                const std::string c = cNameOf(w[k].text, aliases);
+                uses[c].push_back(use);
+                if (c != w[k].text) uses[w[k].text].push_back(use);
+            }
+        }
+    }
+
+    // a whole name, as a quoted `.asg` string may give one (`.asg "*+B15(4)", temp` names no C name)
+    static bool wholeName(const std::string &s) {
+        if (s.empty() || !detail::identStart(s[0])) return false;
+        for (std::size_t k = 1; k < s.size(); ++k) if (!detail::identChar(s[k])) return false;
+        return true;
+    }
+
+    // the section `.sect`/`.section` names: TI's `.sect ".vecs"`, GNU's `.section .text.startup,"ax"` (its flags are no
+    // name), Mach-O's `.section __TEXT,__text` (the section after the segment)
+    static std::string sectionName(const std::string &line, const std::vector<detail::AsmWord> &w, std::size_t k) {
+        std::size_t at = static_cast<std::size_t>(w[k].column) + w[k].text.size();
+        while (at < line.size() && (line[at] == ' ' || line[at] == '\t')) ++at;
+        if (at < line.size() && line[at] == '"') {
+            const std::size_t end = line.find('"', at + 1);
+            return line.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+        }
+        if (k + 1 >= w.size()) return std::string();
+        std::size_t past = static_cast<std::size_t>(w[k + 1].column) + w[k + 1].text.size();
+        while (past < line.size() && (line[past] == ' ' || line[past] == '\t')) ++past;
+        if (past < line.size() && line[past] == ',' && k + 2 < w.size()) {
+            std::size_t next = past + 1;
+            while (next < line.size() && (line[next] == ' ' || line[next] == '\t')) ++next;
+            if (static_cast<int>(next) == w[k + 2].column) return w[k + 2].text;
+        }
+        return w[k + 1].text;
+    }
 
     // a file's symbols and its names' uses, from one reading of its tokens
     static void read(const std::string &text, std::vector<Symbol> &symbols, Uses &uses) {

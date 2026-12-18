@@ -194,10 +194,12 @@ namespace Gride { namespace UI {
         }
 
         // ---- setup ---------------------------------------------------------------------
-        void SetLanguage(Language l, LanguageSettings^ settings)
+        void SetLanguage(Language l, LanguageSettings^ settings) { SetLanguage(l, settings, SymbolPath); }
+        // `path`: a file of no language is coloured by its comments alone (SyntaxHighlighter's comments-only mode)
+        void SetLanguage(Language l, LanguageSettings^ settings, String^ path)
         {
             lang = l;
-            highlighter = gcnew SyntaxHighlighter(settings);
+            highlighter = gcnew SyntaxHighlighter(settings, path);
             highlighter->Classifier = gcnew IdentifierClass(this, &CodeEditor::ClassifyIdentifier);
             commentLine = settings != nullptr ? settings->LineComment : String::Empty;
             commentStart = settings != nullptr ? settings->BlockCommentStart : String::Empty;
@@ -674,6 +676,7 @@ namespace Gride { namespace UI {
         WF::Timer^ burstTimer;
         System::Windows::Forms::ContextMenuStrip^ menu;
         SD::Font^ editorFont;
+        SD::Font^ boldFont;          // its bold face for keywords; null where that face is wider (SetEditorFont)
         bool coloring;          // colours / selection are being changed by the editor itself
         bool suppress;          // text is being changed by Undo / Redo / LoadText: not a user edit
         bool closed;
@@ -948,10 +951,25 @@ namespace Gride { namespace UI {
             try { f = gcnew SD::Font(fontName, fontSize); }
             catch (ArgumentException^) { f = gcnew SD::Font(FontFamily::GenericMonospace, fontSize); }
             SD::Font^ old = editorFont;
+            SD::Font^ oldBold = boldFont;
             editorFont = f;
+            // **Keywords bold** (the user, 2026-12-18: "Keywords should be bold"): the font's own bold face, and only
+            // where it keeps the font's width - a column or the caret must not move (Consolas Bold does; GRIDEm takes
+            // Menlo Bold by the same test)
+            boldFont = nullptr;
+            try
+            {
+                SD::Font^ b = gcnew SD::Font(f, SD::FontStyle::Bold);
+                WF::TextFormatFlags flags = WF::TextFormatFlags::NoPadding;
+                if (WF::TextRenderer::MeasureText("MMMMMMMMMMiiiiiiiiii", f, SD::Size(10000, 1000), flags).Width ==
+                    WF::TextRenderer::MeasureText("MMMMMMMMMMiiiiiiiiii", b, SD::Size(10000, 1000), flags).Width) boldFont = b;
+                else delete b;
+            }
+            catch (ArgumentException^) { boldFont = nullptr; }
             box->Font = f;
             mirror->Font = f;
             if (old != nullptr) delete old;         // no control refers to it any more
+            if (oldBold != nullptr) delete oldBold;
         }
 
         // default colour and tab stops for the whole text (after load, theme, language
@@ -1084,6 +1102,7 @@ namespace Gride { namespace UI {
             {
                 target->Select(visStart, visEnd - visStart);
                 target->SelectionColor = t->EditorText;
+                if (boldFont != nullptr) target->SelectionFont = editorFont;
                 for each (Token tk in tokens)
                 {
                     int s = Math::Max(tk.Start, visStart);
@@ -1091,6 +1110,7 @@ namespace Gride { namespace UI {
                     if (e <= s) continue;
                     target->Select(s, e - s);
                     target->SelectionColor = SyntaxHighlighter::ColorOf(tk.Kind, t);
+                    if (boldFont != nullptr && tk.Kind == TokenKind::Keyword) target->SelectionFont = boldFont;
                 }
                 target->Select(selStart, selLen);
                 RestoreView(target, pos, first);

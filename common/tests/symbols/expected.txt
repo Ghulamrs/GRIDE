@@ -172,6 +172,40 @@
   11:8   local      app            def [11-13]
   16:21  function   main           def
   17:17  function   wmain          def
+== cases\vectors.asm
+   7:0   variable   vector_table   def
+   7:0   variable   _vector_table  def
+  10:0   function   isr_entry      def
+  10:0   function   _isr_entry     def
+  13:0   function   local_loop     def static
+== cases\start.asm
+   5:0   function   c_int00        def
+   5:0   function   _c_int00       def
+  12:0   function   main           def
+  12:0   function   _main          def
+  17:0   variable   counter        def static
+== cases\masm.asm
+   2:16  variable   shared         def
+   5:0   function   twice          def
+== cases\private.asm
+   5:0   function   helper         def static
+   8:0   function   exported_proc  def
+== cases\macho.s
+   4:0   function   do_work        def
+   4:0   function   _do_work       def
+   7:0   variable   greeting       def static
+== cases\boot.c
+   2:5   function   _reset_entry   def
+== cases\boot.asm
+   6:0   function   tilabel        def static
+== cases\gnu.s
+   4:0   function   visible        def
+   4:0   function   _visible       def
+  12:0   function   add            def static
+  13:0   function   sub            def static
+  14:0   function   mov            def static
+  15:0   variable   jmp            def static
+  21:0   variable   store          def static
 == queries
 cases\calc.c:21 sum          local      -> cases\calc.c:20:8 local
 cases\calc.c:21 total        global     -> cases\calc.c:7:4 variable
@@ -237,8 +271,36 @@ cases\calc.c:21 &total       references 6: cases\calc.c:7:4=def cases\calc.c:21:
 cases\calc.c:20 &sum         references 3: cases\calc.c:20:8=def cases\calc.c:21:13 cases\calc.c:22:11
 cases\calc.c:53 &printf      references 1: cases\calc.c:53:4
 cases\calc.c:49 &LIMIT       references 2: cases\calc.c:4:8=def cases\calc.c:49:16
-cases\calc.c:18 &add         references 4: cases\calc.c:18:4=def cases\calc.c:53:19 cases\calc.h:5:4=decl cases\refs.c:25:28
+cases\calc.c:18 &add         references 6: cases\calc.c:18:4=def cases\calc.c:53:19 cases\calc.h:5:4=decl cases\refs.c:25:28 cases\vectors.asm:5:16 cases\vectors.asm:11:16
 cases\review.c:12 &.count      references 4: cases\refs.c:5:18=def cases\refs.c:11:7 cases\review.c:3:18=def cases\review.c:12:14
+cases\vectors.asm:11 _add         function   -> cases\calc.c:18:4 function
+cases\vectors.asm:8 _isr_entry   function   -> cases\vectors.asm:10:0 function
+cases\vectors.asm:13 local_loop   function   -> cases\vectors.asm:13:0 function
+cases\calc.c:53 local_loop   none       -> not found
+cases\calc.c:53 _c_int00     function   -> cases\start.asm:5:0 function
+cases\start.asm:8 _main        function   -> cases\start.asm:12:0 function
+cases\start.asm:6 &_main       references 10: cases\calc.c:45:4=def cases\entry.c:2:4=decl cases\entry.c:6:11 cases\review.c:18:4=def cases\shapes.cpp:48:4=def cases\start.asm:3:16 cases\start.asm:6:16 cases\start.asm:7:16 cases\start.asm:8:16 cases\start.asm:12:0=def
+cases\calc.c:53 twice        function   -> cases\masm.asm:5:0 function
+cases\calc.c:53 helper       none       -> not found
+cases\calc.c:53 exported_proc function   -> cases\private.asm:8:0 function
+cases\private.asm:9 helper       function   -> cases\private.asm:5:0 function
+cases\calc.c:53 shared       global     -> cases\masm.asm:2:16 variable
+cases\calc.c:53 do_work      function   -> cases\macho.s:4:0 function
+cases\calc.c:53 greeting     none       -> not found
+cases\boot.asm:7 _reset_entry function   -> cases\boot.c:2:5 function
+cases\boot.asm:7 &_reset_entry references 3: cases\boot.asm:2:16 cases\boot.asm:7:16 cases\boot.c:2:5=def
+cases\boot.asm:6 tilabel      function   -> cases\boot.asm:6:0 function
+cases\boot.c:2 _reset_entry function   -> cases\boot.c:2:5 function
+cases\gnu.s:4 &_not_a_use  references 0:
+cases\gnu.s:5 &_not_hash   references 0:
+cases\gnu.s:6 &_kept_use   references 1: cases\gnu.s:6:20
+cases\gnu.s:7 &_not_lead   references 0:
+cases\gnu.s:9 _hidden_in_block none       -> not found
+cases\gnu.s:10 &_not_block  references 0:
+cases\gnu.s:11 &_not_inline references 0:
+cases\gnu.s:11 &note_kept   references 1: cases\gnu.s:11:42
+cases\gnu.s:14 mov          function   -> cases\gnu.s:14:0 function
+cases\gnu.s:16 rbp          none       -> not found
 == entry points
 cases\calc.c:45:4 main
 cases\entry.cpp:9:11 WinMain
