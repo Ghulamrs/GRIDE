@@ -108,7 +108,7 @@ namespace Gride { namespace UI {
 
         // **Where each project's program starts** (the user, 2026-12-17: "Among many files, how could we find which .c
         // file contains the main() function, the entry point to the project?" - "Mark it in the project tree"): the
-        // file that defines main (wmain, WinMain ...) has the theme's accent colour and "main()" after its name, its
+        // file that defines main (wmain, WinMain ...) is drawn in dark green - no text after its name since 2026-12-18 - its
         // tip names the line, and a double-click or Go To main() opens it there. Asked of the workspace's symbols
         // (common\Symbols.h's EntryPoints), which are kept current in the background and after a pause in typing.
         property GrideSymbols::ProjectSymbols^ Symbols;
@@ -341,8 +341,9 @@ namespace Gride { namespace UI {
             return false;
         }
 
-        // Black's mark: "main()" after the file's name in the theme's accent colour; a main the active configuration
-        // does not build in the muted colour, "not built" after it
+        // Black's mark: the file's name in dark green, the theme's EntryFile colour, with nothing after it (the user,
+        // 2026-12-18: "only different color (make it dark green) is sufficient"); a main the active configuration does
+        // not build in the muted colour. The tip names the function, its line and whether it is built.
         void ApplyMarks(TreeNodeCollection^ nodes)
         {
             for each (TreeNode^ n in nodes)
@@ -355,9 +356,8 @@ namespace Gride { namespace UI {
                     GrideSymbols::EntryPoint^ e = GrideSymbols::EntryPoint::Of(own, i->FilePath);
                     i->Entry = e;
                     String^ text = i->Label;
-                    if (e != nullptr) text = text + "   " + e->Name + "()" + (e->Built ? String::Empty : ", not built");
                     if (n->Text != text) n->Text = text;
-                    n->ForeColor = e == nullptr ? SD::Color::Empty : e->Built ? ThemeManager::Current->Accent : ThemeManager::Current->MutedText;
+                    n->ForeColor = e == nullptr ? SD::Color::Empty : e->Built ? ThemeManager::Current->EntryFile : ThemeManager::Current->MutedText;
                     n->ToolTipText = e == nullptr ? String::Empty : e->Tip;
                     continue;
                 }

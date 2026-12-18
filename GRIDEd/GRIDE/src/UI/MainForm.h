@@ -267,6 +267,7 @@ namespace Gride { namespace UI {
         // ================================================== MainForm.File.cpp
         GrideProject^ ContextProject();
         Workspace^ BuildSpace();
+        IEnumerable<String^>^ ProjectFolders();
         GrideProject^ BuildContextProject();
         void OpenProjectEntry();
         void OpenPath(String^ path);

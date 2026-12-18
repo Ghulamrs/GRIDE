@@ -880,7 +880,7 @@ namespace Gride { namespace UI {
     void MainForm::RefreshDebugPanes()
     {
         for each (DebugPaneBase^ p in debugPanes) p->UpdateFrom(debugger);
-        // Disassembly shows the compiler's .asm for the current source
+        // Generated assembly shows the compiler's .s for the current source, at the stopped line's code (WP2.8)
         StopInfo^ loc = debugger->Location;
         if (loc != nullptr && workspace != nullptr)
         {
@@ -888,7 +888,7 @@ namespace Gride { namespace UI {
             if (p != nullptr)
             {
                 BuildConfiguration^ cfg = p->ConfigurationFor(CurrentConfig(), CurrentTarget());
-                disasm->ShowFile(loc->File, engine->AsmFileFor(p, cfg, loc->File));
+                disasm->ShowFile(loc->File, engine->AsmFileFor(p, cfg, loc->File), loc->Line);
             }
         }
     }

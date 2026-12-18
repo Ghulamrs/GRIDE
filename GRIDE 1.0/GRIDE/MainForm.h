@@ -3452,7 +3452,7 @@ private:
             case GRIDE_KIND_TYPE:    return System::Drawing::Color::Teal;
             case GRIDE_KIND_STRING:  return System::Drawing::Color::FromArgb(0, 128, 0);
             case GRIDE_KIND_CHAR:    return System::Drawing::Color::FromArgb(0, 128, 0);
-            case GRIDE_KIND_COMMENT: return System::Drawing::Color::Gray;
+            case GRIDE_KIND_COMMENT: return System::Drawing::Color::FromArgb(0xA3, 0xAF, 0xA0);   // faint (the user, 2026-12-18)
             case GRIDE_KIND_PREPROC: return System::Drawing::Color::Purple;
             case GRIDE_KIND_NUMBER:  return System::Drawing::Color::FromArgb(180, 100, 0);
             case GRIDE_KIND_LABEL:   return System::Drawing::Color::FromArgb(150, 120, 0);
@@ -4925,8 +4925,8 @@ private:
     // **main() in the project tree** (2026-12-17, the user: "Among many files, how could we find which .c file contains
     // the main() function, the entry point to the project", and their choice "Mark it in the project tree"): the
     // files that define an entry point, as the symbol index References and Go to definition use has them
-    // (common\Symbols.h, EntryPoints) - nothing read again. Each such file's row says "main()" after its name, in
-    // green where the configuration builds it, grey where it does not, its tip naming the line; built ones first. A
+    // (common\Symbols.h, EntryPoints) - nothing read again. Each such file's row is drawn - with nothing after its name since
+    // 2026-12-18, the user: "only different color (make it dark green) is sufficient" - in dark green where the configuration builds it, grey where it does not, its tip naming the line; built ones first. A
     // library has none. Asked again when the index changes, the configuration changes, or the tree is filled.
     System::Collections::Generic::List<GrideSymbols::EntryPoint^>^ marks_;
     int marksChanges_;
@@ -4984,9 +4984,8 @@ private:
                         leaf->ToolTipText = String::Empty;
                         continue;
                     }
-                    String^ marked = text + MainMark;
-                    if (leaf->Text != marked) leaf->Text = marked;
-                    leaf->ForeColor = mark->Built ? System::Drawing::Color::FromArgb(0x10, 0x7C, 0x10) : System::Drawing::SystemColors::GrayText;
+                    if (leaf->Text != text) leaf->Text = text;
+                    leaf->ForeColor = mark->Built ? System::Drawing::Color::DarkGreen : System::Drawing::SystemColors::GrayText;
                     leaf->ToolTipText = mark->Tip + " - double-click goes there";
                 }
             }

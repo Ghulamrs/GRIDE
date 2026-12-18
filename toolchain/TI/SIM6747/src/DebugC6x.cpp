@@ -149,7 +149,7 @@ public:
         }
         // -g: each function's variables from the image's .gride.dwtag, by the address its label names
         std::map<std::string, std::vector<dbg::Variable> > byLabel;
-        dbg::readTags(img_.dwTags, byLabel, types_);
+        dbg::readTags(img_.dwTags, byLabel, types_, &globals_);
         for (std::map<std::string, std::vector<dbg::Variable> >::const_iterator t = byLabel.begin(); t != byLabel.end(); ++t) {
             uint32_t at = 0;
             if (!addressOfFunction(t->first, at)) continue;
@@ -211,6 +211,17 @@ public:
         return "the image's .debug_line could not be read";
     }
     bool startsRow(uint32_t pc) const override { return lines_ && table_.rows.count(pc) != 0; }
+    bool nextRow(uint32_t pc, uint32_t &next) const override {
+        if (!lines_) return false;
+        std::map<uint32_t, Row>::const_iterator r = table_.rows.upper_bound(pc);
+        if (r == table_.rows.end() || r == table_.rows.begin()) return false;
+        std::map<uint32_t, Row>::const_iterator here = r;
+        --here;
+        if (pc >= here->second.seqEnd || r->first >= here->second.seqEnd) return false;   // another run of code
+        next = r->first;
+        return true;
+    }
+    const std::vector<dbg::Variable> *globals() const override { return globals_.empty() ? nullptr : &globals_; }
     bool positionAt(uint32_t pc, dbg::Position &p) const override {
         p = dbg::Position();
         if (!lines_) return inCode(pc);
@@ -283,6 +294,7 @@ private:
     std::set<uint32_t> functions_;
     std::map<uint32_t, std::vector<dbg::Variable> > variables_;
     std::map<std::string, dbg::TypeInfo> types_;
+    std::vector<dbg::Variable> globals_;          // the program's own objects (1.14)
     std::map<std::string, std::vector<std::string> > sources_;
     bool inCode(uint32_t a) const {
         for (const Section &s : img_.sections) if (s.code && a >= s.addr && a < s.addr + s.size) return true;

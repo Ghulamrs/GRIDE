@@ -22,6 +22,8 @@
 //                          pattern with a \ or /, code whose source file's path it matches
 //    .input text           a line for the program's own input, taken at once, even
 //                          while the program runs (answered with nothing)
+//    .break                Break All: taken at once while g, p, t or gu runs the program
+//                          on (answered by the move's stop), nothing while it is stopped
 //    .printf  .echo  q
 //
 //  A step into stops only in a function whose source is on this machine; a
@@ -41,6 +43,27 @@
 //  program is never made to go on past it: g, p, t or gu from there end it, its
 //  exit code the exception's. gride-dbg ends it itself, so that Windows files no
 //  crash report (Windows Error Reporting) for a program that is being debugged.
+//
+//  An optimised program (cpp11 -O1/-O2, 1.5): a local the compiler keeps in a
+//  register is read from it and shown by its type; one with no place where the
+//  program stopped is <optimised away>; a bp on a line whose code was all walked
+//  in place of its calls says so ("line N has no code of its own") and sets none.
+//
+//  A step (p, t) or a step out (gu) past a throw that a frame it began in, or a
+//  caller, catches stops on the first line of the catch block (1.6); a step
+//  over the catch block's end goes on to where the catch continues. A step of
+//  a line that loops on itself ("for (...) g++;") runs the loop and stops where
+//  it leaves the line; a step that still finds no other line gives up after
+//  5,000,000 instructions and says so.
+//
+//  Break All (1.7, the full-scale audit's D8): a ".break" line while a move runs
+//  the program free - g, or the run over a call, out of a function or round a
+//  one-line loop - calls DebugBreakProcess. The move stops as cdb's break-in does,
+//    (pid.tid): Break instruction exception - code 80000003 (first chance) - paused
+//  but shown in the program's first thread, not the thread Windows made for the
+//  break, and at its first frame with source here (the step filter's rules): ln,
+//  dv and ?? answer for that frame. A .break heard while the program is stopped,
+//  or after the move it was meant for ended, is dropped.
 // =============================================================================
 #include <windows.h>
 #include <dbghelp.h>
@@ -48,12 +71,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #pragma comment(lib, "dbghelp.lib")
 
-#define GRIDE_DBG_VERSION "1.4"
+#define GRIDE_DBG_VERSION "1.7"
 
 // the mark before the rest of a line whose start was told unfinished: GRIDE joins it to that start
 #define CONTINUED "<<more>>"
@@ -82,12 +107,20 @@ static HANDLE heardEvent = NULL;
 static std::vector<std::string> heard;
 static bool heardAll = false;
 
+// Break All (1.7): the lines are counted as heard and as taken, so that a .break is matched with the move it came
+// after - the move's line is taken before or after the .break is heard, but always queued before it; a .break heard
+// with no move under way, or after the move it came after ended, finds a later move's line and is dropped
+static volatile LONG heardLines = 0;    // the lines queued (under heardLock)
+static volatile LONG breakAfter = -1;   // the lines queued before the last .break, or -1
+static LONG takenLines = 0;             // the lines the loop has taken
+static LONG moveLine = -1;              // the number of the line of the move under way (0 the first line)
+
 static bool readLine(std::string& line)
 {
     for (;;) {
         EnterCriticalSection(&heardLock);
         bool any = !heard.empty(), end = heardAll;
-        if (any) { line = heard.front(); heard.erase(heard.begin()); }
+        if (any) { line = heard.front(); heard.erase(heard.begin()); takenLines++; }
         LeaveCriticalSection(&heardLock);
         if (any) return true;
         if (end) return false;
@@ -113,6 +146,9 @@ static std::string hex64(DWORD64 v)
 // ---- the program ---------------------------------------------------------------------------------
 static HANDLE process = NULL, thread = NULL;
 static DWORD pid = 0, tid = 0;
+// the thread whose debug event the program waits on (ContinueDebugEvent's), which is tid's but after a Break All:
+// that event is the break thread's, and tid the program's first thread, mainTid (1.7)
+static DWORD eventTid = 0, mainTid = 0;
 static std::map<DWORD, HANDLE> threads;
 static std::string moduleName = "program";
 static DWORD64 exeBase = 0;
@@ -283,7 +319,8 @@ static DWORD WINAPI hearGride(LPVOID)
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.compare(0, 6, ".input") == 0 && (line.size() == 6 || line[6] == ' ')) { feedProgram(line.size() > 7 ? line.substr(7) : std::string()); continue; }
             EnterCriticalSection(&heardLock);
-            heard.push_back(line);
+            if (trim(line) == ".break") breakAfter = heardLines;      // Break All (1.7): for the move, not queued
+            else { heard.push_back(line); heardLines++; }
             LeaveCriticalSection(&heardLock);
             SetEvent(heardEvent);
         }
@@ -432,8 +469,27 @@ static CONTEXT context()
 
 static void setContext(CONTEXT& c) { SetThreadContext(thread, &c); }
 
+// **A value held in a register** (1.5, the full-scale audit's D7) is read through an address of its own, which no
+// user-mode program has, so that formatValue shows it by its type as it shows a value in memory: a pointer and what
+// it points at, a double, a bool - before, a register variable was printed as a signed integer, whatever its type
+static const DWORD64 kHeldBase = 0xFFFF800000000000ull;
+static std::vector<DWORD64> held;
+
+static DWORD64 holdRegister(DWORD64 value)
+{
+    if (held.size() >= 4096) held.clear();
+    held.push_back(value);
+    return kHeldBase + 8 * static_cast<DWORD64>(held.size() - 1);
+}
+
 static bool readMemory(DWORD64 a, void* to, size_t n)
 {
+    if (a >= kHeldBase && a - kHeldBase < 8 * held.size()) {
+        size_t i = static_cast<size_t>((a - kHeldBase) / 8), at = static_cast<size_t>((a - kHeldBase) % 8);
+        if (at + n > 8) return false;
+        memcpy(to, reinterpret_cast<const BYTE*>(&held[i]) + at, n);
+        return true;
+    }
     SIZE_T got = 0;
     return ReadProcessMemory(process, reinterpret_cast<LPCVOID>(a), to, n, &got) && got == n;
 }
@@ -631,6 +687,7 @@ static bool resolve(const std::string& file, DWORD line, std::vector<DWORD64>& a
         bool bodyToo = false;
         for (DWORD64 a : at) if (body && a == body) bodyToo = true;
         if (bodyToo) { at.erase(at.begin() + static_cast<std::ptrdiff_t>(i)); i--; }
+        else if (body) at[i] = body;        // the entry's line, at its DbgStart: past the parameters' stores (1.5, D6)
     }
     if (!at.empty()) return true;
     if (byPath && scores.best > 0) return false;          // its source is known and has no such line
@@ -644,14 +701,89 @@ static bool resolve(const std::string& file, DWORD line, std::vector<DWORD64>& a
 }
 
 // ---- the debug events ------------------------------------------------------------------------------
-enum class Event { Breakpoint, Step, Exit, Crash };
+enum class Event { Breakpoint, Step, Exit, Crash, Pause };
 static DWORD64 eventAddress = 0;
+
+// **Break All** (1.7, the full-scale audit's D8): a move that runs the program free (freeRun: g, and runToAny's runs)
+// waits for its events a tenth of a second at a time; a .break heard after the move's line (breakAfter, moveLine)
+// has DebugBreakProcess make a thread in the program that runs into a breakpoint (ntdll!DbgUiRemoteBreakin). That
+// breakpoint is the Pause. One that comes when no move asked for it - the move stopped at a breakpoint of its own
+// first, or a step is under way - is continued and is no stop.
+static bool freeRun = false;
+static bool breakAsked = false;                 // DebugBreakProcess called, its thread's breakpoint not yet seen
+static std::set<DWORD> breakThreads;            // the threads DebugBreakProcess made
+static DWORD64 breakinStart = 0;                // where they start: ntdll!DbgUiRemoteBreakin
+
+static bool breakWanted() { return breakAfter > moveLine; }
+
+static void askBreak()
+{
+    if (breakAsked || !breakWanted()) return;
+    if (!breakinStart) breakinStart = reinterpret_cast<DWORD64>(GetProcAddress(GetModuleHandleA("ntdll.dll"), "DbgUiRemoteBreakin"));
+    if (DebugBreakProcess(process)) breakAsked = true;
+    else breakAfter = -1;
+}
+
+// the thread a Break All shows: the program's first, or, when that has ended, the first of the program's own
+static DWORD pausedThread(DWORD fallback)
+{
+    if (threads.count(mainTid)) return mainTid;
+    for (const auto& t : threads) if (!breakThreads.count(t.first)) return t.first;
+    return fallback;
+}
 static DWORD crashCode = 0;
 static std::string crashThrown;     // a C++ exception's " - thrown: <type>[, what(): "..."]" (thrownText, below)
 // the event the program waits on is an exception's second chance: the program is ended from it, never run on
 // (resume, below; before 1.4 it was continued as handled - RaiseException returned and the program ran on past its
 // throw, the full-scale audit of 2026-12-16, D4)
 static bool unhandled = false;
+
+// **The catch a step's throw goes to** (1.6, the full-scale audit's D13). A C++ exception thrown while a step or a
+// step out runs (its first chance, 0xE06D7363) puts temporary breakpoints on the program's catch funclets - the
+// procedures cpp11 writes for its catch blocks, "`main'::`1'::catch$0" - before the program's own handlers see it.
+// The runtime calls the funclet that catches with rdx the frame of the function it belongs to (RT\cxx\ehcall.asm,
+// __grt_call_catch): a funclet entered with rdx at or above the RSP the step began with belongs to that frame or to
+// a caller, and the step stops in it (runTo's Stop::Caught); one of a deeper frame - a call the step runs over that
+// catches its own exception - is passed over. Before, the step's temporary breakpoint after the throw was never
+// reached: the program ran on past the catch to its next breakpoint or its end.
+static bool catchWatch = false;                 // a step or a step out is running
+static DWORD64 catchFrame = 0;                  // the RSP it began with
+static std::vector<DWORD64> catchFunclets;      // the program's catch funclets, read at the first throw
+static bool catchFuncletsRead = false;
+static std::vector<DWORD64> catchPlanted;       // the temporary breakpoints on them, while the step runs
+
+static BOOL CALLBACK onCatchFunclet(PSYMBOL_INFO s, ULONG, PVOID to)
+{
+    std::vector<DWORD64>* all = static_cast<std::vector<DWORD64>*>(to);
+    if (s->Address && strstr(s->Name, "catch$") && std::find(all->begin(), all->end(), s->Address) == all->end()) all->push_back(s->Address);
+    return TRUE;
+}
+
+static void plantCatches()
+{
+    if (!catchFuncletsRead) { catchFuncletsRead = true; SymEnumSymbols(process, exeBase, NULL, onCatchFunclet, &catchFunclets); }
+    for (DWORD64 a : catchFunclets) { patch(a); catchPlanted.push_back(a); }
+    if (getenv("GRIDE_DBG_TRACE")) fprintf(stderr, "[throw: %zu catch funclets watched, frame %llx]\n", catchFunclets.size(), catchFrame);
+}
+
+static void endCatchWatch()
+{
+    if (!exited) for (DWORD64 a : catchPlanted) unpatch(a);
+    catchPlanted.clear();
+    catchWatch = false;
+}
+
+// a step's or a step out's watch, from its start to its end, however it ends
+struct CatchWatch {
+    explicit CatchWatch(DWORD64 frame) { catchWatch = true; catchFrame = frame; }
+    ~CatchWatch() { endCatchWatch(); }
+};
+
+// a breakpoint hit at a watched funclet's entry, entered for the step's frame or a caller's
+static bool caughtAt(DWORD64 a, const CONTEXT& c)
+{
+    return std::find(catchPlanted.begin(), catchPlanted.end(), a) != catchPlanted.end() && c.Rdx >= catchFrame;
+}
 
 static std::string exceptionName(DWORD code)
 {
@@ -683,10 +815,15 @@ static Event waitEvent()
 {
     for (;;) {
         DEBUG_EVENT e;
-        // the program running free: what it prints is told as it prints it, a tenth of a second at a time
-        if (!WaitForDebugEvent(&e, attached ? 100 : INFINITE)) {
+        // the program running free: what it prints is told as it prints it, a tenth of a second at a time; and a
+        // Break All asked for is passed on (1.7)
+        if (!WaitForDebugEvent(&e, attached || freeRun ? 100 : INFINITE)) {
             DWORD why = GetLastError();
-            if (attached && (why == ERROR_SEM_TIMEOUT || why == WAIT_TIMEOUT)) { programOutput(false, true); continue; }
+            if ((attached || freeRun) && (why == ERROR_SEM_TIMEOUT || why == WAIT_TIMEOUT)) {
+                if (attached) programOutput(false, true);
+                if (freeRun) askBreak();
+                continue;
+            }
             exited = true;
             return Event::Exit;
         }
@@ -694,15 +831,18 @@ static Event waitEvent()
         switch (e.dwDebugEventCode) {
         case CREATE_PROCESS_DEBUG_EVENT:
             threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
+            mainTid = e.dwThreadId;
             exeBase = reinterpret_cast<DWORD64>(e.u.CreateProcessInfo.lpBaseOfImage);
             loadModule(e.u.CreateProcessInfo.hFile, programPath.c_str(), exeBase);
             if (e.u.CreateProcessInfo.hFile) CloseHandle(e.u.CreateProcessInfo.hFile);
             break;
         case CREATE_THREAD_DEBUG_EVENT:
             threads[e.dwThreadId] = e.u.CreateThread.hThread;
+            if (breakinStart && reinterpret_cast<DWORD64>(e.u.CreateThread.lpStartAddress) == breakinStart) breakThreads.insert(e.dwThreadId);
             break;
         case EXIT_THREAD_DEBUG_EVENT:
             threads.erase(e.dwThreadId);
+            breakThreads.erase(e.dwThreadId);
             break;
         case LOAD_DLL_DEBUG_EVENT:
             loadModule(e.u.LoadDll.hFile, NULL, reinterpret_cast<DWORD64>(e.u.LoadDll.lpBaseOfDll));
@@ -711,6 +851,7 @@ static Event waitEvent()
         case EXIT_PROCESS_DEBUG_EVENT: {
             exited = true;
             exitCode = e.u.ExitProcess.dwExitCode;
+            eventTid = e.dwThreadId;
             char b[160];
             snprintf(b, sizeof b, "%lx.%lx: Exit process 0:%lx, code %lx", pid, e.dwThreadId, pid, exitCode);
             lastEvent = b;
@@ -719,8 +860,23 @@ static Event waitEvent()
         case EXCEPTION_DEBUG_EVENT: {
             const EXCEPTION_RECORD& x = e.u.Exception.ExceptionRecord;
             DWORD code = x.ExceptionCode;
+            // Break All's breakpoint (1.7): the Pause, in the program's own thread, when the move under way asked for it
+            if ((code == EXCEPTION_BREAKPOINT || code == 0x4000001F) && breakThreads.count(e.dwThreadId)) {
+                breakAsked = false;
+                if (!freeRun || !breakWanted()) break;          // no move asks for it now: continued, no stop
+                breakAfter = -1;
+                eventTid = e.dwThreadId;
+                tid = pausedThread(e.dwThreadId);
+                thread = threads[tid];
+                eventAddress = reinterpret_cast<DWORD64>(x.ExceptionAddress);
+                char b[160];
+                snprintf(b, sizeof b, "%lx.%lx: Break instruction exception - code %08lx (first chance) - paused", pid, tid,
+                         static_cast<unsigned long>(EXCEPTION_BREAKPOINT));
+                lastEvent = b;
+                return Event::Pause;
+            }
             if (code == EXCEPTION_BREAKPOINT || code == EXCEPTION_SINGLE_STEP || code == 0x4000001F || code == 0x4000001E) {
-                tid = e.dwThreadId;
+                tid = eventTid = e.dwThreadId;
                 thread = threads[tid];
                 eventAddress = reinterpret_cast<DWORD64>(x.ExceptionAddress);
                 bool isBreak = code == EXCEPTION_BREAKPOINT || code == 0x4000001F;
@@ -731,7 +887,7 @@ static Event waitEvent()
                 return isBreak ? Event::Breakpoint : Event::Step;
             }
             if (!e.u.Exception.dwFirstChance) {
-                tid = e.dwThreadId;
+                tid = eventTid = e.dwThreadId;
                 thread = threads[tid];
                 eventAddress = reinterpret_cast<DWORD64>(x.ExceptionAddress);
                 crashCode = code;
@@ -742,6 +898,7 @@ static Event waitEvent()
                 lastEvent = b + crashThrown;
                 return Event::Crash;
             }
+            if (code == 0xE06D7363 && catchWatch && catchPlanted.empty()) plantCatches();
             status = DBG_EXCEPTION_NOT_HANDLED;     // the program's own handlers see it first
             break;
         }
@@ -760,7 +917,7 @@ static Event waitEvent()
 static void resume()
 {
     if (unhandled) TerminateProcess(process, crashCode);
-    ContinueDebugEvent(pid, tid, unhandled ? DBG_EXCEPTION_NOT_HANDLED : DBG_CONTINUE);
+    ContinueDebugEvent(pid, eventTid, unhandled ? DBG_EXCEPTION_NOT_HANDLED : DBG_CONTINUE);
     unhandled = false;
 }
 
@@ -804,7 +961,7 @@ static void dropOnce(int b)
 }
 
 // ---- the moves -------------------------------------------------------------------------------------
-enum class Stop { Line, Breakpoint, Entry, Exit, Crash, NoSource };
+enum class Stop { Line, Breakpoint, Entry, Exit, Crash, NoSource, Caught, Paused };      // Caught: the moves' own (runToAny); Paused: Break All's (1.7)
 static int hitBreakpoint = -1;
 
 // on from where it stands until a breakpoint, the end or a crash
@@ -818,7 +975,10 @@ static Stop runOn()
     }
     for (;;) {
         resume();
+        freeRun = true;
         Event e = waitEvent();
+        freeRun = false;
+        if (e == Event::Pause) return Stop::Paused;
         if (e == Event::Exit) return Stop::Exit;
         if (e == Event::Crash) return Stop::Crash;
         if (e == Event::Breakpoint && patched.count(eventAddress)) {
@@ -830,17 +990,23 @@ static Stop runOn()
     }
 }
 
-// to `target` with a temporary breakpoint, once RSP is above `rsp` (a recursive call passes it); a breakpoint
-// of the user's on the way stops there
-static Stop runTo(DWORD64 target, DWORD64 rsp)
+// a place to run to, reached once RSP is at least `rspFrom` (a recursive call passes it lower)
+struct Target { DWORD64 at; DWORD64 rspFrom; };
+
+// to the first of `targets` reached, with temporary breakpoints; a breakpoint of the user's on the way stops there,
+// and a catch funclet a step's throw goes to (catchWatch, above) stops in it: Stop::Caught, which the step turns into
+// a stop on the handler's first line
+static Stop runToAny(const std::vector<Target>& targets)
 {
-    patch(target);
+    auto isTarget = [&](DWORD64 a) { for (const Target& t : targets) if (t.at == a) return true; return false; };
+    for (const Target& t : targets) patch(t.at);
     Stop result = Stop::Line;
     bool first = true;
     for (;;) {
         Event e;
-        if (first && patched.count(context().Rip) && context().Rip != target) { e = singleStep(); first = false; if (e == Event::Step) continue; }
-        else { first = false; resume(); e = waitEvent(); }
+        if (first && patched.count(context().Rip) && !isTarget(context().Rip)) { e = singleStep(); first = false; if (e == Event::Step) continue; }
+        else { first = false; resume(); freeRun = true; e = waitEvent(); freeRun = false; }
+        if (e == Event::Pause) { result = Stop::Paused; break; }
         if (e == Event::Exit) { result = Stop::Exit; break; }
         if (e == Event::Crash) { result = Stop::Crash; break; }
         if (e != Event::Breakpoint || !patched.count(eventAddress)) { if (e == Event::Breakpoint) { result = Stop::NoSource; break; } continue; }
@@ -848,15 +1014,24 @@ static Stop runTo(DWORD64 target, DWORD64 rsp)
         c.Rip = eventAddress;
         setContext(c);
         int b = breakpointAt(eventAddress);
-        if (eventAddress == target && c.Rsp > rsp) { result = Stop::Line; break; }
+        bool reached = false;
+        for (const Target& t : targets) if (t.at == eventAddress && c.Rsp >= t.rspFrom) reached = true;
+        if (reached) { result = Stop::Line; break; }
         if (b >= 0) { hitBreakpoint = b; result = Stop::Breakpoint; break; }
-        // the target in a deeper call, or another temporary: over it and on
+        if (caughtAt(eventAddress, c)) { result = Stop::Caught; break; }
+        // a target in a deeper call, or another temporary: over it and on
         Event s = singleStep();
         if (s == Event::Exit) { result = Stop::Exit; break; }
         if (s == Event::Crash) { result = Stop::Crash; break; }
     }
-    if (!exited) unpatch(target);
+    if (!exited) for (const Target& t : targets) unpatch(t.at);
     return result;
+}
+
+// to `target` once RSP is above `rsp`
+static Stop runTo(DWORD64 target, DWORD64 rsp)
+{
+    return runToAny({ { target, rsp + 1 } });
 }
 
 // whether the instruction just stepped was a call: RSP down by 8 with a return address just after the old RIP
@@ -904,6 +1079,36 @@ static bool otherLine(DWORD64 at, DWORD64 end)
 // a function's body past its prologue: the second line record from its entry, when the compiler wrote one for the
 // entry's own line (a one-line function: "{ return new Circle(r); }"), so its parameters are read where they are
 // stored. The line's records are enumerated: SymGetLineNext64 passes over a record that repeats the line before it.
+//
+// **Else the procedure's DbgStart** (1.5, the full-scale audit's D6), where cpp11 2.7 and c90 1.23 say the parameters
+// are stored - its S_GPROC32's debug start, a FuncDebugStart child of the function in dbghelp - when it is on the
+// entry's line, past the entry. Before, a stop at a one-line function's entry read its parameters before they were
+// stored (`v = 609` for twice(9)).
+static DWORD64 debugStart(DWORD64 at, DWORD64 end)
+{
+    char buffer[sizeof(SYMBOL_INFO) + 1024];
+    SYMBOL_INFO* info = reinterpret_cast<SYMBOL_INFO*>(buffer);
+    memset(buffer, 0, sizeof buffer);
+    info->SizeOfStruct = sizeof(SYMBOL_INFO);
+    info->MaxNameLen = 1023;
+    DWORD64 off = 0;
+    if (!SymFromAddr(process, at, &off, info) || off != 0) return 0;
+    DWORD count = 0;
+    if (!SymGetTypeInfo(process, info->ModBase, info->Index, TI_GET_CHILDRENCOUNT, &count) || count == 0 || count > 4096) return 0;
+    std::vector<BYTE> kids(sizeof(TI_FINDCHILDREN_PARAMS) + count * sizeof(ULONG));
+    TI_FINDCHILDREN_PARAMS* p = reinterpret_cast<TI_FINDCHILDREN_PARAMS*>(kids.data());
+    p->Count = count;
+    if (!SymGetTypeInfo(process, info->ModBase, info->Index, TI_FINDCHILDREN, p)) return 0;
+    for (DWORD i = 0; i < count; i++) {
+        DWORD tag = 0;
+        ULONG64 a = 0;
+        if (!SymGetTypeInfo(process, info->ModBase, p->ChildId[i], TI_GET_SYMTAG, &tag) || tag != 21) continue;      // SymTagFuncDebugStart (cvconst.h)
+        if (!SymGetTypeInfo(process, info->ModBase, p->ChildId[i], TI_GET_ADDRESS, &a)) return 0;
+        return a > at && a < end ? a : 0;
+    }
+    return 0;
+}
+
 static DWORD64 bodyStart(DWORD64 at, DWORD64 end)
 {
     Line entry = lineAt(at);
@@ -914,11 +1119,94 @@ static DWORD64 bodyStart(DWORD64 at, DWORD64 end)
     SymEnumSourceLines(process, SymGetModuleBase64(process, at), NULL, entry.file.c_str(), 0, 0, onSourceLine, &h);
     DWORD64 body = 0;
     for (DWORD64 a : all) if (a > at && a < end && (body == 0 || a < body) && lineAt(a).file == entry.file) body = a;
-    return body;
+    if (body) return body;
+    DWORD64 start = debugStart(at, end);
+    if (!start) return 0;
+    Line there = lineAt(start);
+    return there.ok && there.number == entry.number && there.file == entry.file ? start : 0;
+}
+
+// the line records from `start` to `end`, every one (SymGetLineNext64 passes over a record that repeats the line
+// before it)
+struct LineRecord { DWORD64 address; DWORD number; };
+struct RecordsIn { DWORD64 start, end; std::vector<LineRecord> found; };
+
+static BOOL CALLBACK onLineRecord(PSRCCODEINFO info, PVOID context)
+{
+    RecordsIn* r = static_cast<RecordsIn*>(context);
+    if (info->Address >= r->start && info->Address < r->end && info->LineNumber != 0 && info->LineNumber < 0xf00000)
+        r->found.push_back({ info->Address, info->LineNumber });
+    return TRUE;
+}
+
+static std::vector<LineRecord> recordsIn(DWORD64 start, DWORD64 end)
+{
+    RecordsIn r;
+    r.start = start; r.end = end;
+    SymEnumLines(process, SymGetModuleBase64(process, start), NULL, NULL, onLineRecord, &r);
+    std::sort(r.found.begin(), r.found.end(), [](const LineRecord& a, const LineRecord& b) { return a.address < b.address; });
+    return r.found;
+}
+
+// a catch funclet's entry, where a step's exception is caught (Stop::Caught): on to the handler's first line - the
+// funclet's first line record past the catch's own line, or its body's start where all is on that line
+static Stop intoHandler()
+{
+    endCatchWatch();
+    CONTEXT c = context();
+    Sym f = symbolAt(c.Rip);
+    if (!f.ok) return Stop::Line;
+    DWORD64 end = f.start + (f.size ? f.size : 1);
+    Line entry = lineAt(c.Rip);
+    DWORD64 first = 0;
+    for (const LineRecord& r : recordsIn(c.Rip, end)) if (r.address > c.Rip && (!entry.ok || r.number != entry.number)) { first = r.address; break; }
+    if (!first) first = bodyStart(c.Rip, end);
+    if (getenv("GRIDE_DBG_TRACE")) fprintf(stderr, "[caught in %s, rdx %llx; on to %llx]\n", where(c.Rip).c_str(), c.Rdx, first);
+    if (!first || first == c.Rip) return Stop::Line;
+    Stop s = runTo(first, 0);       // the funclet's prologue: its own RSP is below the entry's
+    return s;
+}
+
+// out of a catch funclet into the runtime that called it (__grt_call_catch): on to where the catch continues, the
+// address the funclet answers in rax, in the function it belongs to (1.6; before, the step ran on to the program's
+// next breakpoint or its end). Where that is part way into a line - a return in the catch goes on to the code the
+// function's other return shares, inside that return's line - the step goes on from there to another line. A step
+// out (`leave`) goes on out of that function, as out of the function the catch block is part of
+static Stop step(bool into);
+
+static bool isCatchFunclet(DWORD64 a) { Sym s = symbolAt(a); return s.ok && s.name.find("catch$") != std::string::npos; }
+
+static Stop pastCatch(bool leave)
+{
+    CONTEXT k = context();
+    Stop s = runTo(k.Rax, k.Rsp);
+    if (getenv("GRIDE_DBG_TRACE")) { Line l = lineAt(context().Rip); fprintf(stderr, "[past the catch: %s line %lu disp %lu]\n", where(context().Rip).c_str(), l.number, l.disp); }
+    if (s == Stop::Caught) return intoHandler();
+    if (s == Stop::Line && !hasSource(context().Rip)) { endCatchWatch(); return runOn(); }
+    if (s == Stop::Line && leave) return stepOut();
+    if (s == Stop::Line && lineAt(context().Rip).disp != 0) return step(false);
+    return s;
+}
+
+// **A line that loops on itself** (1.6, the full-scale audit's D14): a trap step that lands at a lower address of the
+// line it steps (a jump back inside it: "for (i = 0; i < 3000000L; i++) g++;") runs the loop instead of stepping
+// it, to the first place it leaves the line - a temporary breakpoint at every line record of the function's other
+// lines, reached in this frame, and at the return address, reached in the caller's. Before, each of the loop's
+// instructions was a trap step: 5,000,000 of them took 4 min 35 s and stopped part way through the loop.
+static Stop runOffLine(const Line& line, DWORD64 start, DWORD64 end, DWORD64 frame)
+{
+    std::vector<Target> exits;
+    for (const LineRecord& r : recordsIn(start, end))
+        if (r.number != line.number) exits.push_back({ r.address, frame });
+    DWORD64 ret = 0, rsp = 0;
+    if (callerOf(ret, rsp)) exits.push_back({ ret, frame + 1 });
+    if (getenv("GRIDE_DBG_TRACE")) fprintf(stderr, "[line %lu loops: run to %zu exits]\n", line.number, exits.size());
+    return runToAny(exits);
 }
 
 // cdb's p and t: on to the start of another line of this function; a call is run through (p), or stopped in
-// at its entry when its source is here (t); a return stops in the caller
+// at its entry when its source is here (t); a return stops in the caller. A throw caught by this frame or a caller
+// stops on the handler's first line; a line that loops on itself is run to where it leaves the line (1.6)
 static Stop step(bool into)
 {
     CONTEXT c = context();
@@ -927,8 +1215,19 @@ static Stop step(bool into)
     if (!line.ok || !fn.ok) return stepOut();
     DWORD64 start = fn.start, end = fn.start + (fn.size ? fn.size : 1);
     DWORD64 frame = c.Rsp;
+    CatchWatch watch(frame);
     DWORD64 body = 0;       // a function stepped into: where its body starts, past the prologue
-    for (int n = 0; n < 5000000; n++) {
+    DWORD64 backFrom = 0, backTo = 0;       // a step into's first jump back inside the line
+    // returned to the caller: a stop there, or, out of the program's own code, on to the next stop - from a catch
+    // funclet, on to where its catch continues
+    auto returned = [&](const CONTEXT& k) -> Stop {
+        if (hasSource(k.Rip)) return Stop::Line;
+        if (isCatchFunclet(start)) return pastCatch(false);
+        endCatchWatch();
+        return runOn();
+    };
+    int n = 0;
+    for (; n < 5000000; n++) {
         CONTEXT before = context();
         Event e = singleStep();
         if (e == Event::Exit) return Stop::Exit;
@@ -948,39 +1247,65 @@ static Stop step(bool into)
                 start = callee.start; end = calleeEnd;
                 line = lineAt(k.Rip);
                 frame = k.Rsp;
+                catchFrame = frame;
+                backFrom = backTo = 0;
                 into = false;
                 continue;
             }
             Stop s = runTo(peek64(k.Rsp), k.Rsp);
+            if (s == Stop::Caught) return intoHandler();
             if (s != Stop::Line) return s;
             k = context();
         }
-        if (k.Rsp > frame && (k.Rip < start || k.Rip >= end)) {    // returned to the caller
-            if (!hasSource(k.Rip)) return runOn();                  // out of the program's own code: on to the next stop
-            return Stop::Line;
-        }
+        // returned: out of the function, or by a ret into it again - a recursive call's caller (1.6; before, a step off a
+        // recursive call's last line went on through its callers while they were on a line of that number)
+        bool ret = k.Rsp >= before.Rsp + 8 && k.Rip == peek64(before.Rsp);
+        if (k.Rsp > frame && (k.Rip < start || k.Rip >= end || ret)) return returned(k);
         if (k.Rip >= start && k.Rip < end) {
             // another line, wherever in it (a loop's condition sits part way into the for-statement's line)
             Line l = lineAt(k.Rip);
             if (l.ok && (l.number != line.number || (body && k.Rip == body))) return Stop::Line;
+            // a jump back inside the line: a loop on it, run to where it leaves the line - by a step into once it
+            // has gone round once with no call stopped in
+            if (l.ok && k.Rip < before.Rip && k.Rsp == frame && before.Rip >= start && before.Rip < end) {
+                if (!into || (before.Rip == backFrom && k.Rip == backTo)) {
+                    Stop s = runOffLine(line, start, end, frame);
+                    if (s == Stop::Caught) return intoHandler();
+                    if (s != Stop::Line) return s;
+                    k = context();
+                    if (k.Rsp > frame && (k.Rip < start || k.Rip >= end)) return returned(k);
+                    return Stop::Line;
+                }
+                if (!backFrom) { backFrom = before.Rip; backTo = k.Rip; }
+            }
         }
         else if (k.Rsp == frame) {                                  // a jump into another function (a tail call)
             Sym other = symbolAt(k.Rip);
             if (!other.ok) continue;
             start = other.start; end = other.start + (other.size ? other.size : 1);
+            backFrom = backTo = 0;
             if (into && hasSource(k.Rip)) return Stop::Entry;
         }
     }
+    say("the step gave up after %d instructions\n", n);
     return Stop::Line;
 }
 
-// cdb's gu: on to the caller, just after the call
+// cdb's gu: on to the caller, just after the call; out of a catch funclet, on out of the function it is part of; a
+// throw that the function or a caller catches stops on the handler's first line (1.6)
 static Stop stepOut()
 {
     DWORD64 ret = 0, rsp = 0;
     if (!callerOf(ret, rsp)) return runOn();
+    bool fromCatch = isCatchFunclet(context().Rip);
+    CatchWatch watch(context().Rsp);
     Stop s = runTo(ret, context().Rsp);
-    if (s == Stop::Line && !hasSource(context().Rip)) return runOn();
+    if (s == Stop::Caught) return intoHandler();
+    if (s == Stop::Line && !hasSource(context().Rip)) {
+        if (fromCatch) return pastCatch(true);
+        endCatchWatch();
+        return runOn();
+    }
     return s;
 }
 
@@ -1147,6 +1472,7 @@ static unsigned long long unsignedOf(const BYTE* b, size_t n)
 }
 
 static std::string formatValue(ULONG t, DWORD64 at, int depth, bool compact);
+static std::string whatText(ULONG t, DWORD64 at);
 
 static std::string pointerText(DWORD64 p) { return "0x" + hex64(p); }
 
@@ -1292,7 +1618,9 @@ static std::string formatValue(ULONG t, DWORD64 at, int depth, bool compact)
             ULONG kidType = targetOf(kid) ? targetOf(kid) : kid;
             s += symName(kt == TagBaseClass ? kidType : kid) + "=" + formatValue(kidType, at + off, depth + 1, compact);
         }
-        return s + "}";
+        s += "}";
+        if (!compact && depth <= 1) { std::string w = whatText(p, at); if (!w.empty()) s += " what(): " + w; }
+        return s;
     }
     return "?";
 }
@@ -1366,6 +1694,30 @@ static std::string stdexceptMessage(const std::string& decorated, DWORD64 base, 
     if (heap ? length > capacity || capacity > (1u << 24) : length > 15) return std::string();
     std::string q = textAt(heap ? heap : base + 48, length, 1);
     return q[0] == '"' ? q : std::string();
+}
+
+// **what() of a std::exception, or of a <stdexcept> class from it, at `at`** (1.5, the full-scale audit's D21 a), as dv
+// shows a caught exception: its class is the one its vftable is named for, and its text is read as a thrown one's is -
+// the text std::exception keeps, or the msg_ of cpp11's <stdexcept> classes. "" where it is none of those.
+static std::string whatText(ULONG t, DWORD64 at)
+{
+    std::string named = typeName(t);
+    for (const char* kind : { "class ", "struct " }) if (named.compare(0, strlen(kind), kind) == 0) named = named.substr(strlen(kind));
+    if (named.compare(0, 5, "std::") != 0) return std::string();
+    DWORD64 module = typeModule;
+    DWORD64 table = peek64(at);
+    Sym s = symbolAt(table);
+    const std::string mark = "::`vftable'";
+    std::string dynamic = named;
+    if (s.ok && s.start == table && s.name.size() > mark.size() && s.name.compare(s.name.size() - mark.size(), mark.size(), mark) == 0)
+        dynamic = s.name.substr(0, s.name.size() - mark.size());
+    if (dynamic.compare(0, 5, "std::") != 0 || dynamic.find(':', 5) != std::string::npos) return std::string();
+    std::string q;
+    if (dynamic == "std::exception" || named == "std::exception") { DWORD64 what = peek64(at + 8); q = what ? quoted(what, 200) : std::string(); }
+    DWORD64 image = table ? SymGetModuleBase64(process, table) : 0;
+    if (q.empty() && image) q = stdexceptMessage(".?AV" + dynamic.substr(5) + "@std@@", at, image);
+    typeModule = module;
+    return q;
 }
 
 // " - thrown: <type>", with ", what(): \"...\"" for a std::exception whose text is read and ", the text: \"...\""
@@ -1468,7 +1820,7 @@ static std::string frameLine(size_t i)
 }
 
 // ---- locals ---------------------------------------------------------------------------------------
-struct Variable { std::string name; ULONG type = 0; DWORD64 mod = 0; DWORD64 at = 0; bool inRegister = false; ULONG reg = 0; std::string place; bool param = false; };
+struct Variable { std::string name; ULONG type = 0; DWORD64 mod = 0; DWORD64 at = 0; bool inRegister = false; ULONG reg = 0; std::string place; bool param = false; bool away = false; };
 
 struct Gather { std::vector<Variable>* to; const CONTEXT* c; const char* only; };
 
@@ -1497,6 +1849,10 @@ static BOOL CALLBACK onLocal(PSYMBOL_INFO s, ULONG, PVOID ctx)
         snprintf(b, sizeof b, "@rbp%s0x%llx", off < 0 ? "-" : "+", static_cast<unsigned long long>(off < 0 ? -off : off));
         v.place = b;
     }
+    // **Named in the scope, with no place here** (1.5, D7): an optimised program's local that no register holds where
+    // it stopped - an S_LOCAL whose ranges do not cover the address, or that has none. dbghelp gives it no flag and
+    // address 0; before, it was shown as a static at 0, "<memory not readable>"
+    else if (s->Address == 0 && (s->Flags & (SYMFLAG_LOCAL | SYMFLAG_PARAMETER))) { v.away = true; v.place = "optimised"; }
     else { v.at = s->Address; v.place = "static"; }
     g->to->push_back(v);
     return TRUE;
@@ -1522,7 +1878,8 @@ static std::vector<Variable> localsOf(size_t frame, const char* only)
 static std::string valueOf(const Variable& v, bool compact)
 {
     typeModule = v.mod;
-    if (v.inRegister) return std::to_string(static_cast<long long>(cvRegister(frameNow().c, v.reg)));
+    if (v.away) return "<optimised away>";
+    if (v.inRegister) return formatValue(v.type, holdRegister(cvRegister(frameNow().c, v.reg)), 0, compact);
     return formatValue(v.type, v.at, 0, compact);
 }
 
@@ -1573,8 +1930,9 @@ static Value lookup(const std::string& name)
 {
     std::vector<Variable> vs = localsOf(currentFrame, name.c_str());
     if (!vs.empty()) {
-        Value v; v.mod = vs[0].mod; v.type = vs[0].type; v.at = vs[0].at; v.ok = !vs[0].inRegister;
-        if (vs[0].inRegister) { v.isNumber = true; v.number = static_cast<long long>(cvRegister(frameNow().c, vs[0].reg)); v.ok = true; }
+        if (vs[0].away) return fail("Couldn't resolve error: " + name + " is <optimised away> here");
+        Value v; v.mod = vs[0].mod; v.type = vs[0].type; v.at = vs[0].at; v.ok = true;
+        if (vs[0].inRegister) v.at = holdRegister(cvRegister(frameNow().c, vs[0].reg));     // shown by its type (1.5)
         return referent(v);
     }
     char buffer[sizeof(SYMBOL_INFO) + 1024];
@@ -1585,9 +1943,9 @@ static Value lookup(const std::string& name)
     if (SymFromName(process, name.c_str(), sym) && sym->TypeIndex) { Value v; v.mod = sym->ModBase; v.type = sym->TypeIndex; v.at = sym->Address; v.ok = true; return v; }
     // a member of *this, as a member function sees it
     std::vector<Variable> self = localsOf(currentFrame, "this");
-    if (!self.empty()) {
+    if (!self.empty() && !self[0].away) {
         typeModule = self[0].mod;
-        DWORD64 obj = peek64(self[0].at);
+        DWORD64 obj = self[0].inRegister ? cvRegister(frameNow().c, self[0].reg) : peek64(self[0].at);
         ULONG t; DWORD off;
         if (memberOf(targetOf(plain(self[0].type)), name, t, off)) { Value v; v.mod = self[0].mod; v.type = t; v.at = obj + off; v.ok = true; return v; }
     }
@@ -1724,6 +2082,7 @@ static std::string assign(const std::string& left, const std::string& right)
     Value l = evaluate(left);
     if (!l.ok) return l.error;
     if (l.isNumber || l.addressOf) return "Couldn't resolve error: not an lvalue";
+    if (l.at >= kHeldBase) return "Couldn't resolve error: a variable the compiler keeps in a register is not set here";
     typeModule = l.mod;
     ULONG t = plain(l.type);
     DWORD tag = tagOf(t);
@@ -1757,6 +2116,13 @@ static void sayStop(Stop s)
         return;
     }
     DWORD64 rip = context().Rip;
+    // Break All (1.7): cdb's break-in line, and the place of the first frame with source here, which ln, dv and ?? answer for
+    if (s == Stop::Paused) {
+        say("(%lx.%lx): Break instruction exception - code %08lx (first chance) - paused\n", pid, tid, static_cast<unsigned long>(EXCEPTION_BREAKPOINT));
+        readFrames();
+        for (size_t i = 0; i < frames.size(); i++) if (hasSource(scopeAddress(i))) { currentFrame = i; break; }
+        rip = frames[currentFrame].pc;
+    }
     if (s == Stop::Crash) say("(%lx.%lx): %s - code %08lx (!!! second chance !!!)%s\n", pid, tid, exceptionName(crashCode).c_str(), crashCode, crashThrown.c_str());
     if (s == Stop::Breakpoint) {
         say("Breakpoint %d hit\n", hitBreakpoint >= 0 && static_cast<size_t>(hitBreakpoint) < breakpoints.size() ? breakpoints[static_cast<size_t>(hitBreakpoint)].id : 0);
@@ -1795,7 +2161,7 @@ static void sayLocals()
     if (vs.empty()) { sayLine("Unable to enumerate locals"); return; }
     for (const Variable& v : vs) {
         typeModule = v.mod;
-        std::string at = v.inRegister ? std::string("@") + cvRegisterName(v.reg) : hex64(v.at);
+        std::string at = v.inRegister ? std::string("@") + cvRegisterName(v.reg) : v.away ? std::string("@none") : hex64(v.at);
         say("%s %s %s %s = %s\n", at.c_str(), v.place.c_str(), typeName(v.type).c_str(), v.name.c_str(), valueOf(v, false).c_str());
     }
 }
@@ -1862,6 +2228,67 @@ static void sayPrintf(const std::string& rest)
     say("%s", text.c_str());
 }
 
+// **Code walked in place of its calls** (1.5, the full-scale audit's D7). cpp11 2.7 marks a function it walked in place
+// of a call in its file - at -O1/-O2 - with a compiler-generated local `$inlined` in its scope. Such a function's own
+// code runs only where the program still reaches it: a call, a jump, or its address taken (a function pointer, a
+// vftable). Whether it does is read from the image: a rel32 that lands on its entry from outside it, or its address
+// written out in full.
+static BOOL CALLBACK onInlinedMark(PSYMBOL_INFO s, ULONG, PVOID found)
+{
+    if (strcmp(s->Name, "$inlined") == 0) *static_cast<bool*>(found) = true;
+    return TRUE;
+}
+
+static bool markedInlined(DWORD64 fn)
+{
+    IMAGEHLP_STACK_FRAME f;
+    memset(&f, 0, sizeof f);
+    f.InstructionOffset = fn;
+    SymSetContext(process, &f, NULL);
+    bool found = false;
+    SymEnumSymbols(process, 0, "$inlined", onInlinedMark, &found);
+    return found;
+}
+
+static bool reached(const Sym& fn)
+{
+    IMAGEHLP_MODULE64 m;
+    memset(&m, 0, sizeof m);
+    m.SizeOfStruct = sizeof m;
+    if (!SymGetModuleInfo64(process, fn.start, &m) || m.ImageSize == 0 || m.ImageSize > (256u << 20)) return true;
+    std::vector<BYTE> image(m.ImageSize);
+    for (DWORD at = 0; at < m.ImageSize; at += 4096) {
+        DWORD n = m.ImageSize - at < 4096 ? m.ImageSize - at : 4096;
+        if (!readMemory(m.BaseOfImage + at, image.data() + at, n)) memset(image.data() + at, 0, n);
+    }
+    DWORD64 end = fn.start + (fn.size ? fn.size : 1);
+    for (size_t p = 0; p + 4 <= image.size(); p++) {
+        DWORD64 here = m.BaseOfImage + p;
+        if (here >= fn.start && here < end) continue;               // its own code: a loop's jump back
+        LONG rel;
+        memcpy(&rel, &image[p], 4);
+        if (rel != 0 && here + 4 + static_cast<DWORD64>(static_cast<long long>(rel)) == fn.start) return true;     // 0: the padding before it
+        if (p + 8 <= image.size()) { DWORD64 full; memcpy(&full, &image[p], 8); if (full == fn.start) return true; }
+    }
+    return false;
+}
+
+// "" where the line has code of its own; else what the breakpoint is told
+static std::string inlinedNote(const std::vector<DWORD64>& at, DWORD line)
+{
+    bool marked = !at.empty(), own = false;
+    for (DWORD64 a : at) {
+        Sym fn = symbolAt(a);
+        if (!fn.ok || !markedInlined(fn.start)) { marked = false; break; }
+        if (reached(fn)) own = true;
+    }
+    if (!marked) return std::string();
+    char b[160];
+    if (own) snprintf(b, sizeof b, "line %lu: also inlined at -O1/-O2 - the breakpoint stops only where a call to it was kept", line);
+    else snprintf(b, sizeof b, "line %lu has no code of its own (inlined at -O1/-O2)", line);
+    return b;
+}
+
 static void setBreakpoint(const std::string& args)
 {
     std::string a = trim(args);
@@ -1878,6 +2305,12 @@ static void setBreakpoint(const std::string& args)
     b.spec = spec;
     b.once = once;
     if (!resolve(file, line, b.at)) { say("Couldn't resolve error at '`%s`'\n", spec.c_str()); return; }
+    std::string note = inlinedNote(b.at, line);
+    if (note.compare(0, 5, "line ") == 0 && note.find("no code of its own") != std::string::npos) {
+        say("Couldn't resolve error at '`%s`': %s\n", spec.c_str(), note.c_str());     // GRIDE: "no breakpoint at ..."
+        return;
+    }
+    if (!note.empty()) sayLine(note);
     for (DWORD64 x : b.at) patch(x);
     breakpoints.push_back(b);
 }
@@ -1976,6 +2409,7 @@ static const char* const usage =
     "  .lastevent  ln        what stopped the program, and where\n"
     "  .step_filter \"pat;..\" functions (module!name, *) or source paths a step into does not stop in\n"
     "  .input text           a line for the program's own input\n"
+    "  .break                Break All: while g, p, t or gu runs the program, stops it where it is\n"
     "  .echo text  .printf   text on the output\n"
     "  q                     end the program and the session\n"
     "example:\n"
@@ -2036,10 +2470,10 @@ int main(int argc, char** argv)
         else if (word == "bp" || word == "bu" || word == "bm") setBreakpoint(rest);
         else if (word == "bc") clearBreakpoints();
         else if (word == "bl") { for (const Breakpoint& b : breakpoints) say(" %d e %s%s\n", b.id, b.spec.c_str(), b.once ? " (once)" : ""); }
-        else if (cmd == "g") sayStop(runOn());
-        else if (cmd == "p") sayStop(step(false));
-        else if (cmd == "t") sayStop(step(true));
-        else if (cmd == "gu") sayStop(stepOut());
+        else if (cmd == "g") { moveLine = takenLines - 1; sayStop(runOn()); }
+        else if (cmd == "p") { moveLine = takenLines - 1; sayStop(step(false)); }
+        else if (cmd == "t") { moveLine = takenLines - 1; sayStop(step(true)); }
+        else if (cmd == "gu") { moveLine = takenLines - 1; sayStop(stepOut()); }
         else if (cmd == ".lastevent") { say("Last event: %s\n", lastEvent.c_str()); }
         else if (cmd == "ln") sayWhere();
         else if (word == "k" || word == "kb" || word == "kn") { if (exited) sayLine("No runnable debuggees"); else sayStack(); }

@@ -2,15 +2,21 @@
 //  DebugPanes.h - Properties, Breakpoints and the Debug > Windows panes
 //    PropertiesPane, BreakpointsPane,
 //    WatchPane, LocalsPane, CallStackPane, RegistersPane, MemoryPane,
-//    DisassemblyPane
+//    DisassemblyPane (titled "Generated assembly")
 //  Debug panes derive from DebugPaneBase and refresh from any DebugEngine.
 //  Locals and Watch show RIDE's Name | Value | Type | Address, a value changed
 //  since the last stop in colour; the Call Stack shows the frame looked at.
+//  The Registers, Memory and Generated assembly panes' text work is
+//  Services\DebugFormat.h's (WP2.8), tested by tests\debug-format.
+//  Breakpoints and Locals sort by a click on a header (ListText.h, WP2.10);
+//  Watch, Call Stack and Registers keep their own order - the watches', the
+//  stack's, two registers a row. Breakpoints opens a row by Enter too.
 // =============================================================================
 #pragma once
 #include "OutputPanes.h"
 #include "../../Services/Debugger.h"
 #include "../../Services/GdbDebugger.h"
+#include "../../Services/DebugFormat.h"
 
 namespace Gride { namespace UI {
 
@@ -44,9 +50,12 @@ namespace Gride { namespace UI {
     public:
         BreakpointsPane() : ToolPane("Breakpoints", "Breakpoints", "breakpoint")
         {
-            list = PaneUtil::MakeList(gcnew array<String^>{ "File", "Line" }, gcnew array<int>{ 170, 50 });
+            list = PaneUtil::MakeList("Breakpoints", gcnew array<String^>{ "File", "Line" }, gcnew array<int>{ 200, 50 });
             list->SmallImageList = IconFactory::CreateImageList(gcnew array<String^>{ "breakpoint" });
-            list->DoubleClick += gcnew EventHandler(this, &BreakpointsPane::OnDoubleClick);
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line }, gcnew array<int>{ 0, 1 });
+            // a row opens by Enter or a double-click, as the Error List's (WP2.10, I11); Delete takes it away
+            list->Activation = ItemActivation::Standard;
+            list->ItemActivate += gcnew EventHandler(this, &BreakpointsPane::OnActivate);
             list->KeyDown += gcnew KeyEventHandler(this, &BreakpointsPane::OnKeyDown);
             Controls->Add(list);
         }
@@ -61,7 +70,8 @@ namespace Gride { namespace UI {
             for each (KeyValuePair<String^, SortedSet<int>^> kv in bps)
                 for each (int line in kv.Value)
                 {
-                    ListViewItem^ it = gcnew ListViewItem(Path::GetFileName(kv.Key), "breakpoint");
+                    // the file relative to its project, the whole path as the row's tip
+                    ListViewItem^ it = gcnew ListViewItem(PaneUtil::Shown(kv.Key), "breakpoint");
                     it->SubItems->Add(line.ToString());
                     it->Tag = gcnew Tuple<String^, int>(kv.Key, line);
                     it->ToolTipText = kv.Key;
@@ -78,7 +88,7 @@ namespace Gride { namespace UI {
             if (list->SelectedItems->Count == 0) return nullptr;
             return safe_cast<Tuple<String^, int>^>(list->SelectedItems[0]->Tag);
         }
-        void OnDoubleClick(Object^ sender, EventArgs^ e)
+        void OnActivate(Object^ sender, EventArgs^ e)
         {
             Tuple<String^, int>^ t = Current();
             if (t != nullptr) Navigate(t->Item1, t->Item2);
@@ -152,7 +162,7 @@ namespace Gride { namespace UI {
             addBox->Font = PaneUtil::MonoFont();
             addBox->KeyDown += gcnew KeyEventHandler(this, &WatchPane::OnAddKey);
             addBox->AccessibleDescription = "an expression to watch, Enter adds it";
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 180, 300, 130, 150 });
+            list = PaneUtil::MakeList("Watch", gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 180, 300, 130, 150 });
             list->Font = PaneUtil::MonoFont();
             list->KeyDown += gcnew KeyEventHandler(this, &WatchPane::OnListKey);
             list->DoubleClick += gcnew EventHandler(this, &WatchPane::OnDouble);
@@ -285,7 +295,9 @@ namespace Gride { namespace UI {
             setBox->Font = PaneUtil::MonoFont();
             setBox->KeyDown += gcnew KeyEventHandler(this, &LocalsPane::OnSetKey);
             setBox->AccessibleDescription = "name = value sets a variable (Enter)";
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 160, 300, 140, 150 });
+            list = PaneUtil::MakeList("Locals", gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 160, 300, 140, 150 });
+            // by any column (WP2.10, I10); a tie by name
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Text, SortKind::Text, SortKind::Number }, gcnew array<int>{ 0 });
             list->Font = PaneUtil::MonoFont();
             list->DoubleClick += gcnew EventHandler(this, &LocalsPane::OnDouble);
             list->KeyDown += gcnew KeyEventHandler(this, &LocalsPane::OnListKey);
@@ -403,7 +415,7 @@ namespace Gride { namespace UI {
     public:
         CallStackPane() : DebugPaneBase("CallStack", "Call Stack", "function")
         {
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Function", "File", "Line" }, gcnew array<int>{ 260, 220, 60 });
+            list = PaneUtil::MakeList("Call Stack", gcnew array<String^>{ "Function", "File", "Line" }, gcnew array<int>{ 260, 220, 60 });
             list->DoubleClick += gcnew EventHandler(this, &CallStackPane::OnDoubleClick);
             list->KeyDown += gcnew KeyEventHandler(this, &CallStackPane::OnKeyDown);
             Controls->Add(list);
@@ -421,8 +433,9 @@ namespace Gride { namespace UI {
                 for each (DebugFrame^ f in d->CallStack())
                 {
                     ListViewItem^ it = gcnew ListViewItem(f->Function);
-                    it->SubItems->Add(String::IsNullOrEmpty(f->File) ? String::Empty : Path::GetFileName(f->File));
+                    it->SubItems->Add(PaneUtil::Shown(f->File));
                     it->SubItems->Add(f->Line > 0 ? f->Line.ToString() : String::Empty);
+                    it->ToolTipText = String::IsNullOrEmpty(f->File) ? String::Empty : f->File;
                     it->Tag = f;
                     if (i == looking)
                     {
@@ -457,7 +470,7 @@ namespace Gride { namespace UI {
         RegistersPane() : DebugPaneBase("Registers", "Registers", "settings")
         {
             previous = gcnew Dictionary<String^, String^>();
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Register", "Value", "Register", "Value" }, gcnew array<int>{ 80, 120, 80, 120 });
+            list = PaneUtil::MakeList("Registers", gcnew array<String^>{ "Register", "Value", "Register", "Value" }, gcnew array<int>{ 80, 120, 80, 120 });
             list->Font = PaneUtil::MonoFont();
             Controls->Add(list);
         }
@@ -469,6 +482,8 @@ namespace Gride { namespace UI {
             {
                 List<RegisterValue^>^ regs = d->Registers();
                 Color changed = ThemeManager::Current->ErrorText;
+                widest = 0;
+                bool x64 = false;
                 // two registers per row
                 for (int i = 0; i < regs->Count; i += 2)
                 {
@@ -482,12 +497,24 @@ namespace Gride { namespace UI {
                     }
                     list->Items->Add(it);
                 }
+                for each (RegisterValue^ r in regs) if (String::Compare(r->Name, "rip", true) == 0) x64 = true;
+                // x86-64's vector registers are not read: said, not left to be wondered at (WP2.8, D18)
+                if (x64)
+                {
+                    ListViewItem^ note = gcnew ListViewItem("xmm0-15");
+                    note->SubItems->Add("(not shown)");
+                    ValueMarks::Muted(note);
+                    list->Items->Add(note);
+                }
                 if (regs->Count == 0)
                 {
                     ListViewItem^ none = gcnew ListViewItem("(no registers from " + d->Backend + ")");
                     ValueMarks::Muted(none);
                     list->Items->Add(none);
                 }
+                // the value columns as wide as the widest value, so that no digit is cut off (D18: the 16 digits of an
+                // x64 register were cut to "00007ff7adba..." and widening needed the mouse)
+                if (widest > 0) { list->Columns[1]->Width = widest + 16; list->Columns[3]->Width = widest + 16; }
                 previous->Clear();
                 for each (RegisterValue^ r in regs) previous[r->Name] = r->Value;
             }
@@ -497,9 +524,13 @@ namespace Gride { namespace UI {
     private:
         ListView^ list;
         Dictionary<String^, String^>^ previous;
+        int widest;
+        // the value as RegisterText shows it - 16 digits in fours, rflags' flags after it - compared as said
         void AddValue(ListViewItem^ it, RegisterValue^ r, Color changed)
         {
-            ListViewItem::ListViewSubItem^ s = it->SubItems->Add(r->Value);
+            String^ shown = RegisterText::Shown(r->Name, r->Value);
+            widest = Math::Max(widest, TextRenderer::MeasureText(shown, list->Font).Width);
+            ListViewItem::ListViewSubItem^ s = it->SubItems->Add(shown);
             String^ old;
             if (previous->TryGetValue(r->Name, old) && old != r->Value) s->ForeColor = changed;
         }
@@ -515,7 +546,9 @@ namespace Gride { namespace UI {
             bar->Items->Add(gcnew ToolStripLabel("Address:"));
             address = gcnew ToolStripTextBox();
             address->Text = "0x11800000";
-            address->Width = 120;
+            address->Width = 170;
+            address->ToolTipText = "an address (0x0000'00a6'b2ff'fb48, with or without the ' and `), or an expression: &x, a name";
+            chosen = false;
             address->KeyDown += gcnew KeyEventHandler(this, &MemoryPane::OnAddressKey);
             bar->Items->Add(address);
             ToolStripButton^ go = gcnew ToolStripButton("Go");
@@ -536,15 +569,20 @@ namespace Gride { namespace UI {
             engine = d;
             view->Clear();
             if (d == nullptr || d->State != DebugState::Break) { view->Text = "Memory is available while the program is paused."; return; }
-            UInt32 addr = 0;
-            String^ a = address->Text->Trim()->ToLowerInvariant()->Replace("0x", "");
-            if (!UInt32::TryParse(a, NumberStyles::HexNumber, CultureInfo::InvariantCulture, addr)) { view->Text = "Invalid address."; return; }
+            // where the pane starts until an address is typed: the stack pointer on Windows (WP2.8, D9 and I7; it was the
+            // C6747's 0x11800000 there too), the C6747's 0x11800000 as before
+            UInt64 sp;
+            if (!chosen && StackPointer(d, sp)) address->Text = DebugAddress::Typed(sp);
+            UInt64 addr = 0;
+            String^ why;
+            if (!Locate(d, address->Text, addr, why)) { view->Text = why; return; }
             array<Byte>^ b = d->ReadMemory(addr, 256);
-            if (b->Length == 0) { view->Text = "(no memory from " + d->Backend + ")"; return; }
+            if (b->Length == 0) { view->Text = "(no memory from " + d->Backend + " at " + DebugAddress::Typed(addr) + ")"; return; }
+            bool wide = addr > 0xFFFFFFFFull - (UInt64)b->Length;
             StringBuilder^ sb = gcnew StringBuilder();
             for (int row = 0; row < b->Length; row += 16)
             {
-                sb->AppendFormat("{0:X8}  ", addr + (UInt32)row);
+                sb->Append(DebugAddress::RowAddress(addr + (UInt64)row, wide))->Append("  ");
                 StringBuilder^ ascii = gcnew StringBuilder();
                 for (int i = 0; i < 16 && row + i < b->Length; i++)
                 {
@@ -559,21 +597,55 @@ namespace Gride { namespace UI {
             view->Text = sb->ToString();
         }
         virtual void ClearView() override { view->Clear(); }
+
+        // the address the box names (D9): 64-bit hex as typed, with or without ' and `; else an expression the debugger
+        // evaluates - a pointer's value or &x's, or, for a variable that holds no address (a number, a struct, an
+        // array), where it is
+        static bool Locate(DebugEngine^ d, String^ text, UInt64% addr, String^% why)
+        {
+            why = String::Empty;
+            String^ t = text == nullptr ? String::Empty : text->Trim();
+            if (t->Length == 0) { why = "Type an address, or an expression: &x, a name."; return false; }
+            if (DebugAddress::Parse(t, addr)) return true;
+            bool ok = false;
+            String^ value = d->Evaluate(t, ok);
+            UInt64 a;
+            if (ok && DebugAddress::InValue(value, a)) { addr = a; return true; }
+            if (DebugAddress::InValue(d->AddressOf(t), a)) { addr = a; return true; }
+            why = "Not an address, and " + d->Backend + " gives none for " + t + (!ok && !String::IsNullOrEmpty(value) ? " - " + value : ".");
+            return false;
+        }
+        // x86-64's stack pointer, as the engine's registers name it (cdb, gdb, lldb: rsp); false on the C6747
+        static bool StackPointer(DebugEngine^ d, UInt64% sp)
+        {
+            sp = 0;
+            for each (RegisterValue^ r in d->Registers())
+                if (String::Compare(r->Name, "rsp", true) == 0) return DebugAddress::Parse(r->Value, sp);
+            return false;
+        }
     private:
         ToolStripTextBox^ address;
         RichTextBox^ view;
         DebugEngine^ engine;
-        void OnGo(Object^ sender, EventArgs^ e) { UpdateFrom(engine); }
-        void OnAddressKey(Object^ sender, KeyEventArgs^ e) { if (e->KeyCode == Keys::Enter) { e->SuppressKeyPress = true; UpdateFrom(engine); } }
+        bool chosen;        // an address or expression the user gave: kept, where the pane's own start follows the stack
+        void Chosen() { chosen = address->Text->Trim()->Length > 0; }
+        void OnGo(Object^ sender, EventArgs^ e) { Chosen(); UpdateFrom(engine); }
+        void OnAddressKey(Object^ sender, KeyEventArgs^ e) { if (e->KeyCode == Keys::Enter) { e->SuppressKeyPress = true; Chosen(); UpdateFrom(engine); } }
     };
 
     // -------------------------------------------------------------------------
-    //  DisassemblyPane - shows the .asm the compiler generated for a source
+    //  DisassemblyPane, titled "Generated assembly" (WP2.8, D18 and I13): the .s
+    //  the compiler wrote for the source stopped in, opened at the stopped line's
+    //  code - its line mark (.LINE, .dwpsn, .loc) to the next, marked as the
+    //  editor marks the current statement. It is not a disassembly: what runs is
+    //  the assembler's and the linker's work on it (a real one is the mending
+    //  plan's D12(b), question Q8). Key and command keep the name Disassembly,
+    //  so layouts and key settings saved before stay good.
     // -------------------------------------------------------------------------
     public ref class DisassemblyPane : public DebugPaneBase
     {
     public:
-        DisassemblyPane() : DebugPaneBase("Disassembly", "Disassembly", "fileasm")
+        DisassemblyPane() : DebugPaneBase("Disassembly", "Generated assembly", "fileasm")
         {
             header = gcnew Label();
             header->Dock = DockStyle::Top;
@@ -590,18 +662,49 @@ namespace Gride { namespace UI {
             Controls->Add(header);
         }
 
-        // asmPath = generated assembly of the active source (may not exist yet)
-        void ShowFile(String^ source, String^ asmPath)
+        // asmPath = generated assembly of the active source (may not exist yet); line = the line stopped on, 0 for none
+        void ShowFile(String^ source, String^ asmPath) { ShowFile(source, asmPath, 0); }
+        void ShowFile(String^ source, String^ asmPath, int line)
         {
             if (String::IsNullOrEmpty(asmPath) || !File::Exists(asmPath))
             {
                 header->Text = "  " + (source == nullptr ? String::Empty : Path::GetFileName(source));
                 view->Text = "No generated assembly found yet for this file.\nBuild the project (F7) - the compiler writes it to:\n  " +
                              (asmPath == nullptr ? String::Empty : asmPath);
+                shown = nullptr;
                 return;
             }
-            header->Text = "  " + asmPath;
-            view->Text = File::ReadAllText(asmPath);
+            DateTime written = File::GetLastWriteTimeUtc(asmPath);
+            if (shown == nullptr || String::Compare(shown, asmPath, true) != 0 || written != shownWritten)
+            {
+                lines = File::ReadAllLines(asmPath);
+                view->Text = String::Join("\n", lines);
+                shown = asmPath;
+                shownWritten = written;
+            }
+            else
+            {
+                view->SelectAll();
+                view->SelectionBackColor = view->BackColor;
+            }
+            int at = line > 0 ? AsmLines::Find(lines, source, line) : -1;
+            String^ where = line <= 0 ? String::Empty
+                          : at >= 0 ? "   -   " + Path::GetFileName(source) + ":" + line + "'s code at line " + (at + 1)
+                          : "   -   no line mark for " + Path::GetFileName(source) + ":" + line + " (built without debug information?)";
+            header->Text = "  " + asmPath + where;
+            if (at < 0) { view->Select(0, 0); view->ScrollToCaret(); return; }
+            // the line's code - its mark to the next - marked, and scrolled to the top of the view
+            int start = view->GetFirstCharIndexFromLine(at);
+            int next = AsmLines::NextMark(lines, at);
+            int end = next < lines->Length ? view->GetFirstCharIndexFromLine(next) : view->TextLength;
+            if (start < 0) return;
+            if (end < start) end = start;
+            view->Select(start, end - start);
+            view->SelectionBackColor = ThemeManager::Current->ExecLine;
+            view->Select(view->TextLength, 0);
+            view->ScrollToCaret();
+            view->Select(start, 0);
+            view->ScrollToCaret();
         }
 
         virtual void UpdateFrom(DebugEngine^ d) override { }
@@ -609,5 +712,8 @@ namespace Gride { namespace UI {
     private:
         Label^ header;
         RichTextBox^ view;
+        String^ shown;              // the .s in the view, and when it was written: read again when either changes
+        DateTime shownWritten;
+        array<String^>^ lines;
     };
 }}

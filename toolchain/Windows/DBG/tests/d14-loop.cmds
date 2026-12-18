@@ -1,6 +1,5 @@
 # source: loop
 # seconds: 15
-# known-failing: D14, WP2.7 (gride-dbg 1.6)
 bp main.c:13
 g
 p

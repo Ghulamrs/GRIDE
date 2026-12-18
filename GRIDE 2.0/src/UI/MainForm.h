@@ -8,7 +8,7 @@
 //  | Solution     |  Editor tabs                        | Properties   |
 //  | Explorer     |                                     |              |
 //  |              +-------------------------------------+--------------+
-//  |              |  Output | Error List                               |
+//  |              |  Output | Error List | Find Results                |
 //  +--------------+----------------------------------------------------+
 //  | Status bar: message | Ln/Col | language | encoding | target|config |
 //  +-------------------------------------------------------------------+
@@ -211,6 +211,9 @@ namespace Gride
         TextBox^ txtOutput;
         TextBox^ txtInput;                  // the running program's input line, under the Output pane
         ListView^ lvErrors;
+        TabPage^ pageFind;
+        FindResultsPane^ findPane;          // Find in Files' rows (WP2.10, I12)
+        bool findCase, findWord, findRegex; // Find in Files' choices, kept for the next search
 
         ToolStripStatusLabel^ lblStatus;
         ToolStripStatusLabel^ lblPos;
@@ -262,6 +265,7 @@ namespace Gride
         ToolStripMenuItem^ miWatchExpression;
         ToolStripMenuItem^ miSetVariable;
         ToolStripMenuItem^ miStopDebugging;
+        ToolStripMenuItem^ miBreakAll;
         ToolStripMenuItem^ miDeleteBreakpoints;
         // which C++ project of a solution to open (the .sln, its projects' names) -> the name, or nullptr; nullptr: the dialog
         Func<String^, List<String^>^, String^>^ projectChooser;
@@ -403,6 +407,10 @@ namespace Gride
             txtOutput->BackColor = Color::White;
             txtOutput->Dock = DockStyle::Fill;
             txtOutput->DoubleClick += GRIDE_EH(OnOutputDoubleClick);
+            // Enter on a line goes where it says too (WP2.10): taken by the box, which writes nothing
+            txtOutput->AcceptsReturn = true;
+            txtOutput->KeyDown += gcnew KeyEventHandler(this, &MainForm::OnOutputKeyDown);
+            txtOutput->AccessibleName = "Output";
 
             lvErrors = gcnew ListView();
             lvErrors->View = System::Windows::Forms::View::Details;
@@ -413,11 +421,18 @@ namespace Gride
             lvErrors->Columns->Add("Type", 70);
             lvErrors->Columns->Add("Code", 80);
             lvErrors->Columns->Add("Description", 560);
-            lvErrors->Columns->Add("File", 200);
+            lvErrors->Columns->Add("File", 260);
             lvErrors->Columns->Add("Line", 60);
             lvErrors->Columns->Add("Tool", 140);
             lvErrors->DoubleClick += GRIDE_EH(OnErrorActivate);
             lvErrors->KeyDown += gcnew KeyEventHandler(this, &MainForm::OnErrorKeyDown);
+            lvErrors->ShowItemToolTips = true;
+            lvErrors->AccessibleName = "Error List";
+            // by any column (WP2.10, I10); a tie by file, line, code, description
+            ListSorter::Attach(lvErrors, gcnew array<SortKind>{ SortKind::Text, SortKind::Text, SortKind::Text, SortKind::Text, SortKind::Line, SortKind::Text },
+                               gcnew array<int>{ 3, 4, 1, 2 });
+            // a File column shows the path relative to the open project's folder
+            PaneUtil::ProjectFolder = gcnew Func<String^>(this, &MainForm::OpenProjectFolder);
 
             bottomTabs = gcnew TabControl();
             bottomTabs->Dock = DockStyle::Fill;
@@ -445,6 +460,13 @@ namespace Gride
             pageErrors->Controls->Add(lvErrors);
             bottomTabs->TabPages->Add(pageOutput);
             bottomTabs->TabPages->Add(pageErrors);
+            // Find in Files' rows on a tab of their own, so that the build's text stays in Output (WP2.10, I12)
+            findPane = gcnew FindResultsPane();
+            findPane->Open += gcnew PlaceHandler(this, &MainForm::OnFindOpen);
+            pageFind = gcnew TabPage("Find Results");
+            pageFind->Controls->Add(findPane);
+            bottomTabs->TabPages->Add(pageFind);
+            findCase = findWord = findRegex = false;
             // the debugger's panes (R10: RIDE's DebugView in GRIDEd's panes)
             localsPane = gcnew LocalsPane();
             localsPane->KeysLine = KeysLine();
@@ -596,6 +618,7 @@ namespace Gride
             AddSep(view);
             AddItem(view, "&Output", GRIDE_EH(OnShowOutput), Keys::None, nullptr);
             AddItem(view, "Error &List", GRIDE_EH(OnShowErrors), Keys::Control | Keys::Alt | Keys::E, nullptr);
+            AddItem(view, "Find &Results", GRIDE_EH(OnShowFind), Keys::None, nullptr);
             miViewExplorer->Checked = true;
             miViewProps->Checked = true;
             miViewBottom->Checked = true;
@@ -649,6 +672,9 @@ namespace Gride
             miWatchExpression = AddItem(debug, "&Watch Expression...", GRIDE_EH(OnWatchExpression), Keys::None, nullptr);
             miSetVariable = AddItem(debug, "Set &Variable...", GRIDE_EH(OnSetVariable), Keys::None, nullptr);
             miStopDebugging = AddItem(debug, "Stop Debu&gging", GRIDE_EH(OnStopDebugging), Keys::None, nullptr);
+            // Break All (WP2.8, the full-scale audit's D8): the running program paused where it is - by gride-dbg 1.7,
+            // sim6747 1.15 and vm6747 1.10; another debugger says it cannot be interrupted. Black's key
+            miBreakAll = AddItem(debug, "Break &All", GRIDE_EH(OnBreakAll), Keys::Control | Keys::Alt | Keys::Cancel, "Ctrl+Alt+Break");
             miDeleteBreakpoints = AddItem(debug, "Delete All Breakpoi&nts", GRIDE_EH(OnDeleteBreakpoints), Keys::None, nullptr);
             AddSep(debug);
             miBuildRun = AddItem(debug, "Build and &Run", GRIDE_EH(OnBuildAndRun), Keys::F5, nullptr);
@@ -902,6 +928,7 @@ namespace Gride
             miWatchExpression->Enabled = true;
             miSetVariable->Enabled = stopped;
             miStopDebugging->Enabled = debugging;
+            miBreakAll->Enabled = debugging && debugger->State == DebugState::Running;
             miDeleteBreakpoints->Enabled = breakpoints->Count > 0;
             miCompilerOptions->Enabled = hasProject && !busy;
             miImportCcs->Enabled = settings->CcsEnabled && !busy;
@@ -999,6 +1026,9 @@ namespace Gride
             return String::Equals(ext, ".pro", StringComparison::OrdinalIgnoreCase) || String::Equals(ext, ".pjt", StringComparison::OrdinalIgnoreCase) || CcsImporter::IsProjectFile(path) || VsImporter::IsVsFile(path);
         }
 
+
+        // the folder a list's File column is relative to: the open project's, none without one
+        String^ OpenProjectFolder() { return project != nullptr ? project->ProjectDir : nullptr; }
 
         String^ DefaultFolder()
         {
@@ -1316,7 +1346,7 @@ namespace Gride
 
         // A project closed takes what the lower windows held of it (2026-11-19: they kept the closed project's
         // build log, errors, watches and breakpoints, and showed them under the next project): the debugger
-        // stopped, the Output pane and the Error List emptied, the debugger's panes cleared, the watches and
+        // stopped, the Output pane, the Error List and Find Results emptied, the debugger's panes cleared, the watches and
         // the breakpoints gone - every editor is closed by now - and the Output pane in front.
         void ClearLowerWindows()
         {
@@ -1331,6 +1361,7 @@ namespace Gride
             }
             ClearStopArrow();
             ClearBuildOutput();
+            findPane->Clear();
             txtInput->Clear();
             if (!ProgramBusy()) txtInput->Enabled = false;
             localsPane->ClearView();
@@ -1513,12 +1544,11 @@ namespace Gride
 
         // ---- main() in the project tree (2026-12-17, the user: "Among many files, how could we find which .c file
         // contains the main() function, the entry point to the project?" - "Mark it in the project tree")
-        // Grey's mark: "main()" after the file's name in green, its tip naming the line; one the active configuration
-        // does not build is grey, "main(), not built". A double-click or Go To main() opens it at main's line. Asked of the
+        // Grey's mark: the file's name in dark green with nothing after it (the user, 2026-12-18: "only different color
+        // (make it dark green) is sufficient"), its tip naming the line; one the active configuration does not build is
+        // grey, the tip saying so. A double-click or Go To main() opens it at main's line. Asked of the
         // project's symbols (commonSymbols.h's EntryPoints), kept current in the background and after a pause in
         // typing; a library has none, and c_int00 is not an entry point there.
-        literal String^ MainMark = "   main()";
-        literal String^ MainMarkNotBuilt = "   main(), not built";
 
         ref class BuildsIn
         {
@@ -1570,10 +1600,9 @@ namespace Gride
                     if (i->BaseText == nullptr) { i->BaseText = n->Text; i->BaseTip = n->ToolTipText; i->BaseColor = n->ForeColor; }
                     GrideSymbols::EntryPoint^ m = GrideSymbols::EntryPoint::Of(entryMarks, i->FilePath);
                     i->Entry = m;
-                    String^ text = m == nullptr ? i->BaseText : String::Concat(i->BaseText, m->Built ? MainMark : MainMarkNotBuilt);
-                    if (!String::Equals(n->Text, text)) n->Text = text;
+                    if (!String::Equals(n->Text, i->BaseText)) n->Text = i->BaseText;
                     n->ToolTipText = m == nullptr ? i->BaseTip : String::Concat(i->BaseTip, "\n", m->Tip);
-                    n->ForeColor = m == nullptr ? i->BaseColor : m->Built ? Color::FromArgb(0, 120, 60) : Color::Gray;
+                    n->ForeColor = m == nullptr ? i->BaseColor : m->Built ? Color::DarkGreen : Color::Gray;
                 }
                 if (n->Nodes->Count > 0) ApplyMarks(n->Nodes);
             }
@@ -2497,6 +2526,7 @@ namespace Gride
 
         void OnShowOutput(Object^ sender, EventArgs^ e) { ShowBottom(pageOutput); }
         void OnShowErrors(Object^ sender, EventArgs^ e) { ShowBottom(pageErrors); }
+        void OnShowFind(Object^ sender, EventArgs^ e) { ShowBottom(pageFind); }
 
         // ============================================================ Project menu
         void OnAddNewFile(Object^ sender, EventArgs^ e)
@@ -3115,6 +3145,7 @@ namespace Gride
             else StartBuildForDebugger(true);
         }
         void OnStepOut(Object^ sender, EventArgs^ e) { if (debugger != nullptr && debugger->State == DebugState::Break) debugger->StepOut(); }
+        void OnBreakAll(Object^ sender, EventArgs^ e) { if (debugger != nullptr && debugger->State == DebugState::Running) debugger->BreakAll(); }
 
         void OnRunToCursor(Object^ sender, EventArgs^ e)
         {
@@ -3781,7 +3812,8 @@ namespace Gride
             Color color = Color::DimGray;
             if (String::Equals(m->Severity, "error")) { type = "Error"; color = Color::Firebrick; errorCount++; }
             else if (String::Equals(m->Severity, "warning")) { type = "Warning"; color = Color::DarkOrange; warningCount++; }
-            String^ file = String::IsNullOrEmpty(m->FilePath) ? String::Empty : Path::GetFileName(m->FilePath);
+            // the file relative to the project, so two files of one name are told apart; the whole path the row's tip
+            String^ file = PaneUtil::Shown(m->FilePath);
             String^ line = m->Line > 0 ? Convert::ToString(m->Line) : String::Empty;
             ListViewItem^ it = gcnew ListViewItem(gcnew array<String^>{
                 type, m->Code, m->Text, file, line, m->Tool == nullptr ? String::Empty : m->Tool });
@@ -3835,7 +3867,20 @@ namespace Gride
             if (e->KeyCode == Keys::Enter) { OnErrorActivate(sender, e); e->Handled = true; }
         }
 
-        void OnOutputDoubleClick(Object^ sender, EventArgs^ e)
+        // A double-click or Enter on a line of Output goes to the place it names: a diagnostic, or a place with no
+        // severity word, "file:line[:col]:" or "file(line[,col]):" (RIDE's whereIs_). The file runs to the last
+        // "(line[,col])" before the colon (OutputPlace, WP2.10, I12), so a path holding "(" opens; the pattern stopped at
+        // the first "(".
+        void OnOutputDoubleClick(Object^ sender, EventArgs^ e) { OpenOutputLine(); }
+
+        void OnOutputKeyDown(Object^ sender, KeyEventArgs^ e)
+        {
+            if (e->KeyCode != Keys::Enter || e->Modifiers != Keys::None) return;
+            e->SuppressKeyPress = true;
+            OpenOutputLine();
+        }
+
+        void OpenOutputLine()
         {
             int lineIndex = txtOutput->GetLineFromCharIndex(txtOutput->SelectionStart);
             array<String^>^ lines = txtOutput->Lines;
@@ -3843,20 +3888,29 @@ namespace Gride
             String^ baseDir = project != nullptr ? project->ProjectDir : nullptr;
             String^ text = lines[lineIndex];
             BuildMessage^ m = parser->Parse(text, (Regex^)nullptr, baseDir);
-            if (m == nullptr || m->Line <= 0) { BuildMessage^ place = parser->ParseLocation(text, baseDir); if (place != nullptr) m = place; }   // RIDE's whereIs_: a place with no severity word
-            if (m == nullptr)
+            if (m == nullptr || m->Line <= 0)
             {
-                // Find in Files result:  C:\path\file.c(12,5): text
-                Match^ fm = Regex::Match(text, R"RX(^(?<file>(?:[A-Za-z]:)?[^(]+)\((?<line>\d+),(?<col>\d+)\):\s)RX");
-                if (fm->Success)
+                String^ file;
+                int line, column;
+                if (OutputPlace::Find(text, baseDir, file, line, column))
                 {
                     m = gcnew BuildMessage();
-                    m->FilePath = fm->Groups["file"]->Value;
-                    m->Line = Int32::Parse(fm->Groups["line"]->Value);
-                    m->Column = Int32::Parse(fm->Groups["col"]->Value);
+                    m->FilePath = file;
+                    m->Line = line;
+                    m->Column = column;
                 }
             }
             if (m != nullptr) GoToMessage(m);
+        }
+
+        // a Find Results row opened (Enter or a double-click): its file at the match
+        void OnFindOpen(String^ file, int line, int column)
+        {
+            BuildMessage^ m = gcnew BuildMessage();
+            m->FilePath = file;
+            m->Line = line;
+            m->Column = column;
+            GoToMessage(m);
         }
 
         // ============================================================ extra editor commands
@@ -3877,54 +3931,66 @@ namespace Gride
         void OnNextDocument(Object^ sender, EventArgs^ e) { SwitchDocument(1); }
         void OnPrevDocument(Object^ sender, EventArgs^ e) { SwitchDocument(-1); }
 
-        // Find in Files: searches every project file (open editors use their unsaved text).
-        // Results go to the Output window as  file(line,col): text  - double-click to jump.
+        // Find in Files: searches every project file (open editors use their unsaved text) for the text, its case, a
+        // whole word or a regular expression as asked. The rows go to the Find Results tab, File | Line | Text, opened by
+        // Enter or a double-click; Output keeps the build's text, and a search may run while a build does (WP2.10, I12:
+        // the search was refused during a build, and its lines replaced the build's in Output).
         void OnFindInFiles(Object^ sender, EventArgs^ e)
         {
             if (project == nullptr) { Ui::Info(this, "Open a project first."); return; }
-            if (busy) { Ui::Info(this, "Please wait for the current build to finish."); return; }
             CodeEditor^ cur = ActiveEditor();
             String^ initial = cur != nullptr ? cur->SelectedText : String::Empty;
             if (initial != nullptr && initial->IndexOf(L'\n') >= 0) initial = String::Empty;
-            String^ what = InputDialog::Ask(this, "Find in Files", "Find in all project files (case-insensitive):", initial);
-            if (String::IsNullOrEmpty(what)) return;
-
-            ClearBuildOutput();
-            ShowBottom(pageOutput);
-            StringBuilder^ sb = gcnew StringBuilder();
-            sb->AppendFormat("Find all \"{0}\" in project {1}\r\n", what, project->Name);
-            int hits = 0, filesHit = 0;
-            for each (String^ rel in project->SourceFiles)
+            FindInFilesDialog^ d = gcnew FindInFilesDialog(initial, findCase, findWord, findRegex);
+            Regex^ re;
+            String^ what;
+            try
             {
-                String^ full = project->ResolvePath(rel);
-                String^ text = nullptr;
-                TabPage^ t = FindTab(full);
-                if (t != nullptr) text = safe_cast<CodeEditor^>(t->Tag)->GetAllText();
-                else if (File::Exists(full))
-                {
-                    try
-                    {
-                        Encoding^ enc = nullptr; bool crlfDummy = true;
-                        text = TextFile::Read(full, enc, crlfDummy);
-                    }
-                    catch (Exception^) { text = nullptr; }
-                }
-                if (text == nullptr) continue;
-                array<String^>^ lines = text->Replace("\r\n", "\n")->Split(L'\n');
-                bool any = false;
-                for (int i = 0; i < lines->Length; i++)
-                {
-                    int col = lines[i]->IndexOf(what, StringComparison::OrdinalIgnoreCase);
-                    if (col < 0) continue;
-                    sb->AppendFormat("{0}({1},{2}): {3}\r\n", full, i + 1, col + 1, lines[i]->Trim());
-                    hits++;
-                    any = true;
-                }
-                if (any) filesHit++;
+                if (d->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) return;
+                re = d->Pattern;
+                what = d->Value;
+                findCase = d->MatchCase;
+                findWord = d->WholeWord;
+                findRegex = d->UseRegex;
             }
-            sb->AppendFormat("Matching lines: {0}    Matching files: {1}\r\n", hits, filesHit);
-            txtOutput->AppendText(sb->ToString());
-            SetStatus(String::Format("Find in Files: {0} match(es)", hits));
+            finally { delete d; }
+
+            findPane->Begin(String::Format("Find all \"{0}\"{1} in project {2}", what, FindPattern::Said(findCase, findWord, findRegex), project->Name));
+            int hits = 0, filesHit = 0;
+            try
+            {
+                for each (String^ rel in project->SourceFiles)
+                {
+                    String^ full = project->ResolvePath(rel);
+                    String^ text = nullptr;
+                    TabPage^ t = FindTab(full);
+                    if (t != nullptr) text = safe_cast<CodeEditor^>(t->Tag)->GetAllText();
+                    else if (File::Exists(full))
+                    {
+                        try
+                        {
+                            Encoding^ enc = nullptr; bool crlfDummy = true;
+                            text = TextFile::Read(full, enc, crlfDummy);
+                        }
+                        catch (Exception^) { text = nullptr; }
+                    }
+                    if (text == nullptr) continue;
+                    array<String^>^ lines = text->Replace("\r\n", "\n")->Split(L'\n');
+                    bool any = false;
+                    for (int i = 0; i < lines->Length; i++)
+                    {
+                        int col = FindPattern::Column(re, lines[i]);
+                        if (col <= 0) continue;
+                        findPane->Add(full, i + 1, col, lines[i]);
+                        hits++;
+                        any = true;
+                    }
+                    if (any) filesHit++;
+                }
+            }
+            finally { findPane->End(String::Format("   -   {0} match(es) in {1} file(s)", hits, filesHit)); }
+            ShowBottom(pageFind);
+            SetStatus(String::Format("Find in Files: {0} match(es) in {1} file(s)", hits, filesHit));
         }
 
     protected:

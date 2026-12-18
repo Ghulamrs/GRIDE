@@ -1,0 +1,6 @@
++ ^Breakpoint 0 hit
++ !sq(\+0x[0-9a-f]+)? \[<folder>\\main\.cpp @ 35\]
++ ^Breakpoint \d+ hit
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.cpp @ 48\]
++ \bi = (0n)?2000000\b
+- gave up

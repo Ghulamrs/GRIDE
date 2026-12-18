@@ -36,7 +36,7 @@ namespace Gride { namespace Services {
     public ref class DebugStop
     {
     public:
-        DebugStop() { Stopped = false; Exited = false; Status = 0; File = String::Empty; Line = 0; Function = String::Empty; Said = String::Empty; Fault = String::Empty; Frame = 0; Fatal = false; }
+        DebugStop() { Stopped = false; Exited = false; Status = 0; File = String::Empty; Line = 0; Function = String::Empty; Said = String::Empty; Fault = String::Empty; Frame = 0; Fatal = false; Paused = false; }
         property bool Stopped;
         property bool Exited;
         property int Status;
@@ -52,6 +52,9 @@ namespace Gride { namespace Services {
         property int Frame;
         // the fault ends the program: the next move goes no further (cdb's second chance, gdb's signal)
         property bool Fatal;
+        // Break All stopped it (WP2.8): gride-dbg 1.7's "... code 80000003 (first chance) - paused", sim6747 1.15's and
+        // vm6747 1.10's SIGINT - no fault, and going on goes on
+        property bool Paused;
     };
 
     // ---- reading what a debugger said -----------------------------------------------------------
@@ -136,8 +139,10 @@ namespace Gride { namespace Services {
                     if (at >= 0) stop->Status = ParseInt(line->Substring(at), base);
                     continue;
                 }
-                // gdb's stop on a signal (sim6747 1.13, vm6747 1.8): the reason, then the frame line as its place
+                // gdb's stop on a signal (sim6747 1.13, vm6747 1.8): the reason, then the frame line as its place; SIGINT is
+                // Break All's (sim6747 1.15, vm6747 1.10): a pause, not a fault
                 String^ signal = GdbSignal(line);
+                if (signal->StartsWith("SIGINT")) { stop->Paused = true; continue; }
                 if (signal->Length > 0) { if (stop->Fault->Length == 0) { stop->Fault = signal; stop->Fatal = true; } continue; }
                 // and the end that going on from it gives: "Program terminated with signal SIGSEGV, Segmentation fault."
                 String^ ended = GdbEndSignal(line);
@@ -189,6 +194,7 @@ namespace Gride { namespace Services {
                     continue;
                 }
                 if (line->Contains("No runnable debuggees")) { stop->Exited = true; continue; }
+                if (CdbPaused(line)) { stop->Paused = true; continue; }
                 // WinDbg's event line (gride-dbg 1.4): "(pid.tid): Access violation - code c0000005 (!!! second chance !!!)"
                 bool unhandled;
                 String^ fault = CdbFault(line, unhandled);
@@ -252,6 +258,13 @@ namespace Gride { namespace Services {
             return System::Text::RegularExpressions::Regex::IsMatch(line->Trim(),
                 "^(?:Last event: [0-9a-fA-F]+\\.[0-9a-fA-F]+: |\\([0-9a-fA-F]+\\.[0-9a-fA-F]+\\): ).+? - code [0-9a-fA-F]{8} \\((?:first chance|!!! second chance !!!)\\)");
         }
+        // Break All's stop as gride-dbg 1.7 says it, after a move and in .lastevent's answer: "(pid.tid): Break instruction
+        // exception - code 80000003 (first chance) - paused"
+        static bool CdbPaused(String^ line)
+        {
+            return System::Text::RegularExpressions::Regex::IsMatch(line->Trim(),
+                "^(?:Last event: [0-9a-fA-F]+\\.[0-9a-fA-F]+: |\\([0-9a-fA-F]+\\.[0-9a-fA-F]+\\): )Break instruction exception - code 80000003 \\(first chance\\) - paused$");
+        }
         // .lastevent's answer says the program ended: "Last event: pid.tid: Exit process 0:pid, code N"
         static bool CdbSaysExit(String^ said)
         {
@@ -304,6 +317,12 @@ namespace Gride { namespace Services {
             return i == from ? -1 : ParseInt(line->Substring(from, i - from), 10);
         }
         // a fault stop as the Debug pane says it: "stopped: Access violation (code c0000005) - main.c:17 in main"
+        // Break All's stop, as the Debug pane says it
+        static String^ PauseLine(String^ file, int line, String^ function)
+        {
+            if (String::IsNullOrEmpty(file) || line <= 0) return "paused (Break All) - where there is no source to show; Continue goes on";
+            return "paused (Break All) at " + Path::GetFileName(file) + ":" + line + (String::IsNullOrEmpty(function) ? String::Empty : " in " + function);
+        }
         static String^ FaultLine(String^ fault, String^ file, int line, String^ function)
         {
             if (String::IsNullOrEmpty(file) || line <= 0) return "stopped: " + fault + " - where there is no source to show";
@@ -361,6 +380,7 @@ namespace Gride { namespace Services {
             if (kind != DebuggerKind::Lldb && kind != DebuggerKind::Cdb) return false;
             if (before == nullptr || after == nullptr || !before->Stopped || !after->Stopped || after->Exited) return false;
             if (after->Fault->Length > 0) return false;     // a fault on the line is a stop of its own: a step more would end the program
+            if (after->Paused) return false;                // and Break All's is the user's (WP2.8)
             if (after->File->Length == 0 || after->Function->Length == 0 || after->Line == 0) return false;
             if (after->File != before->File || after->Line != before->Line) return false;
             if (after->Function != before->Function) return false;
@@ -810,6 +830,7 @@ namespace Gride { namespace Services {
         {
             String^ bare = line->Trim();
             if (OurCdbCommand(bare)) return true;
+            if (CdbPaused(bare)) return true;
             if (bare->StartsWith("Breakpoint ") || bare->StartsWith("Last event:") || bare->StartsWith("debugger time:") || bare->StartsWith("ModLoad:")) return true;
             if (bare->Contains("!") && bare->EndsWith(":")) return true;
             if (bare->StartsWith("(") && bare->Contains("!")) return true;
@@ -1315,7 +1336,16 @@ namespace Gride { namespace Services {
         virtual void StepOver() override { if (state == DebugState::Break) BeginMove("stepOver", true); }
         virtual void StepInto() override { if (state == DebugState::Break) BeginMove("stepInto", true); }
         virtual void StepOut() override { if (state == DebugState::Break) BeginMove("stepOut", false); }
-        virtual void BreakAll() override { Print("a program running under " + launch->Backend + " cannot be interrupted here - it stops at a breakpoint or at its end"); }
+        // Break All (WP2.8, the full-scale audit's D8): the session's pause line - gride-dbg 1.7's ".break", sim6747 1.15's
+        // and vm6747 1.10's "interrupt" - sent at once while a move waits for the program, as the program's input is;
+        // the move's own wait reads the stop that follows. A session with none (cdb, gdb, lldb) cannot be interrupted
+        virtual void BreakAll() override
+        {
+            DebugProcess^ p = proc;
+            if (state != DebugState::Running || p == nullptr || !p->Running) return;
+            if (!session->Has("pause")) { Print("a program running under " + launch->Backend + " cannot be interrupted here - it stops at a breakpoint or at its end"); return; }
+            if (p->Say(session->Command("pause"))) Print("Break All: " + launch->Backend + " is asked to pause the program");
+        }
 
         virtual void RunToCursor(String^ file, int line) override
         {
@@ -1427,7 +1457,7 @@ namespace Gride { namespace Services {
             return DebugTranscript::ReadRegisters(dialect, Ask(session->Command("registers")), session->Marker);
         }
 
-        virtual array<Byte>^ ReadMemory(UInt32 address, int length) override
+        virtual array<Byte>^ ReadMemory(UInt64 address, int length) override
         {
             if (state != DebugState::Break || !session->Has("memory")) return gcnew array<Byte>(0);
             String^ said = Ask(session->Command("memory")->Replace("$(Count)", length.ToString())->Replace("$(Address)", String::Format("0x{0:x}", address)));
@@ -1541,14 +1571,14 @@ namespace Gride { namespace Services {
                 // more step reaches the function itself
                 String^ fresh = stop->Said;
                 for (int thunk = 0; thunk < 4 && commandId == "stepInto" && dialect == DebuggerKind::Cdb &&
-                                    !stop->Stopped && !stop->Exited && stop->Fault->Length == 0 && fresh->Contains("!ILT+"); thunk++)
+                                    !stop->Stopped && !stop->Exited && stop->Fault->Length == 0 && !stop->Paused && fresh->Contains("!ILT+"); thunk++)
                 {
                     String^ said = stop->Said;
                     stop = AfterMoving(commandId);
                     fresh = stop->Said;
                     stop->Said = said + "\n" + stop->Said;
                 }
-                if (commandId == "stepInto" && dialect == DebuggerKind::Cdb && stop->Stopped && stop->Fault->Length == 0 && AtFunctionEntry(stop->Said))
+                if (commandId == "stepInto" && dialect == DebuggerKind::Cdb && stop->Stopped && stop->Fault->Length == 0 && !stop->Paused && AtFunctionEntry(stop->Said))
                 {
                     DebugStop^ first = AfterStepping("stepOver");
                     first->Said = stop->Said + "\n" + first->Said;
@@ -1573,7 +1603,7 @@ namespace Gride { namespace Services {
                 if (!ok) Print("no stop at main's line " + Path::GetFileName(entryFile) + ":" + entryLine + " - running on");
             }
             DebugStop^ stop = AfterMoving("run");
-            if (dialect == DebuggerKind::Cdb && stop->Stopped && stop->Function == "main" && AtFunctionEntry(stop->Said)) stop = AfterStepping("stepOver");
+            if (dialect == DebuggerKind::Cdb && stop->Stopped && !stop->Paused && stop->Function == "main" && AtFunctionEntry(stop->Said)) stop = AfterStepping("stepOver");
             return stop;
         }
 
@@ -1680,7 +1710,7 @@ namespace Gride { namespace Services {
 
         DebugStop^ OutOfNoSource(DebugStop^ stop, DebugStop^ origin)
         {
-            if (stop->Exited || HasSource(stop)) return stop;
+            if (stop->Exited || stop->Paused || HasSource(stop)) return stop;     // Break All's stop is where it is (WP2.8)
             String^ said = stop->Said;
             // a fault met on the way out is the stop: a step more would end the program, its reason unsaid
             for (int up = 0; up < 8 && !stop->Exited && stop->Fault->Length == 0 && !HasSource(stop); up++)
@@ -1757,7 +1787,7 @@ namespace Gride { namespace Services {
         // that frame's index in CallStack's list, for the panes; 0 for any other stop, or a fault with no such frame.
         int PlaceFault(DebugStop^ stop)
         {
-            if (stop->Fault->Length == 0 || stop->Exited || proc == nullptr || !proc->Running || !session->Has("frames")) return 0;
+            if ((stop->Fault->Length == 0 && !stop->Paused) || stop->Exited || proc == nullptr || !proc->Running || !session->Has("frames")) return 0;
             if (dialect != DebuggerKind::Cdb && !stop->Stopped) return 0;
             List<DebugFrame^>^ frames = DebugTranscript::ReadFrames(dialect, Ask(session->Command("frames")), session->Marker);
             if (stop->Stopped && (dialect != DebuggerKind::Cdb || OwnSource(stop->File)))
@@ -1793,6 +1823,16 @@ namespace Gride { namespace Services {
                 StopInfo^ info = gcnew StopInfo(file, line, "fault", function);
                 info->Fault = stop->Fault;
                 StopAt(info, frame);
+                return;
+            }
+            // Break All's stop (WP2.8): at the frame the debugger shows - the program's first with source - or, with no source
+            // anywhere, a stop all the same: Continue goes on
+            if (stop->Paused && !stop->Exited && proc != nullptr && proc->Running)
+            {
+                String^ file = stop->Stopped ? ResolveFile(stop->File) : String::Empty;
+                int line = stop->Stopped ? stop->Line : 0;
+                Print(DebugTranscript::PauseLine(file, line, stop->Function));
+                StopAt(gcnew StopInfo(file, line, "pause", stop->Stopped ? stop->Function : String::Empty), frame);
                 return;
             }
             if (stop->Stopped)

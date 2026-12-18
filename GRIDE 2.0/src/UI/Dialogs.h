@@ -1,11 +1,12 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - Dialogs: input box, new project, find/replace, project
-//  properties (PropertyGrid views)
+//  GRIDE 2.0 - Dialogs: input box, find in files, new project, find/replace,
+//  project properties (PropertyGrid views)
 // ============================================================================
 #include "../Editor/CodeEditor.h"
 #include "../Import/CcsImporter.h"
 #include "../Import/VsImporter.h"
+#include "ListText.h"
 
 using namespace System::ComponentModel;
 
@@ -187,6 +188,73 @@ namespace Gride
 
     private:
         TextBox^ txt;
+    };
+
+    // ------------------------------------------------------------------ find in files (WP2.10, I12)
+    // the text, and how it is looked for: the case, a whole word, a regular expression; a regular expression that does
+    // not parse is said here and the dialog stays open
+    public ref class FindInFilesDialog : public Form
+    {
+    public:
+        FindInFilesDialog(String^ initial, bool matchCase, bool wholeWord, bool regex)
+        {
+            Ui::SetupDialog(this, "Find in Files", 420, 140);
+            Ui::AddLabel(this, "Find in all project files:", 12, 12);
+            txt = Ui::AddText(this, 12, 34, 396);
+            txt->Text = initial == nullptr ? String::Empty : initial;
+            chkCase = Ui::AddCheck(this, "Match &case", 12, 64);
+            chkCase->Checked = matchCase;
+            chkWord = Ui::AddCheck(this, "Whole &word", 120, 64);
+            chkWord->Checked = wholeWord;
+            chkRegex = Ui::AddCheck(this, "Regular e&xpression", 228, 64);
+            chkRegex->AutoSize = true;
+            chkRegex->Checked = regex;
+            lblInfo = Ui::AddLabel(this, String::Empty, 12, 106);
+            lblInfo->ForeColor = Color::Firebrick;
+            lblInfo->AutoSize = false;
+            lblInfo->AutoEllipsis = true;
+            lblInfo->Width = 230;
+            lblInfo->Height = 30;
+            tip = gcnew ToolTip();
+            Button^ ok = Ui::AddButton(this, "Find All", 252, 102, 75);
+            ok->Click += gcnew EventHandler(this, &FindInFilesDialog::OnOk);
+            Button^ cancel = Ui::AddButton(this, "Cancel", 333, 102, 75);
+            cancel->DialogResult = System::Windows::Forms::DialogResult::Cancel;
+            AcceptButton = ok;
+            CancelButton = cancel;
+        }
+
+        property String^ Value { String^ get() { return txt->Text; } }
+        property bool MatchCase { bool get() { return chkCase->Checked; } }
+        property bool WholeWord { bool get() { return chkWord->Checked; } }
+        property bool UseRegex { bool get() { return chkRegex->Checked; } }
+        property Regex^ Pattern { Regex^ get() { return pattern; } }
+
+    protected:
+        virtual void OnShown(EventArgs^ e) override
+        {
+            Form::OnShown(e);
+            txt->Focus();
+            txt->SelectAll();
+        }
+
+    private:
+        TextBox^ txt;
+        CheckBox^ chkCase;
+        CheckBox^ chkWord;
+        CheckBox^ chkRegex;
+        Label^ lblInfo;
+        Regex^ pattern;
+        ToolTip^ tip;
+
+        void OnOk(Object^ sender, EventArgs^ e)
+        {
+            if (txt->Text->Length == 0) { lblInfo->Text = "Type what to find."; return; }
+            try { pattern = FindPattern::Build(txt->Text, MatchCase, WholeWord, UseRegex); }
+            catch (ArgumentException^ ex) { lblInfo->Text = ex->Message; tip->SetToolTip(lblInfo, ex->Message); return; }
+            DialogResult = System::Windows::Forms::DialogResult::OK;
+            Close();
+        }
     };
 
     // ------------------------------------------------------------------ new project

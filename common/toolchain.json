@@ -825,7 +825,7 @@
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": { "GRIDE_DEBUG_SIM6747": "set by GRIDE for a debugging session, as White sets it" },
-      "session": { "like": "gdb", "commands": { "run": "run", "break": "break $(Path):$(Line)", "runToLine": "tbreak $(Path):$(Line)" } },
+      "session": { "like": "gdb", "commands": { "run": "run", "break": "break $(Path):$(Line)", "runToLine": "tbreak $(Path):$(Line)", "pause": "interrupt" } },
       "archFlag": "",
       "includeFlag": "",
       "defineFlag": "",
@@ -854,7 +854,7 @@
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": { "GRIDE_DEBUG_VM6747": "set by GRIDE for a debugging session, as White sets it" },
-      "session": { "like": "gdb", "commands": { "run": "run", "break": "break $(Path):$(Line)", "runToLine": "tbreak $(Path):$(Line)" } },
+      "session": { "like": "gdb", "commands": { "run": "run", "break": "break $(Path):$(Line)", "runToLine": "tbreak $(Path):$(Line)", "pause": "interrupt" } },
       "archFlag": "",
       "includeFlag": "",
       "defineFlag": "",
@@ -921,7 +921,7 @@
           "afterMove": ".lastevent", "where": "ln", "runToLine": "bp /1 `$(Path):$(Line)`",
           "locals": "dv /t /V", "evaluate": "?? $(Expr)", "address": "?? &($(Expr))", "type": "?? $(Expr)", "set": "?? $(Name) = $(Value)",
           "frames": "k", "frame": ".frame $(N)", "registers": "r", "memory": "db $(Address) L$(Count)", "quit": "q",
-          "input": ".input $(Text)"
+          "input": ".input $(Text)", "pause": ".break"
         }
       },
       "archFlag": "",

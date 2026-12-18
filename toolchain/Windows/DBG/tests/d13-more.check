@@ -1,0 +1,13 @@
++ ^Breakpoint 0 hit
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.cpp @ 42\]
++ ^own -1
++ ^rec 0 caught
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.cpp @ 44\]
++ ^Breakpoint \d+ hit
++ !`main'::`1'::catch\$0\+0x[0-9a-f]+ \[<folder>\\main\.cpp @ 51\]
++ ^loop caught at 6
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.cpp @ 53\]
+- own'::
+- rec'::
+- second chance
+- gave up

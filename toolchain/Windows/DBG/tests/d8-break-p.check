@@ -1,0 +1,10 @@
++ ^Breakpoint 0 hit
++ ^\(pid\.tid\): Break instruction exception - code 80000003 \(first chance\) - paused$
++ !spin\+0x[0-9a-f]+:$
++ !spin\+0x[0-9a-f]+ \[<folder>\\main\.c @ 1[1-3]\]
++ !main\+0x[0-9a-f]+ \[<folder>\\main\.c @ 24\]
++ \bturns = (0n)?[1-9][0-9]{4,}\b
++ !main\+0x[0-9a-f]+:$
++ \bturns = (0n)?[1-9][0-9]{4,}\b
++ ^stopped after many turns
++ ^ntdll!NtTerminateProcess

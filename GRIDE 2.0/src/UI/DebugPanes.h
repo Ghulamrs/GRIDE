@@ -14,10 +14,22 @@
 //    CallStackPane  Function | File | Line, the frame looked at bold; a double-
 //                   click (or Enter) looks at that frame
 //    RegistersPane, MemoryPane, BreakpointsPane
+//    FindResultsPane  Edit > Find in Files' rows, a tab of their own (WP2.10,
+//                   I12): File | Line | Text, a row opened by Enter or a
+//                   double-click
 //  A value changed since the stop before is drawn red and bold (RIDE's NewStop /
-//  Mark), compared only at the frame stopped in.
+//  Mark), compared only at the frame stopped in. The Registers and Memory panes'
+//  text work is Debug\DebugFormat.h's (WP2.8), tested by Black's
+//  tests\debug-format. Grey has no pane of the generated assembly.
+//  Locals, Breakpoints and Find Results sort by a click on a header (UI\
+//  ListText.h, WP2.10, I10, tested by Black's tests\list-text); Watch, Call
+//  Stack and Registers keep their own order - the watches', the stack's, two
+//  registers a row. A File column is relative to the project, the whole path
+//  the row's tip.
 // ============================================================================
 #include "../Debug/ShalimarSession.h"
+#include "../Debug/DebugFormat.h"
+#include "ListText.h"
 
 namespace Gride
 {
@@ -28,7 +40,9 @@ namespace Gride
     public ref class PaneUtil abstract sealed
     {
     public:
-        static ListView^ MakeList(array<String^>^ columns, array<int>^ widths)
+        // name: what UI Automation calls the list. Its headers do nothing until a ListSorter is attached; a row's
+        // ToolTipText is shown as its tip.
+        static ListView^ MakeList(String^ name, array<String^>^ columns, array<int>^ widths)
         {
             ListView^ lv = gcnew ListView();
             lv->Dock = DockStyle::Fill;
@@ -37,8 +51,24 @@ namespace Gride
             lv->HideSelection = false;
             lv->GridLines = false;
             lv->HeaderStyle = ColumnHeaderStyle::Nonclickable;
+            lv->ShowItemToolTips = true;
+            lv->TabStop = true;
+            lv->AccessibleName = name;
             for (int i = 0; i < columns->Length; i++) lv->Columns->Add(columns[i], widths[i]);
             return lv;
+        }
+
+        // the open project's folder, which a File column's path is shown relative to, asked of the window when a row is
+        // made (MainForm::ProjectFolder)
+        static property Func<String^>^ ProjectFolder;
+
+        // a path as a File column shows it: relative to the project's folder when it lies there, else as written
+        static String^ Shown(String^ path)
+        {
+            String^ folder = nullptr;
+            try { if (ProjectFolder != nullptr) folder = ProjectFolder->Invoke(); }
+            catch (Exception^) { folder = nullptr; }
+            return PlaceText::Relative(path, folder);
         }
         static System::Drawing::Font^ MonoFont() { return gcnew System::Drawing::Font("Consolas", 9.0f); }
     };
@@ -102,7 +132,7 @@ namespace Gride
             addBox->Font = PaneUtil::MonoFont();
             addBox->KeyDown += gcnew KeyEventHandler(this, &WatchPane::OnAddKey);
             addBox->AccessibleDescription = "an expression to watch, Enter adds it";
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 180, 300, 130, 150 });
+            list = PaneUtil::MakeList("Watch", gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 180, 300, 130, 150 });
             list->Font = PaneUtil::MonoFont();
             list->KeyDown += gcnew KeyEventHandler(this, &WatchPane::OnListKey);
             list->DoubleClick += gcnew EventHandler(this, &WatchPane::OnDouble);
@@ -249,7 +279,9 @@ namespace Gride
             setBox->Font = PaneUtil::MonoFont();
             setBox->KeyDown += gcnew KeyEventHandler(this, &LocalsPane::OnSetKey);
             setBox->AccessibleDescription = "name = value sets a variable (Enter)";
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 160, 300, 140, 150 });
+            list = PaneUtil::MakeList("Locals", gcnew array<String^>{ "Name", "Value", "Type", "Address" }, gcnew array<int>{ 160, 300, 140, 150 });
+            // by any column (WP2.10, I10); a tie by name
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Text, SortKind::Text, SortKind::Number }, gcnew array<int>{ 0 });
             list->Font = PaneUtil::MonoFont();
             list->DoubleClick += gcnew EventHandler(this, &LocalsPane::OnDouble);
             list->KeyDown += gcnew KeyEventHandler(this, &LocalsPane::OnListKey);
@@ -366,7 +398,7 @@ namespace Gride
     public:
         CallStackPane()
         {
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Function", "File", "Line" }, gcnew array<int>{ 260, 220, 60 });
+            list = PaneUtil::MakeList("Call Stack", gcnew array<String^>{ "Function", "File", "Line" }, gcnew array<int>{ 260, 220, 60 });
             list->DoubleClick += gcnew EventHandler(this, &CallStackPane::OnDoubleClick);
             list->KeyDown += gcnew KeyEventHandler(this, &CallStackPane::OnKeyDown);
             Controls->Add(list);
@@ -385,8 +417,9 @@ namespace Gride
                 for each (DebugFrame^ f in d->CallStack())
                 {
                     ListViewItem^ it = gcnew ListViewItem(f->Function);
-                    it->SubItems->Add(String::IsNullOrEmpty(f->File) ? String::Empty : Path::GetFileName(f->File));
+                    it->SubItems->Add(PaneUtil::Shown(f->File));
                     it->SubItems->Add(f->Line > 0 ? f->Line.ToString() : String::Empty);
+                    it->ToolTipText = String::IsNullOrEmpty(f->File) ? String::Empty : f->File;
                     it->Tag = f;
                     if (i == looking)
                     {
@@ -423,7 +456,7 @@ namespace Gride
         RegistersPane()
         {
             previous = gcnew Dictionary<String^, String^>();
-            list = PaneUtil::MakeList(gcnew array<String^>{ "Register", "Value", "Register", "Value" }, gcnew array<int>{ 80, 140, 80, 140 });
+            list = PaneUtil::MakeList("Registers", gcnew array<String^>{ "Register", "Value", "Register", "Value" }, gcnew array<int>{ 80, 140, 80, 140 });
             list->Font = PaneUtil::MonoFont();
             Controls->Add(list);
         }
@@ -435,6 +468,8 @@ namespace Gride
             if (d != nullptr && d->State == DebugState::Break)
             {
                 List<RegisterValue^>^ regs = d->Registers();
+                widest = 0;
+                bool x64 = false;
                 // two registers per row, a changed value red
                 for (int i = 0; i < regs->Count; i += 2)
                 {
@@ -448,12 +483,23 @@ namespace Gride
                     }
                     list->Items->Add(it);
                 }
+                for each (RegisterValue^ r in regs) if (String::Compare(r->Name, "rip", true) == 0) x64 = true;
+                // x86-64's vector registers are not read: said, not left to be wondered at (WP2.8, D18)
+                if (x64)
+                {
+                    ListViewItem^ note = gcnew ListViewItem("xmm0-15");
+                    note->SubItems->Add("(not shown)");
+                    ValueMarks::Muted(note);
+                    list->Items->Add(note);
+                }
                 if (regs->Count == 0)
                 {
                     ListViewItem^ none = gcnew ListViewItem(String::Concat("(no registers from ", d->Backend, ")"));
                     ValueMarks::Muted(none);
                     list->Items->Add(none);
                 }
+                // the value columns as wide as the widest value, so that no digit is cut off (D18)
+                if (widest > 0) { list->Columns[1]->Width = widest + 16; list->Columns[3]->Width = widest + 16; }
                 previous->Clear();
                 for each (RegisterValue^ r in regs) previous[r->Name] = r->Value;
             }
@@ -463,9 +509,13 @@ namespace Gride
     private:
         ListView^ list;
         Dictionary<String^, String^>^ previous;
+        int widest;
+        // the value as RegisterText shows it - 16 digits in fours, rflags' flags after it - compared as said
         void AddValue(ListViewItem^ it, RegisterValue^ r)
         {
-            ListViewItem::ListViewSubItem^ s = it->SubItems->Add(r->Value);
+            String^ shown = RegisterText::Shown(r->Name, r->Value);
+            widest = Math::Max(widest, TextRenderer::MeasureText(shown, list->Font).Width);
+            ListViewItem::ListViewSubItem^ s = it->SubItems->Add(shown);
             String^ old;
             if (previous->TryGetValue(r->Name, old) && old != r->Value) s->ForeColor = Color::Red;
         }
@@ -486,11 +536,12 @@ namespace Gride
             address = gcnew TextBox();
             address->Text = "0x11800000";
             address->Location = Point(64, 2);
-            address->Width = 130;
+            address->Width = 170;
             address->KeyDown += gcnew KeyEventHandler(this, &MemoryPane::OnAddressKey);
             bar->Controls->Add(address);
+            chosen = false;
             Button^ go = gcnew Button();
-            go->Text = "Go"; go->Location = Point(200, 1); go->Width = 50;
+            go->Text = "Go"; go->Location = Point(240, 1); go->Width = 50;
             go->Click += gcnew EventHandler(this, &MemoryPane::OnGo);
             bar->Controls->Add(go);
             view = gcnew TextBox();
@@ -510,15 +561,20 @@ namespace Gride
         {
             engine = d;
             if (d == nullptr || d->State != DebugState::Break) { view->Text = "Memory is shown while the program is stopped."; return; }
-            UInt32 addr = 0;
-            String^ a = address->Text->Trim()->ToLowerInvariant()->Replace("0x", "");
-            if (!UInt32::TryParse(a, System::Globalization::NumberStyles::HexNumber, System::Globalization::CultureInfo::InvariantCulture, addr)) { view->Text = "Not an address."; return; }
+            // where the pane starts until an address is typed: the stack pointer on Windows (WP2.8, D9 and I7; it was the
+            // C6747's 0x11800000 there too), the C6747's 0x11800000 as before
+            UInt64 sp;
+            if (!chosen && StackPointer(d, sp)) address->Text = DebugAddress::Typed(sp);
+            UInt64 addr = 0;
+            String^ why;
+            if (!Locate(d, address->Text, addr, why)) { view->Text = why; return; }
             array<Byte>^ b = d->ReadMemory(addr, 256);
-            if (b->Length == 0) { view->Text = String::Concat("(no memory from ", d->Backend, ")"); return; }
+            if (b->Length == 0) { view->Text = String::Concat("(no memory from ", d->Backend, " at ", DebugAddress::Typed(addr), ")"); return; }
+            bool wide = addr > 0xFFFFFFFFull - (UInt64)b->Length;
             StringBuilder^ sb = gcnew StringBuilder();
             for (int row = 0; row < b->Length; row += 16)
             {
-                sb->AppendFormat("{0:X8}  ", addr + (UInt32)row);
+                sb->Append(DebugAddress::RowAddress(addr + (UInt64)row, wide))->Append("  ");
                 StringBuilder^ ascii = gcnew StringBuilder();
                 for (int i = 0; i < 16 && row + i < b->Length; i++)
                 {
@@ -531,12 +587,40 @@ namespace Gride
             view->Text = sb->ToString();
         }
         virtual void ClearView() override { view->Clear(); }
+
+        // the address the box names (D9): 64-bit hex as typed, with or without ' and `; else an expression the debugger
+        // evaluates - a pointer's value or &x's, or, for a variable that holds no address (a number, a struct, an
+        // array), where it is
+        static bool Locate(DebugEngine^ d, String^ text, UInt64% addr, String^% why)
+        {
+            why = String::Empty;
+            String^ t = text == nullptr ? String::Empty : text->Trim();
+            if (t->Length == 0) { why = "Type an address, or an expression: &x, a name."; return false; }
+            if (DebugAddress::Parse(t, addr)) return true;
+            bool ok = false;
+            String^ value = d->Evaluate(t, ok);
+            UInt64 a;
+            if (ok && DebugAddress::InValue(value, a)) { addr = a; return true; }
+            if (DebugAddress::InValue(d->AddressOf(t), a)) { addr = a; return true; }
+            why = String::Concat("Not an address, and ", d->Backend, " gives none for ", t, !ok && !String::IsNullOrEmpty(value) ? String::Concat(" - ", value) : ".");
+            return false;
+        }
+        // x86-64's stack pointer, as the engine's registers name it (cdb, gdb, lldb: rsp); false on the C6747
+        static bool StackPointer(DebugEngine^ d, UInt64% sp)
+        {
+            sp = 0;
+            for each (RegisterValue^ r in d->Registers())
+                if (String::Compare(r->Name, "rsp", true) == 0) return DebugAddress::Parse(r->Value, sp);
+            return false;
+        }
     private:
         TextBox^ address;
         TextBox^ view;
         DebugEngine^ engine;
-        void OnGo(Object^ sender, EventArgs^ e) { UpdateFrom(engine); }
-        void OnAddressKey(Object^ sender, KeyEventArgs^ e) { if (e->KeyCode == Keys::Enter) { e->SuppressKeyPress = true; UpdateFrom(engine); } }
+        bool chosen;        // an address or expression the user gave: kept, where the pane's own start follows the stack
+        void Chosen() { chosen = address->Text->Trim()->Length > 0; }
+        void OnGo(Object^ sender, EventArgs^ e) { Chosen(); UpdateFrom(engine); }
+        void OnAddressKey(Object^ sender, KeyEventArgs^ e) { if (e->KeyCode == Keys::Enter) { e->SuppressKeyPress = true; Chosen(); UpdateFrom(engine); } }
     };
 
     // ------------------------------------------------------------------ Breakpoints
@@ -546,7 +630,9 @@ namespace Gride
         BreakpointsPane()
         {
             Dock = DockStyle::Fill;
-            list = PaneUtil::MakeList(gcnew array<String^>{ "File", "Line", "Folder" }, gcnew array<int>{ 200, 60, 400 });
+            // the file relative to the project, the whole path as the row's tip (it had a Folder column for that)
+            list = PaneUtil::MakeList("Breakpoints", gcnew array<String^>{ "File", "Line" }, gcnew array<int>{ 320, 60 });
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line }, gcnew array<int>{ 0, 1 });
             list->DoubleClick += gcnew EventHandler(this, &BreakpointsPane::OnDoubleClick);
             list->KeyDown += gcnew KeyEventHandler(this, &BreakpointsPane::OnKeyDown);
             Controls->Add(list);
@@ -563,9 +649,8 @@ namespace Gride
             for each (KeyValuePair<String^, SortedSet<int>^> kv in bps)
                 for each (int line in kv.Value)
                 {
-                    ListViewItem^ it = gcnew ListViewItem(Path::GetFileName(kv.Key));
+                    ListViewItem^ it = gcnew ListViewItem(PaneUtil::Shown(kv.Key));
                     it->SubItems->Add(line.ToString());
-                    it->SubItems->Add(Path::GetDirectoryName(kv.Key));
                     it->Tag = gcnew Tuple<String^, int>(kv.Key, line);
                     it->ToolTipText = kv.Key;
                     list->Items->Add(it);
@@ -591,6 +676,76 @@ namespace Gride
             Tuple<String^, int>^ t = Current();
             if (t != nullptr && e->KeyCode == Keys::Delete) RemoveRequested(t->Item1, t->Item2);
             else if (t != nullptr && e->KeyCode == Keys::Enter) { e->SuppressKeyPress = true; Navigate(t->Item1, t->Item2); }
+        }
+    };
+
+    // ------------------------------------------------------------------ Find Results (WP2.10, I12)
+    //  Edit > Find in Files' rows, on a tab of their own beside Output, which keeps the build's text: File | Line |
+    //  Text, the line above saying what was looked for and what was found. A row opens by Enter or a double-click (the
+    //  list's ItemActivate); a header's click sorts.
+    public ref class FindResultsPane : public Panel
+    {
+    public:
+        FindResultsPane()
+        {
+            Dock = DockStyle::Fill;
+            header = gcnew Label();
+            header->Dock = DockStyle::Top;
+            header->Height = 22;
+            header->TextAlign = ContentAlignment::MiddleLeft;
+            header->Padding = System::Windows::Forms::Padding(6, 0, 0, 0);
+            list = PaneUtil::MakeList("Find Results", gcnew array<String^>{ "File", "Line", "Text" }, gcnew array<int>{ 260, 60, 700 });
+            list->Font = PaneUtil::MonoFont();
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line, SortKind::Text }, gcnew array<int>{ 0, 1 });
+            list->Activation = ItemActivation::Standard;
+            list->ItemActivate += gcnew EventHandler(this, &FindResultsPane::OnActivate);
+            Controls->Add(list);
+            Controls->Add(header);
+        }
+
+        event PlaceHandler^ Open;
+        property ListView^ Rows { ListView^ get() { return list; } }
+        property String^ Heading { String^ get() { return header->Text; } }
+
+        void Clear()
+        {
+            list->Items->Clear();
+            header->Text = String::Empty;
+        }
+
+        void Begin(String^ heading)
+        {
+            list->BeginUpdate();
+            list->Items->Clear();
+            header->Text = heading;
+        }
+
+        // file the whole path; column from 1, where the editor puts the caret
+        void Add(String^ file, int line, int column, String^ text)
+        {
+            ListViewItem^ it = gcnew ListViewItem(PaneUtil::Shown(file));
+            it->SubItems->Add(line.ToString());
+            it->SubItems->Add(text == nullptr ? String::Empty : text->Trim());
+            it->ToolTipText = file;
+            it->Tag = gcnew Tuple<String^, int, int>(file, line, column);
+            list->Items->Add(it);
+        }
+
+        void End(String^ said)
+        {
+            list->EndUpdate();
+            header->Text = String::Concat(header->Text, said);
+        }
+
+    private:
+        Label^ header;
+        ListView^ list;
+
+        void OnActivate(Object^ sender, EventArgs^ e)
+        {
+            if (list->SelectedItems->Count == 0) return;
+            Tuple<String^, int, int>^ t = dynamic_cast<Tuple<String^, int, int>^>(list->SelectedItems[0]->Tag);
+            if (t != nullptr) Open(t->Item1, t->Item2, t->Item3);
         }
     };
 }

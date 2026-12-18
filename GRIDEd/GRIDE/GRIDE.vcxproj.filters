@@ -116,6 +116,9 @@
     <ClInclude Include="src\Services\Debugger.h">
       <Filter>Source\Services</Filter>
     </ClInclude>
+    <ClInclude Include="src\Services\DebugFormat.h">
+      <Filter>Source\Services</Filter>
+    </ClInclude>
     <ClInclude Include="src\Services\DebugProcess.h">
       <Filter>Source\Services</Filter>
     </ClInclude>
@@ -213,6 +216,9 @@
       <Filter>Source\UI\Panes</Filter>
     </ClInclude>
     <ClInclude Include="src\UI\Panes\ExplorerPanes.h">
+      <Filter>Source\UI\Panes</Filter>
+    </ClInclude>
+    <ClInclude Include="src\UI\Panes\ListText.h">
       <Filter>Source\UI\Panes</Filter>
     </ClInclude>
     <ClInclude Include="src\UI\Panes\OutputPanes.h">

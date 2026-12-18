@@ -254,7 +254,7 @@ namespace Gride { namespace Services {
             return unique;
         }
 
-        // the .asm the compiler writes for a source file (Disassembly pane); a Shalimar program's is one file named after the program
+        // the .asm the compiler writes for a source file (the Generated assembly pane); a Shalimar program's is one file named after the program
         String^ AsmFileFor(GrideProject^ p, BuildConfiguration^ cfg, String^ src)
         {
             String^ full = Path::GetFullPath(src);

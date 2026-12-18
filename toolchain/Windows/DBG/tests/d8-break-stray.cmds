@@ -1,0 +1,10 @@
+# source: loop
+# seconds: 30
+.break
+bp main.c:13
+g
+# wait 1500
+.break
+p
+g
+q
