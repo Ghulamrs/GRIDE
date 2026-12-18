@@ -1,0 +1,12 @@
+# source: debuginfo
+# options: cpp11.opt=-O1
+bp main.cpp:14
+bp main.cpp:51
+g
+dv
+g
+dv
+bp main.cpp:11
+g
+dv
+q

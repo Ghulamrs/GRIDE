@@ -45,6 +45,19 @@ namespace Gride { namespace UI {
         return lone;
     }
 
+    // the folders a list's File column is relative to: the workspace's, then each of its projects' (one may lie
+    // elsewhere); with no workspace, the folder of the file built alone
+    IEnumerable<String^>^ MainForm::ProjectFolders()
+    {
+        List<String^>^ folders = gcnew List<String^>();
+        Workspace^ w = workspace != nullptr ? workspace : lone;
+        if (w == nullptr) return folders;
+        if (workspace != nullptr && !String::IsNullOrEmpty(w->Directory)) folders->Add(w->Directory);
+        for each (GrideProject^ p in w->Projects)
+            if (p != nullptr && !String::IsNullOrEmpty(p->ProjectDir)) folders->Add(p->ProjectDir);
+        return folders;
+    }
+
     // a project opened brings its main file to the front (the user, 2026-10-21), as GRIDE 1.0 does: the file the
     // .pro names under "open", else the first that defines main, else its first file - unless one of its files is open
     void MainForm::OpenProjectEntry()

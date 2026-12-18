@@ -960,7 +960,7 @@ namespace Gride
             ColorText = "#000000";
             ColorKeyword = "#0000FF";
             ColorType = "#2B91AF";
-            ColorComment = "#008000";
+            ColorComment = "#A3AFA0";       // faint beside the code (the user, 2026-12-18); #008000 before
             ColorString = "#A31515";
             ColorNumber = "#098658";
             ColorPreprocessor = "#808080";
@@ -1022,7 +1022,8 @@ namespace Gride
             if (String::IsNullOrWhiteSpace(ColorText)) ColorText = d->ColorText;
             if (String::IsNullOrWhiteSpace(ColorKeyword)) ColorKeyword = d->ColorKeyword;
             if (String::IsNullOrWhiteSpace(ColorType)) ColorType = d->ColorType;
-            if (String::IsNullOrWhiteSpace(ColorComment)) ColorComment = d->ColorComment;
+            // the old default, #008000, kept in a settings file, takes the new one (2026-12-18)
+            if (String::IsNullOrWhiteSpace(ColorComment) || String::Equals(ColorComment, "#008000", StringComparison::OrdinalIgnoreCase)) ColorComment = d->ColorComment;
             if (String::IsNullOrWhiteSpace(ColorString)) ColorString = d->ColorString;
             if (String::IsNullOrWhiteSpace(ColorNumber)) ColorNumber = d->ColorNumber;
             if (String::IsNullOrWhiteSpace(ColorPreprocessor)) ColorPreprocessor = d->ColorPreprocessor;

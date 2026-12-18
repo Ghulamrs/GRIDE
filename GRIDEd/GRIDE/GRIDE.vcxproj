@@ -179,6 +179,7 @@
     <ClInclude Include="src\Services\BuildMessage.h" />
     <ClInclude Include="src\Services\CodeConverter.h" />
     <ClInclude Include="src\Services\Debugger.h" />
+    <ClInclude Include="src\Services\DebugFormat.h" />
     <ClInclude Include="src\Services\DebugProcess.h" />
     <ClInclude Include="src\Services\GdbDebugger.h" />
     <ClInclude Include="src\Services\ShalimarSession.h" />
@@ -212,6 +213,7 @@
     <ClInclude Include="src\UI\MainForm.h" />
     <ClInclude Include="src\UI\Panes\DebugPanes.h" />
     <ClInclude Include="src\UI\Panes\ExplorerPanes.h" />
+    <ClInclude Include="src\UI\Panes\ListText.h" />
     <ClInclude Include="src\UI\Panes\OutputPanes.h" />
     <ClInclude Include="src\UI\PropertyObjects.h" />
     <ClInclude Include="src\UI\Theme.h" />

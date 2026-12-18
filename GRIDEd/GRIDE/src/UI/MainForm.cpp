@@ -206,6 +206,8 @@ namespace Gride { namespace UI {
         rightArea->AddPane(bpPane, false);
         rightArea->ShowPane(properties);
 
+        // the lists show a file relative to the workspace or its project (WP2.10, I10)
+        PaneUtil::ProjectFolders = gcnew Func<IEnumerable<String^>^>(this, &MainForm::ProjectFolders);
         output = gcnew OutputPane();
         // what a change of a project's files wrote (a pattern that brought more files, a file put into "exclude",
         // names written as patterns - the design's 3.4), said where builds are said

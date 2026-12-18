@@ -1,0 +1,9 @@
+# source: debuginfo-c
+bp main.c:15
+g
+t
+dv
+bp main.c:8
+g
+dv
+q

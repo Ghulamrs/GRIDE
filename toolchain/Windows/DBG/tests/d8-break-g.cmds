@@ -1,0 +1,14 @@
+# source: d8-break
+# seconds: 30
+bp main.c:23
+g
+g
+# wait 2500
+.break
+.lastevent
+ln
+k
+dv
+?? stop = 1
+g
+q

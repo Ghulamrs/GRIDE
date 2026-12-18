@@ -1,0 +1,9 @@
+# source: debuginfo
+bp main.cpp:47
+g
+t
+dv
+bp main.cpp:11
+g
+dv
+q

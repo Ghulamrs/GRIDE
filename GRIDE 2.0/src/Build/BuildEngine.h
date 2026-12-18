@@ -75,7 +75,6 @@ namespace Gride
             shalimar = gcnew Regex(R"RX(^Error: line (?<line>\d+):\s*(?<msg>.*)$)RX", RegexOptions::CultureInvariant);
             // shalimar compiling a program's other files names each one ("shalimar: also compiled linalg.shl"): output too
             banner = gcnew Regex(R"RX(^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled |.+ - 0 errors\b))RX", o);
-            location = gcnew Regex(R"RX(^(?>\s*)(?<file>[^:(]*(?::[\\/][^:(]*)?)(?::(?<line>\d+)(?::(?<col>\d+))?:|\((?<line>\d+)(?:,(?<col>\d+))?\)\s*:))RX", RegexOptions::CultureInvariant);
         }
 
         // a compiler announcing itself, naming the other files it compiled, or saying it is done: output, never a message
@@ -171,24 +170,8 @@ namespace Gride
             return b;
         }
 
-        // a line naming a place with no severity word - "file:line[:col]:" or "file(line[,col]):" - for a
-        // double-click on the Output pane (RIDE's whereIs_); nullptr when the line names none
-        BuildMessage^ ParseLocation(String^ line, String^ baseDir)
-        {
-            if (String::IsNullOrEmpty(line)) return nullptr;
-            Match^ m = location->Match(line);
-            if (!m->Success) return nullptr;
-            String^ file = m->Groups["file"]->Value->Trim();
-            if (file->Length == 0) return nullptr;
-            BuildMessage^ b = gcnew BuildMessage();
-            b->Severity = "info";
-            b->FilePath = Absolute(file, baseDir);
-            b->Line = Int32::Parse(m->Groups["line"]->Value);
-            b->Column = m->Groups["col"]->Success ? Int32::Parse(m->Groups["col"]->Value) : 1;
-            b->Code = String::Empty;
-            b->Text = line->Trim();
-            return b;
-        }
+        // A line naming a place with no severity word, for a double-click or Enter on the Output pane (RIDE's whereIs_),
+        // is read by UI\ListText.h's OutputPlace (WP2.10, I12), which a console harness tests.
 
         // RIDE's reading of one line of a tool's output, every rule in RIDE's order; previous is the
         // line before (the caret rule), source the file being compiled (shalimar's rule), toolName the
@@ -273,7 +256,6 @@ namespace Gride
         Dictionary<String^, Regex^>^ custom;
         Regex^ shalimar;
         Regex^ banner;
-        Regex^ location;
 
         static String^ Absolute(String^ file, String^ baseDir)
         {

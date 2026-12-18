@@ -1,0 +1,19 @@
++ line 14 has no code of its own \(inlined at -O1/-O2\)
++ ^Breakpoint \d+ hit
++ int t = 18$
++ ^Breakpoint \d+ hit
++ unsigned int64 i = 1$
++ int best = 3$
++ ^Breakpoint \d+ hit
++ unsigned int64 i = 2$
++ int best = 8$
++ ^Breakpoint \d+ hit
++ int x = 2$
++ int y = 1$
++ int t = 18$
++ int big = 8$
+- int t = (?!18$|<optimised away>$)
+- int big = (?!8$|<optimised away>$)
+- int best = (?!3$|8$|<optimised away>$)
+- int64 i = (?!1$|2$|<optimised away>$)
+- memory not readable

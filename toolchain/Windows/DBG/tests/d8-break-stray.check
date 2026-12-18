@@ -1,0 +1,6 @@
++ ^start
++ ^Breakpoint 0 hit
++ ^3000000
++ ^ntdll!NtTerminateProcess
+- paused
+- Break instruction exception

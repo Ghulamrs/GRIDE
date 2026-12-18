@@ -188,6 +188,7 @@
     <ClInclude Include="src\Build\BuildEngine.h" />
     <ClInclude Include="src\Build\ProgramRunner.h" />
     <ClInclude Include="src\Debug\NativeConsole.h" />
+    <ClInclude Include="src\Debug\DebugFormat.h" />
     <ClInclude Include="src\Debug\DebugProcess.h" />
     <ClInclude Include="src\Debug\Debugger.h" />
     <ClInclude Include="src\Debug\ShalimarSession.h" />
@@ -199,6 +200,7 @@
     <ClInclude Include="src\UI\CompilerOptionsEditor.h" />
     <ClInclude Include="src\UI\DebugPanes.h" />
     <ClInclude Include="src\UI\HelpFiles.h" />
+    <ClInclude Include="src\UI\ListText.h" />
     <ClInclude Include="src\UI\OptionsDialog.h" />
     <ClInclude Include="src\UI\MainForm.h" />
   </ItemGroup>

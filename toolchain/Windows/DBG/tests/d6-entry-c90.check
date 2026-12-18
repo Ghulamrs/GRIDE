@@ -1,0 +1,5 @@
++ ^Breakpoint 0 hit
++ int v = 9$
++ ^Breakpoint 1 hit
++ Rect \* r = 0x<address> \{id=1, w=4\.5, h=2\}$
+- int v = (?!9$)

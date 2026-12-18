@@ -1,12 +1,17 @@
 // =============================================================================
 //  OutputPanes.h - the bottom panes
-//    OutputPane       build / debug / tools text, coloured per line
+//    OutputPane       build / debug / tools text, coloured per line; a double-
+//                     click or Enter on a line goes to the place it names
 //    ErrorListPane    parsed errors and warnings, filterable
 //    FindResultsPane  results of Edit > Find in Files
 //    TerminalPane     cmd.exe with the toolchain folders on PATH
+//  The lists sort by a click on a header (ListText.h's ListSorter, WP2.10),
+//  show a file relative to its project with the full path as the row's tip,
+//  open a row by Enter or a double-click, and are named for UI Automation.
 // =============================================================================
 #pragma once
 #include "ExplorerPanes.h"
+#include "ListText.h"
 #include "../../Services/BuildMessage.h"
 
 namespace Gride { namespace UI {
@@ -18,7 +23,9 @@ namespace Gride { namespace UI {
     public ref class PaneUtil abstract sealed
     {
     public:
-        static ListView^ MakeList(array<String^>^ columns, array<int>^ widths)
+        // name: what UI Automation calls the list. Its headers do nothing until a ListSorter is attached; a row's
+        // ToolTipText is shown as its tip.
+        static ListView^ MakeList(String^ name, array<String^>^ columns, array<int>^ widths)
         {
             ListView^ lv = gcnew ListView();
             lv->Dock = DockStyle::Fill;
@@ -27,8 +34,25 @@ namespace Gride { namespace UI {
             lv->HideSelection = false;
             lv->GridLines = false;
             lv->HeaderStyle = ColumnHeaderStyle::Nonclickable;
+            lv->ShowItemToolTips = true;
+            lv->TabStop = true;
+            lv->AccessibleName = name;
             for (int i = 0; i < columns->Length; i++) lv->Columns->Add(columns[i], widths[i]);
             return lv;
+        }
+
+        // the folders a File column's path is shown relative to - the workspace's, then each project's - asked of the
+        // window when a row is made (MainForm::ProjectFolders)
+        static property Func<IEnumerable<String^>^>^ ProjectFolders;
+
+        // a path as a File column shows it: relative to the first of ProjectFolders that holds it, else as written
+        static String^ Shown(String^ path)
+        {
+            if (String::IsNullOrEmpty(path)) return String::Empty;
+            IEnumerable<String^>^ folders = nullptr;
+            try { if (ProjectFolders != nullptr) folders = ProjectFolders->Invoke(); }
+            catch (Exception^) { folders = nullptr; }
+            return PlaceText::Relative(path, folders);
         }
 
         static ToolStrip^ MakeBar()
@@ -70,7 +94,10 @@ namespace Gride { namespace UI {
             box->BorderStyle = WF::BorderStyle::None;
             box->Font = PaneUtil::MonoFont();
             box->DetectUrls = false;
+            box->AccessibleName = "Output";
             box->MouseDoubleClick += gcnew MouseEventHandler(this, &OutputPane::OnDoubleClick);
+            box->PreviewKeyDown += gcnew PreviewKeyDownEventHandler(this, &OutputPane::OnBoxPreviewKey);
+            box->KeyDown += gcnew KeyEventHandler(this, &OutputPane::OnBoxKey);
             // the input line of a program running inside the IDE (RIDE's window has one): shown while one runs
             input = gcnew TextBox();
             input->Dock = DockStyle::Bottom;
@@ -208,11 +235,24 @@ namespace Gride { namespace UI {
         void OnSourceChanged(Object^ sender, EventArgs^ e) { Redraw(); }
         void OnClear(Object^ sender, EventArgs^ e) { Clear(CurrentSource); }
 
-        // a double-click goes to the place the line names: a diagnostic, or any "file:line:col:" /
+        // a double-click or Enter goes to the place the line names: a diagnostic, or any "file:line:col:" /
         // "file(line,col):" line, as Enter on RIDE's Console does
         void OnDoubleClick(Object^ sender, MouseEventArgs^ e)
         {
-            int line = box->GetLineFromCharIndex(box->GetCharIndexFromPosition(e->Location));
+            OpenLine(box->GetLineFromCharIndex(box->GetCharIndexFromPosition(e->Location)));
+        }
+
+        // Enter on the line the caret is on (WP2.10, I11): the mouse is no longer the only way there
+        void OnBoxPreviewKey(Object^ sender, PreviewKeyDownEventArgs^ e) { if (e->KeyData == Keys::Enter) e->IsInputKey = true; }
+        void OnBoxKey(Object^ sender, KeyEventArgs^ e)
+        {
+            if (e->KeyCode != Keys::Enter || e->Modifiers != Keys::None) return;
+            e->SuppressKeyPress = true;
+            OpenLine(box->GetLineFromCharIndex(box->SelectionStart));
+        }
+
+        void OpenLine(int line)
+        {
             if (line < 0 || line >= box->Lines->Length) return;
             // The log names a file from its project's folder, or from <tools>: the place is read as written and the
             // window finds the file (MainForm::OnNavigateTo) - a name a path cannot hold is no reason to go nowhere.
@@ -239,9 +279,12 @@ namespace Gride { namespace UI {
             bar->Items->Add(gcnew ToolStripSeparator());
             bar->Items->Add(clear);
 
-            list = PaneUtil::MakeList(gcnew array<String^>{ "", "Code", "Description", "Project", "File", "Line" },
-                                      gcnew array<int>{ 26, 70, 520, 110, 160, 50 });
+            list = PaneUtil::MakeList("Error List", gcnew array<String^>{ "", "Code", "Description", "Project", "File", "Line" },
+                                      gcnew array<int>{ 26, 70, 520, 110, 200, 50 });
             list->SmallImageList = IconFactory::CreateImageList(gcnew array<String^>{ "error", "warning", "info" });
+            // by any column (the first by its icon's name: error, info, warning); a tie by file, line, code, description
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Text, SortKind::Text, SortKind::Text, SortKind::Text, SortKind::Line },
+                               gcnew array<int>{ 4, 5, 1, 2 });
             // A row is activated - a double-click anywhere on it, or Enter - and the list itself says so: the pane no
             // longer waits on the DoubleClick WinForms makes up from where the pointer is when the button comes up.
             list->Activation = ItemActivation::Standard;
@@ -320,8 +363,10 @@ namespace Gride { namespace UI {
             it->SubItems->Add(m->Code);
             it->SubItems->Add(m->Text);
             it->SubItems->Add(m->Project);
-            it->SubItems->Add(String::IsNullOrEmpty(m->File) ? String::Empty : Path::GetFileName(m->File));
+            // the file relative to its project, so two files of one name are told apart; the whole path as the row's tip
+            it->SubItems->Add(PaneUtil::Shown(m->File));
             it->SubItems->Add(m->Line > 0 ? m->Line.ToString() : String::Empty);
+            it->ToolTipText = String::IsNullOrEmpty(m->File) ? String::Empty : m->File;
             it->Tag = m;
             return it;
         }
@@ -355,9 +400,12 @@ namespace Gride { namespace UI {
             header->Height = 24;
             header->TextAlign = ContentAlignment::MiddleLeft;
             header->Padding = WF::Padding(6, 0, 0, 0);
-            list = PaneUtil::MakeList(gcnew array<String^>{ "File", "Line", "Text" }, gcnew array<int>{ 220, 60, 700 });
+            list = PaneUtil::MakeList("Find Results", gcnew array<String^>{ "File", "Line", "Text" }, gcnew array<int>{ 220, 60, 700 });
             list->Font = PaneUtil::MonoFont();
-            list->DoubleClick += gcnew EventHandler(this, &FindResultsPane::OnDoubleClick);
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line, SortKind::Text }, gcnew array<int>{ 0, 1 });
+            // a row opens by Enter or a double-click, as the Error List's (WP2.10, I11)
+            list->Activation = ItemActivation::Standard;
+            list->ItemActivate += gcnew EventHandler(this, &FindResultsPane::OnActivate);
             Controls->Add(list);
             Controls->Add(header);
         }
@@ -379,9 +427,11 @@ namespace Gride { namespace UI {
         }
         void Add(String^ file, int line, String^ text)
         {
-            ListViewItem^ it = gcnew ListViewItem(file);
+            // the file relative to its project (two main.c of two folders told apart), the whole path as the row's tip
+            ListViewItem^ it = gcnew ListViewItem(PaneUtil::Shown(file));
             it->SubItems->Add(line.ToString());
             it->SubItems->Add(text->Trim());
+            it->ToolTipText = file;
             it->Tag = gcnew Tuple<String^, int>(file, line);
             list->Items->Add(it);
         }
@@ -395,7 +445,7 @@ namespace Gride { namespace UI {
         Label^ header;
         ListView^ list;
 
-        void OnDoubleClick(Object^ sender, EventArgs^ e)
+        void OnActivate(Object^ sender, EventArgs^ e)
         {
             if (list->SelectedItems->Count == 0) return;
             Tuple<String^, int>^ t = safe_cast<Tuple<String^, int>^>(list->SelectedItems[0]->Tag);
