@@ -26,7 +26,16 @@ REM definition, and the file that reports it is not the file that is wrong.
 REM cc1.vcxproj spells this $(ProjectDir.Replace('\','/')) for the same reason.
 set "ROOTFWD=%ROOT:\=/%"
 
-call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
+REM Visual Studio's x64 environment from whichever edition is installed: vswhere's
+REM answer, else the 2022 editions by path - this copy has no tools\windows\vcvars.cmd.
+set "VCVARS="
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VCVARS=%%I\VC\Auxiliary\Build\vcvars64.bat"
+if defined VCVARS if not exist "%VCVARS%" set "VCVARS="
+for %%E in (Community Professional Enterprise) do if not defined VCVARS if exist "%ProgramFiles%\Microsoft Visual Studio\2022\%%E\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles%\Microsoft Visual Studio\2022\%%E\VC\Auxiliary\Build\vcvars64.bat"
+if not defined VCVARS if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+if not defined VCVARS ( echo build.cmd: no Visual Studio with the x64 C++ tools & exit /b 1 )
+call "%VCVARS%" >nul
 if errorlevel 1 ( echo build.cmd: no vcvars64 & exit /b 1 )
 
 if not exist "%ROOT%\obj-msvc" mkdir "%ROOT%\obj-msvc"
