@@ -72,7 +72,7 @@ they are answered, so the words are written once, in the tool.
 | gride-dbg | 1.8 | Windows\DBG\src\main.cpp, `GRIDE_DBG_VERSION` | `gride-dbg 1.8 - GRIDE's Windows x64 debugger` |
 | grt | 1.3 | Windows\RT\c\version.cpp, `__grt_version` (in grtc.lib, grtcd.lib) | `grt 1.3 - GRIDE's Windows x64 run-time` |
 | asm6x | 1.10 | TI\ASM6x\src\main.cpp | `asm6x 1.10 - TMS320C6000 assembler, TI ELF` |
-| lnk6x | 1.14 | TI\LNK6x\src\main.cpp, and the map's banner in src\map.cpp | `lnk6x 1.14 - TMS320C6000 linker, TI ELF` |
+| lnk6x | 1.15 | TI\LNK6x\src\main.cpp, and the map's banner in src\map.cpp | `lnk6x 1.15 - TMS320C6000 linker, TI ELF` |
 | sim6747 | 1.17 | TI\SIM6747\src\main.cpp | `sim6747 1.17 - TMS320C6747 simulator, runs .out` |
 | vm6747 | 1.13 | TI\VM6747\src\main.cpp | `vm6747 1.13 - TMS320C6000 emulator, runs assembly` |
 | RTS6x, printf6x | 1.11 | TI\RTS6x\src\boot\version.s, `__rts6x_version` and `__printf6x_version` (a member of both libraries) | `RTS6x 1.11 - TMS320C6747 run-time support library`, `printf6x 1.11 - RTS6x's formatted output library` |
