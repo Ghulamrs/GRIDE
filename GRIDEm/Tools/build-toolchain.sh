@@ -1,10 +1,10 @@
 #!/bin/bash
 # =============================================================================
-#  build-toolchain.sh - builds the eleven tools GRIDEm drives, for this machine,
+#  build-toolchain.sh - builds the twelve tools GRIDEm drives, for this machine,
 #  into GRIDEm's own build folder (reference section 6). Nothing is written
 #  inside GRIDE1 or the tool repositories:
 #    - the sources are GRIDE1's toolchain/ (the copy GRIDEd and GRIDE 2.0 build), cpp11
-#      included - its copy there (1.61) is newer than any repository on this Mac -
+#      included - its copy there (1.97) is newer than any repository on this Mac -
 #      copied into $OUT/src with the same Compilers/ TI/ Windows/ include/ layout;
 #    - GRIDE1's copy leaves out the tools' Makefiles, so each comes from the tool's
 #      own repository under Developer/Claude (C++Optimize/, Compilers/, TI/, Windows/);
@@ -100,6 +100,15 @@ stage() {
 
 # the C headers c90 and cpp11 share (include/c, with sys/) and the Windows and POSIX ones (include/win):
 # one copy under $SRC, which the compilers' Makefiles bake in as their last resort
+# RTS6x's sources, which vm6747 and shalimar read as well as its own build: staged once per run, from
+# empty - a copy left by an earlier run is from an older toolchain/, lacking what was added since and
+# keeping what moved (ar6x refuses two close.obj). Its objects are built outside the tree (OBJDIR).
+RTS6X_STAGED=
+stage_rts6x_once() {
+  [ -n "$RTS6X_STAGED" ] && return 0
+  rm -rf "${SRC:?}/$(tree_of rts6x)"; stage rts6x; RTS6X_STAGED=1
+}
+
 stage_include() {
   mkdir -p "$SRC/include"
   (cd "$TC_SRC/include" && tar cf - .) | (cd "$SRC/include" && tar xf -)
@@ -110,7 +119,7 @@ build_simple() {   # word  -> $BIN/<exe>
   say "$w"
   # vm6747's Runtime.cpp includes RTS6x's shortest-double file by its place in the tree
   # (../../RTS6x/src/stdio), so RTS6x's sources are staged before the emulator is built
-  [ "$w" = vm6747 ] && [ ! -d "$SRC/TI/RTS6x/src" ] && stage rts6x
+  [ "$w" = vm6747 ] && stage_rts6x_once
   stage "$w"
   make -C "$SRC/$t" -j"$JOBS" BINDIR="$BIN" all
 }
@@ -129,7 +138,10 @@ build_compiler() {
   if [ "$w" = cpp11 ]; then
     # C++Optimize's Makefile names its program cxx3; GRIDEm's toolchain.json knows it as cpp11
     vars+=(PROGRAM=cpp11 CXXINCDIR="$SRC/$t/include")
-    printf '\n# appended by GRIDEm/Tools/build-toolchain.sh: the Windows and POSIX headers\nCXXFLAGS += -DCXX1_WIN_INCLUDE_DIR=%s\n' "'\"$win\"'" >> "$SRC/$t/Makefile"
+    # the Makefile names the Windows and POSIX headers itself (WININCDIR) since cpp11 1.9x; an older
+    # one does not, and is told by a line appended to it
+    if grep -q 'WININCDIR' "$SRC/$t/Makefile"; then vars+=(WININCDIR="$win")
+    else printf '\n# appended by GRIDEm/Tools/build-toolchain.sh: the Windows and POSIX headers\nCXXFLAGS += -DCXX1_WIN_INCLUDE_DIR=%s\n' "'\"$win\"'" >> "$SRC/$t/Makefile"; fi
     # GRIDE1's copy is C++14 (its cxx1.vcxproj: stdcpp14) where the repository's Makefile, written
     # for the C3++ line, says C++11
     printf 'CXXFLAGS := $(subst -std=c++11,-std=c++14,$(CXXFLAGS))\n' >> "$SRC/$t/Makefile"
@@ -142,6 +154,9 @@ build_compiler() {
 build_shalimar() {
   local t; t="$(tree_of shalimar)"
   say "shalimar (compiler, host runtimes, C6747 runtime assembly)"
+  # Compiler-Si's Makefile now compiles RTS6x's shortest-double file where it stands
+  # (../../TI/RTS6x/src/stdio), as vm6747's does, so RTS6x's sources are staged first
+  stage_rts6x_once
   stage shalimar
   # The runtime's shortest-double printer moved to RTS6x (docs/Runtime_Design.md 14.4): GRIDE1's copy
   # has no runtime/Shortest.cpp, and shc.vcxproj compiles RTS6x's file into the runtime in its place
@@ -179,7 +194,7 @@ build_shalimar() {
 build_rts6x() {
   local t; t="$(tree_of rts6x)"
   say "rts6x (rts6x, printf6x and the C6747 Shalimar runtime libraries)"
-  stage rts6x
+  stage_rts6x_once
   [ -x "$BIN/cpp11.exe" ] && [ -x "$BIN/asm6x.exe" ] || die "rts6x needs cpp11 and asm6x first"
   local rdir="$LIB/tms6747"
   mkdir -p "$rdir"
@@ -200,8 +215,9 @@ build_rts6x() {
     "$ar6x" -r "$rdir/$libname" @"$objdir.list"
     echo "rts6x: $rdir/$libname ($(wc -l < "$objdir.list" | tr -d ' ') members)"
   done
-  # ar6x is a build tool, not a runtime: out of the library folder the app ships
-  mkdir -p "$OUT/obj/RTS6x" && mv -f "$ar6x" "$OUT/obj/RTS6x/ar6x.exe"
+  # ar6x is not a runtime, so out of the library folder; and since GRIDE 1.10.24 a C6747 library
+  # project is packed by it, so it goes with the programs (toolchain.json's tools.ar6x)
+  mv -f "$ar6x" "$BIN/ar6x.exe"
   rm -rf "$rdir/ar6x.exe.dSYM"
 }
 
@@ -232,7 +248,9 @@ WANT="${*:-$ALL}"
 for w in $ALL; do
   case " $WANT " in *" $w "*) ;; *) continue ;; esac
   case "$w" in
-    cpp11|c90) build_compiler "$w" ;;
+    # include/ beside bin/ at once: cpp11 reads it before the headers baked into it, so shalimar's
+    # and rts6x's runtimes, compiled by it below, would otherwise read a previous build's headers
+    cpp11|c90) build_compiler "$w"; collect_include ;;
     shalimar)  build_shalimar ;;
     rts6x)     build_rts6x ;;
     *)         build_simple "$w" ;;

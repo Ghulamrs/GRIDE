@@ -392,6 +392,12 @@ namespace GRIDEm { namespace Services {
             std::string dir;
             if (StringUtil::EqualsIgnoreCase(which, inst.LibDir) || StringUtil::EqualsIgnoreCase(which, "lib")) dir = installLib;
             else if (StringUtil::EqualsIgnoreCase(which, inst.IncludeDir) || StringUtil::EqualsIgnoreCase(which, "include")) dir = installInclude;
+            else
+            {
+                // any other folder of the installation ("include\\c", "include\\win"), where it is there - as the block has it
+                std::string named = Paths::Combine(IdeDirectory(), StringUtil::ReplaceChar(which, '\\', '/'));
+                if (Paths::IsDirectory(named)) dir = named;
+            }
             if (!dir.empty()) Append(sb, flag + Quote(dir));
         }
         return sb;

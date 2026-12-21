@@ -3,6 +3,7 @@
 #include "../Source.h"
 #include "../Abi.h"
 #include "../Ast.h"
+#include "../CLibraryHeader.h"
 #include "../Lexer.h"
 #include "../Mangle.h"
 #include "../Type.h"
@@ -726,6 +727,15 @@ private:
     // The key a declaration belongs under, a new one where another namespace has the bare name.
     std::string templateKeyFor(const TemplateDecl &decl);
     bool templateReachable(const TemplateDecl &decl, const std::string &written) const;
+    // What an undeclared name's message adds where the C library has a function of it: `memcpy` and its <cstring>.
+    static std::string libraryHint(const std::string &name) {
+        const bool inStd = name.compare(0, 5, "std::") == 0;
+        const char *h = cLibraryHeader(inStd ? name.substr(5) : name);
+        if (h == nullptr) return std::string();
+        const std::string header = h;                           // "<string.h>", and "<cstring>" for std::
+        const std::string cxx = "<c" + header.substr(1, header.size() - 4) + ">";
+        return "; it is the C library's: include " + (inStd ? cxx : header);
+    }
     bool templateQualifiedBy(const std::string &written) const;
     // The key of the template a specialization, or a template's name as a type, was made from.
     std::string templateKeyOf(const Type *t) const;
@@ -1153,7 +1163,15 @@ private:
             if (classStack_[i]->findStaticMember(name) != nullptr || classStack_[i]->findMember(name) != nullptr) return false;
         if (currentClass_ != nullptr &&
             (currentClass_->findStaticMember(name) != nullptr || currentClass_->findMember(name) != nullptr)) return false;
-        return findLocal(name) == nullptr && findGlobal(name) == nullptr;
+        if (findLocal(name) != nullptr || findGlobal(name) != nullptr) return false;
+        // [basic.lookup.unqual]/1: an ordinary function the name finds hides a namespace's class template that
+        // is not reachable here - `negate` in an unnamed namespace beside std::negate, which <functional> declares.
+        // Not a function template: those are one overload set with the functions, and `using std::swap` finds both.
+        const std::map<std::string, TemplateDecl>::const_iterator t = findTemplate(name);
+        if (t != templates_.end() && t->second.isClass && !templateReachable(t->second, name))
+            for (const std::string &key : lookupKeys(name, nullptr, nullptr))
+                if (overloadsOf(key) != nullptr) return false;
+        return true;
     }
     bool templateDeclaration();
     // `allowUnnamed` for a template template parameter's own list, whose names nothing refers to.
@@ -3502,6 +3520,9 @@ private:
     // How many potentially-throwing things the expression being parsed has
     // reached. `noexcept(e)` reads it; nothing else does.
     int mayThrow_ = 0;
+    // Whether a call of this function counts in mayThrow_: not where it promised noexcept, nor for C's byte and string
+    // functions, which call nothing of the program's and so cannot throw - glibc marks them so, and clang knows them.
+    bool callMayThrow(const Signature &s) const;
     // Set for the one completeCall that follows: its callee expression is a virtual function's slot, and
     // the function is noexcept.
     bool calleeNoexcept_ = false;

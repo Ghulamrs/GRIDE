@@ -1,0 +1,7 @@
++ ^Breakpoint 0 hit
++ ^d17-cond!main\+0x[0-9a-f]+:$
++ ^int 7$
++ ^int 21$
++ ^25 321 45 100\.5$
++ ^ntdll!NtTerminateProcess
+- ^int [0-689]$

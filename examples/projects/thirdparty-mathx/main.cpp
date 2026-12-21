@@ -9,14 +9,18 @@
 #include "mathx.h"
 
 int main() {
-    char name[32]="Gpt";
     std::printf("using %s\n", mathx_version());
     std::printf("gcd(1071, 462) = %d\n", mathx_gcd(1071, 462));
     std::printf("10! = %lld\n", mathx_factorial(10));
-    std::fgets(name, sizeof(name), stdin);
     const double marks[] = { 72.5, 88.0, 91.5, 64.0 };
     std::printf("mean of 4 marks = %.3f\n", mathx_mean(marks, 4));
     std::printf("sqrt(2) = %.10f\n", mathx_sqrt(2.0));
-    std::printf("Name: %s\n", name);
     return 0;
 }
+
+// expected:
+// using mathx 1.0
+// gcd(1071, 462) = 21
+// 10! = 3628800
+// mean of 4 marks = 79.000
+// sqrt(2) = 1.4142135624

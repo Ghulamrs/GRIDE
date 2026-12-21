@@ -116,6 +116,8 @@ protected:
     const char *funcletKind_ = "$catch$";
     // What this file defines; any other symbol's address comes from the GOT on ELF, as PIE requires.
     std::set<std::string> definedHere_;
+    // The functions some global's data names - vtable slots and pointer tables: called indirectly.
+    std::set<std::string> fromData_;
     // The function being emitted, which the tables and funclets name.
     std::string fnSymbol_;
     // Whether the function being emitted went into a COMDAT, which its funclets and their unwind data have to join - see closeFunclet.
@@ -223,11 +225,15 @@ private:
     // level's costs, which sites are worth it.
     const Function *inlineTarget(const Call &n, int stackSlots) const;
     void walkInPlace(const Function &fn);
+    // fabs and sqrt of a double as instructions when optimizing (C's, not one the unit defines).
+    bool mathInPlace(const Call &n);
     std::unique_ptr<Inliner> inliner_;
     std::map<std::string, const Function *> bodies_;
     std::set<std::string> inlined_;      // the functions walked in place somewhere in the file, for -g (DwarfFunction::inlined)
     const Function *current_ = nullptr;
-    bool inPlace_ = false;
+    int inPlace_ = 0;                    // how many callees are being walked in place, one inside another
+    int inlineAt_ = 0, inlineFrame_ = 0; // the innermost one's frame: where it starts below rbp, and its size
+    std::vector<const Function *> inlineChain_;   // the callees being walked in place, outermost first
     bool inlining() const;
     int inlineReserve_ = 0;
     void finishChunk();
@@ -246,9 +252,9 @@ private:
     void pop(const char *into);
     // A stack argument, on the real stack whatever the level: the call unwinds it.
     void pushArg();
-    // **A temporary goes to a frame slot rather than the stack** where the
-    // optimizer holds the function and no funclet reads the frame, so depth_
-    // counts the real stack alone and the pads and unwind data stay the walker's.
+    // **A temporary goes to a frame slot rather than the stack** where the optimizer holds the function, so
+    // depth_ counts the real stack alone and the pads and unwind data stay the walker's. A function with funclets
+    // too: no funclet names a temporary, and its own code, on its own stack, still pushes (tempsInSlots).
     bool tempsAllowed_ = false;
     int tempDepth_ = 0;
     int tempHigh_ = 0;

@@ -1,11 +1,13 @@
++ line 14 has no code of its own \(inlined at -O1/-O2\)
 + ^Breakpoint \d+ hit
-+ int v = 9$
++ unsigned int64 i = 1$
++ int best = 3$
 + ^Breakpoint \d+ hit
 + int t = 18$
 + int big = 8$
 + int x = 2$
 + int y = 1$
-+ ^Breakpoint \d+ hit
-+ Rect \* this = (<optimised away>|0x<address> \{id=1, w=4\.5, h=2\})$
-- int v = (?!9$)
+- int t = (?!18$|<optimised away>$)
+- int big = (?!8$|<optimised away>$)
+- int best = (?!3$|8$|<optimised away>$)
 - memory not readable

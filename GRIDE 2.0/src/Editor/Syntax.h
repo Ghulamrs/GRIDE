@@ -3,6 +3,7 @@
 //  GRIDE 2.0 - Language definitions + syntax tokenizer (Phase 5)
 // ============================================================================
 #include "../Project/GrideProject.h"
+#include "../../../common/CommentMarkers.h"   // a file of no language: its comments' markers, by its name
 
 namespace Gride
 {
@@ -149,16 +150,31 @@ namespace Gride
     public ref class SyntaxHighlighter
     {
     public:
-        SyntaxHighlighter(EditorMode mode, IdeSettings^ s)
+        SyntaxHighlighter(EditorMode mode, IdeSettings^ s) { Init(mode, s, nullptr); }
+        // `path`: a Plain Text file gets its comments greyed, by the markers its kind of file writes
+        // (common\CommentMarkers.h - the same table as Black's), and nothing else coloured
+        SyntaxHighlighter(EditorMode mode, IdeSettings^ s, String^ path) { Init(mode, s, path); }
+
+        void Init(EditorMode mode, IdeSettings^ s, String^ path)
         {
             this->mode = mode;
             hasBlockComments = false;
+            blockStart = "/*";
+            blockEnd = "*/";
             bool ignoreCase = (mode == EditorMode::AsmMasm || mode == EditorMode::AsmC6x || mode == EditorMode::AsmGnu);
             StringComparer^ cmp = ignoreCase ? StringComparer::OrdinalIgnoreCase : StringComparer::Ordinal;
             keywords = gcnew HashSet<String^>(cmp);
             types = gcnew HashSet<String^>(cmp);
             String^ pattern = nullptr;
 
+            // an assembly file's comments, as common\SymbolScan.h's asmCode and Black's highlighter take them:
+            // `;`, `//` and `/* */` anywhere, `*` in the first column, `#` first on its line or alone between blanks
+            // (` # note`; `#1` is an immediate)
+            String^ asmComment =
+                R"RX((?<comment>;[^\n]*|^\*[^\n]*|//[^\n]*|/\*[\s\S]*?(?:\*/|\z)|^[ \t]*\#[^\n]*|(?<=[ \t])\#(?=[ \t\r]|$)[^\n]*))RX";
+            // GNU as: ";" separates statements, so it is no comment there.
+            String^ gnuComment =
+                R"RX((?<comment>^\*[^\n]*|//[^\n]*|/\*[\s\S]*?(?:\*/|\z)|^[ \t]*\#[^\n]*|(?<=[ \t])\#(?=[ \t\r]|$)[^\n]*))RX";
             String^ cPattern =
                 R"RX((?<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\z))|(?<string>"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(?<pre>^[ \t]*\#[ \t]*[A-Za-z_]+)|(?<num>\b(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)[uUlLfF]*\b)|(?<id>\b[A-Za-z_][A-Za-z0-9_]*\b))RX";
 
@@ -184,12 +200,15 @@ namespace Gride
             case EditorMode::AsmMasm:
                 AddAll(keywords, LanguageDefs::MasmKeywords());
                 AddAll(types, LanguageDefs::MasmTypes());
-                pattern = R"RX((?<comment>;[^\n]*)|(?<string>"[^"\n]*"?|'[^'\n]*'?)|(?<num>\b(?:0[xX][0-9A-Fa-f]+|[0-9][0-9A-Fa-f]*[hH]|[0-9]+)\b)|(?<id>(?<![\w.?@$])\.?[A-Za-z_@$?][\w@$?]*))RX";
+                // a `*` in the first column too: a TI file opened outside a C6000 project is taken for MASM
+                pattern = asmComment + R"RX(|(?<string>"[^"\n]*"?|'[^'\n]*'?)|(?<num>\b(?:0[xX][0-9A-Fa-f]+|[0-9][0-9A-Fa-f]*[hH]|[0-9]+)\b)|(?<id>(?<![\w.?@$])\.?[A-Za-z_@$?][\w@$?]*))RX";
+                hasBlockComments = true;
                 break;
             case EditorMode::AsmC6x:
                 AddAll(keywords, LanguageDefs::C6xKeywords());
                 for each (String^ r in LanguageDefs::C6xRegisters()) types->Add(r);
-                pattern = R"RX((?<comment>;[^\n]*|^\*[^\n]*)|(?<string>"[^"\n]*"?)|(?<num>\b(?:0[xX][0-9A-Fa-f]+|[0-9]+)\b)|(?<id>(?<![\w.$])\.?[A-Za-z_$][\w$]*))RX";
+                pattern = asmComment + R"RX(|(?<string>"[^"\n]*"?)|(?<num>\b(?:0[xX][0-9A-Fa-f]+|[0-9]+)\b)|(?<id>(?<![\w.$])\.?[A-Za-z_$][\w$]*))RX";
+                hasBlockComments = true;
                 break;
             case EditorMode::AsmGnu:
             {
@@ -197,16 +216,40 @@ namespace Gride
                 AddAll(keywords, gcnew array<String^>{ ".globl", ".section", ".type", ".size", ".long", ".quad", ".ascii", ".asciz", ".intel_syntax", ".att_syntax" });
                 AddAll(keywords, LanguageDefs::MasmKeywords());
                 AddAll(types, LanguageDefs::MasmTypes());
-                pattern = R"RX((?<comment>\#[^\n]*|//[^\n]*|/\*[\s\S]*?(?:\*/|\z))|(?<string>"(?:\\.|[^"\\\n])*"?)|(?<num>\$?\b(?:0[xX][0-9A-Fa-f]+|[0-9]+)\b)|(?<id>(?<![\w.%$])[.%]?[A-Za-z_][\w$]*))RX";
+                pattern = gnuComment + R"RX(|(?<string>"(?:\\.|[^"\\\n])*"?)|(?<num>\$?\b(?:0[xX][0-9A-Fa-f]+|[0-9]+)\b)|(?<id>(?<![\w.%$])[.%]?[A-Za-z_][\w$]*))RX";
                 hasBlockComments = true;
                 break;
             }
             case EditorMode::Json:
+                // a .pro may carry `//` and `/* */` comments, which GRIDE's project reader takes
                 keywords->Add("true"); keywords->Add("false"); keywords->Add("null");
-                pattern = R"RX((?<string>"(?:\\.|[^"\\\n])*"?)|(?<num>-?\b[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\b)|(?<id>\b[a-z]+\b))RX";
+                hasBlockComments = true;
+                pattern = R"RX((?<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\z))|(?<string>"(?:\\.|[^"\\\n])*"?)|(?<num>-?\b[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\b)|(?<id>\b[a-z]+\b))RX";
                 break;
             default:
+            {
+                if (String::IsNullOrEmpty(path)) break;
+                std::string narrow;
+                for each (wchar_t ch in path) narrow += ch < 128 ? static_cast<char>(ch) : '_';
+                gride::comments::Markers cm = gride::comments::markersFor(narrow);
+                if (!cm.any()) break;
+                // its comments, and its strings stepped over uncoloured (`"http://x"` is no comment)
+                System::Collections::Generic::List<String^>^ alts = gcnew System::Collections::Generic::List<String^>();
+                if (*cm.blockStart)
+                {
+                    blockStart = gcnew String(cm.blockStart);
+                    blockEnd = gcnew String(cm.blockEnd);
+                    alts->Add(Regex::Escape(blockStart) + "[\\s\\S]*?(?:" + Regex::Escape(blockEnd) + "|\\z)");
+                    hasBlockComments = true;
+                }
+                if (*cm.line) alts->Add(MarkerPattern(gcnew String(cm.line), cm.lineFirst));
+                if (*cm.line2) alts->Add(MarkerPattern(gcnew String(cm.line2), cm.lineFirst));
+                // where the line comment is `#` or `//`, a string in single quotes too (`echo ' # x'`, `url('http://x')`);
+                // elsewhere `'` is prose (common\CommentMarkers.h's quotesSingle)
+                String^ quotes = gride::comments::quotesSingle(cm) ? "|'(?:\\\\.|[^'\\\\\\n])*'?" : "";
+                pattern = "(?<comment>" + String::Join("|", alts) + ")|(?<skip>\"(?:\\\\.|[^\"\\\\\\n])*\"?" + quotes + ")";
                 break;
+            }
             }
             if (pattern != nullptr)
                 regex = gcnew Regex(pattern, RegexOptions::Multiline | RegexOptions::CultureInvariant);
@@ -217,6 +260,9 @@ namespace Gride
         property IdentifierClass^ Classifier;
         property bool IsC { bool get() { return mode == EditorMode::C90 || mode == EditorMode::Cpp11; } }
         property bool HasBlockComments { bool get() { return hasBlockComments; } }
+        // its block comment's markers: `/*` and `*/`, or a file of no language's own (an XML file's `<!--` and `-->`)
+        property String^ BlockStart { String^ get() { return blockStart; } }
+        property String^ BlockEnd { String^ get() { return blockEnd; } }
 
         // chunk = text starting at a line start; offset = its index in the document
         List<TokenSpan>^ Tokenize(String^ chunk, int offset)
@@ -265,6 +311,19 @@ namespace Gride
         HashSet<String^>^ keywords;
         HashSet<String^>^ types;
         bool hasBlockComments;
+        String^ blockStart;
+        String^ blockEnd;
+
+        // a line marker as common\CommentMarkers.h's lineMarkerAt reads it: `#` only at a line's start or after a blank;
+        // with lineFirst only as a command's first word (the line's, or after `&`, `&&`, `||`, `(`; past blanks and `@`),
+        // in any case, a word marker ended by a blank
+        static String^ MarkerPattern(String^ marker, bool lineFirst)
+        {
+            String^ m = Regex::Escape(marker);
+            if (!lineFirst) return (String::Equals(marker, "#") ? "(?<![^ \\t\\n])" + m : m) + "[^\\n]*";
+            String^ word = Char::IsLetter(marker[marker->Length - 1]) ? "(?![^ \\t\\r\\n])" : "";
+            return "(?<=(?:^|&|\\|\\||\\()[ \\t@]*)(?i:" + m + ")" + word + "[^\\n]*";
+        }
 
         static void AddAll(HashSet<String^>^ set, array<String^>^ items)
         {

@@ -8,6 +8,7 @@
 #include "ErrorList.h"
 #include "../../common/AboutBox.h"
 #include "../../common/Symbols.h"
+#include "../../common/CommentMarkers.h"   // a file of no language: its comments greyed (LexComments)
 #include <cstring>
 #include <msclr/auto_handle.h>
 
@@ -3266,6 +3267,31 @@ private:
         stopBar_->BringToFront();
     }
 
+    // **Keywords bold** (the user, 2026-12-18: "Keywords should be bold"): the editor font's own bold face, and only where
+    // it keeps the font's width - a column or the caret must not move (the same test as Black and Grey). Null
+    // where that face is wider; made again when the font changes.
+    System::Drawing::Font^ boldOf_;
+    System::Drawing::Font^ boldFor_;
+    System::Drawing::Font^ KeywordFont() {
+        System::Drawing::Font^ f = text_->Font;
+        if (f == boldFor_) return boldOf_;
+        boldFor_ = f;
+        boldOf_ = nullptr;
+        try {
+            System::Drawing::Font^ b = gcnew System::Drawing::Font(f, System::Drawing::FontStyle::Bold);
+            System::Windows::Forms::TextFormatFlags flags = System::Windows::Forms::TextFormatFlags::NoPadding;
+            System::Drawing::Size room(10000, 1000);
+            if (System::Windows::Forms::TextRenderer::MeasureText("MMMMMMMMMMiiiiiiiiii", f, room, flags).Width ==
+                System::Windows::Forms::TextRenderer::MeasureText("MMMMMMMMMMiiiiiiiiii", b, room, flags).Width) boldOf_ = b;
+        } catch (ArgumentException^) {}
+        return boldOf_;
+    }
+    // the plain colour and, where keywords are bold, the plain face, over what the selection covers
+    void PlainRun() {
+        text_->SelectionColor = System::Drawing::Color::Black;
+        if (KeywordFont() != nullptr) text_->SelectionFont = text_->Font;
+    }
+
     // Colours one line's runs from the lexer's kinds, starting at character at; row is the line's (0-based), and a
     // plain run's names are coloured as the project's symbols say - a local, a global, a function - in C and C++.
     void ColourRuns(int at, int row, array<Byte>^ bytes, array<Byte>^ kinds, int howMany) {
@@ -3282,6 +3308,7 @@ private:
             if (width > 0 && kind != GRIDE_KIND_NORMAL) {
                 text_->Select(at + column, width);
                 text_->SelectionColor = ColourOf(kind);
+                if (kind == GRIDE_KIND_KEYWORD && KeywordFont() != nullptr) text_->SelectionFont = KeywordFont();
             } else if (width > 0 && names) {
                 ColourNames(at, row, line, column, column + width);
             }
@@ -3290,8 +3317,29 @@ private:
         }
     }
 
+    // **A file the lexer has no language for** (the user, 2026-12-18: "comment coloring in all files be very
+    // distinctive"): its comments alone, by the markers its kind of file writes (common\CommentMarkers.h, the same table
+    // as Black's and Grey's) - a linker command file's `/* */` and `//`, a makefile's `#`, an .ini's `;`.
+    // `state`'s low bit carries a block comment from line to line, as the lexer's does.
+    array<Byte>^ LexComments(String^ line, int% state, array<Byte>^% bytes, int% howMany) {
+        bytes = Utf8Of(line);
+        array<Byte>^ kinds = gcnew array<Byte>(bytes->Length);
+        howMany = bytes->Length - 1;
+        std::string narrowPath;
+        for each (wchar_t ch in path_) narrowPath += ch < 128 ? static_cast<char>(ch) : '_';
+        std::string text;
+        for (int i = 0; i < howMany; ++i) text += static_cast<char>(bytes[i]);
+        bool inBlock = (state & 1) != 0;
+        std::vector<unsigned char> comment;
+        gride::comments::mark(text, gride::comments::markersFor(narrowPath), inBlock, comment);
+        state = inBlock ? 1 : 0;
+        for (int i = 0; i < howMany; ++i) kinds[i] = comment[static_cast<size_t>(i)] ? GRIDE_KIND_COMMENT : GRIDE_KIND_NORMAL;
+        return kinds;
+    }
+
     // One line through the lexer, state carried in and out; its kinds, and how many it filled.
-    static array<Byte>^ Lex(String^ line, int language, int% state, array<Byte>^% bytes, int% howMany) {
+    array<Byte>^ Lex(String^ line, int language, int% state, array<Byte>^% bytes, int% howMany) {
+        if (language == 0 && path_ != nullptr) return LexComments(line, state, bytes, howMany);
         bytes = Utf8Of(line);
         pin_ptr<Byte> linePin = &bytes[0];
         array<Byte>^ kinds = gcnew array<Byte>(bytes->Length);
@@ -3348,7 +3396,7 @@ private:
                                                : text_->TextLength;
                 if (start >= 0 && end > start) {
                     text_->Select(start, end - start);
-                    text_->SelectionColor = System::Drawing::Color::Black;
+                    PlainRun();
                 }
             }
 
@@ -3408,7 +3456,7 @@ private:
             if (at >= 0) {
                 String^ line = LineText(text_, row);
                 text_->Select(at, line->Length);
-                text_->SelectionColor = System::Drawing::Color::Black;
+                PlainRun();
                 array<Byte>^ kinds = Lex(line, language, state, bytes, howMany);
                 ColourRuns(at, row, bytes, kinds, howMany);
             }
@@ -3452,7 +3500,7 @@ private:
             case GRIDE_KIND_TYPE:    return System::Drawing::Color::Teal;
             case GRIDE_KIND_STRING:  return System::Drawing::Color::FromArgb(0, 128, 0);
             case GRIDE_KIND_CHAR:    return System::Drawing::Color::FromArgb(0, 128, 0);
-            case GRIDE_KIND_COMMENT: return System::Drawing::Color::FromArgb(0xA3, 0xAF, 0xA0);   // faint (the user, 2026-12-18)
+            case GRIDE_KIND_COMMENT: return System::Drawing::Color::FromArgb(0xA0, 0xA6, 0xAD);   // faint grey (the user, 2026-12-18)
             case GRIDE_KIND_PREPROC: return System::Drawing::Color::Purple;
             case GRIDE_KIND_NUMBER:  return System::Drawing::Color::FromArgb(180, 100, 0);
             case GRIDE_KIND_LABEL:   return System::Drawing::Color::FromArgb(150, 120, 0);

@@ -2,6 +2,7 @@
 
 #include "../Source.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -221,7 +222,7 @@ void X86_64Linux::canonicalise(const Type *t) {
 
 void X86_64Linux::genAddr(const Expr &e) {
     if (const Var *v = dynamic_cast<const Var *>(&e)) {
-        if (v->isLocal()) a_->ins("lea", mem(-(v->offset()), "%rbp"), reg("%rax"));
+        if (v->isLocal()) a_->ins("lea", mem(-(v->offset() + inlineBase_), "%rbp"), reg("%rax"));
         else              a_->ins("lea", rip(v->name()), reg("%rax"));
         return;
     }
@@ -955,8 +956,196 @@ void X86_64Linux::genAlloca(const Call &n) {
     a_->ins("lea", mem(pushed, "%rsp"), reg("%rax"));
 }
 
+namespace {
+
+// **What a body holds, for the inliner**: how many nodes, every call, and whether anything in it would not survive
+// being walked in another function's place - a label (named once a function), varargs, an asm line, a struct
+// passed through a call or a conditional, whose temporaries are slots of the frame the parser laid out.
+class InlineScan final : public Visitor {
+public:
+    int nodes = 0;
+    bool bad = false;
+    std::vector<const Call *> calls;
+    void scan(const Node &n) { n.accept(*this); }
+
+    void visit(const Num &) override { nodes++; }
+    void visit(const Var &) override { nodes++; }
+    void visit(const StrLit &) override { nodes++; }
+    void visit(const VaStart &) override { bad = true; }
+    void visit(const VaArg &) override { bad = true; }
+    void visit(const Assign &n) override { nodes++; scan(n.target()); scan(n.value()); }
+    void visit(const Unary &n) override { nodes++; scan(n.operand()); }
+    void visit(const Postfix &n) override { nodes++; scan(n.target()); }
+    void visit(const Cast &n) override { nodes++; scan(n.value()); }
+    void visit(const MemberAccess &n) override { nodes++; scan(n.object()); }
+    void visit(const Comma &n) override { nodes++; scan(n.left()); scan(n.right()); }
+    void visit(const Conditional &n) override {
+        nodes++;
+        if (n.type()->isStructOrUnion()) bad = true;
+        scan(n.cond()); scan(n.thenArm()); scan(n.elseArm());
+    }
+    void visit(const Call &n) override {
+        nodes++;
+        calls.push_back(&n);
+        if (n.type()->isStructOrUnion() || n.isAlloca()) bad = true;
+        if (n.callee() != nullptr) scan(*n.callee());
+        for (const ExprPtr &a : n.args()) { if (a->type()->isStructOrUnion()) bad = true; scan(*a); }
+    }
+    void visit(const Binary &n) override { nodes++; scan(n.lhs()); scan(n.rhs()); }
+    void visit(const ExprStmt &n) override { scan(n.expr()); }
+    void visit(const Return &n) override { nodes++; if (n.hasValue()) scan(n.value()); }
+    void visit(const Block &n) override { for (const StmtPtr &s : n.body()) scan(*s); }
+    void visit(const If &n) override { nodes++; scan(n.cond()); scan(n.thenArm()); if (n.elseArm()) scan(*n.elseArm()); }
+    void visit(const While &n) override { nodes++; scan(n.cond()); scan(n.body()); }
+    void visit(const For &n) override {
+        nodes++;
+        if (n.init()) scan(*n.init());
+        if (n.cond()) scan(*n.cond());
+        if (n.step()) scan(*n.step());
+        scan(n.body());
+    }
+    void visit(const DoWhile &n) override { nodes++; scan(n.body()); scan(n.cond()); }
+    void visit(const Switch &n) override { nodes++; scan(n.cond()); scan(n.body()); }
+    void visit(const Case &n) override { scan(n.body()); }
+    void visit(const Goto &) override { bad = true; }
+    void visit(const Label &n) override { bad = true; scan(n.body()); }
+    void visit(const Break &) override {}
+    void visit(const Continue &) override {}
+    void visit(const AsmStmt &) override { bad = true; }
+};
+
+const int kInlineNodes = 40;
+
+}
+
+// A leaf of at most kInlineNodes nodes, with scalar parameters and result: what a call costs it more than it does.
+bool X86_64Linux::inlinable(const Function &fn) const {
+    const auto known = inlinable_.find(&fn);
+    if (known != inlinable_.end()) return known->second;
+    bool ok = !fn.isVariadic() && fn.sretSlot() == 0 && fn.regSaveSlot() == 0 && !fn.callsAlloca() &&
+              !fn.hasAsm() && fn.interrupt() == 0 && fn.params().size() <= 6;
+    const Type *r = fn.returns();
+    if (ok && !r->isVoid() && (r->isStructOrUnion() || isX87(r) || r->isArray())) ok = false;
+    for (const Param &p : fn.params())
+        if (p.type->isStructOrUnion() || isX87(p.type) || p.type->isArray()) ok = false;
+    if (ok) {
+        InlineScan s;
+        s.scan(fn.body());
+        ok = !s.bad && s.calls.empty() && s.nodes <= kInlineNodes;
+    }
+    inlinable_[&fn] = ok;
+    return ok;
+}
+
+// The call walked in place: -O2, no -g (an inlined line would be another function's), not inside a body already
+// walked in place, and every argument of its parameter's kind and width.
+const Function *X86_64Linux::inlineTarget(const Call &n) const {
+    if (optLevel_ < 2 || inPlace_ || lineSource() != nullptr || n.callee() != nullptr || n.isAlloca() ||
+        n.isVariadic())
+        return nullptr;
+    const auto it = bodies_.find(n.name());
+    if (it == bodies_.end() || !inlinable(*it->second)) return nullptr;
+    const Function &fn = *it->second;
+    if (n.args().size() != fn.params().size()) return nullptr;
+    for (std::size_t i = 0; i < n.args().size(); i++) {
+        const Type *a = n.args()[i]->type(), *p = fn.params()[i].type;
+        if (a->isStructOrUnion() || isX87(a) || a->isFloating() != p->isFloating() ||
+            a->size(target_) != p->size(target_))
+            return nullptr;
+    }
+    return &fn;
+}
+
+void X86_64Linux::walkInPlace(const Call &n, const Function &fn) {
+    const int base = inlineAt_;
+    for (const ExprPtr &arg : n.args()) {
+        arg->accept(*this);
+        if (arg->type()->isFloating()) pushF(); else push();
+    }
+    for (std::size_t i = n.args().size(); i-- > 0; ) {
+        const Type *t = fn.params()[i].type;
+        if (t->isFloating()) popF("%xmm0"); else pop("%rax");
+        storeAt(t, base + fn.params()[i].offset);
+    }
+    const std::string savedReturn = returnLabel_;
+    const Return *savedFinal = finalReturn_;
+    const Call *savedCall = finalCall_;
+    // The body's `return` is its own, a scalar: with the caller's slot left set, a leaf walked inside a function that
+    // returns a struct copied a struct from whatever rax held (1.28).
+    const int savedSret = sretSlot_;
+    sretSlot_ = 0;
+    returnLabel_ = label("inline", nextLabel());
+    finalReturn_ = nullptr;
+    finalCall_ = nullptr;
+    inPlace_ = true;
+    inlineBase_ = base;
+    fn.body().accept(*this);
+    // Falling off the end returns what emit()'s does.
+    if (fn.returns()->isFloating())  a_->ins("pxor", reg("%xmm0"), reg("%xmm0"));
+    else if (!fn.returns()->isVoid()) a_->ins("mov", immText("0"), reg("%rax"));
+    a_->defLabel(returnLabel_);
+    inPlace_ = false;
+    inlineBase_ = 0;
+    returnLabel_ = savedReturn;
+    finalReturn_ = savedFinal;
+    finalCall_ = savedCall;
+    sretSlot_ = savedSret;
+    if (!n.type()->isVoid() && !n.type()->isFloating()) canonicalise(n.type());
+}
+
+// **fabs is one `andpd`, sqrt one `sqrtsd`**, as gcc and cl write them: fabs clears the sign bit, which is all
+// the library's does. sqrt keeps C's EDOM - only a NaN result, an argument below zero or a NaN, goes to the
+// library's sqrt, which sets errno and answers the same NaN (Vincenty.c, 2026-12-20).
+bool X86_64Linux::mathInPlace(const Call &n) {
+    if (!optimizing() || n.callee() != nullptr || n.args().size() != 1) return false;
+    const bool isFabs = n.name() == "fabs", isSqrt = n.name() == "sqrt";
+    const bool isAbs = n.name() == "abs" || n.name() == "labs";
+    if ((!isFabs && !isSqrt && !isAbs) || bodies_.count(n.name()) != 0) return false;
+    const Type *a = n.args()[0]->type();
+    // **abs and labs are four instructions, no branch**: the sign spread over a register, xored in and taken off.
+    if (isAbs) {
+        const int size = a->size(target_);
+        if (!a->isInteger() || !a->isSigned(target_) || (size != 4 && size != 8) || n.type()->size(target_) != size)
+            return false;
+        n.args()[0]->accept(*this);
+        const char *v = size == 8 ? "%rax" : "%eax", *s = size == 8 ? "%rcx" : "%ecx";
+        a_->ins("mov", reg(v), reg(s));
+        a_->ins("sar", imm(size * 8 - 1), reg(s));
+        a_->ins("xor", reg(s), reg(v));
+        a_->ins("sub", reg(s), reg(v));
+        canonicalise(n.type());
+        return true;
+    }
+    if (isX87(a) || isX87(n.type()) || genKind(a) != Kind::Double || genKind(n.type()) != Kind::Double)
+        return false;
+    n.args()[0]->accept(*this);
+    if (isFabs) {
+        a_->ins("movabs", imm(0x7fffffffffffffffLL), reg("%rax"));
+        a_->ins("movq", reg("%rax"), reg("%xmm1"));
+        a_->ins("andpd", reg("%xmm1"), reg("%xmm0"));
+        return true;
+    }
+    const std::string done = label("sqrt", nextLabel());
+    a_->ins("sqrtsd", reg("%xmm0"), reg("%xmm1"));
+    a_->ins("ucomisd", reg("%xmm1"), reg("%xmm1"));
+    a_->ins("jnp", lbl(done));
+    const int shadowSlots = abi_.shadowBytes / 8;
+    const int pad = (depth_ + shadowSlots) % 2 != 0 ? 1 : 0;
+    const int below = (pad + shadowSlots) * 8;
+    if (below > 0) a_->ins("sub", imm(below), reg("%rsp"));
+    a_->ins("mov", imm(0), reg("%rax"));
+    a_->ins("call", lbl(n.name()));
+    if (below > 0) a_->ins("add", imm(below), reg("%rsp"));
+    a_->ins("movapd", reg("%xmm0"), reg("%xmm1"));
+    a_->defLabel(done);
+    a_->ins("movapd", reg("%xmm1"), reg("%xmm0"));
+    return true;
+}
+
 void X86_64Linux::visit(const Call &n) {
     if (n.isAlloca()) { genAlloca(n); return; }
+    if (mathInPlace(n)) return;
+    if (const Function *body = inlineTarget(n)) { walkInPlace(n, *body); return; }
     std::vector<std::vector<bool> > isSse;
     std::vector<std::vector<int> > slot;
     std::vector<bool> onStack;
@@ -1373,7 +1562,19 @@ void X86_64Linux::emit(const Function &fn) {
 
     // On Windows the entry is named by the `{` line, as cl names it - see openingBrace.
     markLine(marksClosingBrace() ? openingBrace(fn.pos()) : fn.pos());
-    a_->prologue(fn.frameSize());
+    // The frames of the leaves walked in place, below this one's: the largest of them, rounded as the frame is.
+    inlineBase_ = 0;
+    inlineAt_ = alignTo(fn.frameSize(), 16);
+    int frame = fn.frameSize();
+    {
+        InlineScan s;
+        s.scan(fn.body());
+        int reserve = 0;
+        for (const Call *c : s.calls)
+            if (const Function *callee = inlineTarget(*c)) reserve = std::max(reserve, callee->frameSize());
+        if (reserve > 0) frame = inlineAt_ + alignTo(reserve, 16);
+    }
+    a_->prologue(frame);
 
     sretSlot_ = fn.sretSlot();
     if (sretSlot_ != 0)
@@ -1493,7 +1694,10 @@ void X86_64Linux::emit(const Function &fn) {
 
     varGp_ = ints * 8;
     varFp_ = 48 + sses * 16;
-    varOverflow_ = abi_.positional ? 16 + ints * 8 : stackAt;
+    // **Microsoft: every parameter has a slot, and the variadic part starts past the last** - the four
+    // registers' homes, then the parameters the caller put above them. `ints` stops at the four, so with a
+    // fifth named parameter va_start pointed at it rather than past it (vd_named_before_dots on Windows).
+    varOverflow_ = !abi_.positional ? stackAt : ints < abi_.intCount ? 16 + ints * 8 : stackAt;
 
     const Block *body = dynamic_cast<const Block *>(&fn.body());
     closingBrace_ = body != nullptr ? body->endPos() : 0;
@@ -1611,7 +1815,7 @@ void X86_64Linux::run(const Program &program) {
     enums_ = &program.enums;
 
     std::vector<std::string> defined;
-    for (const Function &fn : program.functions) defined.push_back(fn.name());
+    for (const Function &fn : program.functions) { defined.push_back(fn.name()); bodies_[fn.name()] = &fn; }
     for (const Global &g : program.globals) defined.push_back(g.name);
     for (const StringLit &s : program.strings) defined.push_back(s.label);
     a_->predefine(defined);

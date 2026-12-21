@@ -354,10 +354,24 @@ namespace Gride
             background = ParseColor(s->ColorBackground, Color::White);
 
             System::Drawing::Font^ old = editorFont;
+            System::Drawing::Font^ oldBold = boldFont;
             editorFont = f;
+            // **Keywords bold** (the user, 2026-12-18: "Keywords should be bold"): the font's own bold face, and only
+            // where it keeps the font's width - a column or the caret must not move (the same test as Black)
+            boldFont = nullptr;
+            try
+            {
+                System::Drawing::Font^ b = gcnew System::Drawing::Font(f, FontStyle::Bold);
+                TextFormatFlags flags = TextFormatFlags::NoPadding;
+                if (TextRenderer::MeasureText("MMMMMMMMMMiiiiiiiiii", f, System::Drawing::Size(10000, 1000), flags).Width ==
+                    TextRenderer::MeasureText("MMMMMMMMMMiiiiiiiiii", b, System::Drawing::Size(10000, 1000), flags).Width) boldFont = b;
+                else delete b;
+            }
+            catch (ArgumentException^) { boldFont = nullptr; }
             box->Font = f;
             gutter->Font = f;
             if (old != nullptr) delete old;               // free the previous GDI font
+            if (oldBold != nullptr) delete oldBold;
             box->BackColor = box->ReadOnly ? Color::FromArgb(248, 248, 248) : background;
             box->ForeColor = palette[0];
             gutter->BackColor = Color::FromArgb(240, 240, 240);
@@ -372,7 +386,7 @@ namespace Gride
 
         SyntaxHighlighter^ MakeHighlighter(EditorMode m)
         {
-            SyntaxHighlighter^ h = gcnew SyntaxHighlighter(m, settings);
+            SyntaxHighlighter^ h = gcnew SyntaxHighlighter(m, settings, filePath != nullptr ? filePath : untitledName);
             h->Classifier = gcnew IdentifierClass(this, &CodeEditor::ClassifyIdentifier);
             return h;
         }
@@ -409,6 +423,7 @@ namespace Gride
             crlf = isCrLf;
             filePath = full;
             RememberDiskTime();
+            if (mode == EditorMode::PlainText) highlighter = MakeHighlighter(mode);   // its comments, now its name is known
             savedText = box->Text;
             committedText = box->Text;
             undoStack->Clear();
@@ -437,10 +452,13 @@ namespace Gride
             CommitBurst();
             String^ full = Path::GetFullPath(path);
             TextFile::Write(full, box->Text, encoding, crlf);
+            bool renamed = !String::Equals(filePath, full, StringComparison::OrdinalIgnoreCase);
             filePath = full;
             RememberDiskTime();
             savedText = box->Text;
             SetDirty(false);
+            // Save As gives a Plain Text file a name, and with it the comments its kind of file writes
+            if (renamed && mode == EditorMode::PlainText) { highlighter = MakeHighlighter(mode); FullRecolor(); }
         }
 
         // ------------------------------------------------------------ editing commands
@@ -607,6 +625,7 @@ namespace Gride
         array<Color>^ palette;
         Color background;
         System::Drawing::Font^ editorFont;
+        System::Drawing::Font^ boldFont;      // its bold face for keywords; null where that face is wider (ApplySettings)
 
         String^ filePath;
         String^ untitledName;
@@ -1172,12 +1191,12 @@ namespace Gride
             if (visEnd < 0 || visEnd > text->Length) visEnd = text->Length;
             if (visEnd <= visStart) return;
 
-            // If the visible part starts inside a /* ... */ comment, tokenize from its opening.
+            // If the visible part starts inside a block comment (/* */, or <!-- --> in an XML file), tokenize from its opening.
             int tokStart = visStart;
             if (highlighter->HasBlockComments && visStart > 0)
             {
-                int open = text->LastIndexOf("/*", visStart - 1, StringComparison::Ordinal);
-                int close = text->LastIndexOf("*/", visStart - 1, StringComparison::Ordinal);
+                int open = text->LastIndexOf(highlighter->BlockStart, visStart - 1, StringComparison::Ordinal);
+                int close = text->LastIndexOf(highlighter->BlockEnd, visStart - 1, StringComparison::Ordinal);
                 if (open >= 0 && open > close)
                 {
                     int ls = text->LastIndexOf(L'\n', open);
@@ -1205,6 +1224,7 @@ namespace Gride
                 Freeze(true);
                 box->Select(visStart, visEnd - visStart);
                 box->SelectionColor = palette[0];
+                if (boldFont != nullptr) box->SelectionFont = editorFont;
                 for each (TokenSpan sp in spans)
                 {
                     int s = Math::Max(sp.Start, visStart);
@@ -1212,6 +1232,7 @@ namespace Gride
                     if (e <= s) continue;
                     box->Select(s, e - s);
                     box->SelectionColor = palette[(int)sp.Kind];
+                    if (boldFont != nullptr && sp.Kind == TokenKind::Keyword) box->SelectionFont = boldFont;
                 }
                 box->Select(selStart, selLen);
                 RestoreView(scroll, viewLine);

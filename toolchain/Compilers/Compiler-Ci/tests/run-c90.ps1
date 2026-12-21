@@ -58,6 +58,8 @@
 #             `// count down timer if required(??)` among them); a ??/ ending a // comment's line still does, and the
 #             next line is the comment's (trigraph26splice.c prints 1, as C90 and TI's cl6x have it; cl prints 2)
 #   semicolon26  c90 1.26: a ';' on its own at file scope - what an empty macro leaves of `INIT_STRA(...);` - built
+#   header28  c90 1.28: a C library function called undeclared has its header named - memcpy <string.h>, abs <stdlib.h>;
+#             the program's own (ours) is still "declare it, or include its header" (header28.c)
 # A program that cannot be started ("Access is denied" - the machine's antivirus) or that has gone after its build is
 # built and run once more; if that fails the same way it is reported "blocked (antivirus?)", not as a wrong output
 # (the audit, C27). -SelfTest proves it: a program locked against execution must come out blocked.
@@ -184,6 +186,10 @@ foreach ($target in "windows", "tms6747") {
     $b = Run $c90 ($arch + @("-nologo", (Join-Path $cases "semicolon26.c"), "-o", (Join-Path $w "semicolon26$ext")))
     Say ($b.Code -eq 0) "$target semicolon26: a ';' alone at file scope built" $b.Text
     if ($b.Code -eq 0) { $got = Program (Join-Path $w "semicolon26$ext"); Say ($got -eq (Expected "semicolon26")) "$target semicolon26: as cl's" "got: $got" }
+    # header28 (c90 1.28): the undeclared library function's header named
+    $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "header28.c"), "-o", (Join-Path $w "header28.s")))
+    Say ($b.Code -eq 0 -and $b.Text -match "'memcpy' is called.*include <string\.h>" -and $b.Text -match "'abs' is called.*include <stdlib\.h>" -and
+         $b.Text -match "'ours' is called.*or include its header") "$target header28: the library's headers named" $b.Text
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "frontend20bad.c"), "-o", (Join-Path $w "frontend20bad.s")))
     Say ($b.Code -ne 0 -and $b.Text -match "member 'r' is declared twice in struct S") "$target frontend20: a member declared twice refused" $b.Text
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "frontend20if.c"), "-o", (Join-Path $w "frontend20if.s")))

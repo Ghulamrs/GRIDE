@@ -142,8 +142,18 @@ namespace Gride { namespace UI {
     public ref class InputDialog : public ThemedDialog
     {
     public:
-        InputDialog(String^ title, String^ prompt, String^ initial) : ThemedDialog(title, 420, 130)
+        InputDialog(String^ title, String^ prompt, String^ initial) : ThemedDialog(title, 420, 130) { Build(prompt, initial, false); }
+        // allowEmpty: OK with nothing typed is an answer too (a breakpoint's condition taken away, WP3.3)
+        InputDialog(String^ title, String^ prompt, String^ initial, bool allowEmpty) : ThemedDialog(title, 420, 130) { Build(prompt, initial, allowEmpty); }
+        property String^ Value { String^ get() { return box->Text->Trim(); } }
+    protected:
+        virtual bool OnAccept() override { return empty || Value->Length > 0; }
+    private:
+        TextBox^ box;
+        bool empty;
+        void Build(String^ prompt, String^ initial, bool allowEmpty)
         {
+            empty = allowEmpty;
             TableLayoutPanel^ grid = MakeGrid(110);
             box = gcnew TextBox();
             box->Text = initial;
@@ -151,11 +161,6 @@ namespace Gride { namespace UI {
             Controls->Add(grid);
             AddOkCancel("OK");
         }
-        property String^ Value { String^ get() { return box->Text->Trim(); } }
-    protected:
-        virtual bool OnAccept() override { return Value->Length > 0; }
-    private:
-        TextBox^ box;
     };
 
     // -------------------------------------------------------------------------

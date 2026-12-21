@@ -1,0 +1,19 @@
++ ^ 0 e main\.c:11$
++ ^Breakpoint 0 hit
++ ^d22-bare!main\+0x[0-9a-f]+:$
++ ^<folder>\\main\.c\(11\)$
++ ^unsigned int64 [1-9][0-9]*$
++ ^int 1$
++ ^unsigned char 72\('H'\)$
++ ^unsigned int64 0$
++ ^int 1$
++ ^Couldn't resolve error: Bad register error at '@nosuch'$
++ ^<address>  ([0-9a-f]{2} ){7}[0-9a-f]{2}-[0-9a-f]{2} [0-9a-f]{2}\s
++ ^<address>  ([0-9a-f]{2} ){7}[0-9a-f]{2}\s
++ ^<address>  ([0-9a-f]{2} ){3}[0-9a-f]{2}\s
++ ^Couldn't resolve error at 'nosuch': nosuch is not in scope here$
++ ^6$
++ ^ntdll!NtTerminateProcess
+- mainCRTStartup
+- start\\main\.c
+- ^Syntax error

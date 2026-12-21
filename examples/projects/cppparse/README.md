@@ -1,5 +1,9 @@
 # cppparse
 
+*This is the copy GRIDE carries as an example, cppparse 6.1.50. It leaves out that project's own test programs
+(`examples\`, `VectorTest.cpp`, `MatrixTest.cpp`), test scripts (`sandbox\`), design notes (`docs\`) and checksums
+(`crc32.txt`), which the text below speaks of.*
+
 A C++98 tool that reads a C++ project and writes a complete report about it:
 the files, every preprocessor directive, all classes with their inheritance,
 methods, fields and nested types, the functions with their parameters and
@@ -80,7 +84,7 @@ dashed box = base class not defined in the parsed files.
 --text-only      write only the .txt, health and symbol files
 --stdout         print the text report, write nothing
 --health         print the health report, write nothing
---version        print the release (6.1.40) and exit
+--version        print the release (6.1.50) and exit
 --strict         exit code 3 when the health check finds errors (for build scripts)
 -O0 .. -O3       version 3 optimisation level (default -O0)
 --no-compile     skip version 3 and 4

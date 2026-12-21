@@ -1,0 +1,16 @@
+# source: d22-bare
+bp main.c:11
+bl
+g
+ln
+?? @rsp
+?? @rip == @rip
+?? *(unsigned char *)@rip
+?? @rsp % 8
+?? *(long long *)@rsp == *(long long *)(@rsp + 0)
+?? @nosuch
+db @rsp L10
+db @rsp+0x10 L8
+db &n L4
+db nosuch L4
+g

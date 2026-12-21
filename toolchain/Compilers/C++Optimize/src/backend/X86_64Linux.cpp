@@ -5,6 +5,7 @@
 #include "../Source.h"
 #include "../optimizer/OptDeclines.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1179,8 +1180,60 @@ void X86_64Linux::genAlloca(const Call &n) {
     a_->ins("lea", mem(pushed + outgoing_, "%rsp"), reg("%rax"));
 }
 
+// **fabs is one `andpd`, sqrt one `sqrtsd`**, as gcc and cl write them: fabs clears the sign bit, which is all
+// the library's does. sqrt keeps C's EDOM - only a NaN result, an argument below zero or a NaN, goes to the
+// library's sqrt, which sets errno and answers the same NaN (Vincenty.c, 2026-12-20).
+bool X86_64Linux::mathInPlace(const Call &n) {
+    if (!optimizing() || n.callee() != nullptr || n.args().size() != 1) return false;
+    const bool isFabs = n.symbol() == "fabs", isSqrt = n.symbol() == "sqrt";
+    const bool isAbs = n.symbol() == "abs" || n.symbol() == "labs";
+    if ((!isFabs && !isSqrt && !isAbs) || bodies_.count(n.symbol()) != 0) return false;
+    const Type *a = n.args()[0]->type();
+    // **abs and labs are four instructions, no branch**: the sign spread over a register, xored in and taken off.
+    if (isAbs) {
+        const int size = a->size(target_);
+        if (!a->isInteger() || !a->isSigned(target_) || (size != 4 && size != 8) || n.type()->size(target_) != size)
+            return false;
+        n.args()[0]->accept(*this);
+        const char *v = size == 8 ? "%rax" : "%eax", *s = size == 8 ? "%rcx" : "%ecx";
+        a_->ins("mov", reg(v), reg(s));
+        a_->ins("sar", imm(size * 8 - 1), reg(s));
+        a_->ins("xor", reg(s), reg(v));
+        a_->ins("sub", reg(s), reg(v));
+        canonicalise(n.type());
+        return true;
+    }
+    if (isX87(a) || isX87(n.type()) || genKind(a) != Kind::Double || genKind(n.type()) != Kind::Double)
+        return false;
+    n.args()[0]->accept(*this);
+    if (isFabs) {
+        a_->ins("movabs", imm(0x7fffffffffffffffLL), reg("%rax"));
+        a_->ins("movq", reg("%rax"), reg("%xmm1"));
+        a_->ins("andpd", reg("%xmm1"), reg("%xmm0"));
+        return true;
+    }
+    const std::string done = label("sqrt", nextLabel());
+    a_->ins("sqrtsd", reg("%xmm0"), reg("%xmm1"));
+    a_->ins("ucomisd", reg("%xmm1"), reg("%xmm1"));
+    a_->ins("jnp", lbl(done));
+    // The call as visit(Call) places one with no stack argument: at the floor the outgoing area serves.
+    const bool atFloor = outgoing_ > 0 && floorDepth_ + depth_ == 0;
+    const int shadowSlots = atFloor ? 0 : abi_.shadowBytes / 8;
+    const int below = (((depth_ + shadowSlots) % 2 != 0) ? 8 : 0) + shadowSlots * 8;
+    if (below > 0) a_->ins("sub", imm(below), reg("%rsp"));
+    a_->ins("mov", imm(0), reg("%rax"));
+    optimizer_->callArguments(opt::bit(opt::parseReg("%xmm0").id));
+    a_->ins("call", lbl(n.symbol()));
+    if (below > 0) a_->ins("add", imm(below), reg("%rsp"));
+    a_->ins("movapd", reg("%xmm0"), reg("%xmm1"));
+    a_->defLabel(done);
+    a_->ins("movapd", reg("%xmm1"), reg("%xmm0"));
+    return true;
+}
+
 void X86_64Linux::visit(const Call &n) {
     if (n.isAlloca()) { genAlloca(n); return; }
+    if (mathInPlace(n)) return;
     bool byRef = abi_.aggregatesByReference;
     bool sret = returnsThroughPointer(n);
     const bool msThisFirst = sret && abi_.positional && n.hasThis();
@@ -1756,6 +1809,7 @@ void X86_64Linux::emit(const Function &fn) {
     a_->functionBegin(fn.symbol(), !fn.isStatic(), fn.isInline());
     // -g on Windows: where the passes keep each local in a register, for CodeView (2.7, D7)
     if (optimizing()) optimizer_->describeRegisters(lineSource() != nullptr && target_.microsoftNames());
+    if (optimizing()) optimizer_->calledIndirectly(fromData_.count(fn.symbol()) != 0);
     if (optimizing())
         optimizer_->returnsPair(!abi_.aggregatesByReference && fn.returns()->isStructOrUnion() &&
                                 fn.returns()->size(target_) > 8);
@@ -1828,7 +1882,7 @@ void X86_64Linux::emit(const Function &fn) {
         if (!calls.empty() || tlsGuarded) outgoing_ = (abi_.shadowBytes + 8 * words + 15) & ~15;
     }
     floorDepth_ = 0;
-    tempsAllowed_ = optimizing() && !(fn.hasLandingPads() && usesFunclets());
+    tempsAllowed_ = optimizing();
     tempDepth_ = tempHigh_ = 0;
     // The frame's top, rounded to the alignment, is what a realigned prologue allocates.
     top_ = frameSize_ + outgoing_;
@@ -2138,10 +2192,17 @@ const Function *X86_64Linux::inlineTarget(const Call &n, int stackSlots) const {
     if (known == volatileBodies_.end())
         known = volatileBodies_.insert(std::make_pair(&callee, touchesVolatile(callee.body()))).first;
     if (known->second) { opt::noteDecline("inline-callee-volatile", site); return nullptr; }
-    if (inPlace_) { opt::noteDecline("inline-site-inside-inlined-body", site); return nullptr; }
+    // A call inside a callee walked in place is walked in place too, six deep at most: the small members a
+    // library is made of call one another, and one level left most of them calls (Compiler++ 146 -> 132 ms).
+    if (inPlace_ >= 6) { opt::noteDecline("inline-site-inside-inlined-body", site); return nullptr; }
+    if (std::find(inlineChain_.begin(), inlineChain_.end(), &callee) != inlineChain_.end()) {   // a recursive call, once
+        opt::noteDecline("inline-site-recursive", site);
+        return nullptr;
+    }
     if (stackSlots != 0) { opt::noteDecline("inline-site-stack-arguments", site); return nullptr; }
     const bool reserved = current_->hasLandingPads() && usesFunclets();
-    if (reserved && ((callee.frameSize() + 15) & ~15) > inlineReserve_) {
+    const int below = inPlace_ ? inlineAt_ + ((inlineFrame_ + 15) & ~15) - current_->frameSize() : 0;
+    if (reserved && below + ((callee.frameSize() + 15) & ~15) > inlineReserve_) {
         opt::noteDecline("inline-site-frame-past-funclet-reserve", site);
         return nullptr;
     }
@@ -2162,19 +2223,27 @@ void X86_64Linux::walkInPlace(const Function &fn) {
     depth_ = 0;
     returnLabel_ = label("inline", nextLabel());
     optimizer_->jumpOnly(returnLabel_);
-    inPlace_ = true;
+    const int at = inPlace_ ? inlineAt_ + ((inlineFrame_ + 15) & ~15) : current_->frameSize();
+    const int outerAt = inlineAt_, outerFrame = inlineFrame_;
+    inlineAt_ = at;
+    inlineFrame_ = fn.frameSize();
+    inPlace_++;
+    inlineChain_.push_back(&fn);
     inlined_.insert(fn.symbol());
     // **The body walked in place is on the call's line**, under -g: no line of its own and none of its blocks,
     // whose numbers are the callee's scopes and not this function's - the walk -g leaves the code as it found it.
     const Source *lines = lineSource();
     const std::string dir = compDir();
     setLineSource(nullptr, dir);
-    optimizer_->inlineBegin(current_->frameSize(), fn.frameSize(), scalarsOf(fn));
+    optimizer_->inlineBegin(at, fn.frameSize(), scalarsOf(fn));
     receiveParameters(fn);
     walkBody(fn);
     optimizer_->inlineEnd();
     setLineSource(lines, dir);
-    inPlace_ = false;
+    inPlace_--;
+    inlineChain_.pop_back();
+    inlineAt_ = outerAt;
+    inlineFrame_ = outerFrame;
     floorDepth_ -= depth;
     depth_ = depth;
     sretSlot_ = sret;
@@ -2724,6 +2793,10 @@ void X86_64Linux::run(const Program &program) {
     a_->predefine(defined);
     definedHere_.clear();
     definedHere_.insert(defined.begin(), defined.end());
+    fromData_.clear();
+    for (const Global &g : program.globals)
+        for (const GlobalPiece &p : g.init)
+            if (!p.symbol.empty()) fromData_.insert(p.symbol);
 
     if (const Source *src = lineSource()) {
         const std::vector<std::string> &names = src->files();

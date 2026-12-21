@@ -1,0 +1,28 @@
++ ^Couldn't resolve error at '`main\.c:22`': A syntax error in expression, near `'\.$
++ ^Couldn't resolve error at '`main\.c:22`': '=' changes the program
++ ^ 0 e main\.c:22 if i == 7$
++ ^Breakpoint 0 hit
++ ^int 7$
++ ^double 101\.5$
++ ^int 1$
++ ^unsigned int64 32$
++ ^char 65\('A'\)$
++ ^double 201$
++ ^char 65\('A'\)$
++ ^char \[16\] "Alice"$
++ ^double 12\.5$
++ ^int 1$
++ ^int 1$
++ ^int 173$
++ ^int -25$
++ ^unsigned char 255$
++ ^Couldn't resolve error: nosuch is not in scope here$
++ ^Couldn't resolve error: There is no member named nosuch\.$
++ ^Couldn't resolve error: Division by zero$
++ ^Couldn't resolve error: Attempt to take contents of a non-pointer value\.$
++ ^int 121$
++ ^int 121$
++ ^25 321 145 100\.5$
++ ^ntdll!NtTerminateProcess
+- ^ 1 e
+- ^Syntax error

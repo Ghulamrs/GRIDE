@@ -37,8 +37,8 @@ $OutlookNames = @("Black", "Grey", "White")
 $OutlookTitles = @{ Black = "Black (GRIDEd)"; Grey = "Grey (GRIDE 2.0)"; White = "White (GRIDE 1.0)" }
 $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
 # the projects whose results are wanted first; the rest follow in the order of their names
-$First = @("c-bank", "cpp-shapes", "shl-primes", "showcase_average-c90", "showcase_solve3-cpp11", "showcase_solve3-shalimar",
-           "cpp-table", "thirdparty-mathx_mathx-windows", "cpp-sampleext", "ccs_Hello", "cppparse")
+$First = @("c-bank", "cpp-shapes", "showcase_average-c90", "showcase_solve3-cpp11", "showcase_solve3-shalimar",
+           "cpp-table", "thirdparty-mathx_mathx-windows", "ccs_Hello", "cppparse")
 $Skipped = @("thirdparty-mathx_mathx-macos")
 $SettingsLive = @{ APPDATA_GRIDE = (Join-Path $env:APPDATA "GRIDE"); USERPROFILE_gride = (Join-Path $env:USERPROFILE ".gride") }
 

@@ -36,12 +36,23 @@ SERVICES_SRC := $(wildcard Sources/Services/*.cpp)
 LIB_SRC      := $(CORE_SRC) $(PLATFORM_SRC) $(SETTINGS_SRC) $(MODEL_SRC) $(SERVICES_SRC)
 LIB_OBJ      := $(patsubst Sources/%.cpp,$(BUILD)/obj/%.o,$(LIB_SRC))
 
+# ---- the block (common/compile): GRIDEd's compile.dll, its portable sources compiled in ----------
+# host.cpp is Windows' machine; Sources/Services/Block.cpp is the Mac's. The sources are C++11 and are
+# not GRIDEm's to change, so their one deprecation (sprintf) is not made an error here.
+BLOCK_DIR    ?= $(firstword $(wildcard ../common/compile ../GRIDE1/common/compile))
+BLOCK_SRC    := $(filter-out %/host.cpp,$(wildcard $(BLOCK_DIR)/src/*.cpp))
+BLOCK_OBJ    := $(patsubst $(BLOCK_DIR)/src/%.cpp,$(BUILD)/obj/block/%.o,$(BLOCK_SRC))
+BLOCK_FLAGS  := $(STD) -Wno-deprecated-declarations -DGRIDE_COMPILE_STATIC
+CXXFLAGS     += -I$(BLOCK_DIR) -DGRIDE_COMPILE_STATIC
+LIB_OBJ      += $(BLOCK_OBJ)
+
 # ---- Objective-C++ (macOS only) ---------------------------------------------
 PLATFORM_MM  := $(wildcard Sources/Platform/*.mm)
 UI_MM        := $(wildcard Sources/UI/*.mm) $(wildcard Sources/UI/*/*.mm)
 APP_OBJ      := $(patsubst Sources/%.mm,$(BUILD)/obj/%.o,$(PLATFORM_MM) $(UI_MM))
 
-TOOLS        := $(BUILD)/GRIDEm-build $(BUILD)/GRIDEm-toolcheck
+BUNDLE_ID    := com.akhtar.GRIDEm
+TOOLS        := $(BUILD)/GRIDEm-build $(BUILD)/GRIDEm-toolcheck $(BUILD)/GRIDEm-plan
 
 ifeq ($(UNAME),Darwin)
 CXXFLAGS  += -mmacosx-version-min=13.0
@@ -67,6 +78,10 @@ $(BUILD)/obj/%.o: Sources/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/obj/block/%.o: $(BLOCK_DIR)/src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(BLOCK_FLAGS) -O2 -g $(filter -mmacosx%,$(CXXFLAGS)) -MMD -MP -c $< -o $@
+
 $(BUILD)/obj/%.o: Sources/%.mm
 	@mkdir -p $(dir $@)
 	$(CXX) $(OBJCFLAGS) -MMD -MP -c $< -o $@
@@ -75,7 +90,9 @@ $(BUILD)/obj/%.o: Sources/%.mm
 
 check:
 	@for f in $(LIB_SRC); do \
-	  $(CXX) $(STD) -fsyntax-only -ISources $$f || exit 1; done
+	  $(CXX) $(STD) -fsyntax-only -ISources -I$(BLOCK_DIR) -DGRIDE_COMPILE_STATIC $$f || exit 1; done
+	@for f in $(BLOCK_SRC); do \
+	  $(CXX) $(BLOCK_FLAGS) -fsyntax-only $$f || exit 1; done
 	@echo "check: every C++ source compiles under -std=c++14 -pedantic -Werror"
 
 tools: $(TOOLS)
@@ -96,7 +113,8 @@ $(APP)/Contents/MacOS/GRIDEm: $(APP_OBJ) $(BUILD)/libGRIDEm.a Resources/Info.pli
                               $(wildcard $(TOOLCHAIN_BIN)/*.exe)
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	$(CXX) $(LDMIN) $(APP_OBJ) $(BUILD)/libGRIDEm.a $(FRAMEWORKS) -o $@
-	cp Resources/Info.plist $(APP)/Contents/Info.plist
+	# what Xcode fills in from the target's build settings (make-xcodeproj.py), the Makefile fills in here
+	sed 's/$$(PRODUCT_BUNDLE_IDENTIFIER)/$(BUNDLE_ID)/g' Resources/Info.plist > $(APP)/Contents/Info.plist
 	cp Resources/toolchain.json $(APP)/Contents/Resources/toolchain.json
 	@if [ -d Resources/share ]; then cp -R Resources/share $(APP)/Contents/Resources/; fi
 	@if [ -d Resources/docs ]; then cp -R Resources/docs $(APP)/Contents/Resources/; fi

@@ -92,6 +92,8 @@ void Optimizer::functionBegin(const std::string &name, bool exported, bool merge
     fn_.tempBase = fn_.tempCount = 0;
     fn_.shared = opt::SharedSlots();
     inlining_ = false;
+    indirect_ = false;
+    outerBases_.clear();
     opaque_.clear();
 }
 
@@ -131,6 +133,7 @@ void Optimizer::sharedSlot(long long disp, int size) { fn_.shared.add(disp, size
 // down by `base`, and its scalars are listed there once. The rest of a callee's
 // frame is copied a word at a time, as a scalar is read: no scalar goes over it.
 void Optimizer::inlineBegin(int base, int calleeFrame, const std::vector<opt::Local> &scalars) {
+    if (inlining_) outerBases_.push_back(inlineBase_);
     inlining_ = true;
     inlineBase_ = base;
     fn_.inlineTop = std::max(fn_.inlineTop, base + ((calleeFrame + 15) & ~15));
@@ -158,7 +161,11 @@ void Optimizer::inlineBegin(int base, int calleeFrame, const std::vector<opt::Lo
     }
 }
 
-void Optimizer::inlineEnd() { inlining_ = false; }
+void Optimizer::inlineEnd() {
+    if (outerBases_.empty()) { inlining_ = false; return; }
+    inlineBase_ = outerBases_.back();
+    outerBases_.pop_back();
+}
 
 void Optimizer::jumpOnly(const std::string &label) { fn_.jumpOnly.insert(label); }
 
@@ -209,6 +216,11 @@ void Optimizer::flush() {
     if (fn_.stream.empty()) return;
     if (fn_.prologueAt < 0) opt::noteDecline("no-prologue-no-frame-passes", fn_.name);
     improve(fn_);
+    // A small leaf kept inside one 64-byte line, as a loop is (OptAlign.cpp); a funclet's code is elsewhere.
+    if (indirect_ && fn_.whole && funclets_.empty() && costs().loopLine() > 0) {
+        const int bytes = opt::leafBytes(fn_);
+        if (bytes > 0 && bytes <= costs().loopLine()) under_.functionAlign(bytes);
+    }
     places_.clear();
     lostStores_.clear();
     if (describe_) placeRegisters(fn_);

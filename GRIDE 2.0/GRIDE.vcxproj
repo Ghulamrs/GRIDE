@@ -189,6 +189,7 @@
     <ClInclude Include="src\Build\ProgramRunner.h" />
     <ClInclude Include="src\Debug\NativeConsole.h" />
     <ClInclude Include="src\Debug\DebugFormat.h" />
+    <ClInclude Include="src\Debug\SessionText.h" />
     <ClInclude Include="src\Debug\DebugProcess.h" />
     <ClInclude Include="src\Debug\Debugger.h" />
     <ClInclude Include="src\Debug\ShalimarSession.h" />

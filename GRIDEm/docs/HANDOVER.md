@@ -17,7 +17,7 @@ Nothing here is in git yet (where GRIDEm goes in git is still to be decided).
 ## What was proved (on the Linux shell of this Mac's VM)
 
 - The library builds under the contract's flags; `make check` passes.
-- `GRIDEm-toolcheck --toolchain Resources/toolchain.json`: 4 targets, 22 tools, 5 libraries, 17 compiler
+- `GRIDEm-toolcheck --toolchain Resources/toolchain.json`: 4 targets, 25 tools, 8 libraries, 17 compiler
   options, **0 problems**, host target `arm64-darwin`.
 - `Tools/build-toolchain.sh` built all eleven tools (cpp11, c90, shalimar + runtimes, c2s, asm6x, lnk6x,
   sim6747, vm6747, masm, link, rts6x + shmrt6x[d].lib) from `../GRIDE1/Toolchain` with the tool

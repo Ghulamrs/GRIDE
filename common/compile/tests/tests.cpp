@@ -1350,6 +1350,17 @@ int census(const std::string &baseline, const std::string &examples, const std::
             // arguments, which sim6747 1.6 writes there - two lines Black's recording does not have
             std::string planned = plan.files.size() == 1 ? plan.files[0].second : std::string();
             bool argsFix = false;
+            // the fourth (WP3.1, 2026-12-18): the stack in a memory range of its own at the bottom of the SDRAM, where
+            // an overflow faults - Black wrote one flat RAM with .stack among the rest
+            if (planned != written) {
+                std::string flat = replaceAll(replaceAll(replaceAll(planned,
+                    "/* the C6747 SDRAM: the stack alone in its bottom 16 MB (lnk6x places sections by size, not in this order), so that one that overflows runs off the memory and faults (sim6747: stack overflow below RAM); every other section above it - written by GRIDE */",
+                    "/* one flat memory for the C6747 and every section in it - written by GRIDE, as White writes it */"),
+                    "    STACK : origin = 0xC0000000, length = 0x01000000\r\n    RAM   : origin = 0xC1000000, length = 0x03000000\r\n",
+                    "    RAM : origin = 0xC0000000, length = 0x04000000\r\n"), "    .stack       > STACK\r\n", "");
+                flat = replaceAll(flat, "    .sysmem      > RAM\r\n", "    .stack       > RAM\r\n    .sysmem      > RAM\r\n");
+                if (flat != planned) { argsFix = true; ++removedTokens["ti-link.cmd: .stack > STACK, at the bottom"]; planned = flat; }
+            }
             if (planned != written) {
                 std::string without = replaceAll(replaceAll(planned, "--args=0x1000\r\n", ""), "    .args        > RAM\r\n", "");
                 if (without == written) { argsFix = true; ++removedTokens["ti-link.cmd: + --args, .args"]; planned = without; }

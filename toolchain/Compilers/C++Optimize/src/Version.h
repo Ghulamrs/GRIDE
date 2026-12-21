@@ -939,9 +939,24 @@
 // writes it, so a step over an `if` that was not taken no longer shows the `if` body's last line (D10); every object
 // defined at namespace scope and every static data member is a DW_TAG_variable at its symbol, named as written
 // (geo::depth), outside any subprogram, so sim6747 and vm6747 print and watch it (D11).
-#define CXX1_VERSION      "2.8"
-#define CXX1_SEAL_DATE    "18-12-2026"
-#define CXX1_SEAL_FILE    "cxx1-2.8.dat"
+// 2.9 (2026-12-21): the speed round of C++Optimize b867b872 (2026-12-20), merged onto 2.8 from GRIDE1's source
+// 4ba67ec, which stood on GRIDE's 2.8 as Setup 1.10.39 had it. x86-64: calls walked in place six deep, -O1 walking a
+// tiny callee in place, fabs, sqrt, abs and labs as instructions, a small leaf reached through a table kept in one
+// 64-byte line, temporaries in frame slots in functions with funclets. C6747: ABS, a noexcept callee that cannot throw
+// walked in place, a load kept off the slot after a store, the first turns of a compare loop run before its window.
+// The library: a string compared with a C string in one pass, vectors of plain bytes moved as bytes, a map's and a
+// set's nodes taken in blocks. Mended with it: an ordinary function hides a namespace's template that is not
+// reachable (`negate` beside std::negate); no program names std::nothrow, which TI's rts6740 does not define; a cpp11
+// run from its tree finds the C and Windows headers.
+// And found by the merge: with GRIDE's masm the code generator did not know it was inside a handler or a cleanup, so a
+// call of five or more arguments there wrote the fifth over the frame pointer the handler had saved, and the program
+// stopped (Masm.cpp, beginFunclet; conformance m29). And an element in braces inside a braced list - `vector<vector<int> >
+// v = {{1, 2}, {3}}` - had its initializer_list constructor called without that constructor's default arguments, which
+// were then whatever the registers held, and was never destroyed (ParserClass.cpp, buildInitializerList). A C library
+// function called undeclared has its header named: memcpy <string.h>, std::memcpy <cstring> (CLibraryHeader.h).
+#define CXX1_VERSION      "2.9"
+#define CXX1_SEAL_DATE    "21-12-2026"
+#define CXX1_SEAL_FILE    "cxx1-2.9.dat"
 
 // The line every run prints first; what it claims is docs/EXCLUSIONS.md's to measure (review of 2026-10-08).
 #define CXX1_BANNER "©2026 G. R. Akhtar - C++03 with C++11 extensions"

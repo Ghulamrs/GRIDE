@@ -77,7 +77,7 @@ namespace Gride { namespace UI {
             d->Lang = settings->DetectLanguage(path, pl, project != nullptr && project->CAsCpp);
             Attach(d);
             d->Editor->ApplyEnvironment(settings->Env);
-            d->Editor->SetLanguage(d->Lang, settings->LanguageOf(d->Lang));
+            d->Editor->SetLanguage(d->Lang, settings->LanguageOf(d->Lang), path);
             try { d->Load(path); }
             catch (Exception^)
             {
@@ -141,7 +141,7 @@ namespace Gride { namespace UI {
             }
             // language may change with the new extension
             Language nl = settings->DetectLanguage(d->FilePath, d->Project != nullptr ? d->Project->Lang : Language::C90, d->Project != nullptr && d->Project->CAsCpp);
-            if (nl != d->Lang) { d->Lang = nl; d->Editor->SetLanguage(nl, settings->LanguageOf(nl)); }
+            if (nl != d->Lang || nl == Language::Other) { d->Lang = nl; d->Editor->SetLanguage(nl, settings->LanguageOf(nl), d->FilePath); }
             RefreshTab(d);
             return true;
         }
@@ -195,7 +195,7 @@ namespace Gride { namespace UI {
             for each (EditorDocument^ d in docs)
             {
                 d->Editor->ApplyEnvironment(settings->Env);
-                d->Editor->SetLanguage(d->Lang, settings->LanguageOf(d->Lang));
+                d->Editor->SetLanguage(d->Lang, settings->LanguageOf(d->Lang), d->FilePath);
             }
         }
 

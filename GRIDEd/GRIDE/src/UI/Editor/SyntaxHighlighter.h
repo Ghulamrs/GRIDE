@@ -8,6 +8,7 @@
 #pragma once
 #include "../Theme.h"
 #include "../../Settings/GrideSettings.h"
+#include "../../../../../common/CommentMarkers.h"   // a file of no language: its comments' markers, by its name
 
 namespace Gride { namespace UI {
 
@@ -31,8 +32,36 @@ namespace Gride { namespace UI {
     public ref class SyntaxHighlighter
     {
     public:
-        SyntaxHighlighter(LanguageSettings^ lang)
+        SyntaxHighlighter(LanguageSettings^ lang) { Init(lang, nullptr); }
+        // `path`: a file of no language (lang null) gets its comments greyed, by the markers its kind of file writes
+        // (common\CommentMarkers.h - the same table as Grey's and White's), and nothing else coloured
+        SyntaxHighlighter(LanguageSettings^ lang, String^ path) { Init(lang, path); }
+
+        void Init(LanguageSettings^ lang, String^ path)
         {
+            commentsOnly = false;
+            quoted = false;
+            lineFirst = false;
+            lineComment2 = String::Empty;
+            if (lang == nullptr && !String::IsNullOrEmpty(path))
+            {
+                std::string narrow;
+                for each (wchar_t ch in path) narrow += ch < 128 ? static_cast<char>(ch) : '_';
+                gride::comments::Markers m = gride::comments::markersFor(narrow);
+                if (m.any())
+                {
+                    lang = gcnew LanguageSettings(Language::Other);
+                    lang->Keywords->Clear(); lang->Types->Clear();
+                    lang->LineComment = gcnew String(m.line);
+                    lang->BlockCommentStart = gcnew String(m.blockStart);
+                    lang->BlockCommentEnd = gcnew String(m.blockEnd);
+                    lang->Preprocessor = false;
+                    lineComment2 = gcnew String(m.line2);
+                    lineFirst = m.lineFirst;
+                    quoted = gride::comments::quotesSingle(m);
+                    commentsOnly = true;
+                }
+            }
             this->lang = lang;
             bool ci = lang != nullptr && (lang->Lang == Language::Assembly || lang->Lang == Language::LinkerCmd);
             StringComparer^ cmp = ci ? StringComparer::OrdinalIgnoreCase : StringComparer::Ordinal;
@@ -44,6 +73,9 @@ namespace Gride { namespace UI {
                 for each (String^ k in lang->Types) types->Add(k);
             }
             dotIdents = lang != nullptr && (lang->Lang == Language::Assembly || lang->Lang == Language::LinkerCmd);
+            // its block comment: the language's, and in assembly GNU's `/* */` whatever the settings say
+            blockStart = lang == nullptr ? String::Empty : lang->Lang == Language::Assembly ? "/*" : lang->BlockCommentStart;
+            blockEnd = lang == nullptr ? String::Empty : lang->Lang == Language::Assembly ? "*/" : lang->BlockCommentEnd;
         }
 
         property bool IsPlain { bool get() { return lang == nullptr; } }
@@ -56,8 +88,8 @@ namespace Gride { namespace UI {
         // far enough back) so the cost does not grow with the position in the file
         bool InBlockComment(String^ text, int from, int pos)
         {
-            if (lang == nullptr || String::IsNullOrEmpty(lang->BlockCommentStart)) return false;
-            String^ bs = lang->BlockCommentStart; String^ be = lang->BlockCommentEnd;
+            if (lang == nullptr || String::IsNullOrEmpty(blockStart)) return false;
+            String^ bs = blockStart; String^ be = blockEnd;
             bool inBlock = false;
             int i = Math::Max(0, from);
             int n = Math::Min(pos, text->Length);
@@ -70,13 +102,13 @@ namespace Gride { namespace UI {
                     i = e + be->Length; inBlock = false; continue;
                 }
                 wchar_t c = text[i];
-                if (c == L'"' || c == L'\'')             // skip string literal
+                if (c == L'"' || (c == L'\'' && ((!dotIdents && !commentsOnly) || quoted)))   // skip a string literal, as Tokenize does
                 {
                     int j = i + 1;
                     while (j < text->Length && text[j] != c && text[j] != L'\n') { if (text[j] == L'\\') j++; j++; }
                     i = j + 1; continue;
                 }
-                if (!String::IsNullOrEmpty(lang->LineComment) && String::CompareOrdinal(text, i, lang->LineComment, 0, lang->LineComment->Length) == 0)
+                if (AtLineComment(text, i))
                 {
                     int e = text->IndexOf(L'\n', i);
                     i = e < 0 ? n : e + 1; continue;
@@ -93,9 +125,8 @@ namespace Gride { namespace UI {
             List<Token>^ r = gcnew List<Token>();
             if (lang == nullptr) return r;
             if (end > text->Length) end = text->Length;
-            String^ lc = lang->LineComment;
-            String^ bs = lang->BlockCommentStart;
-            String^ be = lang->BlockCommentEnd;
+            String^ bs = blockStart;
+            String^ be = blockEnd;
             bool hasBlock = !String::IsNullOrEmpty(bs);
             int i = start;
 
@@ -123,7 +154,7 @@ namespace Gride { namespace UI {
                     i = stop; lineStart = false; continue;
                 }
                 // line comment
-                if (!String::IsNullOrEmpty(lc) && String::CompareOrdinal(text, i, lc, 0, lc->Length) == 0)
+                if (AtLineComment(text, i))
                 {
                     int e = text->IndexOf(L'\n', i);
                     int stop = (e < 0 || e > end) ? end : e;
@@ -150,16 +181,17 @@ namespace Gride { namespace UI {
                 }
                 lineStart = false;
 
-                // string / char literal
-                if (c == L'"' || (c == L'\'' && !dotIdents))
+                // string / char literal (in a file of comments only, stepped over uncoloured: `"http://x"` is no comment)
+                if (c == L'"' || (c == L'\'' && ((!dotIdents && !commentsOnly) || quoted)))
                 {
                     int j = i + 1;
                     while (j < end && text[j] != c && text[j] != L'\n') { if (text[j] == L'\\') j++; j++; }
                     if (j < end && text[j] == c) j++;
                     if (j > end) j = end;
-                    r->Add(Token(i, j - i, TokenKind::String));
+                    if (!commentsOnly) r->Add(Token(i, j - i, TokenKind::String));
                     i = j; continue;
                 }
+                if (commentsOnly) { i++; continue; }
                 // number: 42, 0x1F, 3.14f, 1e-3, 10UL
                 if (Char::IsDigit(c) || (c == L'.' && i + 1 < end && Char::IsDigit(text[i + 1])))
                 {
@@ -210,7 +242,58 @@ namespace Gride { namespace UI {
         }
 
     private:
+        // a line comment opens at text[i]: the language's markers (a file of comments only by MarkerAt's rules); in an
+        // assembly file TI's `*` in the first column, `//` anywhere, and `#` first on its line or alone between blanks
+        // (` # note`; `#1` is an immediate) - common\SymbolScan.h's asmCode, and Grey's the same
+        bool AtLineComment(String^ text, int i)
+        {
+            if (commentsOnly) return MarkerAt(text, i, lang->LineComment) || MarkerAt(text, i, lineComment2);
+            if (lang->Lang == Language::Assembly)
+            {
+                if (text[i] == L'*' && (i == 0 || text[i - 1] == L'\n')) return true;
+                if (String::CompareOrdinal(text, i, "//", 0, 2) == 0) return true;
+                if (text[i] == L'#')
+                {
+                    int k = i;
+                    while (k > 0 && (text[k - 1] == L' ' || text[k - 1] == L'\t')) k--;
+                    if (k == 0 || text[k - 1] == L'\n') return true;
+                    bool after = i + 1 == text->Length || text[i + 1] == L' ' || text[i + 1] == L'\t' ||
+                                 text[i + 1] == L'\r' || text[i + 1] == L'\n';
+                    if (k < i && after) return true;
+                }
+            }
+            String^ lc = lang->LineComment;
+            if (!String::IsNullOrEmpty(lc) && String::CompareOrdinal(text, i, lc, 0, lc->Length) == 0) return true;
+            return !String::IsNullOrEmpty(lineComment2) && String::CompareOrdinal(text, i, lineComment2, 0, lineComment2->Length) == 0;
+        }
+
+        // common\CommentMarkers.h's lineMarkerAt: `#` only at a line's start or after a blank; with lineFirst only as a
+        // command's first word (the line's, or after `&`, `&&`, `||`, `(`; past blanks and `@`), in any case, ended by a blank
+        bool MarkerAt(String^ text, int i, String^ marker)
+        {
+            if (String::IsNullOrEmpty(marker) || i + marker->Length > text->Length) return false;
+            if (!lineFirst)
+            {
+                if (String::CompareOrdinal(text, i, marker, 0, marker->Length) != 0) return false;
+                return !String::Equals(marker, "#") || i == 0 || text[i - 1] == L' ' || text[i - 1] == L'\t' || text[i - 1] == L'\n';
+            }
+            int p = i;
+            while (p > 0 && (text[p - 1] == L' ' || text[p - 1] == L'\t' || text[p - 1] == L'@')) p--;
+            if (p > 0 && text[p - 1] != L'\n' && text[p - 1] != L'&' && text[p - 1] != L'(' &&
+                !(text[p - 1] == L'|' && p > 1 && text[p - 2] == L'|')) return false;
+            if (String::Compare(text, i, marker, 0, marker->Length, StringComparison::OrdinalIgnoreCase) != 0) return false;
+            int after = i + marker->Length;
+            return !Char::IsLetter(marker[marker->Length - 1]) || after == text->Length ||
+                   text[after] == L' ' || text[after] == L'\t' || text[after] == L'\r' || text[after] == L'\n';
+        }
+
         LanguageSettings^ lang;
+        String^ lineComment2;      // a second line comment: `#` beside `;` in an .ini, `//` greyed in C90
+        bool commentsOnly;         // a file of no language: its comments greyed, nothing else
+        bool quoted;               // in such a file whose line comment is `#`, a string in single quotes stepped over too
+        bool lineFirst;            // in such a file, its line markers only as a command's first word (a batch file's REM)
+        String^ blockStart;        // its block comment's markers (Init): the language's, or `/* */` in assembly
+        String^ blockEnd;
         HashSet<String^>^ keywords;
         HashSet<String^>^ types;
         bool dotIdents;

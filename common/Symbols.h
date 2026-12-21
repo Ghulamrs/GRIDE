@@ -105,7 +105,8 @@ namespace GrideSymbols {
         literal int MaxTypedLength = 1024 * 1024;            // larger: read when saved, not as typed
         literal int MaxFileLength = 4 * 1024 * 1024;         // larger: not read at all (a generated table, a dump)
 
-        // a source or header of C or C++: what is read for symbols (not .inc: an assembler's include as often)
+        // a source or header of C or C++, or an assembly file (its labels under their C names, SymbolScan.h's
+        // cNameOf): what is read for symbols (not .inc: an assembler's include as often, read in its own way)
         static bool Readable(System::String^ path)
         {
             if (System::String::IsNullOrEmpty(path)) return false;
@@ -113,7 +114,8 @@ namespace GrideSymbols {
             try { ext = System::IO::Path::GetExtension(path)->ToLowerInvariant(); }
             catch (System::ArgumentException^) { return false; }
             return ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++" || ext == ".h" ||
-                   ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".inl";
+                   ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".inl" ||
+                   ext == ".s" || ext == ".asm" || ext == ".sa";
         }
 
         // the outlook's header finder: Go to Definition reads the headers a file includes that the project does not list
@@ -203,7 +205,8 @@ namespace GrideSymbols {
         SymbolClass Classify(System::String^ name, System::String^ path, int line, bool member)
         {
             if (System::String::IsNullOrEmpty(name) || System::String::IsNullOrEmpty(path)) return SymbolClass::None;
-            return static_cast<SymbolClass>(index_->classify(Narrow(name), PathOf(path), line, member));
+            const std::string p = PathOf(path);
+            return static_cast<SymbolClass>(index_->classify(index_->lookupName(p, Narrow(name), line, member), p, line, member));
         }
         SymbolClass Classify(System::String^ name, System::String^ path, int line) { return Classify(name, path, line, false); }
 
@@ -232,7 +235,8 @@ namespace GrideSymbols {
             file = nullptr; atLine = 0; atColumn = 0; what = nullptr;
             if (System::String::IsNullOrEmpty(name) || System::String::IsNullOrEmpty(path)) return false;
             gride::symbols::Place p;
-            if (!index_->definition(Narrow(name), PathOf(path), line, p, member, declaration)) return false;
+            const std::string at = PathOf(path);
+            if (!index_->definition(index_->lookupName(at, Narrow(name), line, member), at, line, p, member, declaration)) return false;
             file = FromUtf8(p.file);
             atLine = p.symbol.line;
             atColumn = p.symbol.column;
@@ -263,7 +267,7 @@ namespace GrideSymbols {
             int start;
             System::String^ name = WordAt(text, index, start);
             if (name == nullptr) { message = gcnew System::String(verb) + ": no name at the cursor"; return false; }
-            if (!Readable(path)) { message = gcnew System::String(verb) + ": this is not a saved C or C++ file"; return false; }
+            if (!Readable(path)) { message = gcnew System::String(verb) + ": this is not a saved C, C++ or assembly file"; return false; }
             SetText(path, text);
             int line = 1;
             for (int i = 0; i < start; ++i) if (text[i] == L'\n') ++line;
@@ -292,13 +296,14 @@ namespace GrideSymbols {
             int start;
             name = WordAt(text, index, start);
             if (name == nullptr) { message = "References: no name at the cursor"; return nullptr; }
-            if (!Readable(path)) { message = "References: this is not a saved C or C++ file"; return nullptr; }
+            if (!Readable(path)) { message = "References: this is not a saved C, C++ or assembly file"; return nullptr; }
             // the project's files not all read yet (a large project just opened): said at once, nothing waited for
             if (reading_) { message = "Still indexing the project's files - References in a moment"; return gcnew System::Collections::Generic::List<Reference^>(); }
             SetText(path, text);
             int line = 1;
             for (int i = 0; i < start; ++i) if (text[i] == L'\n') ++line;
-            const std::string narrow = Narrow(name);
+            // `_main` in assembly is C's `main`, unless C's own name is `_c_int00`
+            const std::string narrow = index_->lookupName(PathOf(path), Narrow(name), line, AfterMember(text, start));
             gride::symbols::Place p;
             const bool known = index_->definition(narrow, PathOf(path), line, p, AfterMember(text, start), false);
             std::vector<gride::symbols::Reference> found;

@@ -20,6 +20,7 @@ namespace Gride { namespace UI {
         workspace = nullptr;
         lone = nullptr;
         looseBreakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
+        looseConditions = BreakConditions::Make();
         afterBuild = AfterBuild::Nothing;
         programLineLast = false;
         pendingChord = Keys::None;
@@ -42,8 +43,9 @@ namespace Gride { namespace UI {
         runner->Output += gcnew TextLineHandler(this, &MainForm::OnRunOutput);
         runner->Exited += gcnew ProgramExitedHandler(this, &MainForm::OnRunExited);
 
-        // the placeholder until a session starts: LaunchDebugger attaches the real engine for the build
-        AttachDebugger(gcnew PlaceholderDebugger());
+        // no engine until a session starts: LaunchDebugger attaches the real one for the build (the simulated debugger
+        // that stood here was taken out by WP3.2, the full-scale audit's D20)
+        debugger = nullptr;
 
         Text = "GRIDE";
         Icon = IconFactory::AppIcon();
@@ -202,6 +204,7 @@ namespace Gride { namespace UI {
         bpPane = gcnew BreakpointsPane();
         bpPane->Navigate += gcnew NavigateHandler(this, &MainForm::OnNavigate);
         bpPane->RemoveRequested += gcnew NavigateHandler(this, &MainForm::OnBreakpointRemove);
+        bpPane->ConditionRequested += gcnew NavigateHandler(this, &MainForm::OnBreakpointCondition);
         rightArea->AddPane(properties, false);
         rightArea->AddPane(bpPane, false);
         rightArea->ShowPane(properties);
@@ -445,7 +448,7 @@ namespace Gride { namespace UI {
             if (d->IsDirty) mark = " *";
             t = d->Title + mark + " - " + t;
         }
-        if (debugger->IsActive) t = t + "  (Debugging)";
+        if (IsDebugging()) t = t + "  (Debugging)";
         if (Text != t) Text = t;
     }
 
@@ -470,9 +473,12 @@ namespace Gride { namespace UI {
         stConfig->Text = CurrentConfig();
         if (btnStart != nullptr)
         {
-            String^ s = "Start";
-            if (CurrentTarget() == Target::C6747) s = "Start (VM6747)";
-            if (IsInBreak()) s = "Continue";
+            // the C6747's machine by name: the session's, or the one F5 would start (WP3.2, the full-scale audit's D22 -
+            // it said "Start (VM6747)" for every session, sim6747's too)
+            bool c6747 = CurrentTarget() == Target::C6747;
+            ProcessDebugger^ pd = dynamic_cast<ProcessDebugger^>(debugger);
+            String^ running = pd != nullptr && pd->IsActive && pd->Kind == DebuggerKind::C6x ? pd->Backend : nullptr;
+            String^ s = C6747Session::StartText(c6747, IsInBreak(), running, c6747 && running == nullptr ? NextC6747Machine() : nullptr);
             if (btnStart->Text != s) btnStart->Text = s;
         }
     }
@@ -552,7 +558,7 @@ namespace Gride { namespace UI {
             engine->Cancel();
         }
         if (!docs->CloseAll(nullptr)) { e->Cancel = true; return; }
-        if (debugger->IsActive) debugger->Stop();
+        if (IsDebugging()) debugger->Stop();
         if (runner->IsRunning) runner->Stop();
         if (ProgramRunner::IsVerifying) ProgramRunner::StopVerify();      // its vm6747 or sim6747 does not outlive the window
         SaveWorkspace();                            // writes the .grws only when something in it changed
@@ -661,6 +667,12 @@ namespace Gride { namespace UI {
     Dictionary<String^, SortedSet<int>^>^ MainForm::BreakpointMap()
     {
         return workspace != nullptr ? workspace->Breakpoints : looseBreakpoints;
+    }
+
+    // and their conditions beside them (WP3.3): BreakConditions::Key(file, line) -> the condition
+    Dictionary<String^, String^>^ MainForm::ConditionMap()
+    {
+        return workspace != nullptr ? workspace->BreakpointConditions : looseConditions;
     }
 
     // folders of every configured tool, prepended to PATH for terminals

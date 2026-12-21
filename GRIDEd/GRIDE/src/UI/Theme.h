@@ -68,8 +68,8 @@ namespace Gride { namespace UI {
             t->ExecLine = Hex("#4A4020"); t->Breakpoint = Hex("#E06C5B"); t->Bookmark = Hex("#4FB3BF");
             t->Keyword = Hex("#6FA8DC"); t->TypeName = Hex("#5FC1A8"); t->StringLit = Hex("#D9A066"); t->Number = Hex("#B5CEA8");
             // comments faint beside the code (the user, 2026-12-18: "comment lines, color may be made very light to
-            // discriminate source from comments"); on a dark window that is a dim colour
-            t->Comment = Hex("#66705F"); t->Preprocessor = Hex("#C49BD8"); t->Function = Hex("#E6DB8A");
+            // discriminate source from comments"): a faint grey, a dim one on a dark window; #5A5D61 in 1.10.40
+            t->Comment = Hex("#666D76"); t->Preprocessor = Hex("#C49BD8"); t->Function = Hex("#E6DB8A");
             t->LocalVar = Hex("#9CDCFE"); t->GlobalVar = Hex("#F0A0C8"); t->EntryFile = Hex("#6CC070");
             t->ErrorText = Hex("#F08A7E"); t->WarningText = Hex("#E8C27A"); t->SuccessText = Hex("#8FD5B4");
             return t;
@@ -86,7 +86,8 @@ namespace Gride { namespace UI {
             t->EditorText = Hex("#1E1F22"); t->LineNumber = Hex("#8A9099"); t->CurrentLine = Hex("#F1F5FB");
             t->ExecLine = Hex("#FFF2B3"); t->Breakpoint = Hex("#C8392B"); t->Bookmark = Hex("#1F7F8C");
             t->Keyword = Hex("#0B57A4"); t->TypeName = Hex("#127E6B"); t->StringLit = Hex("#A1490F"); t->Number = Hex("#2F7D32");
-            t->Comment = Hex("#A3AFA0"); t->Preprocessor = Hex("#7A3E9D"); t->Function = Hex("#6F5A00");
+            // the faint grey of all three outlooks (#A3AFA0 in 1.10.39, #ABABAB in 1.10.40)
+            t->Comment = Hex("#A0A6AD"); t->Preprocessor = Hex("#7A3E9D"); t->Function = Hex("#6F5A00");
             t->LocalVar = Hex("#1F377F"); t->GlobalVar = Hex("#A31574"); t->EntryFile = Hex("#006400");
             t->ErrorText = Hex("#B3261E"); t->WarningText = Hex("#8A5A00"); t->SuccessText = Hex("#1E7A46");
             return t;

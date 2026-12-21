@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
         // "&count" (References, 2026-12-16): every use of the name met there that is the symbol Go to Definition finds
         if (name.size() > 1 && name[0] == '&') {
             const bool member = name.size() > 2 && name[1] == '.';
-            const std::string bare = name.substr(member ? 2 : 1);
+            const std::string bare = index.lookupName(file, name.substr(member ? 2 : 1), line, member);   // `_add` is C's add
             Place p;
             const bool found = index.definition(bare, file, line, p, member);
             std::vector<Reference> refs;
@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
         }
         // ".count": the name after `.` or `->`, a member
         const bool member = name.size() > 1 && name[0] == '.';
-        const std::string bare = member ? name.substr(1) : name;
+        const std::string bare = index.lookupName(file, member ? name.substr(1) : name, line, member);
         Place p;
         const bool found = index.definition(bare, file, line, p, member);
         std::printf("%s:%d %-12s %-10s -> ", file.c_str(), line, name.c_str(), className(index.classify(bare, file, line, member)));

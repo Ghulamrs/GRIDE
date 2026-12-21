@@ -8,16 +8,19 @@
 //  are answered on stdout in cdb's words, so GRIDE's engine drives it as it
 //  drives cdb (toolchain.json's session, dialect "cdb"):
 //
-//    bp [/1] `file:line`   a breakpoint at every address of the line (/1: once); file is a name alone -
-//                          every source of that name - or a path: the one source it names
+//    bp [/1] `file:line` [if cond]   a breakpoint at every address of the line (/1: once), stopping
+//                          only where cond is true (1.8); file is a name alone - the program's own sources
+//                          of that name, the runtime's only where it has none (1.8) - or a path: the one
+//                          source it names
+//    bl                    the breakpoints, each with its condition
 //    bc *                  every breakpoint cleared
 //    g                     run to a breakpoint or the end
 //    p  t  gu              step over a line, into a call, out of the function
 //    .lastevent  ln        what stopped it, and where (file(line), module!function)
 //    k  .frame N           the call stack, a frame chosen for dv and ??
 //    dv [/t /V]            the frame's locals and parameters with types and values
-//    ?? expr  ?? a = v     a value (names, . -> [] * &), an assignment
-//    r  db <addr> L<n>     registers, memory
+//    ?? expr  ?? a = v     a C expression's value, an assignment (1.8: common\debug\Expr.cpp)
+//    r  db <addr> L<n>     registers, memory (the address an expression too: db @rsp, db &x)
 //    .step_filter "pat"    functions a step into does not stop in (module!name, *), or, for a
 //                          pattern with a \ or /, code whose source file's path it matches
 //    .input text           a line for the program's own input, taken at once, even
@@ -64,6 +67,25 @@
 //  break, and at its first frame with source here (the step filter's rules): ln,
 //  dv and ?? answer for that frame. A .break heard while the program is stopped,
 //  or after the move it was meant for ended, is dropped.
+//
+//  Expressions and conditions (1.8, the full-scale audit's D17 and D22): ?? reads
+//  C's expressions through the one evaluator the sim6747/vm6747 shell reads its
+//  own with, common\debug\Expr.cpp - arithmetic, comparisons, logic, casts to
+//  the basic types and to pointers, sizeof, . -> [] * & - over the frame's
+//  variables, the globals, this's members, @rax ... @r15, @rip, @rsp, @rbp, @efl
+//  and memory: alice.balance + 1, a == 25, sizeof(struct account), (char)x. An
+//  object of the program's own type is shown as dv shows it, any other value as
+//  "type value" ("int 1", "char 65('A')"); what cannot be evaluated is "Couldn't
+//  resolve error: " and gdb's words for why. bp ... if cond sets a breakpoint
+//  that stops only where cond, evaluated in the frame it is reached in, is true -
+//  its syntax checked when it is set (a breakpoint whose condition does not parse
+//  is not set), and a condition that cannot be evaluated where it is reached
+//  stops the program, saying why first. db takes an expression for its address.
+//  A bare bp main.c:11 binds the program's own main.c, not the runtime's
+//  start\main.c too: the runtime's sources (under toolchain\Windows\RT\ or
+//  TI\RTS6x\src\, installed under src\runtime\, or a path the step filter
+//  names) are taken only when no other source has that name. Hit counts and data
+//  breakpoints are not part of it (the mending plan's section 5).
 // =============================================================================
 #include <windows.h>
 #include <dbghelp.h>
@@ -78,7 +100,9 @@
 #include <vector>
 #pragma comment(lib, "dbghelp.lib")
 
-#define GRIDE_DBG_VERSION "1.7"
+#include "../../../../common/debug/Expr.h"
+
+#define GRIDE_DBG_VERSION "1.8"
 
 // the mark before the rest of a line whose start was told unfinished: GRIDE joins it to that start
 #define CONTINUED "<<more>>"
@@ -450,6 +474,22 @@ static bool filtered(DWORD64 a, const std::string& file)
     return false;
 }
 
+// GRIDE's runtime's own sources: its build's (...\toolchain\Windows\RT\, ...\toolchain\TI\RTS6x\src\), the copies
+// Setup installs beside gride-dbg (src\runtime\RT\, src\runtime\RTS6x\), and what the step filter's path patterns name
+static bool runtimeSource(const std::string& file)
+{
+    std::string path = file;
+    for (char& c : path) c = c == '/' ? '\\' : static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    static const char* const places[] = { "\\toolchain\\windows\\rt\\", "\\toolchain\\ti\\rts6x\\src\\", "\\src\\runtime\\rt\\", "\\src\\runtime\\rts6x\\" };
+    for (const char* p : places) if (path.find(p) != std::string::npos) return true;
+    for (std::string f : stepFilter) {
+        if (f.find_first_of("\\/") == std::string::npos) continue;
+        for (char& c : f) if (c == '/') c = '\\';
+        if (wildMatch(f.c_str(), path.c_str())) return true;
+    }
+    return false;
+}
+
 // a place a step may stop in: a function of the program whose source is here, not filtered out
 static bool hasSource(DWORD64 a)
 {
@@ -532,7 +572,7 @@ static const char* cvRegisterName(ULONG r)
 struct Patch { BYTE saved = 0; int users = 0; };
 static std::map<DWORD64, Patch> patched;
 
-struct Breakpoint { int id = 0; std::string spec; std::vector<DWORD64> at; bool once = false; };
+struct Breakpoint { int id = 0; std::string spec; std::vector<DWORD64> at; bool once = false; std::string condition; };
 static std::vector<Breakpoint> breakpoints;
 static int nextBreakpoint = 0;
 
@@ -564,7 +604,9 @@ static int breakpointAt(DWORD64 a)
 }
 
 // ---- which of the program's sources a breakpoint's file names -----------------------------------------
-// A name alone is every source of that name, as it was before 1.3. A path is the source whose own path, as
+// A name alone is the program's own sources of that name; GRIDE's runtime's sources of it (start\main.c is the
+// runtime's) only when the program has none (1.8, the full-scale audit's D22: until then a bare main.c:11 bound the
+// user's main.c and the runtime's start\main.c both, and stopped in the start-up). A path is the source whose own path, as
 // the program's lines record it, shares the most names with it counted from the file's back through its
 // folders: a\util.c and b\util.c are two files, and a path the program was not built under (a tree since
 // moved, the runtime's sources installed elsewhere) still finds its file by what is left of it.
@@ -667,10 +709,16 @@ static bool resolve(const std::string& file, DWORD line, std::vector<DWORD64>& a
     std::string leaf = byPath ? file.substr(slash + 1) : file;
     SourceScores scores;
     scores.wanted = file;
-    if (byPath) SymEnumSourceLines(process, exeBase, NULL, leaf.c_str(), 0, 0, onSourceName, &scores);
+    SymEnumSourceLines(process, exeBase, NULL, leaf.c_str(), 0, 0, onSourceName, &scores);
+    // a name alone: the runtime's sources of it are left out where the program has one of its own (1.8, D22)
+    bool ownOnly = false;
+    if (!byPath) {
+        for (const auto& s : scores.score) if (s.second > 0 && !runtimeSource(s.first)) ownOnly = true;
+        if (ownOnly) for (auto& s : scores.score) if (runtimeSource(s.first)) s.second = 0;
+    }
     LineHits h;
     h.to = &at; h.line = line;
-    if (byPath) h.only = &scores;
+    if (byPath || ownOnly) h.only = &scores;
     SymEnumSourceLines(process, exeBase, NULL, leaf.c_str(), 0, 0, onSourceLine, &h);
     if (at.empty() && (h.next != 0 || h.prev != 0)) {
         bool sameFunction = h.next != 0 && h.prev != 0 && symbolAt(h.prevAt).start == symbolAt(h.nextAt).start;
@@ -690,7 +738,7 @@ static bool resolve(const std::string& file, DWORD line, std::vector<DWORD64>& a
         else if (body) at[i] = body;        // the entry's line, at its DbgStart: past the parameters' stores (1.5, D6)
     }
     if (!at.empty()) return true;
-    if (byPath && scores.best > 0) return false;          // its source is known and has no such line
+    if ((byPath || ownOnly) && scores.best > 0) return false;      // its source is known and has no such line
     LONG disp = 0;
     IMAGEHLP_LINE64 l;
     memset(&l, 0, sizeof l);
@@ -963,17 +1011,23 @@ static void dropOnce(int b)
 // ---- the moves -------------------------------------------------------------------------------------
 enum class Stop { Line, Breakpoint, Entry, Exit, Crash, NoSource, Caught, Paused };      // Caught: the moves' own (runToAny); Paused: Break All's (1.7)
 static int hitBreakpoint = -1;
+static bool conditionHolds(int b);
 
-// on from where it stands until a breakpoint, the end or a crash
+// on from where it stands until a breakpoint, the end or a crash; a breakpoint whose condition is false is stepped
+// over and the run goes on (1.8)
 static Stop runOn()
 {
-    if (patched.count(context().Rip)) {
-        Event e = singleStep();
-        if (e == Event::Exit) return Stop::Exit;
-        if (e == Event::Crash) return Stop::Crash;
-        if (patched.count(context().Rip) && breakpointAt(context().Rip) >= 0) { hitBreakpoint = breakpointAt(context().Rip); return Stop::Breakpoint; }
-    }
     for (;;) {
+        if (patched.count(context().Rip)) {
+            Event e = singleStep();
+            if (e == Event::Exit) return Stop::Exit;
+            if (e == Event::Crash) return Stop::Crash;
+            int b = patched.count(context().Rip) ? breakpointAt(context().Rip) : -1;
+            if (b >= 0) {
+                if (conditionHolds(b)) { hitBreakpoint = b; return Stop::Breakpoint; }
+                continue;
+            }
+        }
         resume();
         freeRun = true;
         Event e = waitEvent();
@@ -983,7 +1037,7 @@ static Stop runOn()
         if (e == Event::Crash) return Stop::Crash;
         if (e == Event::Breakpoint && patched.count(eventAddress)) {
             int b = arrivedAtBreakpoint();
-            if (b >= 0) { hitBreakpoint = b; return Stop::Breakpoint; }
+            if (b >= 0 && conditionHolds(b)) { hitBreakpoint = b; return Stop::Breakpoint; }
             continue;
         }
         if (e == Event::Breakpoint) return Stop::NoSource;      // a DebugBreak of the program's own
@@ -1017,7 +1071,7 @@ static Stop runToAny(const std::vector<Target>& targets)
         bool reached = false;
         for (const Target& t : targets) if (t.at == eventAddress && c.Rsp >= t.rspFrom) reached = true;
         if (reached) { result = Stop::Line; break; }
-        if (b >= 0) { hitBreakpoint = b; result = Stop::Breakpoint; break; }
+        if (b >= 0 && conditionHolds(b)) { hitBreakpoint = b; result = Stop::Breakpoint; break; }
         if (caughtAt(eventAddress, c)) { result = Stop::Caught; break; }
         // a target in a deeper call, or another temporary: over it and on
         Event s = singleStep();
@@ -1236,7 +1290,7 @@ static Stop step(bool into)
         if (getenv("GRIDE_DBG_TRACE")) fprintf(stderr, "[step %s rip %llx rsp %llx -> rip %llx rsp %llx call %d]\n", into ? "t" : "p", before.Rip, before.Rsp, k.Rip, k.Rsp, wasCall(before, k) ? 1 : 0);
         if (wasCall(before, k)) {
             if (getenv("GRIDE_DBG_TRACE")) fprintf(stderr, "[call %s source %d line %d]\n", where(k.Rip).c_str(), hasSource(k.Rip) ? 1 : 0, lineAt(k.Rip).ok ? 1 : 0);
-            if (breakpointAt(k.Rip) >= 0) { hitBreakpoint = breakpointAt(k.Rip); return Stop::Breakpoint; }
+            if (breakpointAt(k.Rip) >= 0 && conditionHolds(breakpointAt(k.Rip))) { hitBreakpoint = breakpointAt(k.Rip); return Stop::Breakpoint; }
             if (into && hasSource(k.Rip)) {
                 // into the function: on through its prologue to its first statement, as an IDE shows a step into;
                 // a function all on one line stays on that line
@@ -1883,23 +1937,89 @@ static std::string valueOf(const Variable& v, bool compact)
     return formatValue(v.type, v.at, 0, compact);
 }
 
-// ---- ?? expressions: names, . -> [] * & ( ), numbers --------------------------------------------------
-struct Value { DWORD64 mod = 0; ULONG type = 0; DWORD64 at = 0; bool addressOf = false; bool isNumber = false; long long number = 0; bool ok = false; std::string error; };
+// ---- ?? expressions, breakpoints' conditions, db's address: common\debug\Expr.cpp over the program (1.8) -------
+// The one C evaluator the sim6747/vm6747 shell reads its print and break ... if with (the full-scale audit's D17):
+// arithmetic, comparisons, logic, casts to the basic types and to pointers, sizeof, . -> [] * &, over the frame's
+// locals and parameters, the program's globals, the members of this, @rax ... @r15, @rip, @rsp, @rbp and @efl, and
+// the program's memory. Until 1.7 ?? took names, . -> [] * & and numbers only: a == 25 was "Syntax error".
+namespace expr = gride::expr;
 
-struct Parser {
-    std::string s;
-    size_t i = 0;
-    void space() { while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++; }
-    bool eat(const char* t) { space(); size_t n = strlen(t); if (s.compare(i, n, t) == 0) { i += n; return true; } return false; }
-    std::string ident() {
-        space();
-        size_t a = i;
-        while (i < s.size() && (isalnum(static_cast<unsigned char>(s[i])) || s[i] == '_' || s[i] == ':')) i++;
-        return s.substr(a, i - a);
+static expr::Model exprModel()
+{
+    expr::Model m;
+    m.pointerSize = 8; m.longSize = 4; m.longDoubleSize = 8; m.sizeTSize = 8; m.charSigned = true;
+    return m;
+}
+
+// the evaluator's type for one of the PDB's: hosted, so that a value of it is shown by formatValue as dv shows it
+static std::map<std::pair<DWORD64, ULONG>, expr::TypeRef> exprTypes;
+
+static expr::TypeRef typeFrom(DWORD64 mod, ULONG t)
+{
+    const std::pair<DWORD64, ULONG> key(mod, t);
+    std::map<std::pair<DWORD64, ULONG>, expr::TypeRef>::const_iterator known = exprTypes.find(key);
+    if (known != exprTypes.end()) return known->second;
+    std::shared_ptr<expr::Type> made = std::make_shared<expr::Type>();
+    exprTypes[key] = made;
+    typeModule = mod;
+    made->name = typeName(t);
+    made->size = lengthOf(t);
+    switch (tagOf(t)) {
+    case TagTypedef: {
+        const std::string name = made->name;
+        expr::TypeRef to = typeFrom(mod, targetOf(t));
+        *made = *to;
+        made->name = name;
+        break;
     }
-};
+    case TagBase: {
+        DWORD bt = 0;
+        SymGetTypeInfo(process, mod, t, TI_GET_BASETYPE, &bt);
+        made->kind = expr::Type::Integer;
+        if (bt == 1) made->kind = expr::Type::Void;
+        else if (bt == 8) { made->kind = expr::Type::Real; made->isSigned = true; }
+        else if (bt == 10) made->kind = expr::Type::Bool;
+        else if (bt == 2 || bt == 6 || bt == 13 || bt == 31) { made->isSigned = true; made->isChar = made->size == 1; }
+        else if (bt == 7 || bt == 14 || bt == 34) made->isChar = made->size == 1;
+        break;
+    }
+    case TagPointer: {
+        made->kind = expr::Type::Pointer;
+        made->size = 8;
+        made->isReference = isReference(t);
+        expr::TypeRef to = typeFrom(mod, targetOf(t));
+        made->target = to;
+        break;
+    }
+    case TagArray: {
+        DWORD count = 0;
+        SymGetTypeInfo(process, mod, t, TI_GET_COUNT, &count);
+        made->kind = expr::Type::Array;
+        made->count = count;
+        expr::TypeRef to = typeFrom(mod, targetOf(t));
+        made->target = to;
+        break;
+    }
+    case TagUDT: made->kind = expr::Type::Record; break;
+    case TagEnum: made->kind = expr::Type::Enum; made->isSigned = true; break;
+    case TagFunctionType: made->kind = expr::Type::Function; break;
+    default: made->kind = expr::Type::Other; break;
+    }
+    made->hosted = true; made->host = t; made->hostModule = mod;
+    typeModule = mod;
+    return made;
+}
 
-static Value fail(const std::string& why) { Value v; v.error = why; return v; }
+// a type's name as dv and ?? say it: the PDB's for its own, int64 for long long
+static std::string cdbName(const expr::TypeRef& t)
+{
+    if (!t) return "?";
+    if (t->hosted) { typeModule = t->hostModule; return typeName(static_cast<ULONG>(t->host)); }
+    if (t->kind == expr::Type::Pointer && t->target) return cdbName(t->target) + " *";
+    if (t->name == "long long") return "int64";
+    if (t->name == "unsigned long long") return "unsigned int64";
+    return t->name;
+}
 
 static bool memberOf(ULONG udt, const std::string& name, ULONG& type, DWORD& offset)
 {
@@ -1916,194 +2036,193 @@ static bool memberOf(ULONG udt, const std::string& name, ULONG& type, DWORD& off
     return false;
 }
 
-// a reference's value is what it refers to: x of "x[]: real" passed by reference is the array
-static Value referent(Value v)
-{
-    if (!v.ok || v.isNumber || v.addressOf) return v;
-    typeModule = v.mod;
-    ULONG t = plain(v.type);
-    if (isReference(t)) { v.at = peek64(v.at); v.type = targetOf(t); }
-    return v;
-}
+// the program as the evaluator asks for it, in the frame .frame chose (frame 0 for a breakpoint's condition)
+class Program : public expr::Host {
+public:
+    explicit Program(const std::string& text = std::string()) : text_(text) {}
 
-static Value lookup(const std::string& name)
-{
-    std::vector<Variable> vs = localsOf(currentFrame, name.c_str());
-    if (!vs.empty()) {
-        if (vs[0].away) return fail("Couldn't resolve error: " + name + " is <optimised away> here");
-        Value v; v.mod = vs[0].mod; v.type = vs[0].type; v.at = vs[0].at; v.ok = true;
-        if (vs[0].inRegister) v.at = holdRegister(cvRegister(frameNow().c, vs[0].reg));     // shown by its type (1.5)
-        return referent(v);
-    }
-    char buffer[sizeof(SYMBOL_INFO) + 1024];
-    SYMBOL_INFO* sym = reinterpret_cast<SYMBOL_INFO*>(buffer);
-    memset(buffer, 0, sizeof buffer);
-    sym->SizeOfStruct = sizeof(SYMBOL_INFO);
-    sym->MaxNameLen = 1023;
-    if (SymFromName(process, name.c_str(), sym) && sym->TypeIndex) { Value v; v.mod = sym->ModBase; v.type = sym->TypeIndex; v.at = sym->Address; v.ok = true; return v; }
-    // a member of *this, as a member function sees it
-    std::vector<Variable> self = localsOf(currentFrame, "this");
-    if (!self.empty() && !self[0].away) {
-        typeModule = self[0].mod;
-        DWORD64 obj = self[0].inRegister ? cvRegister(frameNow().c, self[0].reg) : peek64(self[0].at);
-        ULONG t; DWORD off;
-        if (memberOf(targetOf(plain(self[0].type)), name, t, off)) { Value v; v.mod = self[0].mod; v.type = t; v.at = obj + off; v.ok = true; return v; }
-    }
-    // no local, parameter, global or member of this here: what a watch of another function's variable says
-    return fail("Couldn't resolve error: not in scope here");
-}
+    expr::Model model() const override { return exprModel(); }
 
-static Value unary(Parser& p);
-
-// an index's number: a literal, or a variable's value
-static long long integerOf(const Value& v)
-{
-    if (v.isNumber) return v.number;
-    typeModule = v.mod;
-    size_t n = static_cast<size_t>(lengthOf(plain(v.type)));
-    if (n == 0 || n > 8) return 0;
-    BYTE b[8] = { 0 };
-    readMemory(v.at, b, n);
-    return signedOf(b, n);
-}
-
-static Value postfix(Parser& p, Value v)
-{
-    for (;;) {
-        if (!v.ok) return v;
-        typeModule = v.mod;
-        if (p.eat("->")) {
-            ULONG t = plain(v.type);
-            if (tagOf(t) != TagPointer) return fail("Couldn't resolve error: '->' on a value that is not a pointer");
-            DWORD64 obj = peek64(v.at);
-            std::string m = p.ident();
-            ULONG mt; DWORD off;
-            if (!memberOf(targetOf(t), m, mt, off)) return fail("Couldn't resolve error: " + typeName(plain(targetOf(t))) + " has no member " + m);
-            v.type = mt; v.at = obj + off;
-            v = referent(v);
+    // a local or parameter of the frame (one the compiler keeps in a register too, read through holdRegister), a
+    // global, a member of *this as a member function sees it
+    bool variable(const std::string& name, expr::Value& got) override
+    {
+        std::vector<Variable> vs = localsOf(currentFrame, name.c_str());
+        if (!vs.empty()) {
+            if (vs[0].away) { got.error = name + " is <optimised away> here"; return false; }
+            got.lvalue = true;
+            got.type = typeFrom(vs[0].mod, vs[0].type);
+            if (vs[0].inRegister) { got.held = true; got.address = holdRegister(cvRegister(frameNow().c, vs[0].reg)); }
+            else got.address = vs[0].at;
+            return true;
         }
-        else if (p.eat(".")) {
-            std::string m = p.ident();
-            ULONG mt; DWORD off;
-            if (!memberOf(v.type, m, mt, off)) return fail("Couldn't resolve error: " + typeName(plain(v.type)) + " has no member " + m);
-            v.type = mt; v.at += off;
-            v = referent(v);
+        char buffer[sizeof(SYMBOL_INFO) + 1024];
+        SYMBOL_INFO* sym = reinterpret_cast<SYMBOL_INFO*>(buffer);
+        memset(buffer, 0, sizeof buffer);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 1023;
+        if (SymFromName(process, name.c_str(), sym) && sym->TypeIndex) {
+            got.lvalue = true; got.type = typeFrom(sym->ModBase, sym->TypeIndex); got.address = sym->Address;
+            return true;
         }
-        else if (p.eat("[")) {
-            Value index = unary(p);
-            if (!p.eat("]")) return fail("Syntax error: ']' expected");
-            if (!index.ok) return index;
-            long long k = integerOf(index);
-            typeModule = v.mod;
-            ULONG t = plain(v.type);
-            // a Shalimar array's element, and a cpp11 vector's, string's or initializer_list's, as the language indexes them
-            {
-                ULONG el = 0;
-                DWORD countAt = 0, dataAt = 0;
-                DWORD64 first = 0;
-                unsigned long long count = 0;
-                bool shalimar = tagOf(t) == TagPointer && shalimarArray(targetOf(t), el, countAt, dataAt);
-                if (shalimar) first = peek64(peek64(v.at) + dataAt);
-                if (shalimar || container(t, v.at, el, first, count) != Holds::Nothing) {
-                    v.type = el; v.at = first + static_cast<DWORD64>(k * static_cast<long long>(lengthOf(plain(el))));
-                    continue;
-                }
+        std::vector<Variable> self = localsOf(currentFrame, "this");
+        if (!self.empty() && !self[0].away) {
+            typeModule = self[0].mod;
+            DWORD64 obj = self[0].inRegister ? cvRegister(frameNow().c, self[0].reg) : peek64(self[0].at);
+            ULONG t; DWORD off;
+            if (memberOf(targetOf(plain(self[0].type)), name, t, off)) {
+                got.lvalue = true; got.type = typeFrom(self[0].mod, t); got.address = obj + off;
+                return true;
             }
-            ULONG el = targetOf(t);
-            DWORD64 base = tagOf(t) == TagPointer ? peek64(v.at) : v.at;
-            if (tagOf(t) != TagPointer && tagOf(t) != TagArray) return fail("Couldn't resolve error: '[]' on a value that is not an array");
-            v.type = el; v.at = base + static_cast<DWORD64>(k * static_cast<long long>(lengthOf(plain(el))));
         }
-        else return v;
+        // no local, parameter, global or member of this here: what a watch of another function's variable says
+        got.error = name == text_ ? "not in scope here" : name + " is not in scope here";
+        return false;
     }
-}
 
-static Value primary(Parser& p)
+    // @rax ... @r15, @rip, @rsp, @rbp, @efl: the selected frame's, an unsigned int64
+    bool registerNamed(const std::string& name, expr::Value& got) override
+    {
+        std::string n = name;
+        for (char& ch : n) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        const CONTEXT& c = frameNow().c;
+        static const char* const names[] = { "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
+        DWORD64 v = 0;
+        bool found = false;
+        for (ULONG r = 0; r < 16 && !found; r++) if (n == names[r]) { v = cvRegister(c, 328 + r); found = true; }
+        if (n == "rip") { v = c.Rip; found = true; }
+        if (n == "efl") { v = c.EFlags; found = true; }
+        if (!found) return false;
+        got.type = expr::basicType("unsigned long long", exprModel());
+        got.bits = v;
+        return true;
+    }
+
+    // struct account, account, a typedef's name, a class's
+    expr::TypeRef typeNamed(const std::string& name) override
+    {
+        std::string n = name;
+        for (const char* tag : { "struct ", "class ", "union ", "enum " })
+            if (n.compare(0, strlen(tag), tag) == 0) { n = trim(n.substr(strlen(tag))); break; }
+        char buffer[sizeof(SYMBOL_INFO) + 1024];
+        SYMBOL_INFO* sym = reinterpret_cast<SYMBOL_INFO*>(buffer);
+        memset(buffer, 0, sizeof buffer);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 1023;
+        if (!SymGetTypeFromName(process, exeBase, n.c_str(), sym) || !sym->TypeIndex) return nullptr;
+        return typeFrom(sym->ModBase ? sym->ModBase : exeBase, sym->TypeIndex);
+    }
+
+    bool member(const expr::Type& record, const std::string& name, uint64_t& offset, expr::TypeRef& type) override
+    {
+        if (!record.hosted) return false;
+        typeModule = record.hostModule;
+        ULONG mt = 0; DWORD off = 0;
+        if (!memberOf(static_cast<ULONG>(record.host), name, mt, off)) return false;
+        offset = off;
+        type = typeFrom(record.hostModule, mt);
+        return true;
+    }
+
+    // the program's own bytes, where a breakpoint is planted too (as sayStop shows them)
+    bool read(uint64_t address, void* to, size_t n) override
+    {
+        if (!readMemory(address, to, n)) return false;
+        for (size_t i = 0; i < n; i++) {
+            std::map<DWORD64, Patch>::const_iterator p = patched.find(address + i);
+            if (p != patched.end()) static_cast<BYTE*>(to)[i] = p->second.saved;
+        }
+        return true;
+    }
+
+    // a Shalimar array's element, and a cpp11 vector's, string's or initializer_list's, as the language indexes them
+    bool element(const expr::Value& base, int64_t index, expr::Value& got) override
+    {
+        if (!base.lvalue || !base.type || !base.type->hosted) return false;
+        typeModule = base.type->hostModule;
+        ULONG t = plain(static_cast<ULONG>(base.type->host));
+        ULONG el = 0;
+        DWORD countAt = 0, dataAt = 0;
+        DWORD64 first = 0;
+        unsigned long long count = 0;
+        bool shalimar = tagOf(t) == TagPointer && shalimarArray(targetOf(t), el, countAt, dataAt);
+        if (shalimar) first = peek64(peek64(base.address) + dataAt);
+        if (!shalimar && container(t, base.address, el, first, count) == Holds::Nothing) return false;
+        got.lvalue = true;
+        got.type = typeFrom(base.type->hostModule, el);
+        got.address = first + static_cast<DWORD64>(index * static_cast<long long>(lengthOf(plain(el))));
+        return true;
+    }
+
+private:
+    std::string text_;
+};
+
+static std::string couldNot(const expr::Value& v) { return "Couldn't resolve error: " + v.error; }
+
+// ?? x's answer: "type value" - an object of the program's own type as dv shows it, any other value as cdb's ?? shows
+// a number ("int 26", "char 65('A')", "unsigned int64 32", "struct account * 0x...")
+static std::string shown(const expr::Value& v, expr::Host& host)
 {
-    p.space();
-    if (p.eat("(")) {
-        Value v = unary(p);
-        if (!p.eat(")")) return fail("Syntax error: ')' expected");
-        return postfix(p, v);
+    if (!v.ok) return couldNot(v);
+    if (v.lvalue && v.type && v.type->hosted) {
+        typeModule = v.type->hostModule;
+        ULONG t = static_cast<ULONG>(v.type->host);
+        return typeName(t) + " " + formatValue(t, v.address, 0, true);
     }
-    if (p.i < p.s.size() && (isdigit(static_cast<unsigned char>(p.s[p.i])) || p.s[p.i] == '-')) {
-        char* end = NULL;
-        const char* from = p.s.c_str() + p.i;
-        long long n = (strncmp(from, "0n", 2) == 0) ? strtoll(from + 2, &end, 10) : strtoll(from, &end, 0);
-        p.i = static_cast<size_t>(end - p.s.c_str());
-        Value v; v.isNumber = true; v.number = n; v.ok = true;
-        return v;
-    }
-    std::string name = p.ident();
-    if (name.empty()) return fail("Syntax error in '" + p.s + "'");
-    return postfix(p, lookup(name));
+    expr::Value r = expr::load(v, host);
+    if (!r.ok) return couldNot(r);
+    if (r.lvalue) return cdbName(r.type) + " {...}";
+    if (r.type->kind == expr::Type::Pointer) return cdbName(r.type) + " " + pointerText(r.bits);
+    return cdbName(r.type) + " " + expr::text(r, true);
 }
 
-static Value unary(Parser& p)
+static std::string evaluated(const std::string& text)
 {
-    if (p.eat("*")) {
-        Value v = unary(p);
-        if (!v.ok) return v;
-        typeModule = v.mod;
-        ULONG t = plain(v.type);
-        if (tagOf(t) == TagPointer) { v.at = peek64(v.at); v.type = targetOf(t); return v; }
-        if (tagOf(t) == TagArray) { v.type = targetOf(t); return v; }
-        return fail("Couldn't resolve error: '*' on a value that is not a pointer");
-    }
-    if (p.eat("&")) {
-        Value v = unary(p);
-        if (!v.ok || v.isNumber) return v.ok ? fail("Couldn't resolve error: '&' of a number") : v;
-        v.addressOf = true;
-        return v;
-    }
-    return primary(p);
+    Program program(trim(text));
+    return shown(expr::evaluate(text, program), program);
 }
 
-static Value evaluate(const std::string& text)
-{
-    Parser p;
-    p.s = text;
-    Value v = unary(p);
-    p.space();
-    if (v.ok && p.i < p.s.size()) return fail("Syntax error in '" + text + "'");
-    return v;
-}
-
-static std::string shown(const Value& v)
-{
-    if (v.isNumber) return "int64 " + std::to_string(v.number);
-    typeModule = v.mod;
-    if (v.addressOf) return typeName(v.type) + " * " + pointerText(v.at);
-    return typeName(v.type) + " " + formatValue(v.type, v.at, 0, true);
-}
-
+// ?? a = v: v any expression, converted to a's type as C converts it (until 1.7 a number, a character or true/false)
 static std::string assign(const std::string& left, const std::string& right)
 {
-    Value l = evaluate(left);
-    if (!l.ok) return l.error;
-    if (l.isNumber || l.addressOf) return "Couldn't resolve error: not an lvalue";
-    if (l.at >= kHeldBase) return "Couldn't resolve error: a variable the compiler keeps in a register is not set here";
-    typeModule = l.mod;
-    ULONG t = plain(l.type);
-    DWORD tag = tagOf(t);
-    size_t n = static_cast<size_t>(lengthOf(t));
-    std::string r = trim(right);
+    Program program(trim(left));
+    expr::Value l = expr::evaluate(left, program);
+    if (!l.ok) return couldNot(l);
+    if (!l.lvalue) return "Couldn't resolve error: not an lvalue";
+    if (l.held) return "Couldn't resolve error: a variable the compiler keeps in a register is not set here";
+    const expr::Type::Kind k = l.type->kind;
+    if (k != expr::Type::Integer && k != expr::Type::Bool && k != expr::Type::Real && k != expr::Type::Enum && k != expr::Type::Pointer)
+        return "Couldn't resolve error: only a number, a pointer or an enum can be set here";
+    expr::Value r = expr::evaluate(trim(right), program);
+    if (!r.ok) return couldNot(r);
+    expr::Value c = expr::convert(r, l.type, program);
+    if (!c.ok) return couldNot(c);
+    size_t n = static_cast<size_t>(l.type->size);
     BYTE b[8] = { 0 };
-    if (tag == TagBase) {
-        DWORD bt = 0;
-        SymGetTypeInfo(process, typeModule, t, TI_GET_BASETYPE, &bt);
-        if (bt == 8) {
-            double d = strtod(r.c_str(), NULL);
-            if (n == 4) { float f = static_cast<float>(d); memcpy(b, &f, 4); } else memcpy(b, &d, 8);
-        }
-        else if (bt == 10) { b[0] = (r == "true" || (r != "false" && strtoll(r.c_str(), NULL, 0) != 0)) ? 1 : 0; }
-        else if (r.size() == 3 && r[0] == '\'' && r[2] == '\'') b[0] = static_cast<BYTE>(r[1]);
-        else { Value rv = evaluate(r); long long k = rv.isNumber ? rv.number : 0; if (!rv.isNumber) return rv.ok ? "Couldn't resolve error: a number is expected" : rv.error; memcpy(b, &k, n < 8 ? n : 8); }
-    }
-    else if (tag == TagPointer || tag == TagEnum) { Value rv = evaluate(r); if (!rv.isNumber) return "Couldn't resolve error: a number is expected"; memcpy(b, &rv.number, n < 8 ? n : 8); }
-    else return "Couldn't resolve error: only a number, a pointer or an enum can be set here";
-    if (n == 0 || n > 8 || !writeMemory(l.at, b, n)) return "Couldn't resolve error: memory not writable";
-    return shown(l);
+    if (k == expr::Type::Real && n == 4) { float f = static_cast<float>(c.real); memcpy(b, &f, 4); }
+    else if (k == expr::Type::Real) memcpy(b, &c.real, 8);
+    else for (size_t i = 0; i < n && i < 8; i++) b[i] = static_cast<BYTE>(c.bits >> (8 * i));
+    if (n == 0 || n > 8 || !writeMemory(l.address, b, n)) return "Couldn't resolve error: memory not writable";
+    return shown(l, program);
+}
+
+// whether breakpoint b, reached now, stops the program: always, with no condition; else where its condition is true in
+// the frame it is in - or cannot be evaluated there, which is said first (as gdb stops on such a condition)
+static bool conditionHolds(int b)
+{
+    const Breakpoint& bp = breakpoints[static_cast<size_t>(b)];
+    if (bp.condition.empty()) return true;
+    forgetFrames();
+    Program program;
+    expr::Value v = expr::evaluate(bp.condition, program);
+    bool yes = false;
+    std::string why;
+    const bool known = expr::truth(v, program, yes, why);
+    forgetFrames();
+    if (known) return yes;
+    say("Breakpoint %d's condition %s could not be evaluated: %s\n", bp.id, bp.condition.c_str(), (v.ok ? why : v.error).c_str());
+    return true;
 }
 
 // ---- the answers ------------------------------------------------------------------------------------
@@ -2186,11 +2305,23 @@ static void sayMemory(const std::string& args)
     if (l != std::string::npos) { count = strtoull(a.c_str() + l + 2, NULL, 0); a = trim(a.substr(0, l)); }
     std::string digits;
     for (char ch : a) if (ch != '`') digits += ch;
-    DWORD64 at = strtoull(digits.c_str(), NULL, 16);
+    char* end = NULL;
+    DWORD64 at = strtoull(digits.c_str(), &end, 16);
+    if (digits.empty() || (end && *end != '\0')) {
+        // an expression (1.8, D22): db @rsp, db &x, db p->name, db @rbp-0x20
+        if (exited) { sayLine("No runnable debuggees"); return; }
+        Program program;
+        expr::Value v = expr::evaluate(a, program);
+        long long n = 0;
+        if (!v.ok) { say("Couldn't resolve error at '%s': %s\n", a.c_str(), v.error.c_str()); return; }
+        if (!expr::integer(v, program, n)) { say("Couldn't resolve error at '%s': not an address\n", a.c_str()); return; }
+        at = static_cast<DWORD64>(n);
+    }
     for (unsigned long long row = 0; row < count; row += 16) {
         BYTE b[16];
         size_t n = static_cast<size_t>(count - row < 16 ? count - row : 16);
         if (!readMemory(at + row, b, n)) { say("%s  ?? ?? ?? ??\n", hex64(at + row).c_str()); return; }
+        for (size_t i = 0; i < n; i++) { auto p = patched.find(at + row + i); if (p != patched.end()) b[i] = p->second.saved; }   // not a breakpoint's int 3 (1.8)
         std::string hex, text;
         for (size_t i = 0; i < n; i++) {
             char x[8];
@@ -2294,16 +2425,36 @@ static void setBreakpoint(const std::string& args)
     std::string a = trim(args);
     bool once = false;
     if (a.compare(0, 2, "/1") == 0) { once = true; a = trim(a.substr(2)); }
+    // the condition (1.8): after the line's number (and its closing `), "if" and an expression
+    std::string condition;
+    bool conditional = false;
+    for (size_t c = a.find(':'); c != std::string::npos && !conditional; c = a.find(':', c + 1)) {
+        size_t d = c + 1;
+        while (d < a.size() && isdigit(static_cast<unsigned char>(a[d]))) d++;
+        if (d == c + 1) continue;
+        if (d < a.size() && a[d] == '`') d++;
+        if (d >= a.size() || (a[d] != ' ' && a[d] != '\t')) continue;
+        std::string rest = trim(a.substr(d));
+        if (rest != "if" && rest.compare(0, 3, "if ") != 0 && rest.compare(0, 3, "if\t") != 0) continue;
+        conditional = true;
+        condition = trim(rest.substr(2));
+        a = trim(a.substr(0, d));
+    }
     std::string spec;
     for (char ch : a) if (ch != '`') spec += ch;
     size_t colon = spec.rfind(':');
     if (colon == std::string::npos || colon == 0) { say("Couldn't resolve error at '%s'\n", spec.c_str()); return; }
     std::string file = spec.substr(0, colon);
     DWORD line = static_cast<DWORD>(strtoul(spec.c_str() + colon + 1, NULL, 10));
+    if (conditional) {
+        std::string bad = condition.empty() ? std::string("a condition is wanted after if") : expr::syntaxError(condition);
+        if (!bad.empty()) { say("Couldn't resolve error at '`%s`': %s\n", spec.c_str(), bad.c_str()); return; }
+    }
     Breakpoint b;
     b.id = nextBreakpoint++;
     b.spec = spec;
     b.once = once;
+    b.condition = condition;
     if (!resolve(file, line, b.at)) { say("Couldn't resolve error at '`%s`'\n", spec.c_str()); return; }
     std::string note = inlinedNote(b.at, line);
     if (note.compare(0, 5, "line ") == 0 && note.find("no code of its own") != std::string::npos) {
@@ -2395,8 +2546,10 @@ static const char* const usage =
     "  -y <dir>     where the program's .pdb is, when it is not beside the program\n"
     "  --version    the version;  --help  this text\n"
     "commands:\n"
-    "  bp [/1] `file:line`   a breakpoint at the line (/1: once)     bl  the breakpoints   bc *  clear them\n"
-    "                        file: a name alone (every source of that name), or a path (the one it names)\n"
+    "  bp [/1] `file:line` [if cond]  a breakpoint at the line (/1: once), stopping only where cond holds\n"
+    "                        file: a name alone (the program's own sources of that name; the runtime's only\n"
+    "                        where it has none), or a path (the one it names)\n"
+    "  bl  bc *              the breakpoints, with their conditions; clear them\n"
     "  g                     run to a breakpoint or the end\n"
     "  p  t  gu              step over a line, into a call, out of the function\n"
     "                        (stopped on an exception the program does not handle, each ends it, its exit code\n"
@@ -2404,8 +2557,9 @@ static const char* const usage =
     "                        was thrown, and the what() text the object stores - read, not called)\n"
     "  k  .frame N           the call stack; a frame for dv and ??\n"
     "  dv [/t /V]            the frame's locals and parameters, with types and values\n"
-    "  ?? expr   ?? a = v    a value (names, . -> [] * &); an assignment\n"
-    "  r   db <addr> L<n>    the registers; memory\n"
+    "  ?? expr   ?? a = v    a C expression's value - names, numbers, + - * / % << >> < == != && || ! ?:,\n"
+    "                        casts, sizeof, . -> [] * &, @rsp and the other registers; an assignment\n"
+    "  r   db <addr> L<n>    the registers; memory (the address an expression too: db @rsp)\n"
     "  .lastevent  ln        what stopped the program, and where\n"
     "  .step_filter \"pat;..\" functions (module!name, *) or source paths a step into does not stop in\n"
     "  .input text           a line for the program's own input\n"
@@ -2414,6 +2568,7 @@ static const char* const usage =
     "  q                     end the program and the session\n"
     "example:\n"
     "  bp `main.cpp:12`\n"
+    "  bp `main.cpp:20` if i == 7\n"
     "  g\n"
     "  dv /t\n"
     "  q\n";
@@ -2469,7 +2624,7 @@ int main(int argc, char** argv)
         else if (exited && (cmd == "g" || cmd == "p" || cmd == "t" || cmd == "gu")) sayLine("No runnable debuggees");
         else if (word == "bp" || word == "bu" || word == "bm") setBreakpoint(rest);
         else if (word == "bc") clearBreakpoints();
-        else if (word == "bl") { for (const Breakpoint& b : breakpoints) say(" %d e %s%s\n", b.id, b.spec.c_str(), b.once ? " (once)" : ""); }
+        else if (word == "bl") { for (const Breakpoint& b : breakpoints) say(" %d e %s%s%s%s\n", b.id, b.spec.c_str(), b.once ? " (once)" : "", b.condition.empty() ? "" : " if ", b.condition.c_str()); }
         else if (cmd == "g") { moveLine = takenLines - 1; sayStop(runOn()); }
         else if (cmd == "p") { moveLine = takenLines - 1; sayStop(step(false)); }
         else if (cmd == "t") { moveLine = takenLines - 1; sayStop(step(true)); }
@@ -2489,7 +2644,7 @@ int main(int argc, char** argv)
             size_t eq = rest.find('=');
             bool isAssign = eq != std::string::npos && (eq + 1 >= rest.size() || rest[eq + 1] != '=') && (eq == 0 || (rest[eq - 1] != '!' && rest[eq - 1] != '<' && rest[eq - 1] != '>'));
             if (isAssign) sayLine(assign(trim(rest.substr(0, eq)), rest.substr(eq + 1)));
-            else { Value v = evaluate(rest); sayLine(v.ok ? shown(v) : v.error); }
+            else sayLine(evaluated(rest));
         }
         else if (cmd == "r") { if (exited) sayLine("No runnable debuggees"); else sayRegisters(); }
         else if (word == "db") sayMemory(rest);

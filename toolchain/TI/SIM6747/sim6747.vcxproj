@@ -52,6 +52,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\..\common\debug\Expr.cpp" />
     <ClCompile Include="src\Asm.cpp" />
     <ClCompile Include="src\C6xCpu.cpp" />
     <ClCompile Include="src\C6xDecode.cpp" />
@@ -64,6 +65,7 @@
     <ClCompile Include="src\C6xMem.cpp" />
     <ClCompile Include="src\Cpu.cpp" />
     <ClCompile Include="src\Debug.cpp" />
+    <ClCompile Include="src\Demangle.cpp" />
     <ClCompile Include="src\DebugC6x.cpp" />
     <ClCompile Include="src\DebugVm.cpp" />
     <ClCompile Include="src\Isa.cpp" />

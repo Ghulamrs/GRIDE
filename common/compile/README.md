@@ -12,7 +12,7 @@ is its step 2. **Black and Grey build through the block** (steps 3 and 4, 2026-1
 | `compile.vcxproj` | builds `compile.dll` (native, `/MD`) |
 | `plan\` | `gride-plan.exe`, the command-line front end and the DLL's first user |
 | `tests\` | `compile-tests.exe` and `run-examples.ps1` |
-| `census\` | step 1: what the three outlooks ran before the block existed - the ground truth the plans are set against |
+| `census\` | step 1: what the three outlooks ran before the block existed - the ground truth the plans are set against; Black's record is kept |
 
 ## The sources
 

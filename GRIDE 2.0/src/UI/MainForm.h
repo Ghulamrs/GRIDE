@@ -81,6 +81,7 @@ namespace Gride
             GrideProject::Said = gcnew Action<String^>(this, &MainForm::EnqueueOutput);
             msgQueue = gcnew ConcurrentQueue<BuildMessage^>();
             breakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
+            conditions = BreakConditions::Make();
             debugger = nullptr;
             stoppedIn = nullptr;
             debugAtEntry = false;
@@ -241,6 +242,7 @@ namespace Gride
         // ---- the debugger (R10): the session, the breakpoints shared with the editors and the engine, the panes
         DebugEngine^ debugger;
         Dictionary<String^, SortedSet<int>^>^ breakpoints;
+        Dictionary<String^, String^>^ conditions;    // their conditions (WP3.3): BreakConditions::Key(file, line) -> the condition
         CodeEditor^ stoppedIn;                 // the editor showing the stop's arrow
         LocalsPane^ localsPane;
         WatchPane^ watchPane;
@@ -479,6 +481,7 @@ namespace Gride
             breakpointsPane = gcnew BreakpointsPane();
             breakpointsPane->Navigate += gcnew NavigateHandler(this, &MainForm::OnBreakpointNavigate);
             breakpointsPane->RemoveRequested += gcnew NavigateHandler(this, &MainForm::OnBreakpointRemove);
+            breakpointsPane->ConditionRequested += gcnew NavigateHandler(this, &MainForm::OnBreakpointCondition);
             pageLocals = AddPanePage("Locals", localsPane);
             pageWatch = AddPanePage("Watch", watchPane);
             pageCallStack = AddPanePage("Call Stack", callStackPane);
@@ -1371,7 +1374,7 @@ namespace Gride
             watchPane->Expressions->Clear();
             watchPane->ClearView();
             breakpoints->Clear();
-            breakpointsPane->Fill(breakpoints);
+            FillBreakpointsPane();
             bottomTabs->SelectedTab = pageOutput;
         }
 
@@ -2926,7 +2929,7 @@ namespace Gride
             if (set->Count == 0) breakpoints->Remove(file);
             TabPage^ t = FindTab(file);
             if (t != nullptr) { CodeEditor^ ed = safe_cast<CodeEditor^>(t->Tag); ed->Breakpoints = set->Count == 0 ? nullptr : set; ed->RefreshMarks(); }
-            breakpointsPane->Fill(breakpoints);
+            FillBreakpointsPane();
             if (debugger != nullptr && debugger->IsActive) debugger->BreakpointsChanged();
             SetStatus(set->Contains(line) ? String::Format("a breakpoint on {0}:{1}", Path::GetFileName(file), line) : String::Format("no breakpoint on {0}:{1}", Path::GetFileName(file), line));
             if (debugger != nullptr && debugger->State == DebugState::Running) SetStatus("the program is running: the breakpoint takes effect from its next stop");
@@ -2950,7 +2953,7 @@ namespace Gride
         {
             breakpoints->Clear();
             for each (TabPage^ p in docs->TabPages) { CodeEditor^ ed = dynamic_cast<CodeEditor^>(p->Tag); if (ed != nullptr) ed->Breakpoints = nullptr; }
-            breakpointsPane->Fill(breakpoints);
+            FillBreakpointsPane();
             if (debugger != nullptr && debugger->State == DebugState::Break) debugger->BreakpointsChanged();
             UpdateUi();
         }
@@ -2962,6 +2965,27 @@ namespace Gride
         }
 
         void OnBreakpointRemove(String^ file, int line) { ToggleBreakpoint(file, line); }
+
+        // the Breakpoints pane, a breakpoint taken away taking its condition with it (BreakConditions::Prune, WP3.3)
+        void FillBreakpointsPane()
+        {
+            BreakConditions::Prune(conditions, breakpoints);
+            breakpointsPane->Fill(breakpoints, conditions);
+        }
+
+        // Condition... (F2) on a row of the Breakpoints pane (WP3.3, the full-scale audit's D17): a C expression the
+        // breakpoint stops only where it is true; nothing typed takes it away. Sent with the breakpoint by the session's
+        // breakIf - at F8, or at the next stop while the program runs
+        void OnBreakpointCondition(String^ file, int line)
+        {
+            if (String::IsNullOrEmpty(file) || line < 1) return;
+            String^ text = InputDialog::Ask(this, "Breakpoint Condition - " + Path::GetFileName(file) + ":" + line,
+                                            "Stop only if (a C expression; empty: every time):", BreakConditions::Of(conditions, file, line));
+            if (text == nullptr || !BreakConditions::Put(conditions, file, line, text)) return;
+            FillBreakpointsPane();
+            if (debugger != nullptr && debugger->IsActive) debugger->BreakpointsChanged();
+            if (debugger != nullptr && debugger->State == DebugState::Running) SetStatus("the program is running: the condition takes effect from its next stop");
+        }
 
         // F8: carries on when stopped; else builds the Debug configuration and starts the debugger on it
         void OnDebugStart(Object^ sender, EventArgs^ e)
@@ -3015,6 +3039,7 @@ namespace Gride
             d->Output += gcnew TextLineHandler(this, &MainForm::OnDebuggerLine);
             d->ProgramOutput += gcnew TextLineHandler(this, &MainForm::OnDebugProgramLine);
             d->SetBreakpoints(breakpoints);
+            d->SetBreakpointConditions(conditions);
             List<String^>^ files = gcnew List<String^>();
             for each (String^ f in p->SourceFiles) files->Add(p->ResolvePath(f));
             d->SetSourceFiles(files);

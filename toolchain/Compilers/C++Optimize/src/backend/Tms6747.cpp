@@ -1855,9 +1855,22 @@ void Tms6747::genAlloca(const Call &n) {
 // A call under the C6000 EABI: ten word arguments in registers, the rest
 // above the reserved word at *B15, B3 built by hand, B + NOP 5, result in A4.
 // A variadic callee takes its last named argument onward on the stack.
+// **abs and labs as one ABS**, as cl6x writes them, when optimizing and the unit defines neither: int and long are
+// 32 bits here, and ABS of INT_MIN saturates where C leaves it undefined.
+bool Tms6747::absInPlace(const Call &n) {
+    if (optimize_ <= 0 || n.callee() != nullptr || n.args().size() != 1) return false;
+    if ((n.symbol() != "abs" && n.symbol() != "labs") || bodies_.count(n.symbol()) != 0) return false;
+    const Type *a = n.args()[0]->type();
+    if (!a->isInteger() || !a->isSigned(target_) || a->size(target_) != 4 || n.type()->size(target_) != 4) return false;
+    n.args()[0]->accept(*this);
+    out_ << "\tABS\tA4, A4\n";
+    return true;
+}
+
 void Tms6747::visit(const Call &n) {
     // [dcl.asm] (1.96): the text, a line of the assembly where the declaration stands, as cl6x writes it
     if (n.isAsm()) { out_ << n.asmText() << "\n"; return; }
+    if (absInPlace(n)) return;
     VolatileScope volatileScope(*this, n);
     if (n.isAlloca()) { genAlloca(n); return; }
     const std::vector<ExprPtr> &args = n.args();
@@ -1985,6 +1998,15 @@ static const int kInlineDepth = 3;
 // **A direct call to a small function of this unit, walked in its place**: every argument
 // in a register, no struct in or out, and not nested past kInlineDepth callees walked in place. A
 // noexcept callee keeps its call - its terminate is in its own exception-table entry.
+bool Tms6747::cannotThrow(const Function &fn) const {
+    for (const Call *c : callsMade(fn.body())) {
+        if (c->callee() != nullptr) return false;
+        const auto it = bodies_.find(c->symbol());
+        if (it == bodies_.end() || !it->second->isNoexcept()) return false;
+    }
+    return true;
+}
+
 const Function *Tms6747::inlineTarget(const Call &n) const {
     if (!inliner_ || inlineDepth_ >= kInlineDepth || n.callee() != nullptr || n.isVariadic()) return nullptr;
     const auto it = bodies_.find(n.symbol());
@@ -1992,7 +2014,10 @@ const Function *Tms6747::inlineTarget(const Call &n) const {
     const Function &fn = *it->second;
     const std::string site = n.symbol() + " in " + (functionOf_ ? functionOf_->symbol() : std::string());
     auto decline = [&](const char *why) { if (!planning_) opt::noteDecline(why, site); return static_cast<const Function *>(nullptr); };
-    if (fn.isNoexcept() || !fn.exceptionSpec().empty()) return decline("inline-callee-noexcept");
+    // A noexcept callee that cannot throw never reaches its terminate, and is walked in place like any other: every
+    // call it makes goes straight to a noexcept function of this unit - std::string's p(), empty0() and
+    // char_traits, called as functions since 1.83 at +93M cycles in Compiler++'s harness (2026-12-19).
+    if (!fn.exceptionSpec().empty() || (fn.isNoexcept() && !cannotThrow(fn))) return decline("inline-callee-noexcept");
     // A callee that touches a volatile lvalue is called: its body is never scheduled into the caller's.
     if (touchesVolatile(fn.body())) return decline("inline-callee-volatile");
     if (holdsAsm(fn.body())) return decline("inline-callee-asm");

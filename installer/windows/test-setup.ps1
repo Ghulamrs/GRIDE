@@ -95,14 +95,14 @@ foreach ($c in $Choices) {
   }
   $cp = "$ex\projects\cppparse"
   Check ((Test-Path "$cp\cppparse.pro") -and (Test-Path "$cp\cppparse.sln") -and (Test-Path "$cp\cppparse\cppparse.vcxproj")) "examples\projects\cppparse (its .pro, solution and project)"
-  # the whole of cppparse 6.0 since Setup 1.10.4: its own library headers, platform declarations, library and runtime
-  # sources, its README, and its sandbox's scripts - with nothing a build left in sandbox\
-  $whole = @("README.md", "include\vector", "include\__config", "platform\windows.h", "platform\sys\stat.h", "libcpp\iostream.cpp", "runtime\cppparse_rt.cpp", "sandbox\build-cppparse.ps1", "sandbox\scripts\selfhost.ps1", "sample.cpp")
+  # cppparse with its own library headers, platform declarations, library and runtime sources and README, without its
+  # test scripts (sandbox\, since Setup 1.10.41) - and with nothing a build left
+  $whole = @("README.md", "include\vector", "include\__config", "platform\windows.h", "platform\sys\stat.h", "libcpp\iostream.cpp", "runtime\cppparse_rt.cpp", "sample.cpp")
   $gone = @($whole | Where-Object { -not (Test-Path "$cp\$_") })
-  Check ($gone.Count -eq 0 -and -not (Test-Path "$cp\sandbox\vs")) "examples\projects\cppparse: the whole project - include, platform, libcpp, runtime, sandbox's scripts$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
-  # 29 .pro projects - the 14 of RIDE's set and cppparse's line, cpp-sampleext (2026-10-27), the showcase's 3, the
-  # classic Shalimar 11 - and the 5 CCS projects (MathLib, a C6747 library, since 2026-12-17); the 11 single-file programs; the one toolchain demo
-  Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 29) "examples\projects: 29 .pro projects"
+  Check ($gone.Count -eq 0 -and -not (Test-Path "$cp\sandbox")) "examples\projects\cppparse: include, platform, libcpp, runtime, and no sandbox$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
+  # 22 .pro projects since Setup 1.10.41 - RIDE's set, cppparse, the two C6747 timers, the showcase's 3, the classic
+  # Shalimar 6 - and the 5 CCS projects (MathLib, a C6747 library, since 2026-12-17); the 11 single-file programs; the one toolchain demo
+  Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 22) "examples\projects: 22 .pro projects"
   Check ((Get-ChildItem "$ex\projects\ccs" -Recurse -Filter .project -Force -ErrorAction SilentlyContinue).Count -eq 5) "examples\projects\ccs: the 5 CCS projects"
   Check ((Test-Path "$ex\projects\showcase\solve3-cpp11\solve3-cpp11.pro") -and (Test-Path "$ex\projects\shalimar-classic\factorial\factorial.pro")) "the showcase and the classic Shalimar set"
   Check ((Get-ChildItem "$ex\programs" -File -ErrorAction SilentlyContinue).Count -eq 11) "examples\programs: 11 programs"
@@ -200,8 +200,8 @@ foreach ($c in $Choices) {
   Check ($rc -eq 0 -and (Test-Path "$dir\c2s.exe")) "repair (/fa) puts a deleted c2s.exe back -> $rc"
   # **an uninstall leaves nothing behind** (2026-11-11): what an IDE and a user's build leave in the outlook's folder,
   # the settings folder, White's former one and GRIDE's files in %TEMP% all go; another program's file in %TEMP% stays
-  New-Item -ItemType Directory -Force "$ex\projects\cpp-sampleext\obj\Debug\Win", "$ex\projects\cpp-sampleext\out\Debug\Win", "$ex\projects\my-own", (Join-Path $env:USERPROFILE "GRIDE 1.0"), (Join-Path $env:USERPROFILE ".gride"), (Join-Path $env:TEMP "gride-parts-4242"), (Join-Path $env:APPDATA "GRIDE") | Out-Null
-  foreach ($left in "$dir\settings.json", "$ex\projects\cpp-sampleext\obj\Debug\Win\Math.obj", "$ex\projects\cpp-sampleext\out\Debug\Win\cpp-sampleext.exe", "$ex\projects\my-own\mine.c",
+  New-Item -ItemType Directory -Force "$ex\projects\cpp-shapes\obj\Debug\Win", "$ex\projects\cpp-shapes\out\Debug\Win", "$ex\projects\my-own", (Join-Path $env:USERPROFILE "GRIDE 1.0"), (Join-Path $env:USERPROFILE ".gride"), (Join-Path $env:TEMP "gride-parts-4242"), (Join-Path $env:APPDATA "GRIDE") | Out-Null
+  foreach ($left in "$dir\settings.json", "$ex\projects\cpp-shapes\obj\Debug\Win\circle.obj", "$ex\projects\cpp-shapes\out\Debug\Win\cpp-shapes.exe", "$ex\projects\my-own\mine.c",
                     (Join-Path $env:APPDATA "GRIDE\toolchain.json"), (Join-Path $env:USERPROFILE "GRIDE 1.0\settings.json"), (Join-Path $env:USERPROFILE ".gride\state.json"), (Join-Path $env:TEMP "GRIDE.log"),
                     (Join-Path $env:TEMP "gride-parts-4242\Math.o"), (Join-Path $env:TEMP "gride-not-the-ide-test-setup.log")) { Set-Content -LiteralPath $left "left by test-setup" }
   $rc = Msiexec @("/x", "`"$Msi`"", "/qn") "uninstall-$c.log"
@@ -209,7 +209,7 @@ foreach ($c in $Choices) {
   Check (-not (Test-Path $dir)) "$dir removed, with what was written in it after the install"
   Check (-not (Test-Path $base)) "$base removed"
   # the examples go, with what building them left (obj\, out\); what the user put beside them stays, and is the test's to take away
-  Check (-not (Test-Path "$ex\projects\cpp-sampleext") -and -not (Test-Path "$ex\programs")) "the examples removed from $ex, with a build's obj\ and out\"
+  Check (-not (Test-Path "$ex\projects\cpp-shapes") -and -not (Test-Path "$ex\programs")) "the examples removed from $ex, with a build's obj\ and out\"
   Check (Test-Path "$ex\projects\my-own\mine.c") "a file of the user's own among the examples kept"
   Remove-Item -LiteralPath "$ex\projects\my-own" -Recurse -Force -ErrorAction SilentlyContinue
   foreach ($d in "$ex\projects", $ex, (Split-Path $ex)) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force } }

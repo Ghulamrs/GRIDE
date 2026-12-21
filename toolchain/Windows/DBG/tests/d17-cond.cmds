@@ -1,0 +1,6 @@
+# source: d17-expr
+bp `main.c:22` if i == 7
+g
+?? i
+?? total
+g

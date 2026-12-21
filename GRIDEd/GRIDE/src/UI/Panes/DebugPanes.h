@@ -11,6 +11,9 @@
 //  Breakpoints and Locals sort by a click on a header (ListText.h, WP2.10);
 //  Watch, Call Stack and Registers keep their own order - the watches', the
 //  stack's, two registers a row. Breakpoints opens a row by Enter too.
+//  Breakpoints' Condition column (WP3.3, the full-scale audit's D17): F2 or the
+//  row's menu asks for it (empty: none); SessionText.h's BreakConditions keeps it
+//  and the debugger sets the breakpoint with it.
 // =============================================================================
 #pragma once
 #include "OutputPanes.h"
@@ -50,31 +53,42 @@ namespace Gride { namespace UI {
     public:
         BreakpointsPane() : ToolPane("Breakpoints", "Breakpoints", "breakpoint")
         {
-            list = PaneUtil::MakeList("Breakpoints", gcnew array<String^>{ "File", "Line" }, gcnew array<int>{ 200, 50 });
+            list = PaneUtil::MakeList("Breakpoints", gcnew array<String^>{ "File", "Line", "Condition" }, gcnew array<int>{ 200, 50, 160 });
             list->SmallImageList = IconFactory::CreateImageList(gcnew array<String^>{ "breakpoint" });
-            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line }, gcnew array<int>{ 0, 1 });
-            // a row opens by Enter or a double-click, as the Error List's (WP2.10, I11); Delete takes it away
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line, SortKind::Text }, gcnew array<int>{ 0, 1, 2 });
+            // a row opens by Enter or a double-click, as the Error List's (WP2.10, I11); Delete takes it away; F2 or the
+            // row's menu asks for its condition (WP3.3)
             list->Activation = ItemActivation::Standard;
             list->ItemActivate += gcnew EventHandler(this, &BreakpointsPane::OnActivate);
             list->KeyDown += gcnew KeyEventHandler(this, &BreakpointsPane::OnKeyDown);
+            System::Windows::Forms::ContextMenuStrip^ menu = gcnew System::Windows::Forms::ContextMenuStrip();
+            menu->Items->Add("Condition...\tF2", nullptr, gcnew EventHandler(this, &BreakpointsPane::OnConditionItem));
+            menu->Items->Add("Delete\tDel", nullptr, gcnew EventHandler(this, &BreakpointsPane::OnDeleteItem));
+            menu->Opening += gcnew System::ComponentModel::CancelEventHandler(this, &BreakpointsPane::OnMenuOpening);
+            list->ContextMenuStrip = menu;
             Controls->Add(list);
         }
 
         event NavigateHandler^ Navigate;
         event NavigateHandler^ RemoveRequested;
+        event NavigateHandler^ ConditionRequested;      // F2, or Condition... on the row's menu
 
-        void Fill(Dictionary<String^, SortedSet<int>^>^ bps)
+        void Fill(Dictionary<String^, SortedSet<int>^>^ bps) { Fill(bps, nullptr); }
+
+        void Fill(Dictionary<String^, SortedSet<int>^>^ bps, Dictionary<String^, String^>^ conditions)
         {
             list->BeginUpdate();
             list->Items->Clear();
             for each (KeyValuePair<String^, SortedSet<int>^> kv in bps)
                 for each (int line in kv.Value)
                 {
-                    // the file relative to its project, the whole path as the row's tip
+                    // the file relative to its project, the whole path as the row's tip; the condition, or nothing
                     ListViewItem^ it = gcnew ListViewItem(PaneUtil::Shown(kv.Key), "breakpoint");
                     it->SubItems->Add(line.ToString());
+                    String^ condition = BreakConditions::Cell(conditions, kv.Key, line);
+                    it->SubItems->Add(condition);
                     it->Tag = gcnew Tuple<String^, int>(kv.Key, line);
-                    it->ToolTipText = kv.Key;
+                    it->ToolTipText = condition->Length > 0 ? kv.Key + "\nstops only where " + condition : kv.Key;
                     list->Items->Add(it);
                 }
             list->EndUpdate();
@@ -97,6 +111,18 @@ namespace Gride { namespace UI {
         {
             Tuple<String^, int>^ t = Current();
             if (t != nullptr && e->KeyCode == Keys::Delete) RemoveRequested(t->Item1, t->Item2);
+            if (t != nullptr && e->KeyCode == Keys::F2) { e->Handled = true; ConditionRequested(t->Item1, t->Item2); }
+        }
+        void OnMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e) { if (Current() == nullptr) e->Cancel = true; }
+        void OnConditionItem(Object^ sender, EventArgs^ e)
+        {
+            Tuple<String^, int>^ t = Current();
+            if (t != nullptr) ConditionRequested(t->Item1, t->Item2);
+        }
+        void OnDeleteItem(Object^ sender, EventArgs^ e)
+        {
+            Tuple<String^, int>^ t = Current();
+            if (t != nullptr) RemoveRequested(t->Item1, t->Item2);
         }
     };
 
