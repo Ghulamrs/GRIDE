@@ -36,13 +36,12 @@
       "cppparse/frontend/*.hpp",
       "cppparse/middle/*.hpp"
     ],
-    "Input": ["sample.cpp", "VectorTest.cpp", "Vector.hpp", "MatrixTest.cpp", "Matrix.hpp"],
+    "Input": ["sample.cpp"],
     "include": ["include/*"],
     "platform": ["platform/*.h", "platform/sys/*.h"],
     "libcpp": ["libcpp/*.cpp"],
     "runtime": ["runtime/*.cpp"],
-    "docs": ["README.md", "docs/*.md", "docs/*.txt", "crc32.txt"],
-    "sandbox": ["sandbox/*.ps1", "sandbox/scripts/*.ps1", "sandbox/scripts/*.py"]
+    "docs": ["README.md"]
   },
   "build": {
     "target": "cppparse",

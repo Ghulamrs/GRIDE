@@ -152,7 +152,7 @@ namespace Gride
     public:
         SyntaxHighlighter(EditorMode mode, IdeSettings^ s) { Init(mode, s, nullptr); }
         // `path`: a Plain Text file gets its comments greyed, by the markers its kind of file writes
-        // (common\CommentMarkers.h - the same table as Black's and GRIDEm's), and nothing else coloured
+        // (common\CommentMarkers.h - the same table as Black's), and nothing else coloured
         SyntaxHighlighter(EditorMode mode, IdeSettings^ s, String^ path) { Init(mode, s, path); }
 
         void Init(EditorMode mode, IdeSettings^ s, String^ path)
@@ -167,7 +167,7 @@ namespace Gride
             types = gcnew HashSet<String^>(cmp);
             String^ pattern = nullptr;
 
-            // an assembly file's comments, as common\SymbolScan.h's asmCode and Black's and GRIDEm's highlighters take them:
+            // an assembly file's comments, as common\SymbolScan.h's asmCode and Black's highlighter take them:
             // `;`, `//` and `/* */` anywhere, `*` in the first column, `#` first on its line or alone between blanks
             // (` # note`; `#1` is an immediate)
             String^ asmComment =

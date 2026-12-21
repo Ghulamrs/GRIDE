@@ -52,6 +52,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\..\..\common\debug\Expr.cpp" />
     <ClCompile Include="src\main.cpp" />
   </ItemGroup>
   <!-- the static VC++ runtime, as c90 and shalimar have it: the program needs no VC++ redistributable -->

@@ -11,12 +11,15 @@
 //  A project read from Visual Studio's or CCS's files ("vs", "ccs7") is never written; what
 //  GRIDE keeps for it - the compiler word, the folders' own, the program's arguments,
 //  emulateOnly - is kept in its entry here.
+//  "breakpoints" keeps each file's breakpoint lines, "breakpointConditions" (WP3.3, written only when there is one)
+//  the conditions some of them have: { "main.c": { "22": "i == 7" } }.
 // =============================================================================
 #pragma once
 #include "GrideProject.h"
 #include "CcsProjectReader.h"
 #include "CcsEdits.h"
 #include "VsProjectReader.h"
+#include "../Services/SessionText.h"
 
 namespace Gride { namespace Model {
 
@@ -36,6 +39,7 @@ namespace Gride { namespace Model {
             IsTemporary = false;
             IsDirty = false;
             Breakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
+            BreakpointConditions = Gride::Services::BreakConditions::Make();
             SolutionPath = String::Empty;
             SolutionFolders = gcnew List<String^>();
             SolutionItems = gcnew Dictionary<String^, List<String^>^>();
@@ -106,6 +110,9 @@ namespace Gride { namespace Model {
         property bool IsDirty;
         // full path -> 1-based lines; shared with the editors and the debugger
         property Dictionary<String^, SortedSet<int>^>^ Breakpoints;
+        // a breakpoint's condition by BreakConditions::Key(full path, line) (WP3.3); shared with the Breakpoints pane
+        // and the debugger
+        property Dictionary<String^, String^>^ BreakpointConditions;
 
         property String^ Directory
         {
@@ -233,6 +240,21 @@ namespace Gride { namespace Model {
                     for (int i = 0; i < arr->Count; i++) lines->Add((int)arr->At(i)->AsNumber());
                     if (lines->Count > 0) w->Breakpoints[PathUtil::MakeAbsolute(w->Directory, rel)] = lines;
                 }
+            JsonValue^ conds = j->GetObject("breakpointConditions");
+            if (conds != nullptr)
+                for each (String^ rel in conds->KeyNames)
+                {
+                    JsonValue^ byLine = conds->Get(rel);
+                    if (byLine == nullptr || !byLine->IsObject) continue;               // hand-edited / malformed entry
+                    String^ abs = PathUtil::MakeAbsolute(w->Directory, rel);
+                    for each (String^ ln in byLine->KeyNames)
+                    {
+                        int line = 0;
+                        if (Int32::TryParse(ln, line) && line > 0)
+                            Gride::Services::BreakConditions::Put(w->BreakpointConditions, abs, line, byLine->GetString(ln, String::Empty));
+                    }
+                }
+            Gride::Services::BreakConditions::Prune(w->BreakpointConditions, w->Breakpoints);
             w->IsDirty = false;
             w->savedText = JsonWriter::Write(w->ToJson());
             return w;
@@ -322,6 +344,22 @@ namespace Gride { namespace Model {
                 bps->SetValue(PathUtil::MakeRelative(Directory, kv.Key), arr);
             }
             j->SetValue("breakpoints", bps);
+            // the conditions, by file and line, only when there is one: a workspace without is written as before
+            JsonValue^ conds = JsonValue::MakeObject();
+            bool anyCondition = false;
+            for each (KeyValuePair<String^, String^> kv in BreakpointConditions)
+            {
+                String^ file; int line;
+                if (String::IsNullOrEmpty(kv.Value) || !Gride::Services::BreakConditions::Split(kv.Key, file, line)) continue;
+                SortedSet<int>^ lines = nullptr;
+                if (!Breakpoints->TryGetValue(file, lines) || lines == nullptr || !lines->Contains(line)) continue;
+                String^ rel = PathUtil::MakeRelative(Directory, file);
+                JsonValue^ byLine = conds->GetObject(rel);
+                if (byLine == nullptr) { byLine = JsonValue::MakeObject(); conds->SetValue(rel, byLine); }
+                byLine->SetString(line.ToString(), kv.Value);
+                anyCondition = true;
+            }
+            if (anyCondition) j->SetValue("breakpointConditions", conds);
             return j;
         }
 

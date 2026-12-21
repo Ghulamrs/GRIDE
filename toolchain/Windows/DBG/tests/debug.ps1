@@ -45,8 +45,8 @@
     d7-o2           D7 at -O2: a breakpoint on twice, inlined, says "line 14 has no code of its own (inlined at
                     -O1/-O2)" and sets none; dv shows the right values or <optimised away> - biggest's i and best and
                     main's t and big in registers (t = 126, big = 0 until then, read from slots they were never in).
-    d7-o1           D7 at -O1: twice is called and stopped in, v = 9; main's locals right; Rect::area()'s this valid or
-                    <optimised away> (its store taken away), never a wrong one.
+    d7-o1           D7 at -O1: biggest is called and stopped in, i = 1 and best = 3; main's locals right. Since cpp11 2.9 -O1
+                    walks a tiny function in place, so a breakpoint on twice says it has no code of its own, as at -O2.
     d21a-catch      D21 (a): in the catch funclet, dv shows e with its what() text, "too big".
     d21a-after      D21 (a): after the handler, in main, e is not listed (it was, for the whole function, until then).
     d8-break-g      D8 (WP2.8, gride-dbg 1.7): Break All. sources\d8-break spins until a debugger sets its stop; a .break
@@ -55,6 +55,15 @@
     d8-break-p      D8: the same in a Step Over of the call, line 24 (the run over a call), then gu back to main.
     d8-break-stray  D8: a .break heard while the program is stopped - at its start, at a breakpoint - is dropped: the
                     Step Over of the one-line loop and the g after it run on to the end, with no pause.
+    d17-watch       D17 (WP3.3, gride-dbg 1.8): sources\d17-expr's Watch expressions by common\debug\Expr.cpp -
+                    alice.balance + 1 is double 101.5, a == 25 int 1, sizeof(struct account) unsigned int64 32,
+                    (char)x char 65('A') - members through a pointer, logic, casts, an assignment from an expression,
+                    and the evaluator's words for what cannot be evaluated (1.7: "Syntax error in 'a == 25'"). A bp
+                    whose condition does not parse is refused; bp `main.c:22` if i == 7 is set, bl shows its condition.
+    d17-cond        D17: bp `main.c:22` if i == 7 stops once, i 7 and total 21, and g runs the program to its end.
+    d22-bare        D22 (gride-dbg 1.8): bp main.c:11, the name alone, binds sources\d22-bare's main.c only - 1.7 bound
+                    the runtime's start\main.c too and stopped first in mainCRTStartup; @rsp, @rip and @nosuch in ??,
+                    and db @rsp, db @rsp+0x10, db &n (1.7: "Syntax error in '@rsp'", db read address 0).
 
     .\debug.ps1 [-Bin <toolchain folder>] [-Filter <regex>] [-Seconds 60]
 #>

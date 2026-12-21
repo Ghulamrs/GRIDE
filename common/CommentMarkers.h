@@ -4,8 +4,7 @@
 // and nothing else is coloured (the user, 2026-12-18: "comment coloring in all files be very distinctive, that is faint
 // enough to see the source easily"). The markers its kind of file writes, by its name: a makefile's or a script's `#`,
 // an .ini's `;` and `#`, a .pro's or JSON's `//` and `/* */`, XML's `<!-- -->`, SQL's `--`, a batch file's REM and `::`.
-// A file with none of these - .txt, .md, .map, .log, .csv - has no comment syntax to grey. GRIDEm's
-// Sources/UI/Editor/Highlighter.mm (GRCommentMarkersFor) is the same table in Objective-C: change the two together.
+// A file with none of these - .txt, .md, .map, .log, .csv - has no comment syntax to grey.
 // A .cmd is a linker command file here (TI's, `/* */` and `//`), never a Windows batch file: GRIDE builds for the C6747.
 //
 // Native C++ and header only, plain ASCII: Black's and Grey's C++/CLI and White's core include it.

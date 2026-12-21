@@ -117,13 +117,17 @@ namespace Gride { namespace UI {
         Workspace^ workspace;
         Workspace^ lone;                // a source built with no workspace open: its own one-file program (BuildSpace)
         Dictionary<String^, SortedSet<int>^>^ looseBreakpoints;   // used when no workspace is open
+        Dictionary<String^, String^>^ looseConditions;            // their conditions (WP3.3)
         BuildEngine^ engine;
         ProgramRunner^ runner;          // the program of Start Without Debugging / Emulate, running in the Output pane
-        DebugEngine^ debugger;
+        DebugEngine^ debugger;          // the session's engine; nullptr until the first session starts
         CommandRegistry^ commands;
         AfterBuild afterBuild;
         String^ preprocessOpen;      // Build > Preprocess File: the .pp the compile under way is to leave, opened when it ends
         bool programLineLast;     // the Debug output's last line is the program's, which its rest may go on
+        bool localsAtFirstStop;   // a session started, and has not stopped yet: Output stays in front till then (WP3.2, D19)
+        String^ nextC6747Machine;           // NextC6747Machine's answer, and when it was found
+        DateTime nextC6747MachineAt;
         Keys pendingChord;
         bool fullScreen;
         FormWindowState savedState;
@@ -216,6 +220,7 @@ namespace Gride { namespace UI {
         void CheckProjectFiles();
         void OnProjectFilesSaid(String^ line);
         Dictionary<String^, SortedSet<int>^>^ BreakpointMap();
+        Dictionary<String^, String^>^ ConditionMap();
         Command^ FocusCommand(Keys keyData, array<String^>^ ids);
 
         // ============================================== MainForm.Commands.cpp
@@ -251,6 +256,7 @@ namespace Gride { namespace UI {
         bool HasSelectedFile();
         bool CanBuild();
         bool CanBatch();
+        bool CanEmulate();
         bool IsBuilding();
         bool IsDebugging();
         bool IsInBreak();
@@ -475,6 +481,7 @@ namespace Gride { namespace UI {
         void DebugToggleBreakpoint();
         void DebugDeleteAllBreakpoints();
         void DebugConnect();
+        String^ NextC6747Machine();
         void DebugLoadProgram();
         void LaunchDebugger(String^ program);
         void LaunchDebugger(String^ program, bool atEntry);
@@ -500,6 +507,7 @@ namespace Gride { namespace UI {
         void ClearExecutionMarkers();
         void OnBreakpointToggled(EditorDocument^ doc, int line);
         void OnBreakpointRemove(String^ file, int line);
+        void OnBreakpointCondition(String^ file, int line);
         void RefreshBreakpointsPane();
         // Tools
         void ToolsConvert(ConvertDirection d);

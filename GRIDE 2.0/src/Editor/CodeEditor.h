@@ -357,7 +357,7 @@ namespace Gride
             System::Drawing::Font^ oldBold = boldFont;
             editorFont = f;
             // **Keywords bold** (the user, 2026-12-18: "Keywords should be bold"): the font's own bold face, and only
-            // where it keeps the font's width - a column or the caret must not move (the same test as Black and GRIDEm)
+            // where it keeps the font's width - a column or the caret must not move (the same test as Black)
             boldFont = nullptr;
             try
             {

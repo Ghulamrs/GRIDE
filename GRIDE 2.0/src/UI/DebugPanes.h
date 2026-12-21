@@ -631,18 +631,27 @@ namespace Gride
         {
             Dock = DockStyle::Fill;
             // the file relative to the project, the whole path as the row's tip (it had a Folder column for that)
-            list = PaneUtil::MakeList("Breakpoints", gcnew array<String^>{ "File", "Line" }, gcnew array<int>{ 320, 60 });
-            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line }, gcnew array<int>{ 0, 1 });
+            // and the breakpoint's condition (WP3.3, the full-scale audit's D17): F2 or the row's menu asks for it
+            list = PaneUtil::MakeList("Breakpoints", gcnew array<String^>{ "File", "Line", "Condition" }, gcnew array<int>{ 320, 60, 200 });
+            ListSorter::Attach(list, gcnew array<SortKind>{ SortKind::Text, SortKind::Line, SortKind::Text }, gcnew array<int>{ 0, 1, 2 });
             list->DoubleClick += gcnew EventHandler(this, &BreakpointsPane::OnDoubleClick);
             list->KeyDown += gcnew KeyEventHandler(this, &BreakpointsPane::OnKeyDown);
+            System::Windows::Forms::ContextMenuStrip^ menu = gcnew System::Windows::Forms::ContextMenuStrip();
+            menu->Items->Add("Condition...\tF2", nullptr, gcnew EventHandler(this, &BreakpointsPane::OnConditionItem));
+            menu->Items->Add("Delete\tDel", nullptr, gcnew EventHandler(this, &BreakpointsPane::OnDeleteItem));
+            menu->Opening += gcnew System::ComponentModel::CancelEventHandler(this, &BreakpointsPane::OnMenuOpening);
+            list->ContextMenuStrip = menu;
             Controls->Add(list);
         }
 
         event NavigateHandler^ Navigate;
         event NavigateHandler^ RemoveRequested;
+        event NavigateHandler^ ConditionRequested;      // F2, or Condition... on the row's menu
         property ListView^ Rows { ListView^ get() { return list; } }
 
-        void Fill(Dictionary<String^, SortedSet<int>^>^ bps)
+        void Fill(Dictionary<String^, SortedSet<int>^>^ bps) { Fill(bps, nullptr); }
+
+        void Fill(Dictionary<String^, SortedSet<int>^>^ bps, Dictionary<String^, String^>^ conditions)
         {
             list->BeginUpdate();
             list->Items->Clear();
@@ -651,8 +660,10 @@ namespace Gride
                 {
                     ListViewItem^ it = gcnew ListViewItem(PaneUtil::Shown(kv.Key));
                     it->SubItems->Add(line.ToString());
+                    String^ condition = BreakConditions::Cell(conditions, kv.Key, line);
+                    it->SubItems->Add(condition);
                     it->Tag = gcnew Tuple<String^, int>(kv.Key, line);
-                    it->ToolTipText = kv.Key;
+                    it->ToolTipText = condition->Length > 0 ? kv.Key + "\nstops only where " + condition : kv.Key;
                     list->Items->Add(it);
                 }
             list->EndUpdate();
@@ -676,6 +687,18 @@ namespace Gride
             Tuple<String^, int>^ t = Current();
             if (t != nullptr && e->KeyCode == Keys::Delete) RemoveRequested(t->Item1, t->Item2);
             else if (t != nullptr && e->KeyCode == Keys::Enter) { e->SuppressKeyPress = true; Navigate(t->Item1, t->Item2); }
+            else if (t != nullptr && e->KeyCode == Keys::F2) { e->Handled = true; ConditionRequested(t->Item1, t->Item2); }
+        }
+        void OnMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e) { if (Current() == nullptr) e->Cancel = true; }
+        void OnConditionItem(Object^ sender, EventArgs^ e)
+        {
+            Tuple<String^, int>^ t = Current();
+            if (t != nullptr) ConditionRequested(t->Item1, t->Item2);
+        }
+        void OnDeleteItem(Object^ sender, EventArgs^ e)
+        {
+            Tuple<String^, int>^ t = Current();
+            if (t != nullptr) RemoveRequested(t->Item1, t->Item2);
         }
     };
 

@@ -3268,7 +3268,7 @@ private:
     }
 
     // **Keywords bold** (the user, 2026-12-18: "Keywords should be bold"): the editor font's own bold face, and only where
-    // it keeps the font's width - a column or the caret must not move (the same test as Black, Grey and GRIDEm). Null
+    // it keeps the font's width - a column or the caret must not move (the same test as Black and Grey). Null
     // where that face is wider; made again when the font changes.
     System::Drawing::Font^ boldOf_;
     System::Drawing::Font^ boldFor_;
@@ -3319,7 +3319,7 @@ private:
 
     // **A file the lexer has no language for** (the user, 2026-12-18: "comment coloring in all files be very
     // distinctive"): its comments alone, by the markers its kind of file writes (common\CommentMarkers.h, the same table
-    // as Black's, Grey's and GRIDEm's) - a linker command file's `/* */` and `//`, a makefile's `#`, an .ini's `;`.
+    // as Black's and Grey's) - a linker command file's `/* */` and `//`, a makefile's `#`, an .ini's `;`.
     // `state`'s low bit carries a block comment from line to line, as the lexer's does.
     array<Byte>^ LexComments(String^ line, int% state, array<Byte>^% bytes, int% howMany) {
         bytes = Utf8Of(line);

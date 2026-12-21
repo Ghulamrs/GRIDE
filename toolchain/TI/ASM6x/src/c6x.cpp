@@ -555,6 +555,17 @@ std::string turned(const std::string &m)
    crossed source on an uncrossed row where the mnemonic, shape and unit have no crossed row
    at all: the probes could not name every constant or unary form's cross path, and asm6x
    encodes AND.D1X 3,B1,A2 and ABS.L1X B1,A2 as the plain row with x set. */
+static unsigned long one_operand_code(const std::string &m)
+{
+    /* the one-operand instructions that share a form: src1 says which, as every cl6x writes it. A table row holds no
+       src1, so until 1.10 each of these was written with 0 there - SWAP4 and the UNPKs were ABS, DEAL and SHFL nothing */
+    static const struct { const char *name; unsigned char src1; } codes[] = {
+        { "SWAP4", 1 }, { "UNPKLU4", 2 }, { "UNPKHU4", 3 }, { "XPND4", 24 }, { "XPND2", 25 }, { "MVD", 26 }, { "SHFL", 28 }, { "DEAL", 29 },
+    };
+    for (size_t k = 0; k < sizeof codes / sizeof *codes; k++) if (m == codes[k].name) return codes[k].src1;
+    return 0;
+}
+
 bool table_form(const std::string &m, const UnitName &un, const std::vector<Operand> &o, Encoded &e)
 {
     if (o.empty() || (o.back().kind != O_REG && o.back().kind != O_PAIR)) return false;
@@ -606,6 +617,7 @@ bool table_form(const std::string &m, const UnitName &un, const std::vector<Oper
                 else if (mp == 5) w |= (v + 1) << 18 | v << 13;
             }
             if (m == "NOT") w |= 31ul << 13;    /* XOR with -1, on every unit */
+            w |= one_operand_code(m) << 13;
             e.w = w; e.unit = f.unit; e.side = s;
             return true;
         }

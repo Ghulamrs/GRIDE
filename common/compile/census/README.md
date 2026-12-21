@@ -1,4 +1,7 @@
-# The census - what the three outlooks run today
+# The census - what the three outlooks ran before the block
+
+*Only Black's record is kept (`baseline\Black`, which `compile-tests census` reads), for the examples that are still
+there. Grey's and White's, and the second recording `after-step0\`, went on 2026-12-21; they are in git at `acb0850`.*
 
 Step 1 of `common\Common_Compilation_Design.md` (sections 8 and 9): before the build planning of Black, Grey and
 White is replaced by one block, the exact command lines each of them runs when it builds each example project are

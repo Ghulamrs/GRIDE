@@ -90,7 +90,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\README.md" />
-    <None Include="..\docs\*.md" />
     <None Include="..\include\*" />
     <None Include="..\platform\**\*.h" />
     <None Include="..\runtime\cppparse_rt.cpp" />

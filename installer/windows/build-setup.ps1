@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.39",
+    [string]$Version = "1.10.41",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -197,10 +197,7 @@ Say "  VC++ runtime from $CrtFolder"
 $examplesTop = "Examples"
 $ex = Join-Path $root "examples"
 $exSkip = [regex]'([\\/](\.gride|\.vs|sandbox|x64|bin|obj|out|build)[\\/])|([\\/]toolchain-demo[\\/]out[\\/])|\.(s|obj|o|exe|out|map|pdb|ilk|user)$'
-# The cppparse example is a whole project, and its sandbox\ holds that project's own build and test scripts: they
-# go with it; what the scripts and its Visual Studio solution build there (sandbox\vs, out, obj) does not.
-$exKeep = [regex]'^[\\/]projects[\\/]cppparse[\\/]sandbox[\\/]([^\\/]+\.ps1|scripts[\\/][^\\/]+\.(ps1|py))$'
-Get-ChildItem -LiteralPath $ex -Recurse -File | Where-Object { $p = $_.FullName.Substring($ex.Length); $exKeep.IsMatch($p) -or -not $exSkip.IsMatch($p) } | ForEach-Object {
+Get-ChildItem -LiteralPath $ex -Recurse -File | Where-Object { $p = $_.FullName.Substring($ex.Length); -not $exSkip.IsMatch($p) } | ForEach-Object {
     $to = Join-Path $stage ("$examplesTop\" + $_.FullName.Substring($ex.Length + 1))
     New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
     Copy-Item -LiteralPath $_.FullName -Destination $to

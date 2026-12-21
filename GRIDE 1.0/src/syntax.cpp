@@ -82,7 +82,7 @@ bool endsWith(const std::string& s, const char* suffix) {
 }
 
 void markAsm(const std::string& line, std::vector<unsigned char>& kind) {
-    // TI's assembler: a `*` in the first column makes the line a comment
+    // TI's assembly: a * in the first column makes the whole line a comment (2026-12-18)
     if (!line.empty() && line[0] == '*') {
         for (size_t j = 0; j < line.size(); ++j) kind[j] = KindComment;
         return;

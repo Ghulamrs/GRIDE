@@ -163,7 +163,7 @@ namespace Gride { namespace UI {
     bool MainForm::CloseWorkspace()
     {
         if (workspace == nullptr) return true;
-        if (debugger->IsActive) debugger->Stop();
+        if (IsDebugging()) debugger->Stop();
         // close documents that belong to the workspace's projects
         for each (EditorDocument^ d in gcnew List<EditorDocument^>(docs->Documents))
             if (d->Project != nullptr && !docs->Close(d)) return false;
@@ -382,6 +382,7 @@ namespace Gride { namespace UI {
             Dictionary<String^, SortedSet<int>^>^ map = BreakpointMap();
             SortedSet<int>^ bp;
             if (map->TryGetValue(oldPath, bp)) { map->Remove(oldPath); map[newPath] = bp; }
+            BreakConditions::Rename(ConditionMap(), oldPath, newPath);
         }
         catch (Exception^ ex) { MessageBox::Show(this, ex->Message, "Rename", MessageBoxButtons::OK, MessageBoxIcon::Error); }
         RefreshProjectViews();

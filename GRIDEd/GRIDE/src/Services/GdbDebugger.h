@@ -18,6 +18,7 @@
 #pragma once
 #include "Debugger.h"
 #include "DebugProcess.h"
+#include "SessionText.h"
 #include "RideToolchain.h"
 #include "../Settings/GrideSettings.h"
 #include "../Model/GrideProject.h"
@@ -505,6 +506,8 @@ namespace Gride { namespace Services {
 
         static String^ ReadType(DebuggerKind kind, String^ said, String^ marker)
         {
+            // whatis's "type = int"; an error, or no answer, is no type (WP3.2)
+            if (GdbLike(kind)) return GdbLines::TypeIn(said, marker);
             for each (String^ raw in Lines(said))
             {
                 String^ line = WithoutPrompt(raw)->Trim();
@@ -517,11 +520,6 @@ namespace Gride { namespace Services {
                     if (at <= 0) continue;
                     if (!CdbValue(line->Substring(at))) continue;
                     return line->Substring(0, at)->Trim();
-                }
-                if (GdbLike(kind))
-                {
-                    if (line->StartsWith("type = ")) return line->Substring(7)->Trim();
-                    continue;
                 }
                 if (line[0] == L'(')
                 {
@@ -592,7 +590,12 @@ namespace Gride { namespace Services {
         // the complaint in an answer, or "" (RIDE's complaintIn)
         static String^ ComplaintIn(String^ answer)
         {
-            array<String^>^ words = gcnew array<String^>{ "error", "No symbol", "not an lvalue", "Couldn't", "cannot be", "Syntax error", "Type conflict", "Bad register error" };
+            array<String^>^ words = gcnew array<String^>{ "error", "No symbol", "not an lvalue", "Couldn't", "cannot be", "Syntax error", "Type conflict", "Bad register error",
+                // the C evaluator's other refusals (common\debug\Expr.cpp, sim6747 1.17 and vm6747 1.12, WP3.3)
+                "Division by zero", "Attempt to take", "Attempt to extract", "There is no member", "There is no register", "Invalid cast",
+                "Cannot access memory", "is out of range", "cannot subscript", "type named", "Argument to", "Integral type expected",
+                "An index must be", "operator needs", "Numeric constant too large", "Invalid number", "Invalid character",
+                "Empty character constant", "changes the program", "has no place here" };
             for each (String^ raw in Lines(answer))
             {
                 String^ line = WithoutPrompt(raw)->Trim();
@@ -815,9 +818,9 @@ namespace Gride { namespace Services {
             if (GdbSignal(line)->Length > 0 || GdbEndSignal(line)->Length > 0 || line->StartsWith("The program no longer exists.") ||
                 line->StartsWith("The program is not being run.")) return true;
             // the place is the whole path the source was compiled by, spaces and all ("... at D:/My Documents/p/main.c:8", with
-            // backslashes); with a place the line is the debugger's without a number or an address too ("put () at main.c:8")
-            if (System::Text::RegularExpressions::Regex::IsMatch(line->Trim(), "^(#\\d+\\s+(0x[0-9a-fA-F]+ in )?|0x[0-9a-fA-F]+ in )\\S+ \\(.*\\)( at .+:\\d+)?$")) return true;
-            if (System::Text::RegularExpressions::Regex::IsMatch(line->Trim(), "^\\S+ \\(.*\\) at .+:\\d+$")) return true;
+            // backslashes); with a place the line is the debugger's without a number or an address too ("put () at main.c:8");
+            // finish's "Run till exit from #0 ..." and a C++ name written out whole (WP3.2, the full-scale audit's D22)
+            if (GdbLines::Echo(line)) return true;
             return line->StartsWith("Missing ") && (line->Contains("debuginfo") || line->Contains("try:"));
         }
         static bool OurCdbCommand(String^ bare)
@@ -1251,6 +1254,7 @@ namespace Gride { namespace Services {
             Said = gcnew StringBuilder();
             entryFile = nullptr; entryLine = 0;
             faultSeen = String::Empty;
+            localsSaid = String::Empty;
         }
 
         property String^ Name { virtual String^ get() override { return launch->Backend + " (" + (session == nullptr ? "no session" : session->Dialect) + ")"; } }
@@ -1369,18 +1373,26 @@ namespace Gride { namespace Services {
             if (state != DebugState::Break) return gcnew List<DebugVariable^>();
             if (dialect == DebuggerKind::Cdb) return DebugTranscript::ReadVariables(dialect, Ask(session->Command("locals")), session->Marker);
             if (dialect == DebuggerKind::Lldb) return DebugTranscript::ReadVariables(dialect, Ask(session->Command("locals")), session->Marker);
-            // gdb lists no addresses, so each variable is asked where it is
+            // gdb lists no addresses and no types, so each variable is asked where it is and what it is (whatis: the
+            // Type column, WP3.2 - an error leaves it empty)
             List<DebugVariable^>^ found = gcnew List<DebugVariable^>();
             if (session->Has("args")) found->AddRange(DebugTranscript::ReadVariables(dialect, Ask(session->Command("args")), session->Marker));
-            found->AddRange(DebugTranscript::ReadVariables(dialect, Ask(session->Command("locals")), session->Marker));
-            for each (DebugVariable^ v in found) v->Address = AddressOf(v->Name);
+            localsSaid = Ask(session->Command("locals"));
+            found->AddRange(DebugTranscript::ReadVariables(dialect, localsSaid, session->Marker));
+            for each (DebugVariable^ v in found)
+            {
+                v->Address = AddressOf(v->Name);
+                if (String::IsNullOrEmpty(v->Type)) v->Type = TypeOf(v->Name);
+            }
             return found;
         }
 
+        // from what the last "info locals" said: a function without variable information (WP3.2, the full-scale audit's
+        // D22 - "the emulator has none" was said of every C6747 session, sim6747's too, and vm6747 has shown locals since 1.7)
         virtual String^ WhyNoLocals() override
         {
-            if (kind == DebuggerKind::C6x) return "no locals: the emulator has none - the assembly carries no variable information";
-            return String::Empty;
+            if (!DebugTranscript::GdbLike(dialect)) return String::Empty;
+            return GdbLines::NoLocalsWhy(localsSaid, launch->Backend);
         }
 
         virtual List<DebugFrame^>^ CallStack() override
@@ -1516,6 +1528,7 @@ namespace Gride { namespace Services {
         String^ entryFile;      // where main() starts (Start's), for the stop there
         int entryLine;
         String^ faultSeen;      // the fault the program stopped on that going on ends it with: the end's cause
+        String^ localsSaid;     // what the last "info locals" said, for WhyNoLocals (gdb-shaped sessions)
 
         String^ Fill(String^ templ, String^ file, int line)
         {
@@ -1532,10 +1545,20 @@ namespace Gride { namespace Services {
             for each (KeyValuePair<String^, SortedSet<int>^> kv in breakpoints)
                 for each (int line in kv.Value)
                 {
-                    String^ said = Ask(Fill(session->Command("break"), kv.Key, line));
+                    // with its condition, by the session's breakIf (WP3.3, the full-scale audit's D17); a session
+                    // without one (cdb's) sets it without, and says so
+                    String^ condition = BreakConditions::Of(breakConditions, kv.Key, line);
+                    String^ plain = Fill(session->Command("break"), kv.Key, line);
+                    String^ command = BreakConditions::Command(plain, session->Has("breakIf") ? Fill(session->Command("breakIf"), kv.Key, line) : nullptr, condition);
+                    if (command == nullptr)
+                    {
+                        Print("the breakpoint at " + Path::GetFileName(kv.Key) + ":" + line + " stops every time - this debugger takes no condition (" + condition + ")");
+                        command = plain;
+                    }
+                    String^ said = Ask(command);
                     bool ok = dialect == DebuggerKind::Cdb ? !said->Contains("Couldn't resolve") && !said->Contains("Bp expression")
                                                            : said->Contains("Breakpoint") || said->Contains("breakpoint");
-                    if (!ok) Print("no breakpoint at " + Path::GetFileName(kv.Key) + ":" + line + " - " + said->Trim());
+                    if (!ok) Print("no breakpoint at " + Path::GetFileName(kv.Key) + ":" + line + (command != plain ? " if " + condition : String::Empty) + " - " + said->Trim());
                 }
         }
 

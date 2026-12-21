@@ -440,7 +440,7 @@ namespace Gride { namespace UI {
     // else for the program running in the pane
     void MainForm::OnOutputInput(String^ line)
     {
-        if (debugger->IsActive && debugger->TakesInput)
+        if (IsDebugging() && debugger->TakesInput)
         {
             programLineLast = false;
             if (!debugger->SendInput(line)) SetStatus("The program being debugged could not be given that line");
@@ -449,11 +449,11 @@ namespace Gride { namespace UI {
         if (!runner->Write(line)) SetStatus("No program is running to read that");
     }
 
-    void MainForm::DebugStop()        { debugger->Stop(); }
-    void MainForm::DebugBreakAll()    { debugger->BreakAll(); }
+    void MainForm::DebugStop()        { if (debugger != nullptr) debugger->Stop(); }
+    void MainForm::DebugBreakAll()    { if (debugger != nullptr) debugger->BreakAll(); }
     void MainForm::DebugStepInto()    { if (IsInBreak()) debugger->StepInto(); else DebugStartAtEntry(); }
     void MainForm::DebugStepOver()    { if (IsInBreak()) debugger->StepOver(); else DebugStartAtEntry(); }
-    void MainForm::DebugStepOut()     { debugger->StepOut(); }
+    void MainForm::DebugStepOut()     { if (IsInBreak()) debugger->StepOut(); }
 
     // F11 or F10 with nothing debugged: the build, then the program started and stopped at main's first line
     void MainForm::DebugStartAtEntry()
@@ -469,7 +469,7 @@ namespace Gride { namespace UI {
 
     void MainForm::DebugRestart()
     {
-        debugger->Stop();
+        if (debugger != nullptr) debugger->Stop();
         GrideProject^ p = nullptr;
         if (workspace != nullptr) p = workspace->StartupProject;
         else if (lone != nullptr) p = lone->StartupProject;
@@ -479,7 +479,7 @@ namespace Gride { namespace UI {
     void MainForm::DebugRunToCursor()
     {
         EditorDocument^ d = docs->Active;
-        if (d != nullptr && !d->IsUntitled) debugger->RunToCursor(d->FilePath, d->Editor->CurrentLine);
+        if (d != nullptr && !d->IsUntitled && IsInBreak()) debugger->RunToCursor(d->FilePath, d->Editor->CurrentLine);
     }
 
     void MainForm::DebugToggleBreakpoint()
@@ -490,8 +490,8 @@ namespace Gride { namespace UI {
 
     // RIDE's Ctrl-Up / Ctrl-Down: the frame looked at - its variables in Locals, the editor on its line,
     // "the variables are main's, at f.c:11" in the status bar; the top frame is the stop again
-    void MainForm::DebugUpStack() { LookAtFrame(debugger->CurrentFrame + 1); }
-    void MainForm::DebugDownStack() { LookAtFrame(debugger->CurrentFrame - 1); }
+    void MainForm::DebugUpStack() { if (IsInBreak()) LookAtFrame(debugger->CurrentFrame + 1); }
+    void MainForm::DebugDownStack() { if (IsInBreak()) LookAtFrame(debugger->CurrentFrame - 1); }
     void MainForm::OnFrameChosen(int index) { LookAtFrame(index); }
 
     void MainForm::LookAtFrame(int index)
@@ -552,28 +552,63 @@ namespace Gride { namespace UI {
         if (workspace != nullptr) workspace->IsDirty = true;
     }
 
+    // Debug > Connect to VM6747...: what a C6747 session runs on and how it is started - there is no board to connect to, the
+    // two machines are programs beside GRIDE (WP3.2, the full-scale audit's D20: it printed the simulated debugger's name
+    // and a note to GRIDE's developer)
     void MainForm::DebugConnect()
     {
         ToolchainSettings^ tc = settings->Toolchain(Target::C6747);
-        String^ vm = tc->Resolve(tc->Emulator);
-        String^ sim = tc->Resolve(tc->Simulator);
+        String^ vm = tc->ResolveFor("emulator", tc->Emulator);
+        String^ sim = tc->ResolveFor("simulator", tc->Simulator);
+        bool vmHere = !String::IsNullOrEmpty(vm) && File::Exists(vm);
+        bool simHere = !String::IsNullOrEmpty(sim) && File::Exists(sim);
         StringBuilder^ sb = gcnew StringBuilder();
-        sb->AppendLine("VM6747 connection");
-        sb->AppendLine("=================");
+        sb->AppendLine("TMS320C6747 debugging");
+        sb->AppendLine("=====================");
         sb->AppendLine();
-        sb->AppendLine("Emulator  : " + vm + (File::Exists(vm) ? "  (found)" : "  (not installed yet)"));
-        sb->AppendLine("Simulator : " + sim + (File::Exists(sim) ? "  (found)" : "  (not installed yet)"));
+        sb->AppendLine("A C6747 program is debugged on this computer, on one of two machines beside GRIDE;");
+        sb->AppendLine("there is no board or probe to connect to. F5 builds the program and starts the session.");
+        sb->AppendLine();
+        sb->AppendLine("Simulator : " + (String::IsNullOrEmpty(sim) ? "(none named)" : sim) + (simHere ? "  (found)" : "  (not found)"));
+        sb->AppendLine("            runs the linked .out (sim6747 --run --debug), stopping on its line table");
+        sb->AppendLine("Emulator  : " + (String::IsNullOrEmpty(vm) ? "(none named)" : vm) + (vmHere ? "  (found)" : "  (not found)"));
+        sb->AppendLine("            runs the compiler's assembly (vm6747 --debug) when the setting asks for it, or the");
+        sb->AppendLine("            build left no current .out with lines");
+        sb->AppendLine();
+        sb->AppendLine("Setting   : " + settings->Env->EffectiveC6747Debugger() + "  (Tools > Options, TMS320C6747 debugger; auto takes the");
+        sb->AppendLine("            simulator when the build's .out is current and carries its lines, else the emulator)");
+        sb->AppendLine("Next F5   : " + NextC6747Machine());
+        sb->AppendLine();
         sb->AppendLine("Run cmd   : " + tc->RunCmd);
         sb->AppendLine("Emulate   : " + tc->EmulateCmd);
         sb->AppendLine("Debug cmd : " + tc->DebugCmd);
         sb->AppendLine();
-        sb->AppendLine("Active debugger: " + debugger->Name);
-        sb->AppendLine();
-        sb->AppendLine("GRIDE talks to debuggers through the DebugEngine class (Services/Debugger.h).");
-        sb->AppendLine("When VM6747 offers a debug interface, implement a Vm6747Debugger class derived");
-        sb->AppendLine("from DebugEngine and create it in MainForm's constructor instead of PlaceholderDebugger.");
+        sb->AppendLine("Session   : " + (IsDebugging() ? debugger->Name : "none running - F5 starts one, F10 or F11 stops at main"));
         TextDialog^ dlg = gcnew TextDialog("Connect to VM6747", sb->ToString());
         dlg->ShowDialog(this);
+    }
+
+    // the C6747 machine F5 would start a session on (C6747Session::Backend), found again at most every two seconds: the
+    // Start button asks on every idle tick, and finding the simulator may search the PATH
+    String^ MainForm::NextC6747Machine()
+    {
+        if (nextC6747Machine != nullptr && (DateTime::UtcNow - nextC6747MachineAt).TotalSeconds < 2) return nextC6747Machine;
+        String^ found = "vm6747";
+        try
+        {
+            ToolchainSettings^ tc = settings->Toolchain(Target::C6747);
+            ToolchainDefinitions^ defs = ToolchainDefinitions::Current;
+            ToolDefinition^ simDef = defs->ToolFor(Target::C6747, "simulator");
+            ToolDefinition^ vmDef = defs->ToolFor(Target::C6747, "emulator");
+            String^ sim = tc->ResolveFor("simulator", tc->Simulator);
+            bool simHere = simDef != nullptr && !String::IsNullOrEmpty(sim) && File::Exists(sim);
+            found = C6747Session::Backend(settings->Env->EffectiveC6747Debugger(), simHere,
+                                          simDef == nullptr ? nullptr : simDef->Name, vmDef == nullptr ? nullptr : vmDef->Name);
+        }
+        catch (Exception^) { }
+        nextC6747Machine = found;
+        nextC6747MachineAt = DateTime::UtcNow;
+        return found;
     }
 
     void MainForm::DebugLoadProgram()
@@ -629,7 +664,7 @@ namespace Gride { namespace UI {
 
     void MainForm::LaunchDebugger(String^ program) { LaunchDebugger(program, false); }
 
-    // RIDE's F8: the engine for the build (dbg_planFor), the placeholder with the reason when there is none;
+    // RIDE's F8: the engine for the build (dbg_planFor), or the reason when there is none - and no session;
     // atEntry: F10 / F11 started it, so it stops at main's first line
     void MainForm::LaunchDebugger(String^ program, bool atEntry)
     {
@@ -638,6 +673,16 @@ namespace Gride { namespace UI {
         GrideProject^ p = nullptr;
         if (workspace != nullptr) p = workspace->StartupProject;
         else if (lone != nullptr) p = lone->StartupProject;
+        if (p == nullptr)
+        {
+            // what debugs a program is chosen from its project's target and build: with none, nothing starts (WP3.2, D20 -
+            // the simulated debugger stood in here, stepping through the text of the open file)
+            String^ why = "nothing to debug: open a project or a source and build it, then F5";
+            output->Clear("Debug"); output->ShowSource("Debug"); bottomArea->ShowPane(output);
+            output->Append("Debug", why);
+            SetStatus(why);
+            return;
+        }
         if (!FindEntryPoint(p, file, line))
         {
             MessageBox::Show(this, "No main() found and no file is open.", "Debug", MessageBoxButtons::OK, MessageBoxIcon::Warning);
@@ -647,35 +692,35 @@ namespace Gride { namespace UI {
         output->ShowSource("Debug");
         bottomArea->ShowPane(output);
         programLineLast = false;
-        DebugEngine^ engine = gcnew PlaceholderDebugger();
-        if (p != nullptr)
+        Target t = CurrentTarget();
+        BuildConfiguration^ cfg = p->ConfigurationFor(CurrentConfig(), t);
+        ToolchainSettings^ tc = settings->Toolchain(t);
+        bool shalimar = false;
+        for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang, p->CAsCpp) == Language::Shalimar) shalimar = true;
+        String^ shmrt = shalimar ? RideToolchain::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::RideRoot, cfg->IsDebug) : nullptr;
+        DebugLaunch^ launch = DebuggerChoice::For(p, cfg, tc, settings, program, AssemblyProgramFor(p, cfg, tc), shalimar, shmrt);
+        if (!launch->Possible)
         {
-            Target t = CurrentTarget();
-            BuildConfiguration^ cfg = p->ConfigurationFor(CurrentConfig(), t);
-            ToolchainSettings^ tc = settings->Toolchain(t);
-            bool shalimar = false;
-            for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang, p->CAsCpp) == Language::Shalimar) shalimar = true;
-            String^ shmrt = shalimar ? RideToolchain::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::RideRoot, cfg->IsDebug) : nullptr;
-            DebugLaunch^ launch = DebuggerChoice::For(p, cfg, tc, settings, program, AssemblyProgramFor(p, cfg, tc), shalimar, shmrt);
-            if (!launch->Possible)
-            {
-                // No debugger for this build - a Release has no line table, or none is installed: it is said, and no
-                // session starts, as in Grey and White. The placeholder stood in: it stepped through the text of main and
-                // filled Registers and Memory with values of its own making, which read as the program's (the review of
-                // 2026-12-02).
-                output->Append("Debug", launch->WhyNot);
-                SetStatus(launch->WhyNot);
-                return;
-            }
-            if (launch->Kind == DebuggerKind::Shalimar) engine = gcnew ShalimarSession(launch);
-            else engine = gcnew ProcessDebugger(launch);
+            // No debugger for this build - a Release has no line table, or none is installed: it is said, and no
+            // session starts, as in Grey and White (the review of 2026-12-02)
+            output->Append("Debug", launch->WhyNot);
+            SetStatus(launch->WhyNot);
+            return;
         }
+        DebugEngine^ engine;
+        if (launch->Kind == DebuggerKind::Shalimar) engine = gcnew ShalimarSession(launch);
+        else engine = gcnew ProcessDebugger(launch);
         AttachDebugger(engine);
-        if (p != nullptr) engine->SetSourceFiles(p->AllFiles());
+        engine->SetSourceFiles(p->AllFiles());
         debugger->SetBreakpoints(BreakpointMap());
+        debugger->SetBreakpointConditions(ConditionMap());
+        // the variables' panes are put up, but Output stays in front while the program runs - its prompt and its input
+        // line in sight - and Locals comes forward at the first stop (WP3.2, the full-scale audit's D19)
         bottomArea->ShowPane(watch);
         bottomArea->ShowPane(callStack);
         bottomArea->ShowPane(locals);
+        bottomArea->ShowPane(output);
+        localsAtFirstStop = true;
         // the program's input line below the output, when its debugger hands input over; what is typed comes
         // back as the console echoes it, among the program's lines
         if (debugger->TakesInput && !runner->IsRunning) { output->EchoInput = false; output->ShowInput(true, false); }
@@ -870,6 +915,8 @@ namespace Gride { namespace UI {
         // a new stop: what the panes saw at the last one is what a value is compared with (RIDE's NewStop)
         watch->NewStop();
         locals->NewStop();
+        // the session's first stop brings Locals forward; later stops leave the pane the user chose (WP3.2, D19)
+        if (localsAtFirstStop) { localsAtFirstStop = false; bottomArea->ShowPane(locals); }
         RefreshDebugPanes();
         String^ place = Path::GetFileName(info->File) + ":" + info->Line + (info->Function->Length > 0 ? " in " + info->Function : String::Empty);
         if (info->IsFault) SetStatus(info->Fault + (placed ? " - " + place : " - where there is no source; Continue ends the program"));
@@ -879,6 +926,7 @@ namespace Gride { namespace UI {
 
     void MainForm::RefreshDebugPanes()
     {
+        if (debugger == nullptr) return;        // no session has started
         for each (DebugPaneBase^ p in debugPanes) p->UpdateFrom(debugger);
         // Generated assembly shows the compiler's .s for the current source, at the stopped line's code (WP2.8)
         StopInfo^ loc = debugger->Location;
@@ -908,8 +956,8 @@ namespace Gride { namespace UI {
         }
         if (workspace != nullptr) workspace->IsDirty = true;
         RefreshBreakpointsPane();
-        if (debugger->IsActive) debugger->BreakpointsChanged();     // toggling while stopped resends them (RIDE)
-        if (debugger->IsActive && debugger->State == DebugState::Running) SetStatus("The program is running: the breakpoint takes effect from its next stop");
+        if (IsDebugging()) debugger->BreakpointsChanged();     // toggling while stopped resends them (RIDE)
+        if (IsDebugging() && debugger->State == DebugState::Running) SetStatus("The program is running: the breakpoint takes effect from its next stop");
     }
 
     void MainForm::OnBreakpointRemove(String^ file, int line)
@@ -919,10 +967,31 @@ namespace Gride { namespace UI {
         EditorDocument^ d = docs->Find(file);
         if (d != nullptr) d->Editor->RefreshGutter();
         RefreshBreakpointsPane();
-        if (debugger->IsActive) debugger->BreakpointsChanged();
+        if (IsDebugging()) debugger->BreakpointsChanged();
     }
 
-    void MainForm::RefreshBreakpointsPane() { bpPane->Fill(BreakpointMap()); }
+    // Condition... (F2) on a row of the Breakpoints pane (WP3.3, the full-scale audit's D17): a C expression the
+    // breakpoint stops only where it is true; nothing typed takes it away. Sent with the breakpoint by the session's
+    // breakIf - at F5, or at the next stop while the program runs
+    void MainForm::OnBreakpointCondition(String^ file, int line)
+    {
+        if (String::IsNullOrEmpty(file) || line <= 0) return;
+        String^ was = BreakConditions::Of(ConditionMap(), file, line);
+        InputDialog^ dlg = gcnew InputDialog("Breakpoint Condition - " + Path::GetFileName(file) + ":" + line, "Stop only if", was, true);
+        if (dlg->ShowDialog(this) != WF::DialogResult::OK) return;
+        if (!BreakConditions::Put(ConditionMap(), file, line, dlg->Value)) return;
+        if (workspace != nullptr) workspace->IsDirty = true;
+        RefreshBreakpointsPane();
+        if (IsDebugging()) debugger->BreakpointsChanged();
+        if (IsDebugging() && debugger->State == DebugState::Running) SetStatus("The program is running: the condition takes effect from its next stop");
+    }
+
+    // a breakpoint taken away takes its condition with it (BreakConditions::Prune)
+    void MainForm::RefreshBreakpointsPane()
+    {
+        BreakConditions::Prune(ConditionMap(), BreakpointMap());
+        bpPane->Fill(BreakpointMap(), ConditionMap());
+    }
 
     // =========================================================================
     //  Tools

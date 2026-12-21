@@ -150,8 +150,9 @@ namespace Gride { namespace UI {
         c = Cmd("Debug.Start", "&Start Debugging", "F5", "debug", DO(DebugStart)); c->CanExecute = WHEN(CanStartDebug);
         c = Cmd("Debug.StartNoDebug", "Start &Without Debugging", "Ctrl+F5", "run", DO(DebugStartNoDebug)); c->CanExecute = WHEN(CanBuild);
         // RIDE's Build > Emulate on vm6747 and Build > Verify (tms6747), and the stop of a program running in the Output pane
-        c = Cmd("Debug.Emulate", "&Emulate on VM6747", nullptr, "run", DO(DebugEmulate)); c->CanExecute = WHEN(CanBuild);
-        c = Cmd("Debug.Verify", "&Verify (vm6747 against sim6747)", nullptr, nullptr, DO(DebugVerify)); c->CanExecute = WHEN(CanBuild);
+        // - for the C6747 alone: with Windows chosen they only said so in the status bar (WP3.2, the full-scale audit's D22)
+        c = Cmd("Debug.Emulate", "&Emulate on VM6747", nullptr, "run", DO(DebugEmulate)); c->CanExecute = WHEN(CanEmulate);
+        c = Cmd("Debug.Verify", "&Verify (vm6747 against sim6747)", nullptr, nullptr, DO(DebugVerify)); c->CanExecute = WHEN(CanEmulate);
         c = Cmd("Debug.StopProgram", "Stop &Program", nullptr, "stop", DO(StopProgram)); c->CanExecute = WHEN(IsRunning);
         c = Cmd("Debug.Stop", "S&top Debugging", "Shift+F5", "stop", DO(DebugStop)); c->CanExecute = WHEN(IsDebugging);
         c = Cmd("Debug.Restart", "&Restart", "Ctrl+Shift+F5", "restart", DO(DebugRestart)); c->CanExecute = WHEN(IsDebugging);
@@ -662,12 +663,14 @@ namespace Gride { namespace UI {
     bool MainForm::HasWritableProject() { GrideProject^ p = ContextProject(); return p != nullptr && (!p->IsReadOnly || p->TakesCcsEdits); }
     bool MainForm::HasEntryPoint() { return explorer->SelectedEntry != nullptr || explorer->EntryOf(ContextProject()) != nullptr; }
     bool MainForm::HasSelectedFile() { return explorer->SelectedFile != nullptr; }
-    bool MainForm::CanBuild() { Workspace^ w = BuildSpace(); return w != nullptr && w->Projects->Count > 0 && !engine->IsBuilding && !debugger->IsActive && !runner->IsRunning && !ProgramRunner::IsVerifying; }
+    bool MainForm::CanBuild() { Workspace^ w = BuildSpace(); return w != nullptr && w->Projects->Count > 0 && !engine->IsBuilding && !IsDebugging() && !runner->IsRunning && !ProgramRunner::IsVerifying; }
     bool MainForm::CanBatch() { return workspace != nullptr && CanBuild(); }     // a lone file has no batch
+    bool MainForm::CanEmulate() { return CanBuild() && RideToolchain::IsEmulated(CurrentTarget()); }
     bool MainForm::IsBuilding() { return engine->IsBuilding || runner->IsRunning || ProgramRunner::IsVerifying; }
     bool MainForm::IsRunning() { return runner->IsRunning || ProgramRunner::IsVerifying; }
-    bool MainForm::IsDebugging() { return debugger->IsActive; }
-    bool MainForm::IsInBreak() { return debugger->State == DebugState::Break; }
+    // no engine before the first session (WP3.2, D20): not debugging, not stopped
+    bool MainForm::IsDebugging() { return debugger != nullptr && debugger->IsActive; }
+    bool MainForm::IsInBreak() { return debugger != nullptr && debugger->State == DebugState::Break; }
     bool MainForm::CanStartDebug() { return IsInBreak() || CanBuild(); }
     bool MainForm::IsLineNumbers() { return settings->Env->LineNumbers; }
     bool MainForm::IsWhitespace() { return settings->Env->ShowWhitespace; }

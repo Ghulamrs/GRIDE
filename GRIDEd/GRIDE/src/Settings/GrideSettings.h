@@ -271,7 +271,10 @@ namespace Gride { namespace Settings {
                 Extensions->AddRange(gcnew array<String^>{ ".c", ".h" });
                 Keywords->AddRange(c90kw);
                 Types->AddRange(c90ty);
-                LineComment = String::Empty;          // C90 has no // comments
+                // C90 has no // comments, but c90 takes them, as TI's cl6x and Microsoft's cl do, and C files hold them:
+                // they are drawn as comments, faint, where they were drawn as code (the user, 2026-12-18: "the comments
+                // are not fainted every where"); LineComment was empty
+                LineComment = "//";
                 break;
             }
             case Language::Cpp11:
@@ -667,7 +670,12 @@ namespace Gride { namespace Settings {
 
             JsonValue^ langs = o->GetObject("languages");
             if (langs != nullptr)
-                for each (LanguageSettings^ l in s->Languages) l->FromJson(langs->GetObject(l->Name));
+                for each (LanguageSettings^ l in s->Languages)
+                {
+                    l->FromJson(langs->GetObject(l->Name));
+                    // a settings file written before 2026-12-18 keeps C90's empty line comment: // is C's comment now
+                    if (l->Lang == Language::C90 && String::IsNullOrEmpty(l->LineComment)) l->LineComment = "//";
+                }
 
             s->Converter->FromJson(o->GetObject("converters"));
 

@@ -135,7 +135,8 @@ static void forms16(unsigned long w, std::vector<Form16> &out)
         return;
     }
     if (form == 0x210 && !x && dst == src1 && dst < 8 && src2 < 8) { add(out, 0x0036 | s | (src2 << 7) | (dst << 13)); return; }
-    if (form == 0xD6 && dst < 8 && !x) {                      /* MVK .L scst5: Lx5 */
+    if (form == 0xD6 && src1 == 5 && dst < 8 && !x) {         /* MVK .L scst5: Lx5. The form is every one-operand .L
+        instruction's, src1 says which: until 1.10 ABS, ABS2, SWAP4 and the UNPKs were written here as an MVK too */
         unsigned c = src2;
         add(out, 0x0426 | s | (dst << 7) | (((c >> 3) & 3) << 11) | ((c & 7) << 13));
         return;

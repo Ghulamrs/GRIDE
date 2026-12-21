@@ -82,11 +82,6 @@ bool endsWith(const std::string& s, const char* suffix) {
 }
 
 void markAsm(const std::string& line, std::vector<unsigned char>& kind) {
-    // TI's assembler: a `*` in the first column makes the line a comment
-    if (!line.empty() && line[0] == '*') {
-        for (size_t j = 0; j < line.size(); ++j) kind[j] = KindComment;
-        return;
-    }
     size_t i = 0;
     while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
 
@@ -155,20 +150,6 @@ void markAsm(const std::string& line, std::vector<unsigned char>& kind) {
 void markJson(const std::string& line, std::vector<unsigned char>& kind) {
     for (size_t i = 0; i < line.size(); ++i) {
         char c = line[i];
-
-        // a .pro may carry `//` comments, which GRIDE's project reader takes
-        if (c == '/' && i + 1 < line.size() && line[i + 1] == '/') {
-            for (size_t j = i; j < line.size(); ++j) kind[j] = KindComment;
-            return;
-        }
-        // and `/* */` on one line, as Black and Grey grey it (one that runs on is greyed to the line's end)
-        if (c == '/' && i + 1 < line.size() && line[i + 1] == '*') {
-            const size_t e = line.find("*/", i + 2);
-            const size_t stop = e == std::string::npos ? line.size() : e + 2;
-            for (size_t j = i; j < stop; ++j) kind[j] = KindComment;
-            i = stop - 1;
-            continue;
-        }
 
         if (c == '"') {
             size_t j = i + 1;

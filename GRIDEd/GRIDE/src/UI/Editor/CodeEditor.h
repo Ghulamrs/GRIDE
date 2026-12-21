@@ -954,8 +954,7 @@ namespace Gride { namespace UI {
             SD::Font^ oldBold = boldFont;
             editorFont = f;
             // **Keywords bold** (the user, 2026-12-18: "Keywords should be bold"): the font's own bold face, and only
-            // where it keeps the font's width - a column or the caret must not move (Consolas Bold does; GRIDEm takes
-            // Menlo Bold by the same test)
+            // where it keeps the font's width - a column or the caret must not move (Consolas Bold does)
             boldFont = nullptr;
             try
             {

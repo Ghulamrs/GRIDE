@@ -34,7 +34,7 @@ namespace Gride { namespace UI {
     public:
         SyntaxHighlighter(LanguageSettings^ lang) { Init(lang, nullptr); }
         // `path`: a file of no language (lang null) gets its comments greyed, by the markers its kind of file writes
-        // (common\CommentMarkers.h - the same table as GRIDEm's Highlighter.mm), and nothing else coloured
+        // (common\CommentMarkers.h - the same table as Grey's and White's), and nothing else coloured
         SyntaxHighlighter(LanguageSettings^ lang, String^ path) { Init(lang, path); }
 
         void Init(LanguageSettings^ lang, String^ path)
@@ -62,8 +62,6 @@ namespace Gride { namespace UI {
                     commentsOnly = true;
                 }
             }
-            // C90 has no `//`, but a `//` there (a header shared with C++, a C99 habit) reads as a comment all the same
-            if (lang != nullptr && lang->Lang == Language::C90 && String::IsNullOrEmpty(lang->LineComment)) lineComment2 = "//";
             this->lang = lang;
             bool ci = lang != nullptr && (lang->Lang == Language::Assembly || lang->Lang == Language::LinkerCmd);
             StringComparer^ cmp = ci ? StringComparer::OrdinalIgnoreCase : StringComparer::Ordinal;
@@ -246,7 +244,7 @@ namespace Gride { namespace UI {
     private:
         // a line comment opens at text[i]: the language's markers (a file of comments only by MarkerAt's rules); in an
         // assembly file TI's `*` in the first column, `//` anywhere, and `#` first on its line or alone between blanks
-        // (` # note`; `#1` is an immediate) - common\SymbolScan.h's asmCode, GRIDEm's and Grey's the same
+        // (` # note`; `#1` is an immediate) - common\SymbolScan.h's asmCode, and Grey's the same
         bool AtLineComment(String^ text, int i)
         {
             if (commentsOnly) return MarkerAt(text, i, lang->LineComment) || MarkerAt(text, i, lineComment2);
