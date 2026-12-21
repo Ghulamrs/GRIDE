@@ -1,0 +1,4 @@
+int3mb: 8000 functions, 12 tables of 32768 words, 65536 words of data; Timer0 every 200000 clocks, 40 times
+acc 60843f97  tables 66ef962f  data 9860939e
+40 interrupts, routine's sum b7e6f9d4, timer stopped
+interrupts while main worked: 0; CPU clocks per timer period: 0
