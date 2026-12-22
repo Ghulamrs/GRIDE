@@ -111,7 +111,7 @@ static bool expand(const char *a, std::vector<std::string> &out)
 
 /* 1.0 is the first number this linker has had (2026-11-12). It came into GRIDE on 2026-10-16 with no number and
    no --version, taking link.exe's switches; its own tree and its own history, so its own number from here. */
-#define LINK_VERSION "1.0"
+#define LINK_VERSION "1.2"
 
 int main(int argc, char **argv)
 {
