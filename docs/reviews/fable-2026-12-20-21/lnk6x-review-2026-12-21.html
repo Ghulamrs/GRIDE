@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LNK6x review - TI's linking scheme and five days of changes</title>
+<style>
+  body { font: 15px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1f2430; max-width: 1080px; margin: 28px auto; padding: 0 22px; background: #fbfbfd; }
+  h1 { font-size: 27px; margin-bottom: 2px; }
+  h2 { font-size: 21px; margin-top: 38px; padding: 7px 12px; color: #fff; border-radius: 6px; }
+  h2.p1 { background: #1f5fa8; } h2.p2 { background: #7a3fa0; } h2.p3 { background: #b4531a; } h2.p0 { background: #39424e; }
+  h3 { font-size: 16.5px; margin-top: 26px; border-bottom: 2px solid #d9dde6; padding-bottom: 3px; }
+  .date { color: #667; margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid #d3d8e2; padding: 6px 9px; vertical-align: top; text-align: left; }
+  th { background: #eef1f6; }
+  code, pre { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.8px; }
+  pre { background: #f1f3f7; border: 1px solid #dde1ea; border-radius: 5px; padding: 9px 12px; overflow-x: auto; line-height: 1.38; }
+  .v { display: inline-block; padding: 1px 9px; border-radius: 11px; font-size: 12.5px; font-weight: 600; color: #fff; white-space: nowrap; }
+  .right { background: #2c8a4b; } .untested { background: #b58a00; } .wrong { background: #c0392b; } .risky { background: #d2691e; } .old { background: #6b7280; }
+  .box { border-left: 5px solid; padding: 8px 14px; margin: 12px 0; border-radius: 4px; }
+  .red { border-color: #c0392b; background: #fdf0ee; } .amber { border-color: #d2691e; background: #fdf5ea; }
+  .green { border-color: #2c8a4b; background: #eef8f1; } .blue { border-color: #1f5fa8; background: #eef4fb; }
+  .small { font-size: 13px; color: #555; }
+  td.n { white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<h1>LNK6x: how TI's linker links medium and large C6000 programs, and a review of five days of changes</h1>
+<p class="date">21 December 2026 &nbsp;·&nbsp; LNK6x 1.15 (GRIDE1 <code>9d148f3</code>) and the standalone master <code>de79f06</code> &nbsp;·&nbsp; against TI lnk6x 8.2.2 (CCS 7.4) and 7.4.4 (CCS 5.5)</p>
+
+<div class="box blue">
+<b>In one paragraph.</b> On programs written the way GRIDE's own examples are written - one section per line, <code>.name &gt; RANGE</code> - LNK6x now lays out a 3 MB program exactly where TI's linker lays it (every section's address and size the same, for both TI compilers), and the image runs the same on TI's CCS 5.5 cycle-accurate simulator, within 50 cycles in 48 million. A 86 KB C program using much of the run-time library links to a map that is TI's line for line. The five days of changes are mostly right. The faults I found are at the edges: a far-call trampoline shared between C and assembly callers, a symbol-name matcher that can turn a missing symbol into a wrong link, a tie in the copy-or-compress choice, and several things the changes name but do not finish (<code>:retain</code>, <code>.TI.persistent</code>, load/run copy tables). The larger risk for a real large program is not in the changes: it is that LNK6x reads several common command-file forms (<code>GROUP</code>, <code>file.obj(.text)</code>, <code>&gt;&gt;</code>, fixed addresses, <code>table()</code>) without doing what they say, and ends with exit status 0.
+</div>
+
+<h2 class="p0">How this was measured</h2>
+<ul>
+<li><b>Windows box</b>, new folder <code>C:\Users\buildingRide\work\lnkreview</code> (nothing written under <code>C:\ti</code>): LNK6x built from <code>de79f06</code> and from <code>75e6ca6</code> with MSVC; 57 links, each made twice from the same objects, command file and arguments - once by TI's lnk6x (8.2.2 or 7.4.4) and once by LNK6x - and compared section by section (address, size, type, flags, bytes), by program header and by map. Objects compiled with cl6x 8.2.2 and 7.4.4 at -O2. Folders <code>x</code>, <code>y</code>, <code>z</code> hold sources, command files, <code>links.txt</code>, the driver <code>exp.py</code> and <code>out\</code>.</li>
+<li><b>Simulator</b>: 28 runs on CCS 5.5's C6747 cycle-accurate simulator (<code>sim\simall.log</code>), one at a time, each started only when no <code>eclipsec.exe</code> was running; the longest took 18 s.</li>
+<li><b>Linux box</b>, <code>~/lnkreview-1221</code>: g++ <code>-Werror</code> builds of <code>a9bd2c4</code>, <code>75e6ca6</code>, <code>de79f06</code>; <code>tests/run.sh</code>, <code>bad.sh</code>, <code>debug-line.sh</code>.</li>
+<li><b>Map bed</b>: <code>tests/mapdiff.py</code> on the Windows box with <code>de79f06</code>: 82 matched, 3 known, 0 differed.</li>
+<li>Programs: <code>int3mb</code> (3 MB, timer interrupt, from its existing objects), <code>med.c</code> (86 KB, much of the C library), <code>t1.c</code> (every kind of section), <code>t2.c</code> (ten data sections sized to probe .cinit's choices), a far-call program (200 callers, 200 callees 64 MB apart, one assembly caller), a C++ program with exceptions, and small probes.</li>
+</ul>
+
+<!-- =================================================================== -->
+<h2 class="p1">Part 1 - TI's linking scheme for medium and large programs, as measured</h2>
+
+<h3>1.1 Memory and placement</h3>
+<table>
+<tr><th>What</th><th>What TI's linker does (measured)</th></tr>
+<tr><td>Order inside a range</td><td>Output sections sent to one range are laid by <b>descending size</b>, not in the file's order: int3mb's L2RAM is <code>.stack</code> 0x8000, <code>vectors</code> 0x200, <code>.cio</code> 0x120, <code>.text:isr</code> 0xA0, <code>.bss</code> 0x10. <code>.cinit</code> and <code>.c6xabi.exidx</code> go last. Input sections inside an output section go by descending size too.</td></tr>
+<tr><td>A section the file does not name</td><td>Placed in the first range with room, <b>without a word</b> unless <code>--warn_sections</code> is given. With CCS's own <code>C6747.cmd</code> a user section lands in <code>DSPL2ROM</code> at 0x00700000.</td></tr>
+<tr><td><code>GROUP { .neardata .rodata .bss } &gt; R</code></td><td>Members kept together in the order written (<code>.neardata</code> 0x11802160, <code>.bss</code> 0x11802164; alone they go by size and name). TI's own <code>lib\lnk.cmd</code> uses this form, with <code>palign(32)</code> and <code>--args 0x1000</code>.</td></tr>
+<tr><td><code>out : { file.obj(.text) } &gt; R</code></td><td>One object's code pulled into its own output section: <code>.hotcode</code> 0x1A0 bytes in L2RAM, the rest of <code>.text</code> in DDR.</td></tr>
+<tr><td><code>out : { *(.text:fast) *(.farcode) }</code></td><td>Differently named inputs collected under one output name (<code>.mycode</code>, 0x40).</td></tr>
+<tr><td><code>&gt;&gt; A | B</code>, <code>&gt; A | B</code></td><td>The first range it fits in whole (<code>.text</code> 0x7120 went to SHRAM); <code>&gt;&gt;</code> may split it across ranges.</td></tr>
+<tr><td><code>&gt; 0x11810000</code>, <code>(HIGH)</code>, <code>align(n)</code></td><td>Bound to the address; top of the range (0x1183FFE0); <code>.far</code> aligned to 0x1000 (0xC0008000).</td></tr>
+<tr><td><code>START() END() SIZE()</code>, <code>sym = .</code>, <code>sym = expr;</code></td><td>Symbols defined: <code>text_start</code> c0000000, <code>text_size</code> 00007140. A command file's assignment wins over an object's definition.</td></tr>
+<tr><td>Holes and fill</td><td><code>. += 0x100</code> and <code>. = align(64)</code> make holes; an initialised section's holes are filled (0 by default, <code>fill = 0xA5A5A5A5</code> as asked); <code>palign(32)</code> pads the end (a 0x14 hole after <code>.const</code>). Holes in an uninitialised section are not filled.</td></tr>
+<tr><td>Speed</td><td>int3mb, 33 objects, 3 MB: TI 0.48 s, LNK6x 0.22 s on the same core.</td></tr>
+</table>
+
+<h3>1.2 Subsections and <code>:retain</code></h3>
+<ul>
+<li>cl6x writes a <code>CODE_SECTION</code> interrupt routine as input section <code>.text:isr:retain</code>. A command file's <code>.text:isr &gt; L2RAM</code> takes it: matching is by colon-separated component, so <code>.text:fa</code> does not take <code>.text:fast</code>.</li>
+<li><code>:retain</code> means <b>kept though nothing refers to it</b>: an interrupt routine no object names is still in TI's image (<code>.text:isr</code>, 0x20 bytes).</li>
+<li>Elimination works on whole input sections: an unused function compiled into the same <code>.text</code> as <code>main</code> stays.</li>
+<li>TI reads <code>.text:fast:load = L2RAM</code> as a section named <code>.text:fast:load</code> and refuses the <code>=</code>.</li>
+</ul>
+
+<h3>1.3 Near and far data</h3>
+<ul>
+<li>Near data (<code>.bss</code>, <code>.neardata</code>, <code>.rodata</code>) is reached from DP. <code>__TI_STATIC_BASE</code> is the <b>lowest address of those sections</b>, whichever it is: 0x11802120 with <code>.rodata</code> lowest and again with <code>.neardata</code> lowest.</li>
+<li>Out of reach (40,001 bytes of near chars; or <code>.rodata</code> in another memory than <code>.bss</code>): TI prints <i>"requires a STATIC_BASE relative relocation ... probably out of range"</i> and <i>"relocation ... overflowed"</i>, then <b>writes the image anyway, exit 0</b>, with <i>"cannot be loaded and run"</i>.</li>
+<li>Far data (<code>.far</code>, <code>.fardata</code>, <code>.const</code>) is reached by full 32-bit address and may be anywhere. COMMON symbols are listed one by one, <code>(.common:name)</code>, in <code>.far</code> or <code>.bss</code>.</li>
+<li>TI marks any section whose name begins <code>.far</code> writable, code included (<code>.farcode</code>: flags WAX) - but keeps code loaded in place.</li>
+</ul>
+
+<h3>1.4 Far calls</h3>
+<ul>
+<li>Trampolines are <b>on by default</b>. A call that cannot reach (21-bit signed word offset, ±4 MB) is sent to <code>$Tramp$S$$callee</code>, placed at the end of the caller's output section; callers of one callee that reach the same trampoline share it. The map has a FAR CALL TRAMPOLINES table.</li>
+<li>Two forms. A compiled C caller gets <b>16 bytes</b> through B31 (<code>MVK, MVKH, B B31, NOP 5</code>), packed one after another. A hand-written assembly caller gets <b>32 bytes</b> that save and restore B10 - and its <b>own</b> trampoline even where a C caller's to the same callee is in reach: 200 callees called from C and one also from assembly made 202 trampolines.</li>
+<li><code>--trampolines=off</code>: <i>"relocation to symbol fastfn overflowed"</i>, image written, exit 0, not runnable.</li>
+</ul>
+
+<h3>1.5 <code>.cinit</code></h3>
+<table>
+<tr><th>Case</th><th>TI 8.2.2</th><th>TI 7.4.4</th></tr>
+<tr><td>Initialised data</td><td colspan="2">Under <code>--rom_model</code> (the default of <code>cl6x -z</code>) each initialised data section becomes NOBITS and its bytes go into <code>.cinit</code> as one record; the record table and handler table follow. Records by descending load size.</td></tr>
+<tr><td>Compression, default</td><td colspan="2"><b>rle</b>. Where rle is <b>not smaller</b> than the plain bytes the record is <b>copy</b> (<code>__TI_decompress_none</code>: index, 3 pad bytes, length, bytes). At exactly equal size TI takes copy: 1,280 bytes that rle to 0x507 stay rle, to 0x508 become copy (0x508). int3mb's 256 KB: copy, 0x40324.</td></tr>
+<tr><td>Uninitialised sections</td><td>An rle record of zeros (9 to 11 bytes) for <b>every writable NOBITS section</b> - <code>.bss</code>, <code>.far</code> and any <code>DATA_SECTION</code> one</td><td>An 8-byte <code>__TI_zero_init</code> record for the same sections</td></tr>
+<tr><td>Not zeroed</td><td colspan="2"><code>.stack</code>, <code>.sysmem</code>, <code>.cio</code>, <code>.TI.noinit</code>, and a section given <code>type = NOINIT</code></td></tr>
+<tr><td><code>.rodata</code></td><td colspan="2">Initialised through <code>.cinit</code> although read-only (NOBITS, flags A, a record)</td></tr>
+<tr><td><code>.TI.persistent</code> (8.2.2's <code>#pragma PERSISTENT</code>)</td><td>Loaded in place, PROGBITS, <b>no record</b> - that is what makes it survive a restart</td><td>pragma not known</td></tr>
+<tr><td><code>--cinit_compression=lzss</code></td><td>t1: .cinit 0xD8 (rle 0xF0); zero sections switch to <code>__TI_zero_init</code> records</td><td>0x134</td></tr>
+<tr><td><code>--cinit_compression=off</code></td><td colspan="2">Every record copy; .cinit 0x498; zero sections by <code>__TI_zero_init</code></td></tr>
+<tr><td><code>--zero_init=off</code></td><td colspan="2">No zero records at all (3 records instead of 6)</td></tr>
+<tr><td><code>--ram_model</code></td><td colspan="2">No <code>.cinit</code>; data PROGBITS at its run address; the loader initialises</td></tr>
+<tr><td>Alignment</td><td>.cinit and its table 8</td><td>4, each piece 4</td></tr>
+<tr><td>Neither <code>-c</code> nor <code>-cr</code>, lnk6x run directly</td><td colspan="2">No boot code linked, <i>"no suitable entry-point found; setting to 0"</i></td></tr>
+</table>
+
+<h3>1.6 Load and run addresses</h3>
+<ul>
+<li><code>.text:fast : load = DDR, run = L2RAM</code>: the section's bytes sit at the load address (program header <code>p_paddr</code>), its symbols at the run address. <b>Nothing copies it unless the program does</b>: TI's image without a copy table crashes on the simulator.</li>
+<li>With <code>table(BINIT)</code> TI makes a <code>.binit</code> copy table (12-byte record, <code>__binit__</code>) and the boot code copies the section before <code>main</code>; that image runs.</li>
+<li>The load image was placed <b>after</b> <code>.text</code> in DDR (0xC0007120), not at the head of the range.</li>
+<li>Loading <code>.text</code> itself apart from where it runs draws a warning: the decompression routines must be in place before the boot code.</li>
+</ul>
+
+<h3>1.7 The unwind index</h3>
+<ul>
+<li><code>.c6xabi.exidx</code> holds 8-byte entries sorted by function address; code with no entry of its own gets a "cannot unwind" entry from the linker; <code>.c6xabi.extab</code> holds the tables.</li>
+<li>cl6x -O2 <code>--exceptions</code> puts clean-up code in a section <code>.clean:.text</code> and its index entry in <code>.c6xabi.exidx.clean:.text</code> (a <b>dot</b>, not a colon, after exidx). TI merges that entry into <code>.c6xabi.exidx</code>; <code>.clean</code> itself, unnamed, goes to the first range.</li>
+</ul>
+
+<h3>1.8 The map</h3>
+<p>Banner, MEMORY CONFIGURATION (used and unused per range), SEGMENT ALLOCATION MAP (run and load origin, length, initialised length), SECTION ALLOCATION MAP (each input section, holes and fills), MODULE SUMMARY (code, read-only and read-write bytes per object, heap, stack, linker generated), LINKER GENERATED COPY TABLES (each .cinit record: load and run address and size, compression), the handler table, FAR CALL TRAMPOLINES, and the global symbols twice. int3mb's is 720 KB under 8.2.2 and 307 KB under 7.4.4.</p>
+
+<!-- =================================================================== -->
+<h2 class="p2">Part 2 - each LNK6x change of the last five days</h2>
+<p>Verdicts: <span class="v right">right</span> does what TI does, and tested &nbsp; <span class="v untested">right but untested</span> correct here, no test in the bed holds it &nbsp; <span class="v risky">risky</span> right in the cases tried, can go wrong in a named case &nbsp; <span class="v wrong">wrong</span> differs from TI in a case shown.</p>
+
+<table>
+<tr><th>#</th><th>Change (commit)</th><th>Verdict</th><th>Evidence</th></tr>
+
+<tr><td class="n">1</td><td>ALIGN, FPHEAD and NOCMP marker relocations passed over; a marker at a section's very end no longer read past it (1.11, <code>787ca4d</code>)</td>
+<td><span class="v right">right</span></td>
+<td>int3mb's <code>vectors.asm</code> has <code>.nocmp</code> and <code>.align 1024</code>: the <code>vectors</code> section is byte-identical to TI's for both compilers. Held by <code>tests/align.ps1</code>.</td></tr>
+
+<tr><td class="n">2</td><td>A comment ends a token in the command file (1.12, <code>d6b656f</code>)</td>
+<td><span class="v right">right</span></td>
+<td><code>m5-comments</code> in mapdiff: map identical to TI's, both versions.</td></tr>
+
+<tr><td class="n">3</td><td>The map in TI's layout; a map for every link; <code>--map_relocations</code> (<code>4db59e9</code>)</td>
+<td><span class="v right">right</span></td>
+<td>mapdiff re-run: 82 identical, 3 known, 0 differed. Outside the bed: <code>med.c</code> (86 KB, 8.2.2) map identical apart from the banner; int3mb 44 differing lines of 8,500, all from items 12 and 16 below.</td></tr>
+
+<tr><td class="n">4</td><td><code>sym = expr;</code> and <code>sym = .;</code> in the command file; <code>.text &gt; RAM { ... }</code> read (<code>4db59e9</code>)</td>
+<td><span class="v right">right</span></td>
+<td><code>foo = 0x1234; bar = foo + 4 * 2;</code> and <code>text_lo = .</code> give TI's values (00001234, 0000123c, c0000000). Refusals held by <code>bad.sh</code>. <code>sym = .</code> between two inputs and <code>. += n</code> are refused by name - honest.</td></tr>
+
+<tr><td class="n">5</td><td>Each COMMON symbol a section of its own; <code>.stack</code>/<code>.sysmem</code> inputs kept; <code>__TI_STACK_SIZE</code>; .cinit names by model (<code>4db59e9</code>)</td>
+<td><span class="v right">right</span></td>
+<td><code>.far</code> and <code>.bss</code> laid as TI lays them in every link compared; <code>med.c</code> identical for both compilers.</td></tr>
+
+<tr><td class="n">6</td><td>The static base is the lowest of <code>.bss</code>, <code>.neardata</code>, <code>.rodata</code>, <code>.data</code> where anything uses DP (<code>4db59e9</code>)</td>
+<td><span class="v right">right</span></td>
+<td>Three layouts (sb1, sb2, sb3): LNK6x's base is TI's 0x11802120 each time. Where TI only warns and writes an unusable image, LNK6x refuses - the safer answer.</td></tr>
+
+<tr><td class="n">7</td><td>Load/run placement: a section loaded in one range and run in another gets a load address and a segment of its own, and no .cinit record (<code>4db59e9</code>)</td>
+<td><span class="v risky">risky</span></td>
+<td>The segment and the missing record are TI's. But (a) the load image goes to the head of the range where TI put it after <code>.text</code> (rl2: TI 0xC0007120, LNK6x 0xC0000000, and all of <code>.text</code> 0x20 higher); (b) LNK6x gives the program no way to copy it: <code>table(BINIT)</code> is <b>dropped without a message</b> and the image <b>crashes on the simulator</b> where TI's runs (e15: stops at pc 0x11840068 after the first line). <code>LOAD_START()</code> and its kin are refused. Only m3-place, where nothing runs the section, tests it.</td></tr>
+
+<tr><td class="n">8</td><td>TI's short B31 trampoline for a compiled caller, chosen by the object's build attributes (<code>4db59e9</code>)</td>
+<td><span class="v risky">risky</span></td>
+<td>The 16 bytes are TI's and the far-call program runs the same (a925490a, both compilers). Three differences: <b>(a)</b> one trampoline per callee is shared by C and assembly callers and its form is the lowest caller's, so the assembly caller <code>acall</code> goes through the B31 form (LNK6x 201 trampolines, TI 202 - TI gives it its own 32-byte B10 form). Hand-written assembly that keeps a value in B31 across a far branch loses it. <b>(b)</b> each is still a 32-byte, 32-aligned piece with 16 bytes of hole: <code>.text</code> 0xB8A0 against TI's 0xAC40 (3,168 bytes for 198). <b>(c)</b> their order differs, so with two or more the image is not TI's (the bed's probe has one).</td></tr>
+
+<tr><td class="n">9</td><td><code>MEMORY</code>'s <code>(RWX)</code> read for the map; 7.4.4's .cinit pieces 4-aligned; an object before a library member on a size tie (<code>4db59e9</code>)</td>
+<td><span class="v right">right</span></td>
+<td>t2 under 7.4.4: every record's load address is TI's. Tie order: see item 16.</td></tr>
+
+<tr><td class="n">10</td><td><code>.text:isr &gt; L2RAM</code> read as one name; an input <code>.text:isr:retain</code> taken by <code>.text:isr</code> (<code>a9bd2c4</code>)</td>
+<td><span class="v untested">right but untested</span></td>
+<td>int3mb: <code>.text:isr</code> at 0x11808320 as TI's, both compilers. <code>.text:fa</code> does not take <code>.text:fast</code>, as TI. No probe was added to the bed. Two edges: <code>.text:fast:load = L2RAM</code> is accepted where TI refuses it; and see item 14.</td></tr>
+
+<tr><td class="n">11</td><td>TI COFF's leading underscore matched across an undefined name (<code>75e6ca6</code>, GRIDE's 1.14)</td>
+<td><span class="v risky">risky</span></td>
+<td>It does what was asked. But a name that is simply missing is bound to an unrelated object that happens to have an underscore in front: a program with <code>extern far void *lock; extern far int ftable[4];</code> and no definition <b>links, exit 0</b>, with <code>lock = _lock (_lock.obj)</code> and <code>ftable = _ftable (defs.obj)</code> - the run-time library's private objects - where TI stops with "unresolved symbols remain" (z6). The note is the only sign. Its test, <code>underscore.ps1</code>, is in GRIDE1 only.</td></tr>
+
+<tr><td class="n">12</td><td>Every uninitialised section zeroed at boot (<code>de79f06</code>)</td>
+<td><span class="v untested">right but untested</span></td>
+<td>The set is TI's: <code>.hotdata</code>, <code>.mydata</code>, <code>.zbig</code> get a record, <code>.stack</code>, <code>.sysmem</code>, <code>.cio</code> and <code>.TI.noinit</code> none, under both versions. The order of equal-sized records differs (TI <code>.far</code> then <code>.hotdata</code>), as the commit says. No test was added. <code>type = NOINIT</code> is refused, <code>--zero_init=off</code> is an unknown option. The exclusion of <code>.TI.persistent</code> never applies - see item 15.</td></tr>
+
+<tr><td class="n">13</td><td>A copy record where rle24 grows (<code>de79f06</code>)</td>
+<td><span class="v wrong">wrong at the tie</span></td>
+<td>The record is TI's and int3mb's 0x40324 matches. The condition is "copy if smaller"; TI's is "copy if not larger": <code>.k2</code>, whose rle stream is exactly the copy's 0x508 bytes, is <code>copy</code> in both TI versions and <code>rle</code> in LNK6x. Same size, both decode right - the image differs from TI's, the program does not. <code>link.cpp</code>, <code>d.size() + 8 &lt; pc.bytes.size()</code> wants <code>&lt;=</code>. No test.</td></tr>
+</table>
+
+<h3>Found beside the changes (older than five days, met while testing them)</h3>
+<table>
+<tr><th>#</th><th>What</th><th>Verdict</th><th>Evidence</th></tr>
+<tr><td class="n">14</td><td><code>:retain</code> is matched as a name and not honoured</td><td><span class="v wrong">wrong</span></td>
+<td>An interrupt routine nothing refers to (<code>interrupt void lone_isr</code>, <code>.text:isr:retain</code>) is in TI's image and <b>absent from LNK6x's</b>, no message (z1, both compilers). int3mb is safe only because <code>vectors.asm</code> names its routine.</td></tr>
+<tr><td class="n">15</td><td><code>.TI.persistent</code> is initialised through .cinit</td><td><span class="v wrong">wrong</span></td>
+<td>TI 8.2.2 loads it in place with no record; LNK6x makes it NOBITS with a record (.cinit 0xB0 for 0x90), so a <code>#pragma PERSISTENT</code> variable is reset at every boot.</td></tr>
+<tr><td class="n">16</td><td>Size ties between input sections</td><td><span class="v old">cosmetic</span></td>
+<td>int3mb: TI lays <code>tab10, tab11, tab1</code>, LNK6x <code>tab1, tab10, tab11</code>. The only layout difference in the 3 MB program; no effect on the run.</td></tr>
+<tr><td class="n">17</td><td>A code section named <code>.far...</code> is treated as initialised data</td><td><span class="v wrong">wrong</span></td>
+<td><code>.farcode</code>: TI keeps it PROGBITS; LNK6x makes it NOBITS and copies it from .cinit at boot. With CCS's <code>C6747.cmd</code> it lands in ROM, the copy cannot be written and LNK6x's image <b>crashes</b> where TI's runs (e28).</td></tr>
+<tr><td class="n">18</td><td><code>.rodata</code> under <code>--rom_model</code></td><td><span class="v old">differs</span></td>
+<td>TI: NOBITS with a .cinit record. LNK6x: loaded in place (14 records for TI's 15). Runs the same from a loader; differs for a program booted from ROM.</td></tr>
+<tr><td class="n">19</td><td><code>.c6xabi.exidx.clean</code></td><td><span class="v old">differs</span></td>
+<td>Every cl6x -O2 C++ program with exceptions: LNK6x makes an 8-byte output section <code>.c6xabi.exidx.clean</code> of its own (two "not in SECTIONS" warnings) and writes a cannot-unwind entry of its own into the table. Same effect here (TI's entry is cannot-unwind too) and the program runs the same; a real entry would be lost.</td></tr>
+<tr><td class="n">20</td><td><code>-c</code> on the command line</td><td><span class="v wrong">wrong</span></td>
+<td>Accepted and ignored: <code>lnk6x -c ...</code> links the RAM model (no .cinit) where TI links the ROM model (e22). <code>-c</code> inside the command file works. With no model named LNK6x takes the RAM model; <code>cl6x -z</code> takes ROM.</td></tr>
+</table>
+
+<h3>The test bed</h3>
+<ul>
+<li><code>tests/run.sh</code> on the Linux box: <b>54 matched, 16 known, 6 differed</b> - identically for <code>a9bd2c4</code>, <code>75e6ca6</code> and <code>de79f06</code>. The six are <code>.strtab</code> pins exceeded by 1 to 18 bytes (q35, q36, q07-744, q30-744, q35-744, q36-744); no loaded section differs. So the changes broke nothing the bed holds, but the bed exits 1 and <code>make test</code> fails. I could not tell whether my copy of TI's run-time library accounts for the six.</li>
+<li><code>bad.sh</code> and <code>debug-line.sh</code>: pass on all three.</li>
+<li>No test was added for <code>a9bd2c4</code> or <code>de79f06</code>; both rest on int3mb linked by hand. <code>comments.ps1</code> is untracked in the standalone repository; <code>underscore.ps1</code> exists in GRIDE1 only.</li>
+<li>GRIDE1 lacks <code>de79f06</code>: with 1.15 as it stands there, a <code>DATA_SECTION</code> array is not zeroed at boot and incompressible data costs more in .cinit than TI's.</li>
+</ul>
+
+<h3>The 3 MB program, side by side</h3>
+<table>
+<tr><th>int3mb</th><th>Sections (address, size)</th><th>Bytes</th><th>Simulator output</th><th>cycle.Total</th></tr>
+<tr><td>cl6x 8.2.2 objects, TI lnk6x</td><td rowspan="2">identical, all 13</td><td rowspan="2">differ in <code>.const</code>, <code>.text</code>, <code>.cinit</code> (items 12, 16)</td><td rowspan="2">identical, 4 lines</td><td>48,267,264</td></tr>
+<tr><td>the same objects, LNK6x</td><td>48,267,254</td></tr>
+<tr><td>cl6x 7.4.4 objects, TI lnk6x</td><td rowspan="2">identical, all 12</td><td rowspan="2">the same three</td><td rowspan="2">identical</td><td>48,269,046</td></tr>
+<tr><td>the same objects, LNK6x <code>--cgt=7.4.4</code></td><td>48,269,092</td></tr>
+</table>
+<p class="small">Also the same output from both linkers: t1 (both compilers), the far-call program (both), the C++ exceptions program (both, cycle-identical under 7.4.4), t2 (both), the NOINIT/PERSISTENT probe.</p>
+
+<!-- =================================================================== -->
+<h2 class="p3">Part 3 - what LNK6x still lacks for large programs, ranked by how likely a real program is to meet it</h2>
+
+<div class="box red"><b>The pattern that matters most:</b> LNK6x places an input section by its <i>name</i> alone. Everything a command file says inside <code>{ }</code> is used only to order parts within a section of the same name. So any form that moves a section by another rule is read, not obeyed, and the link ends with exit 0.</div>
+
+<table>
+<tr><th>Rank</th><th>Missing</th><th>What happens today</th><th>Who meets it</th></tr>
+<tr><td class="n">1</td><td><code>GROUP</code></td><td><code>GROUP { ... } &gt; R</code>: members reported "not in SECTIONS" and put in the first range with room - right only when that is R. <code>GROUP (NAME) { ... }</code> derails the rest of the file: every later line "is not read", everything goes to the first range, exit 0.</td><td>Almost every TI EABI command file, TI's own <code>lib\lnk.cmd</code> among them (which LNK6x also refuses for <code>palign(32)</code> and <code>--args 0x1000</code>)</td></tr>
+<tr><td class="n">2</td><td>Input by file: <code>out : { isr.obj(.text) lib.lib&lt;m.obj&gt;(.text) }</code></td><td><b>No message at all</b>; the code stays in <code>.text</code>.</td><td>Any program that puts chosen modules in fast internal memory - the usual reason a large program has a hand-written command file</td></tr>
+<tr><td class="n">3</td><td>Collecting inputs under another output name</td><td><code>.text:fast</code> silently into <code>.text</code>; other names "not in SECTIONS".</td><td>The same programs</td></tr>
+<tr><td class="n">4</td><td>CCS's own link options</td><td><code>--reread_libs</code>, <code>--warn_sections</code>, <code>--display_error_number</code>, <code>--xml_link_info</code>: "unknown option", exit 2.</td><td>Every command line a CCS project writes, unless GRIDE filters it</td></tr>
+<tr><td class="n">5</td><td>Copy tables and load/run symbols: <code>table()</code>, <code>.binit</code>, <code>LOAD_START RUN_START SIZE</code></td><td><code>table(BINIT)</code> dropped in silence, image crashes; the operators refused.</td><td>Code run from RAM and stored in flash; boot loaders</td></tr>
+<tr><td class="n">6</td><td><code>:retain</code> / <code>.retain</code> / <code>--retain</code></td><td>An unreferenced interrupt routine or retained table is dropped, no message.</td><td>Interrupt code whose vector table is installed by address or lives in another image</td></tr>
+<tr><td class="n">7</td><td>Split and alternative placement <code>&gt;&gt; A | B</code>, <code>&gt; A | B</code></td><td>Parse derails; <code>.text</code> went to L2RAM with a warning about <code>.bss</code>; exit 0.</td><td>Programs that outgrow one memory</td></tr>
+<tr><td class="n">8</td><td>Fixed address, <code>(HIGH)</code>, <code>align()</code>/<code>palign()</code> after <code>&gt;</code>, <code>START()/END()/SIZE()</code>, <code>fill =</code> after a range, <code>. += n</code>, <code>type = NOINIT/NOLOAD/DSECT</code>, MEMORY <code>fill</code></td><td>Address, HIGH and align: ignored or derailed, exit 0. The others: refused by name - the right way to lack something.</td><td>Vector tables at a fixed address; boot headers; flash images</td></tr>
+<tr><td class="n">9</td><td><code>--cinit_compression</code>, <code>--zero_init</code>, <code>--trampolines</code>, <code>--unused_section_elimination</code>, <code>-c</code> on the line</td><td>Unknown option, exit 2 (clear); <code>-c</code> ignored (not clear).</td><td>Projects tuned for boot time or flash size</td></tr>
+<tr><td class="n">10</td><td>Trampolines as TI packs them; a separate one for assembly callers</td><td>Works; 16 bytes larger each; B31 not preserved for an assembly caller sharing one.</td><td>Programs with code in two memories and hand-written assembly</td></tr>
+<tr><td class="n">11</td><td><code>.TI.persistent</code>, <code>.rodata</code> through .cinit, <code>.far</code>-named code, <code>.c6xabi.exidx.&lt;section&gt;</code></td><td>Items 15, 17, 18, 19.</td><td>Rare, each for its own kind of program</td></tr>
+<tr><td class="n">12</td><td>lzss, <code>UNION</code>, <code>PAGE</code>, CRC tables, <code>--xml_link_info</code></td><td>Not there; PAGE is stepped over harmlessly.</td><td>Few C6747 programs</td></tr>
+</table>
+
+<div class="box amber"><b>The cheapest large gain</b> is not a feature: refuse every form in ranks 1, 2, 3, 5 and 7 by name until it is built, as ranks 8's <code>START()</code> and <code>. += n</code> already are. Today a large program's command file can be "linked" into an image whose sections are somewhere else, with warnings at most.</div>
+
+<h2 class="p0">What could not be checked, and why</h2>
+<ul>
+<li><b>TI's manuals</b> (SPRUI03B, SPRU186W are in <code>C:\ti</code>): not read - no PDF reader on the box; Part 1 is what the linkers did, not what the manual says. Where the two might differ (the exact allocation order when load and run are apart) I report the one case measured.</li>
+<li><b>The board</b>: every run is on the CCS 5.5 simulator. Boot from flash, where items 15, 17 and 18 would show, was not run.</li>
+<li><b>A single <code>.text</code> past 4 MB</b>, and a large C++ program: far calls were made by putting code 64 MB apart, exceptions by a small program.</li>
+<li><b>BIOS- or XDC-generated command files</b>: not tried; by rank 1 they would not be read correctly.</li>
+<li><b>The PowerShell tests</b> (<code>align.ps1</code>, <code>elf.ps1</code>, <code>underscore.ps1</code>, <code>comments.ps1</code>): not run; two want cl6x 8.3.13 and 8.5.0, which are no longer under <code>C:\ti</code>.</li>
+<li><b>The six <code>.strtab</code> pins</b> of <code>run.sh</code>: whether they come from the library copy or from the tree.</li>
+<li><b>lzss, <code>--zero_init</code>, <code>--trampolines=off</code></b> against LNK6x: it does not take the options.</li>
+</ul>
+<p class="small">Evidence: Windows <code>C:\Users\buildingRide\work\lnkreview</code> (<code>x\report.txt</code>, <code>y\report.txt</code>, <code>z\report.txt</code>, <code>*\out\*.map</code>, <code>sim\simall.log</code>, <code>mapdiff.log</code>); Linux <code>~/lnkreview-1221</code> (<code>run-master.log</code>, <code>run-g1.log</code>, <code>run-a9.log</code>). Nothing was committed or pushed, and no source was changed.</p>
+
+</body>
+</html>

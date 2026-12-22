@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>cpp11 and c90: review of the 20 December changes, and where both stand - 21 December 2026</title>
+<style>
+  :root {
+    --ink:#1c2333; --muted:#5d6676; --line:#d9dfe8;
+    --blue:#1f5fa8; --blue-soft:#e8f1fb;
+    --teal:#0f7c78; --teal-soft:#e3f5f3;
+    --purple:#6a3fa0; --purple-soft:#f1eafa;
+    --orange:#c2620a; --orange-soft:#fdf0e3;
+    --green:#22803f; --green-soft:#e6f5ea;
+    --red:#b3261e; --red-soft:#fbe9e7;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#eef2f7; color:var(--ink);
+         font:15.5px/1.6 "Segoe UI", -apple-system, Helvetica, Arial, sans-serif; }
+  main { max-width:1040px; margin:28px auto; background:#fff; border-radius:12px;
+         box-shadow:0 4px 24px rgba(20,40,80,.10); overflow:hidden; }
+  header { background:linear-gradient(120deg,#163f73,#1f5fa8 55%,#0f7c78); color:#fff; padding:34px 36px 28px; }
+  h1 { font-family:Georgia, "Times New Roman", serif; font-size:30px; margin:0 0 6px; font-weight:700; }
+  .sub { font-size:15px; opacity:.92; }
+  .date { display:inline-block; margin-top:12px; background:rgba(255,255,255,.18); padding:4px 12px;
+          border-radius:20px; font-size:13.5px; font-weight:600; letter-spacing:.02em; }
+  .body { padding:10px 36px 36px; }
+  section { margin-top:30px; }
+  h2 { font-family:Georgia, serif; font-size:21px; margin:0 0 10px; display:flex; align-items:center; gap:10px; }
+  h2 .n { width:30px; height:30px; border-radius:50%; color:#fff; display:inline-flex; align-items:center;
+          justify-content:center; font:700 15px "Segoe UI", sans-serif; flex:none; }
+  h3 { font-size:16.5px; margin:20px 0 6px; color:#163f73; }
+  .s1 h2 { color:var(--blue); }   .s1 .n { background:var(--blue); }
+  .s2 h2 { color:var(--purple); } .s2 .n { background:var(--purple); }
+  .s3 h2 { color:var(--orange); } .s3 .n { background:var(--orange); }
+  .s4 h2 { color:var(--teal); }   .s4 .n { background:var(--teal); }
+  .s5 h2 { color:var(--blue); }   .s5 .n { background:var(--blue); }
+  .s6 h2 { color:var(--green); }  .s6 .n { background:var(--green); }
+  .s8 h2 { color:var(--red); }    .s8 .n { background:var(--red); }
+  p, li { margin:6px 0; }
+  ul, ol { padding-left:22px; }
+  b { color:#0f1a2e; }
+  table { border-collapse:separate; border-spacing:0; width:100%; margin:8px 0 12px;
+          font-variant-numeric:tabular-nums; border:1px solid var(--line); border-radius:8px; overflow:hidden; font-size:14.5px; }
+  th, td { padding:7px 11px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top; }
+  tr:last-child td { border-bottom:none; }
+  tr:nth-child(even) td { background:#f8fafc; }
+  th { color:#fff; font-weight:600; font-size:13.5px; }
+  .s1 th, .s5 th { background:var(--blue); }
+  .s2 th { background:var(--purple); }
+  .s3 th { background:var(--orange); }
+  .s4 th { background:var(--teal); }
+  .s6 th { background:var(--green); }
+  .s8 th { background:var(--red); }
+  .num { text-align:right; white-space:nowrap; }
+  table.risk td, table.open td { white-space:normal; text-align:left; }
+  table.risk th, table.open th { text-align:left; }
+  table.risk td:first-child { width:19%; } table.risk td:nth-child(2) { width:43%; }
+  table.sum td:first-child { width:28%; }
+  tr.tot td { background:#eef4fb !important; font-weight:600; }
+  code { font:13px Consolas, Menlo, monospace; background:#eef2f7; color:#163f73; padding:1px 5px; border-radius:4px; }
+  pre { font:12.5px/1.45 Consolas, Menlo, monospace; background:#f4f6fa; border:1px solid var(--line); border-radius:6px;
+        padding:10px 12px; overflow-x:auto; margin:8px 0 4px; }
+  .card { border-radius:8px; padding:12px 16px; margin:14px 0; }
+  .intro { background:var(--blue-soft); border-left:5px solid var(--blue); }
+  .head  { background:var(--purple-soft); border-left:5px solid var(--purple); }
+  .note  { background:var(--orange-soft); border-left:5px solid var(--orange); }
+  .small { font-size:13.5px; color:var(--muted); }
+  .old { color:#8a93a3; }
+  .r { display:inline-block; min-width:58px; text-align:center; font-weight:700; padding:1px 8px; border-radius:10px; font-size:13.5px; }
+  .r.good { background:var(--green-soft); color:var(--green); }
+  .r.ok   { background:var(--blue-soft); color:var(--blue); }
+  .r.warn { background:var(--orange-soft); color:var(--orange); }
+  .r.bad  { background:var(--red-soft); color:var(--red); }
+  .finding { border:1px solid var(--line); border-left:5px solid var(--muted); border-radius:8px; padding:10px 14px; margin:12px 0; }
+  .finding .ft { font-weight:700; color:#0f1a2e; margin-bottom:4px; }
+  .sev { display:inline-block; font-size:12px; font-weight:700; padding:1px 9px; border-radius:10px; margin-right:8px; }
+  .sev-high { border-left-color:var(--red); }    .sev-high .sev { background:var(--red); color:#fff; }
+  .sev-med  { border-left-color:var(--orange); } .sev-med .sev  { background:var(--orange); color:#fff; }
+  .sev-low  { border-left-color:var(--blue); }   .sev-low .sev  { background:var(--blue-soft); color:var(--blue); }
+  .w { display:inline-block; font-size:12px; font-weight:700; padding:2px 8px; border-radius:10px; white-space:nowrap; }
+  .w.a { background:var(--red); color:#fff; } .w.b { background:var(--orange-soft); color:var(--orange); } .w.c { background:#eef2f7; color:var(--muted); }
+  footer { background:#f4f6fa; color:var(--muted); font-size:13px; padding:14px 36px; border-top:1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>cpp11 and c90: the 20 December changes, reviewed and re-measured</h1>
+  <div class="sub">An adversarial review of every large and medium optimisation change, and today's compilers measured
+  again against Microsoft cl, GNU g++ and TI cl6x on their own machines</div>
+  <div class="date">21 December 2026 &middot; review and measurements by Fable 5.2</div>
+</header>
+<div class="body">
+
+<div class="card intro">
+<b>What this report is.</b> On 20 December, ten commits changed how c90 and cpp11 optimise. This report (1) says what
+each one does and why, (2) reviews each one looking for ways it can be wrong, and reviews how its numbers were taken,
+and (3) measures today's compilers afresh &mdash; <code>cpp11 2.9</code> (commit <code>e9bf87d3</code>) and
+<code>c90 1.28</code> (commit <code>b937960</code>), built new on each machine &mdash; at <code>-O1</code> and
+<code>-O2</code>, speed and size, against:
+<ul>
+<li><b>cl 19.52</b> (Microsoft) on the Windows PC,</li>
+<li><b>g++ / gcc 11.5</b> (GNU) on the Linux server,</li>
+<li><b>cl6x 7.4.4 and 8.2.2</b> (TI) on the C6747, run in TI's CCS 5.5 cycle-accurate simulator.</li>
+</ul>
+Test programs: the six small <i>kernels</i>, the large <i>Compiler++</i> program (cpp11), and <i>Vincenty.c</i> (c90).
+Nothing was committed or pushed, and no fault was fixed: faults are reported with a program that shows them.
+</div>
+
+<div class="card head">
+<b>The short answer.</b>
+<ul>
+<li><b>The changes are sound as they stand today.</b> No wrong-code fault was found in today's two compilers from any of
+the ten commits, after reading every one and running 5 adversarial programs through three levels on both PCs.</li>
+<li><b>One of them was not sound when it was pushed.</b> c90's new inliner (commit <code>b435000</code>) produced a
+crashing program for one ordinary shape and an assembler error for another. Both were mended a day later in c90 1.28.
+The test suite passed with the fault in, and still has no case for either shape.</li>
+<li><b>One recorded number does not belong to the committed code.</b> The C6747 figures in cpp11's last commit were
+measured before a final one-line edit. The committed compiler is 1.0% slower at <code>-O1</code> than the message says
+(513.8M cycles, not 508.8M); at <code>-O2</code> it is 0.1% faster.</li>
+<li><b>All other recorded numbers hold</b>, as ratios. The absolute milliseconds do not carry from one day to the next:
+both PCs were shared with other projects' jobs today, as they were before.</li>
+<li><b>GRIDE3's later revisions changed no number.</b> For every test program, cpp11 2.9 and c90 1.28 write
+byte-for-byte the same assembly as the compilers of the evening of 20 December.</li>
+</ul>
+</div>
+
+<section class="s1"><h2><span class="n">1</span>Where both compilers stand today</h2>
+<p>Our time (or cycles, or bytes) divided by theirs. 1.00 means equal; above 1 we are slower or larger. <span class="r good">green</span> = at or ahead of the reference, <span class="r ok">blue</span> = within 1.3&times; (the goal), <span class="r warn">orange</span> = up to 2&times;, <span class="r bad">red</span> = beyond.</p>
+<table class="sum"><tr><th></th><th class="num">Windows vs cl</th><th class="num">Linux vs g++ / gcc</th><th class="num">C6747 vs cl6x 7.4.4</th><th class="num">C6747 vs cl6x 8.2.2</th></tr>
+<tr class="tot"><td><b>cpp11 speed, -O2</b></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr><td>six kernels</td><td class="num"><span class="r ok">1.16&times;</span></td><td class="num"><span class="r ok">1.10&times;</span></td><td class="num"><span class="r good">1.000&times;</span></td><td class="num"><span class="r ok">1.031&times;</span></td></tr>
+<tr><td>Compiler++</td><td class="num"><span class="r warn">1.33&times;</span></td><td class="num"><span class="r warn">1.35&times;</span></td><td class="num"><span class="r good">0.952&times;</span></td><td class="num"><span class="r good">0.903&times;</span></td></tr>
+<tr class="tot"><td><b>cpp11 speed, -O1</b></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr><td>six kernels</td><td class="num"><span class="r ok">1.26&times;</span></td><td class="num"><span class="r ok">1.18&times;</span></td><td class="num"><span class="r good">0.909&times;</span></td><td class="num"><span class="r good">0.862&times;</span></td></tr>
+<tr><td>Compiler++</td><td class="num"><span class="r warn">1.39&times;</span></td><td class="num"><span class="r warn">1.61&times;</span></td><td class="num"><span class="r good">0.992&times;</span></td><td class="num"><span class="r good">0.952&times;</span></td></tr>
+<tr class="tot"><td><b>cpp11 code size, -O1</b></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr><td>six kernels</td><td class="num"><span class="r warn">1.72&times;</span></td><td class="num"><span class="r warn">1.75&times;</span></td><td class="num"><span class="r warn">1.42&times;</span></td><td class="num"><span class="r warn">1.54&times;</span></td></tr>
+<tr><td>Compiler++</td><td class="num"><span class="r ok">1.18&times;</span></td><td class="num"><span class="r ok">1.27&times;</span></td><td class="num"><span class="r ok">1.08&times;</span></td><td class="num"><span class="r warn">1.36&times;</span></td></tr>
+<tr class="tot"><td><b>c90 speed, -O2</b></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr><td>Vincenty</td><td class="num"><span class="r ok">1.25&times;</span></td><td class="num"><span class="r ok">1.26&times;</span></td><td class="num"><span class="r warn">1.546&times;</span></td><td class="num"><span class="r ok">1.075&times;</span></td></tr>
+<tr><td>five C kernels</td><td class="num"><span class="r bad">3.56&times;</span></td><td class="num"><span class="r bad">3.93&times;</span></td><td class="num"><span class="r bad">7.51&times;</span></td><td class="num"><span class="r bad">7.78&times;</span></td></tr>
+<tr class="tot"><td><b>c90 speed, -O1</b></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr><td>Vincenty</td><td class="num"><span class="r warn">1.31&times;</span></td><td class="num"><span class="r ok">1.26&times;</span></td><td class="num"><span class="r warn">1.500&times;</span></td><td class="num"><span class="r ok">1.031&times;</span></td></tr>
+<tr><td>five C kernels</td><td class="num"><span class="r bad">2.82&times;</span></td><td class="num"><span class="r bad">3.39&times;</span></td><td class="num"><span class="r bad">5.77&times;</span></td><td class="num"><span class="r bad">5.47&times;</span></td></tr>
+<tr class="tot"><td><b>c90 code size, -O1</b></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr><td>Vincenty</td><td class="num"><span class="r bad">2.61&times;</span></td><td class="num"><span class="r bad">2.47&times;</span></td><td class="num"><span class="r bad">2.22&times;</span></td><td class="num"><span class="r bad">2.25&times;</span></td></tr>
+<tr><td>five C kernels</td><td class="num"><span class="r bad">2.31&times;</span></td><td class="num"><span class="r bad">2.15&times;</span></td><td class="num"><span class="r bad">2.40&times;</span></td><td class="num"><span class="r bad">2.80&times;</span></td></tr>
+</table>
+<p class="small">Windows ratios are of processor cycles the program itself used (see section 7 for why); Linux ratios are of median milliseconds; C6747 ratios are of TI-simulator cycles and are exact. On the C6747, Vincenty runs 2,000 coordinate pairs (<code>-DVN=2000</code>) for every compiler, so that each simulator run stays inside the 30-minute limit; on the PCs it runs 1,000,000.</p>
+</section>
+<section class="s2"><h2><span class="n">2</span>What was changed on 20 December, and why</h2>
+<p><b>c90</b> &mdash; three commits. The reason for all three: c90's Vincenty program ran 1.77&times; slower than gcc's.</p>
+<table class=""><tr><th>Commit</th><th class="num">What it does</th><th class="num">Why</th></tr>
+<tr><td><code>514190a</code></td><td class="num">A decimal number being worked on is kept in a processor register instead of being written to the stack and read back (<code>pairStackF</code>); two smaller clean-ups remove a number moved onto itself and a number read back from where it was just stored.</td><td class="num">Vincenty had 359 such round trips through memory. This is the big one: about 28% of the run time.</td></tr>
+<tr><td><code>b435000</code></td><td class="num">At <code>-O2</code>, a call to a small function that calls nothing else is replaced by the function's body (&ldquo;walked in place&rdquo;). Its variables get room below the caller's.</td><td class="num"><code>sqr(x)</code> was 14 instructions for one multiply. This also makes <code>-O2</code> differ from <code>-O1</code> for the first time.</td></tr>
+<tr><td><code>c9c9c2f</code></td><td class="num"><code>fabs</code>, <code>sqrt</code>, <code>abs</code> and <code>labs</code> become one to four instructions instead of a library call (only a failing <code>sqrt</code> still calls the library, so the error code is kept). On the C6747, <code>abs</code>/<code>labs</code> become TI's <code>ABS</code>.</td><td class="num">gcc and cl do the same. Small gain (about 0.5%).</td></tr>
+</table>
+<p><b>cpp11</b> &mdash; four commits. The reason: Compiler++ had become 6&ndash;34% slower and 36&ndash;57% larger since October.</p>
+<table class=""><tr><th>Commit</th><th class="num">What it does</th><th class="num">Why</th></tr>
+<tr><td><code>b6ac2cdf</code></td><td class="num">A small function that is only reached through a table (a virtual function, for example) is placed so it does not straddle a 64-byte line of memory.</td><td class="num">The <i>virtual</i> kernel swung by 30% depending on where two tiny functions happened to land.</td></tr>
+<tr><td><code>bcbce491</code></td><td class="num">Library and inliner fixes: comparing a string with text in one pass; C's memory and string functions treated as never throwing; the empty allocator object made free; and <code>-O1</code> now copies a tiny function into its caller.</td><td class="num">The slowdown since October came from the library's layers staying as calls. Biggest effect at <code>-O1</code>.</td></tr>
+<tr><td><code>15d3a3b8</code></td><td class="num">The same <code>fabs</code>/<code>sqrt</code>/<code>abs</code>/<code>labs</code> change as c90, for all three machines.</td><td class="num">Parity with c90 and with the reference compilers.</td></tr>
+<tr><td><code>b867b872</code></td><td class="num">Three items: (1) on Windows, functions with exception handling may keep intermediate values in registers; (2) <code>vector</code> copies plain data with one block copy, and <code>map</code>/<code>set</code> take their nodes in blocks; (3) on the C6747, a byte-scanning loop runs its first two turns plainly before the eight-at-a-time fast path.</td><td class="num">(1) such functions pushed every value to the stack; (2) a November library rewrite cost 6% on the C6747, through TI's memory allocator; (3) comparisons that end on the first byte were paying for the fast path's set-up.</td></tr>
+</table>
+</section>
+<section class="s3"><h2><span class="n">3</span>Review findings</h2>
+<p>Every change was read line by line, then attacked with programs written to break it. Each program was compiled at
+<code>-O0</code>, <code>-O1</code> and <code>-O2</code> and its output compared with gcc/g++ on Linux and cl on Windows
+(cpp11 through both of its Windows assembler dialects).</p>
+
+<h3>3.1 Faults</h3>
+<div class="finding sev-high">
+<div class="ft"><span class="sev">High &middot; already mended</span> F1 &mdash; c90's inliner shipped with two faults (<code>b435000</code>, also in <code>c9c9c2f</code>)</div>
+<ul>
+<li><b>A small function inlined into a function that returns a large struct</b> crashed the program, silently:
+the inlined <code>return</code> used the caller's hidden &ldquo;where the struct goes&rdquo; pointer and copied a struct from whatever
+number it had just computed.</li>
+<li><b>A small function containing a <code>switch</code>, called twice in one function</b>, did not assemble
+(&ldquo;symbol <code>.L.main.case.0</code> is already defined&rdquo;): the case labels were written once per call.</li>
+<li>Both were mended in c90 1.28 (commit <code>75f800c</code>, 21 December). Confirmed here: the 20 December build fails both programs below; today's passes.</li>
+<li><b>Still open:</b> the mend added no test. c90's suite read 439 passed / 0 failed with both faults present, and would again.</li>
+</ul>
+<pre>/* s1.c - crashed at -O2 with c90 b435000..c9c9c2f; must print "25 2 3" */
+#include &lt;stdio.h&gt;
+struct S { long a, b, c; };
+static int sq(int x) { return x * x; }
+struct S mk(int v) { struct S s; s.a = sq(v); s.b = 2; s.c = 3; return s; }
+int main(void) { struct S s = mk(5); printf("%ld %ld %ld\n", s.a, s.b, s.c); return 0; }
+
+/* s2.c - did not assemble at -O2; must print "1020" */
+#include &lt;stdio.h&gt;
+static int sw(int x) { switch (x) { case 0: return 10; case 1: return 20; default: return x + 1; } }
+int main(void) { printf("%d\n", sw(0) * 100 + sw(1)); return 0; }</pre>
+</div>
+
+<div class="finding sev-med">
+<div class="ft"><span class="sev">Medium &middot; open</span> F2 &mdash; the new code is not held by any test</div>
+<ul>
+<li>Of the ten commits, two added a test case (cpp11's <code>function-align-indirect</code> and <code>container-bulk-storage</code>).</li>
+<li>c90's register change, its inliner, and the <code>fabs</code>/<code>sqrt</code>/<code>abs</code> change in <b>both</b> compilers have none.
+F1 is what that costs.</li>
+<li><code>Vincenty.c</code>, the program every c90 figure rests on, is not in c90's repository (it is an untracked file in the working folder).</li>
+<li>The adversarial programs written for this review (<code>c1.c</code>, <code>c2.c</code>, <code>p1.cpp</code>, <code>p2.cpp</code>, <code>p3.cpp</code>) are in the
+review folders listed in section 7 and could be taken as cases.</li>
+</ul>
+</div>
+
+<div class="finding sev-med">
+<div class="ft"><span class="sev">Medium &middot; open &middot; not from this round</span> F3 &mdash; cpp11 refuses a valid <code>std::string</code> construction (found while testing)</div>
+<ul>
+<li>After one string has been built from two unsigned numbers, building another from a number and a character is refused as &ldquo;ambiguous&rdquo;.</li>
+<li>Cause: the first line instantiates the library's &ldquo;range of iterators&rdquo; constructor for <code>unsigned</code>; that instance then stays a
+candidate for later calls where it should not be considered at all.</li>
+<li>g++ accepts the program. The fault is older than 20 December (the builds of 19 and 20 December refuse it too).</li>
+</ul>
+<pre>#include &lt;string&gt;
+#include &lt;cstdio&gt;
+int main() {
+    unsigned k = 40;
+    std::string a(k % 17, 'a' + k % 26);   // (unsigned, unsigned): accepted, six 'o'
+    std::string b(1 + k % 5, 'k');         // (unsigned, char): "this call ... is ambiguous"
+    std::printf("%s %s\n", a.c_str(), b.c_str());
+}</pre>
+</div>
+
+<h3>3.2 Doubtful measurements</h3>
+<div class="finding sev-med">
+<div class="ft"><span class="sev">Medium</span> M1 &mdash; the C6747 figures in commit <code>b867b872</code> were not measured on the committed code</div>
+<ul>
+<li>The message says Compiler++ went 505.2M &rarr; 482.2M cycles at <code>-O2</code> and 525.2M &rarr; 508.8M at <code>-O1</code>.</li>
+<li>After those runs, one line was added to <code>include/vector</code> so that a type whose copy is forbidden is still refused:
+<code>if (false) traits_::construct(alloc_, items_, o.items_[0]);</code></li>
+<li>The committed compiler measures <b>481.59M at <code>-O2</code></b> (0.1% better) and <b>513.85M at <code>-O1</code></b> (1.0% worse).
+Against cl6x 7.4.4 that is 0.952 and 0.992, not 0.953 and 0.983.</li>
+<li>Proved, not guessed: today's compiler with that one line removed writes byte-for-byte the assembly that was measured on 20 December.</li>
+<li>The line is never run, but it makes the compiler emit two unused functions for every plain-data <code>vector</code> type
+(<code>allocator&lt;T&gt;::construct</code> and <code>allocator_traits::construct</code>): +430 bytes at <code>-O2</code> and +565 at <code>-O1</code> on Linux.
+The same check can be asked without emitting anything (an unevaluated form such as <code>sizeof</code> or a <code>static_assert</code> on copy-constructibility).</li>
+</ul>
+</div>
+<div class="finding sev-low">
+<div class="ft"><span class="sev">Low</span> M2 &mdash; the same commit's Windows figures use a baseline two commits back</div>
+<ul>
+<li>&ldquo;Windows <code>-O2</code> 122.9 &rarr; 116.9 ms, <code>-O1</code> 172.5 &rarr; 139.3&rdquo; compares with the build <i>before</i> <code>bcbce491</code>, so it includes that commit's gain as well.</li>
+<li>The three items of <code>b867b872</code> on their own: <code>-O2</code> unchanged on Windows (240.6 against 241.2 million cycles), <code>-O1</code> 6.5% faster. The session's own note says so; the commit message does not.</li>
+</ul>
+</div>
+<div class="finding sev-low">
+<div class="ft"><span class="sev">Low</span> M3 &mdash; Vincenty flatters c90 on the PCs</div>
+<ul>
+<li>Most of Vincenty's time on a PC is inside the maths library (<code>sin</code>, <code>cos</code>, <code>atan2</code>), which is the same code for every compiler.
+gcc's <code>-O1</code> and <code>-O2</code> differ by 2% on it, and cpp11, which keeps everything in registers, is still 1.14&times; gcc.</li>
+<li>So &ldquo;c90 is 1.26&times; gcc&rdquo; is true of this program and hides a much larger gap in c90's own code: on the five C kernels c90 is <span class="r bad">3.93&times;</span> gcc and <span class="r bad">3.56&times;</span> cl.</li>
+<li>The measurement itself was fair: same source, same work, both set to the 1989 standard, interleaved rounds, outputs equal.</li>
+</ul>
+</div>
+<div class="finding sev-low">
+<div class="ft"><span class="sev">Low</span> M4 &mdash; c90's work of 20 December did nothing for the C6747</div>
+<ul>
+<li>c90's Vincenty on the C6747 is <b>280,673,138</b> cycles today &mdash; the same number, to the cycle, as on the morning of 20 December.</li>
+<li>The register change and the inliner are for the PCs only; <code>ABS</code> does not occur in Vincenty. No note says this, and a reader of
+&ldquo;c90 1,395 &rarr; 996 ms&rdquo; could assume all three machines gained.</li>
+</ul>
+</div>
+<div class="finding sev-low">
+<div class="ft"><span class="sev">Low</span> M5 &mdash; milliseconds do not carry between sessions</div>
+<ul>
+<li>Both PCs are shared. Today another project built and tested on the Linux server throughout (load about 2 of 4 processors) and a test gate of
+another project ran on all six Windows processors.</li>
+<li>Within one interleaved run the comparisons hold; across days the absolutes move by 5% (Linux) to 40% (Windows wall-clock). Every recorded
+&ldquo;before &rarr; after&rdquo; pair that came from two different sessions should be read as a ratio at best.</li>
+</ul>
+</div>
+
+<h3>3.3 Risks (designs that are right today but could bite)</h3>
+<table class="risk"><tr><th>Change</th><th class="num">Is it correct in every case it fires on?</th><th class="num">What could break it</th></tr>
+<tr><td>c90: doubles in registers<br><code>514190a</code></td><td class="num"><b>Yes.</b> It only pairs a store and a load inside one straight run of instructions with no call, jump or label between, and checks every instruction between them. The spare registers it borrows (xmm2&ndash;xmm5) are free to use on both Windows and Linux, and it asks whether one is in use first.</td><td class="num">It leaves the upper half of the register as it was, where the old code zeroed it. Harmless for every instruction c90 emits today; a future instruction that reads the whole register would need to know.</td></tr>
+<tr><td>c90: leaf inliner<br><code>b435000</code></td><td class="num"><b>Yes, since 1.28</b> (see F1). Limited to functions that call nothing, take and return plain numbers or pointers, and have no label, variable arguments or assembly.</td><td class="num">The walker keeps per-function state in member variables. Two were missed (F1); a third added later would be missed the same way. Each walk must save and restore all of it in one place.</td></tr>
+<tr><td>fabs / sqrt / abs / labs<br><code>c9c9c2f</code>, <code>15d3a3b8</code></td><td class="num"><b>Yes.</b> Checked: negative zero, infinity, <code>sqrt(-1)</code> still sets the error code, <code>abs(INT_MIN+1)</code>; a unit that defines its own <code>abs</code> keeps it; in C++ a <code>sqrt</code> in a namespace or a class is left alone (cpp11 tests the linker name, not the written one).</td><td class="num">A program that supplies its own <code>abs</code> or <code>sqrt</code> in <i>another</i> file gets the instruction, not its function. The C standard reserves those names, and gcc, cl and cl6x do the same. On the C6747, <code>abs(INT_MIN)</code> gives INT_MAX where the library gave INT_MIN (undefined in C; cl6x agrees).</td></tr>
+<tr><td>cpp11: 64-byte placement<br><code>b6ac2cdf</code></td><td class="num"><b>Yes</b> &mdash; it adds only padding. The pad is inserted into text already written, in front of the function's label, after checking the label is still there.</td><td class="num">With <code>-g</code> at <code>-O2</code> on Windows, the insert shifts a position the debug-line writer remembered, so one duplicate line entry may be left for such a function. Not reproduced; reasoned from the code. Costs a little size at <code>-O2</code>.</td></tr>
+<tr><td>cpp11: library and -O1 inlining<br><code>bcbce491</code></td><td class="num"><b>Yes.</b> String-equals-text was checked with embedded zero characters, empty strings and prefixes in both orders.</td><td class="num">C functions are trusted not to throw <i>by name</i> (26 names). <code>noexcept(strlen(p))</code> is now <code>true</code>, as with glibc. <code>-O1</code> now runs the inliner, so <code>-O1</code> has a larger surface than before; the suites pass at <code>-O1</code>.</td></tr>
+<tr><td>cpp11: registers in functions with handlers (Windows)<br><code>b867b872</code> item 1</td><td class="num"><b>Yes, as far as it could be attacked.</b> A program built for this (<code>p3.cpp</code>: values held across calls that throw, handlers that read them, destructors, nested handlers, three levels, both dialects) agrees with cl everywhere.</td><td class="num">It rests on one statement &mdash; &ldquo;no handler block ever names a temporary&rdquo; &mdash; that nothing in the compiler checks. A later change that lets a handler read one would compile and give wrong values only when an exception is thrown.</td></tr>
+<tr><td>cpp11: vector block copy, tree node blocks<br><code>b867b872</code> item 2</td><td class="num"><b>Yes.</b> The &ldquo;is this type plain data&rdquo; answer agrees with g++ for 18 of 19 type shapes tried (the 19th, <code>pair&lt;int,int&gt;</code>, differs harmlessly). A 20,000-step random insert/erase/copy/swap/move/clear test of <code>map</code>, <code>set</code> and <code>multimap</code> matches g++ and cl.</td><td class="num">A <code>map</code> or <code>set</code> no longer gives memory back when elements are erased &mdash; only when it is cleared or destroyed. A long-lived map that grows large once and then shrinks keeps its peak memory. On the C6747, where memory is small, that is a real trade.</td></tr>
+<tr><td>cpp11: two plain turns first (C6747)<br><code>b867b872</code> item 3</td><td class="num"><b>Yes.</b> The two extra turns are exact copies of the loop body with the loop's own exit test between them; jumps into the loop from elsewhere still land on the fast path.</td><td class="num">Costs code size for every such loop and 3.7% on long strings (measured by its author). Held by the existing <code>pipelined-data-exit</code> case.</td></tr>
+</table>
+<p><b>Checked and found not to be a problem:</b> whether c90's new &ldquo;read back what was just stored&rdquo; clean-up drops a read of a
+<code>volatile</code> variable (it does not: the shapes c90 writes for volatile objects do not match it); whether cpp11's own Windows assembler knows the
+new instructions (it does; all three C++ test programs pass through it).</p>
+</section>
+<section class="s4"><h2><span class="n">4</span>The numbers, re-measured</h2>
+<p>Every build printed the reference output (the kernels' checksum, Compiler++'s full output, Vincenty's check line). Sizes are the bytes of machine code in the program's own object file, counted the same way for every compiler on a machine. Grey figures are what the earlier notes recorded.</p>
+<h3>4.1 Linux server &mdash; against g++ and gcc 11.5</h3>
+<p class="small">Medians of interleaved rounds on processor 1 (kernels 15 rounds, Compiler++ 41, Vincenty 21). The kernel block ran while the server was quiet; the others while another project was building, which the tight spread shows did not disturb them: the middle half of Compiler++'s runs lies within 1.1 ms.</p>
+<p><b>cpp11, six kernels</b> (ms)</p>
+<table class=""><tr><th>kernel</th><th class="num">cpp11 -O1</th><th class="num">g++ -O1</th><th class="num"></th><th class="num">cpp11 -O2</th><th class="num">g++ -O2</th><th class="num"></th></tr>
+<tr><td>fib</td><td class="num">13</td><td class="num">12</td><td class="num"></td><td class="num">10</td><td class="num">3</td><td class="num"></td></tr>
+<tr><td>sieve</td><td class="num">76</td><td class="num">62</td><td class="num"></td><td class="num">71</td><td class="num">57</td><td class="num"></td></tr>
+<tr><td>matmul</td><td class="num">39</td><td class="num">13</td><td class="num"></td><td class="num">11</td><td class="num">13</td><td class="num"></td></tr>
+<tr><td>isort</td><td class="num">25</td><td class="num">16</td><td class="num"></td><td class="num">18</td><td class="num">16</td><td class="num"></td></tr>
+<tr><td>hash</td><td class="num">305</td><td class="num">230</td><td class="num"></td><td class="num">260</td><td class="num">206</td><td class="num"></td></tr>
+<tr><td>virtual</td><td class="num">154</td><td class="num">184</td><td class="num"></td><td class="num">123</td><td class="num">154</td><td class="num"></td></tr>
+<tr class="tot"><td><b>total</b></td><td class="num">616</td><td class="num">521</td><td class="num"><span class="r ok">1.18&times;</span></td><td class="num">496</td><td class="num">450</td><td class="num"><span class="r ok">1.10&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">2,696</td><td class="num">1,543</td><td class="num"><span class="r warn">1.75&times;</span></td><td class="num">3,581</td><td class="num">2,485</td><td class="num"><span class="r warn">1.44&times;</span></td></tr>
+</table>
+<p class="small">Recorded on 19 December: <code>-O2</code> 503 against 439 (1.15&times;), <code>-O1</code> 640 against 514. The gain since is the <i>virtual</i> kernel (140 &rarr; 123 ms; commit <code>b6ac2cdf</code> claimed 177 &rarr; 118 in a slower session) &mdash; cpp11 now beats g++ on it by 20%. The other five are unchanged, as claimed.</p>
+<p><b>cpp11, Compiler++</b></p>
+<table class=""><tr><th></th><th class="num">cpp11 -O1</th><th class="num">g++ -O1</th><th class="num"></th><th class="num">cpp11 -O2</th><th class="num">g++ -O2</th><th class="num"></th></tr>
+<tr><td>run time, ms</td><td class="num">157.7</td><td class="num">97.7</td><td class="num"><span class="r warn">1.61&times;</span></td><td class="num">128.2</td><td class="num">94.8</td><td class="num"><span class="r warn">1.35&times;</span></td></tr>
+<tr><td>recorded 20 Dec</td><td class="num"><span class="old">148.9</span></td><td class="num"><span class="old">&ndash;</span></td><td class="num"></td><td class="num"><span class="old">120.9</span></td><td class="num"><span class="old">91.9</span></td><td class="num"><span class="old">1.32&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">429,564</td><td class="num">337,055</td><td class="num"><span class="r ok">1.27&times;</span></td><td class="num">700,346</td><td class="num">363,509</td><td class="num"><span class="r warn">1.93&times;</span></td></tr>
+<tr><td>recorded 20 Dec</td><td class="num"><span class="old">428,999</span></td><td class="num"></td><td class="num"></td><td class="num"><span class="old">699,916</span></td><td class="num"></td><td class="num"></td></tr>
+</table>
+<p class="small">Today's times are 3% (g++) to 6% (cpp11) above the recorded ones; the server's speed differs by that much between sessions (M5). The ratio to g++ reads 1.35 today against 1.32 recorded: within what two sessions can differ by, but the recorded one was the more favourable. The code is 430 / 565 bytes larger than recorded because of the line described in M1.</p>
+<p><b>c90, Vincenty</b> (1,000,000 coordinate pairs; the program's own processor-time clock)</p>
+<table class=""><tr><th></th><th class="num">c90 -O1</th><th class="num">gcc -O1</th><th class="num"></th><th class="num">c90 -O2</th><th class="num">gcc -O2</th><th class="num"></th></tr>
+<tr><td>run time, ms</td><td class="num">1,077.7</td><td class="num">856.1</td><td class="num"><span class="r ok">1.26&times;</span></td><td class="num">1,054.0</td><td class="num">835.2</td><td class="num"><span class="r ok">1.26&times;</span></td></tr>
+<tr><td>recorded 20 Dec</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"><span class="old">996</span></td><td class="num"><span class="old">790</span></td><td class="num"><span class="old">1.26&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">9,026</td><td class="num">3,650</td><td class="num"><span class="r bad">2.47&times;</span></td><td class="num">9,710</td><td class="num">3,951</td><td class="num"><span class="r bad">2.46&times;</span></td></tr>
+<tr><td>cpp11 on the same file, ms</td><td class="num">951.7</td><td class="num"></td><td class="num"><span class="r ok">1.11&times;</span></td><td class="num">950.8</td><td class="num"></td><td class="num"><span class="r ok">1.14&times;</span></td></tr>
+</table>
+<p class="small">The recorded ratio is confirmed exactly. The claimed gain is confirmed too: the c90 of 19 December and today's, run interleaved in one session, give 1,568 against 1,114 ms at their fastest (1.41&times;; recorded 1,395 &rarr; 996, 1.40&times;).</p>
+<p><b>c90, five C kernels</b> (ms)</p>
+<table class=""><tr><th>kernel</th><th class="num">c90 -O1</th><th class="num">gcc -O1</th><th class="num"></th><th class="num">c90 -O2</th><th class="num">gcc -O2</th><th class="num"></th></tr>
+<tr><td>fib</td><td class="num">16</td><td class="num">10</td><td class="num"></td><td class="num">16</td><td class="num">3</td><td class="num"></td></tr>
+<tr><td>sieve</td><td class="num">206</td><td class="num">61</td><td class="num"></td><td class="num">204</td><td class="num">55</td><td class="num"></td></tr>
+<tr><td>matmul</td><td class="num">83</td><td class="num">14</td><td class="num"></td><td class="num">82</td><td class="num">9</td><td class="num"></td></tr>
+<tr><td>isort</td><td class="num">83</td><td class="num">10</td><td class="num"></td><td class="num">83</td><td class="num">8</td><td class="num"></td></tr>
+<tr><td>hash</td><td class="num">716</td><td class="num">230</td><td class="num"></td><td class="num">720</td><td class="num">206</td><td class="num"></td></tr>
+<tr class="tot"><td><b>total</b></td><td class="num">1,108</td><td class="num">327</td><td class="num"><span class="r bad">3.39&times;</span></td><td class="num">1,112</td><td class="num">283</td><td class="num"><span class="r bad">3.93&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">2,858</td><td class="num">1,330</td><td class="num"><span class="r bad">2.15&times;</span></td><td class="num">2,903</td><td class="num">2,245</td><td class="num"><span class="r ok">1.29&times;</span></td></tr>
+</table>
+<p class="small">Recorded on 20 December (before the c90 commits): 3.9&times; gcc at <code>-O2</code>. Unchanged: these kernels are whole-number code, which the three commits do not touch.</p>
+<h3>4.2 Windows PC &mdash; against cl 19.52</h3>
+<p class="small">Medians of interleaved rounds on processor 0 (kernels, Vincenty and C kernels 15 rounds, Compiler++ 31). Another project's test gate ran on the PC all evening; these figures are from a second pass at about 25% load, and its times match the quiet-PC records. Ratios use the processor cycles each program itself consumed, which Windows counts apart from other programs' time; a first pass under heavier load gave the same ratios within 2%.</p>
+<p><b>cpp11, six kernels</b> (the kernels' own clocks, ms)</p>
+<table class=""><tr><th>kernel</th><th class="num">cpp11 -O1</th><th class="num">cl /O1</th><th class="num"></th><th class="num">cpp11 -O2</th><th class="num">cl /O2</th><th class="num"></th></tr>
+<tr><td>fib</td><td class="num">10</td><td class="num">9</td><td class="num"></td><td class="num">8</td><td class="num">8</td><td class="num"></td></tr>
+<tr><td>sieve</td><td class="num">62</td><td class="num">61</td><td class="num"></td><td class="num">58</td><td class="num">50</td><td class="num"></td></tr>
+<tr><td>matmul</td><td class="num">30</td><td class="num">9</td><td class="num"></td><td class="num">9</td><td class="num">4</td><td class="num"></td></tr>
+<tr><td>isort</td><td class="num">19</td><td class="num">7</td><td class="num"></td><td class="num">14</td><td class="num">8</td><td class="num"></td></tr>
+<tr><td>hash</td><td class="num">237</td><td class="num">203</td><td class="num"></td><td class="num">208</td><td class="num">159</td><td class="num"></td></tr>
+<tr><td>virtual</td><td class="num">139</td><td class="num">119</td><td class="num"></td><td class="num">94</td><td class="num">109</td><td class="num"></td></tr>
+<tr class="tot"><td><b>total</b></td><td class="num">499</td><td class="num">411</td><td class="num"></td><td class="num">391</td><td class="num">345</td><td class="num"></td></tr>
+<tr class="tot"><td><b>processor cycles, millions</b></td><td class="num">1,044.1</td><td class="num">829.9</td><td class="num"><span class="r ok">1.26&times;</span></td><td class="num">817.3</td><td class="num">704.9</td><td class="num"><span class="r ok">1.16&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">3,148</td><td class="num">1,832</td><td class="num"><span class="r warn">1.72&times;</span></td><td class="num">4,148</td><td class="num">4,631</td><td class="num"><span class="r good">0.90&times;</span></td></tr>
+</table>
+<p class="small">Recorded on 19 December (quiet PC): <code>-O2</code> 439 ms against 340 (1.29&times;); <code>-O1</code> 527 against 402 (1.31&times;); code 2,773 / 3,687 bytes against 1,832 / 4,631. Today 391 against 345 (1.13&times; by the clocks, 1.16&times; by cycles) and 499 against 411. Since then <i>virtual</i> moved ahead of cl (117 &rarr; 94 ms; <code>b6ac2cdf</code>), and the <code>-O1</code> code grew from 2,773 to 3,148 bytes: <code>-O1</code> now inlines (<code>bcbce491</code>), which the commit message's &ldquo;six kernels unchanged&rdquo; does not mention.</p>
+<p><b>cpp11, Compiler++</b></p>
+<table class=""><tr><th></th><th class="num">cpp11 -O1</th><th class="num">cl /O1</th><th class="num"></th><th class="num">cpp11 -O2</th><th class="num">cl /O2</th><th class="num"></th></tr>
+<tr><td>processor cycles, millions</td><td class="num">279.1</td><td class="num">201.1</td><td class="num"><span class="r warn">1.39&times;</span></td><td class="num">236.5</td><td class="num">177.5</td><td class="num"><span class="r warn">1.33&times;</span></td></tr>
+<tr><td>recorded 20 Dec</td><td class="num"><span class="old">274.7</span></td><td class="num"><span class="old">201.1</span></td><td class="num"><span class="old">1.37&times;</span></td><td class="num"><span class="old">240.6</span></td><td class="num"><span class="old">178.7</span></td><td class="num"><span class="old">1.35&times;</span></td></tr>
+<tr><td>wall-clock, ms</td><td class="num">138.5</td><td class="num">99.0</td><td class="num"><span class="r warn">1.40&times;</span></td><td class="num">116.8</td><td class="num">88.3</td><td class="num"><span class="r warn">1.32&times;</span></td></tr>
+<tr><td>recorded 20 Dec (brief)</td><td class="num"><span class="old">139.3</span></td><td class="num"></td><td class="num"></td><td class="num"><span class="old">116.9</span></td><td class="num"></td><td class="num"></td></tr>
+<tr><td>code bytes</td><td class="num">494,568</td><td class="num">420,142</td><td class="num"><span class="r ok">1.18&times;</span></td><td class="num">766,831</td><td class="num">628,652</td><td class="num"><span class="r ok">1.22&times;</span></td></tr>
+<tr><td>recorded 20 Dec</td><td class="num"><span class="old">493,918</span></td><td class="num"></td><td class="num"></td><td class="num"><span class="old">766,223</span></td><td class="num"></td><td class="num"></td></tr>
+</table>
+<p><b>c90, Vincenty</b> (1,000,000 pairs)</p>
+<table class=""><tr><th></th><th class="num">c90 -O1</th><th class="num">cl /O1</th><th class="num"></th><th class="num">c90 -O2</th><th class="num">cl /O2</th><th class="num"></th></tr>
+<tr><td>processor cycles, millions</td><td class="num">1,645.3</td><td class="num">1,251.6</td><td class="num"><span class="r warn">1.31&times;</span></td><td class="num">1,597.1</td><td class="num">1,274.7</td><td class="num"><span class="r ok">1.25&times;</span></td></tr>
+<tr><td>the program's own clock, ms</td><td class="num">794</td><td class="num">602</td><td class="num"><span class="r warn">1.32&times;</span></td><td class="num">768</td><td class="num">612</td><td class="num"><span class="r ok">1.25&times;</span></td></tr>
+<tr><td>recorded 20 Dec, ms</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"><span class="old">746</span></td><td class="num"><span class="old">590</span></td><td class="num"><span class="old">1.26&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">9,747</td><td class="num">3,734</td><td class="num"><span class="r bad">2.61&times;</span></td><td class="num">10,269</td><td class="num">4,637</td><td class="num"><span class="r bad">2.21&times;</span></td></tr>
+<tr><td>cpp11 on the same file, cycles</td><td class="num">1,531.5</td><td class="num"></td><td class="num"><span class="r ok">1.22&times;</span></td><td class="num">1,521.6</td><td class="num"></td><td class="num"><span class="r ok">1.19&times;</span></td></tr>
+</table>
+<p><b>c90, five C kernels</b></p>
+<table class=""><tr><th></th><th class="num">c90 -O1</th><th class="num">cl /O1</th><th class="num"></th><th class="num">c90 -O2</th><th class="num">cl /O2</th><th class="num"></th></tr>
+<tr><td>processor cycles, millions</td><td class="num">1,606.6</td><td class="num">568.9</td><td class="num"><span class="r bad">2.82&times;</span></td><td class="num">1,651.6</td><td class="num">463.6</td><td class="num"><span class="r bad">3.56&times;</span></td></tr>
+<tr><td>the kernels' own total, ms</td><td class="num">761</td><td class="num">272</td><td class="num"><span class="r bad">2.80&times;</span></td><td class="num">798</td><td class="num">222</td><td class="num"><span class="r bad">3.59&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">3,274</td><td class="num">1,417</td><td class="num"><span class="r bad">2.31&times;</span></td><td class="num">3,320</td><td class="num">3,992</td><td class="num"><span class="r good">0.83&times;</span></td></tr>
+</table>
+<p class="small">Recorded on 20 December: c90 3.5&times; cl at <code>-O2</code> on these kernels. Unchanged.</p>
+<h3>4.3 C6747 &mdash; against TI cl6x 7.4.4 (CCS 5.5) and 8.2.2 (CCS 7.4)</h3>
+<p class="small">Cycles counted by TI's CCS 5.5 cycle-accurate simulator (<code>cycle.Total</code>), one run at a time. These counts are exact and repeat to the cycle: every TI figure below reproduced its earlier record exactly. Our assembly was assembled by ASM6x and linked with cl6x 7.4.4's linker and run-time library; TI's compilers used their own.</p>
+<p><b>cpp11, six kernels</b> (cycles)</p>
+<table class=""><tr><th>kernel</th><th class="num">cpp11 -O1</th><th class="num">7.4.4 -O1</th><th class="num">8.2.2 -O1</th><th class="num">cpp11 -O2</th><th class="num">7.4.4 -O2</th><th class="num">8.2.2 -O2</th></tr>
+<tr><td>fib</td><td class="num">4,273,094</td><td class="num">5,568,464</td><td class="num">5,701,511</td><td class="num">4,273,094</td><td class="num">5,568,464</td><td class="num">5,568,115</td></tr>
+<tr><td>hash</td><td class="num">9,023,182</td><td class="num">9,487,279</td><td class="num">10,262,129</td><td class="num">6,823,854</td><td class="num">6,009,087</td><td class="num">6,014,015</td></tr>
+<tr><td>isort</td><td class="num">6,158,024</td><td class="num">8,107,925</td><td class="num">8,604,834</td><td class="num">5,792,301</td><td class="num">5,312,299</td><td class="num">5,309,586</td></tr>
+<tr><td>matmul</td><td class="num">1,591,212</td><td class="num">1,568,800</td><td class="num">1,538,071</td><td class="num">963,482</td><td class="num">1,294,024</td><td class="num">982,933</td></tr>
+<tr><td>sieve</td><td class="num">3,737,076</td><td class="num">3,256,189</td><td class="num">3,433,340</td><td class="num">3,117,250</td><td class="num">2,999,335</td><td class="num">2,577,500</td></tr>
+<tr><td>virt</td><td class="num">3,631,645</td><td class="num">3,269,959</td><td class="num">3,429,306</td><td class="num">3,491,555</td><td class="num">3,269,953</td><td class="num">3,268,908</td></tr>
+<tr class="tot"><td><b>total</b></td><td class="num">28,414,233</td><td class="num">31,258,616</td><td class="num">32,969,191</td><td class="num">24,461,536</td><td class="num">24,453,162</td><td class="num">23,721,057</td></tr>
+<tr><td>against cpp11</td><td class="num"></td><td class="num"><span class="r good">0.909&times;</span></td><td class="num"><span class="r good">0.862&times;</span></td><td class="num"></td><td class="num"><span class="r good">1.000&times;</span></td><td class="num"><span class="r ok">1.031&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">3,552</td><td class="num">2,496</td><td class="num">2,304</td><td class="num">5,920</td><td class="num">3,200</td><td class="num">3,712</td></tr>
+</table>
+<p class="small">Identical to the record of 20 December (24,461,536 and 28,414,233): the medium round did not change the kernels, as it said.</p>
+<p><b>cpp11, Compiler++</b> (one workload file, cycles)</p>
+<table class=""><tr><th></th><th class="num">cpp11 -O1</th><th class="num">7.4.4 -O1</th><th class="num">8.2.2 -O1</th><th class="num">cpp11 -O2</th><th class="num">7.4.4 -O2</th><th class="num">8.2.2 -O2</th></tr>
+<tr><td>cycles</td><td class="num">513,849,635</td><td class="num">517,754,007</td><td class="num">539,524,820</td><td class="num">481,587,194</td><td class="num">505,838,059</td><td class="num">533,404,467</td></tr>
+<tr><td>recorded 20 Dec</td><td class="num"><span class="old">508,836,361</span></td><td class="num"><span class="old">517,754,007</span></td><td class="num"><span class="old">539,524,820</span></td><td class="num"><span class="old">482,228,472</span></td><td class="num"><span class="old">505,838,059</span></td><td class="num"><span class="old">533,404,467</span></td></tr>
+<tr><td>against cpp11</td><td class="num"></td><td class="num"><span class="r good">0.992&times;</span></td><td class="num"><span class="r good">0.952&times;</span></td><td class="num"></td><td class="num"><span class="r good">0.952&times;</span></td><td class="num"><span class="r good">0.903&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">749,888</td><td class="num">694,208</td><td class="num">550,784</td><td class="num">759,712</td><td class="num">670,208</td><td class="num">685,856</td></tr>
+</table>
+<p class="small">cpp11 is ahead of both TI compilers at both levels. The <code>-O1</code> figure is 1.0% worse than recorded, for the reason in M1.</p>
+<p><b>c90, Vincenty</b> &mdash; 2,000 pairs (<code>-DVN=2000</code>) for every compiler; TI's compilers in their strict 1989-standard modes</p>
+<table class=""><tr><th></th><th class="num">c90 -O1</th><th class="num">7.4.4 -O1</th><th class="num">8.2.2 -O1</th><th class="num">c90 -O2</th><th class="num">7.4.4 -O2</th><th class="num">8.2.2 -O2</th></tr>
+<tr><td>cycles</td><td class="num">281,119,088</td><td class="num">187,359,751</td><td class="num">272,563,051</td><td class="num">280,673,138</td><td class="num">181,555,659</td><td class="num">261,072,391</td></tr>
+<tr><td>against c90</td><td class="num"></td><td class="num"><span class="r warn">1.500&times;</span></td><td class="num"><span class="r ok">1.031&times;</span></td><td class="num"></td><td class="num"><span class="r warn">1.546&times;</span></td><td class="num"><span class="r ok">1.075&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">10,528</td><td class="num">4,736</td><td class="num">4,672</td><td class="num">10,496</td><td class="num">4,608</td><td class="num">4,800</td></tr>
+<tr><td>cpp11 on the same file, cycles</td><td class="num">242,155,731</td><td class="num"><span class="r ok">1.292&times;</span></td><td class="num"><span class="r good">0.888&times;</span></td><td class="num">241,523,287</td><td class="num"><span class="r warn">1.330&times;</span></td><td class="num"><span class="r good">0.925&times;</span></td></tr>
+</table>
+<p class="small">c90's figure is the same as before 20 December, to the cycle (M4). cl6x 7.4.4 is much faster than 8.2.2 on this program; both are TI's.</p>
+<p><b>c90, five C kernels</b> (cycles)</p>
+<table class=""><tr><th>kernel</th><th class="num">c90 -O1</th><th class="num">7.4.4 -O1</th><th class="num">8.2.2 -O1</th><th class="num">c90 -O2</th><th class="num">7.4.4 -O2</th><th class="num">8.2.2 -O2</th></tr>
+<tr><td>fib</td><td class="num">12,963,216</td><td class="num">5,568,464</td><td class="num">5,701,511</td><td class="num">13,038,758</td><td class="num">5,568,464</td><td class="num">5,568,115</td></tr>
+<tr><td>hash</td><td class="num">86,311,491</td><td class="num">9,487,279</td><td class="num">10,262,129</td><td class="num">83,497,617</td><td class="num">6,009,087</td><td class="num">6,014,015</td></tr>
+<tr><td>isort</td><td class="num">24,429,329</td><td class="num">8,107,925</td><td class="num">8,604,834</td><td class="num">23,744,480</td><td class="num">5,312,299</td><td class="num">5,309,586</td></tr>
+<tr><td>matmul</td><td class="num">5,653,134</td><td class="num">1,568,800</td><td class="num">1,538,071</td><td class="num">5,542,770</td><td class="num">1,294,024</td><td class="num">982,933</td></tr>
+<tr><td>sieve</td><td class="num">32,168,347</td><td class="num">3,256,189</td><td class="num">3,433,340</td><td class="num">33,205,977</td><td class="num">2,999,335</td><td class="num">2,577,500</td></tr>
+<tr class="tot"><td><b>total</b></td><td class="num">161,525,517</td><td class="num">27,988,657</td><td class="num">29,539,885</td><td class="num">159,029,602</td><td class="num">21,183,209</td><td class="num">20,452,149</td></tr>
+<tr><td>against c90</td><td class="num"></td><td class="num"><span class="r bad">5.77&times;</span></td><td class="num"><span class="r bad">5.47&times;</span></td><td class="num"></td><td class="num"><span class="r bad">7.51&times;</span></td><td class="num"><span class="r bad">7.78&times;</span></td></tr>
+<tr><td>code bytes</td><td class="num">4,384</td><td class="num">1,824</td><td class="num">1,568</td><td class="num">4,096</td><td class="num">2,528</td><td class="num">3,008</td></tr>
+</table>
+<p class="small">Recorded: about 7.5&times; cl6x at <code>-O2</code>. Unchanged. cpp11 compiles the same five files to 20,969,981 cycles at <code>-O2</code>: c90 is <span class="r bad">7.6&times;</span> cpp11 here.</p>
+</section>
+<section class="s5"><h2><span class="n">5</span>Did anything after the medium round change a number? And the test suites</h2>
+<ul>
+<li><b>No.</b> cpp11 2.9 (<code>e9bf87d3</code>) writes exactly the assembly of <code>b867b872</code> for the kernels and for Compiler++, on all three targets, at
+<code>-O1</code> and <code>-O2</code> (compared by checksum). c90 1.28 (<code>b937960</code>) writes exactly the assembly of <code>c9c9c2f</code> for Vincenty and the five kernels.</li>
+<li>cpp11's C6747 assembly is also the same whether cpp11 itself was built by cl on Windows or by g++ on Linux.</li>
+<li>The one number that moved (C6747 Compiler++ at <code>-O1</code>) moved between the measurement and the commit, not afterwards (M1).</li>
+</ul>
+<p><b>Test suites on today's compilers</b>, run again:</p>
+<table class=""><tr><th>Suite</th><th class="num">Result today</th><th class="num">Recorded</th></tr>
+<tr><td>cpp11 <code>tests/run.sh</code>, Linux, at <code>-O0</code>, <code>-O1</code>, <code>-O2</code></td><td class="num">905 passed, 0 failed, at each level</td><td class="num">904 / 904 (one case added since)</td></tr>
+<tr><td>cpp11 <code>tests/tms6747.sh</code> on the C6747 emulator, three levels</td><td class="num">572 passed, <b>7 failed</b>, at each level &mdash; the same seven as before 20 December</td><td class="num">7 failed, same names</td></tr>
+<tr><td>cpp11 test cases on Windows, compiled, assembled, linked and run, <code>-O2</code> and <code>-O1</code></td><td class="num">570 printed their recorded output, 0 did not, at each level (35 are not for Windows)</td><td class="num">0 failed</td></tr>
+<tr><td>c90 <code>tests/run.sh</code>, Linux, three levels</td><td class="num">441 passed, 0 failed, at each level</td><td class="num">439 / 0 at c90 1.27</td></tr>
+<tr><td>c90 <code>tests/tms6747.sh</code>, three levels</td><td class="num">406 passed, 0 failed, 26 skipped (need a 64-bit long), at each level</td><td class="num">same</td></tr>
+<tr><td>c90 <code>tests/windows.sh</code> and <code>driver-modes.sh</code>, Linux</td><td class="num">21 / 0 and 16 / 0</td><td class="num">same</td></tr>
+<tr><td>c90's 432 runnable cases on Windows, each against cl's own output, <code>-O1</code> and <code>-O2</code></td><td class="num">426 the same, 2 differ, 4 cl cannot build. Both differences are in the cases, not c90: one divides by a value that overflows on Windows, one reads two arguments in one expression in an order C leaves open.</td><td class="num">same 2</td></tr>
+<tr><td>This review's five adversarial programs, three levels, Linux and Windows (cpp11 through both Windows assembler dialects)</td><td class="num">All the same as gcc / g++ / cl, bar one line of <code>c1.c</code> whose own argument order is left open by C</td><td class="num">&ndash;</td></tr>
+</table>
+</section>
+<section class="s8"><h2><span class="n">6</span>What is still open, most valuable first</h2>
+<p>Ranked by the weighting given for this work: speed at <code>-O2</code> 80%, size at <code>-O1</code> 10%, both together 10%.</p>
+<table class="open"><tr><th>#</th><th class="num">What</th><th class="num">Evidence from today</th><th class="num">Weight</th></tr>
+<tr><td>1</td><td class="num"><b>c90: whole-number code on the PCs.</b> Variables and intermediate results live in memory; there is no register allocation. The work of 20 December reached decimal numbers only.</td><td class="num">Five C kernels at <code>-O2</code>: <b>3.9&times; gcc</b>, <b>3.6&times; cl</b>. Unchanged by the three commits. c90's <code>-O2</code> is still within 1% of its <code>-O1</code> on them.</td><td class="num"><span class="w a">speed -O2</span></td></tr>
+<tr><td>2</td><td class="num"><b>c90 on the C6747.</b> None of the 20 December work applies there (except <code>ABS</code>). cpp11 already has what is missing: it keeps variables in registers and pipelines loops on this chip, and c90 shares only its scheduler.</td><td class="num">Five kernels at <code>-O2</code>: <b>7.5&times; cl6x 7.4.4</b>, 7.8&times; 8.2.2, and 7.6&times; cpp11 on the same files. Vincenty: 1.55&times; cl6x 7.4.4, to the cycle what it was.</td><td class="num"><span class="w a">speed -O2</span></td></tr>
+<tr><td>3</td><td class="num"><b>cpp11: Compiler++ on the PCs.</b> Real C++ with strings, containers and exception clean-up is where cpp11 trails most.</td><td class="num"><code>-O2</code>: <b>1.35&times; g++</b>, <b>1.33&times; cl</b>. Its code is 1.93&times; g++'s and 1.22&times; cl's. The earlier search found 1,935 call sites that are not inlined because the called function has clean-up code (1,441 of them the string destructor), and one flaw in the inliner's budget that swaps one call for two at 361 sites.</td><td class="num"><span class="w a">speed -O2</span></td></tr>
+<tr><td>4</td><td class="num"><b>cpp11: three kernels on the PCs</b> &mdash; <i>hash</i>, <i>sieve</i> and <i>isort</i> (and <i>matmul</i> on Windows, <i>fib</i> on Linux).</td><td class="num"><code>-O2</code> totals: 1.10&times; g++, 1.16&times; cl. <i>hash</i> 260 against 206 ms (g++) and 208 against 159 (cl); <i>isort</i> 14 against 8 (cl); <i>matmul</i> 9 against 4 (cl); <i>fib</i> 10 against 3 (g++ removes the recursion). <i>virtual</i> is now ahead of both.</td><td class="num"><span class="w a">speed -O2</span></td></tr>
+<tr><td>5</td><td class="num"><b>cpp11 on the C6747 at <code>-O2</code>.</b> Level with cl6x 7.4.4 overall; four kernels still behind, and decimal-number code.</td><td class="num">Kernels 1.000&times; 7.4.4, 1.031&times; 8.2.2: <i>hash</i> 1.14&times;, <i>isort</i> 1.09&times;, <i>virt</i> 1.07&times;, <i>sieve</i> 1.04&times; (1.21&times; against 8.2.2). Vincenty: <b>1.33&times; cl6x 7.4.4</b>. Compiler++ is already ahead (0.952).</td><td class="num"><span class="w a">speed -O2</span></td></tr>
+<tr><td>6</td><td class="num"><b>cpp11: size at <code>-O1</code>.</b> Remove the two unused functions per <code>vector</code> type that the line of M1 emits (which also gives back the 1% on the C6747); then the library's stream and locale code that every program carries.</td><td class="num">Compiler++ <code>-O1</code>: 1.27&times; g++, 1.18&times; cl, 1.08&times; cl6x 7.4.4, 1.36&times; 8.2.2. Kernels: 1.75&times; g++, 1.72&times; cl, 1.42&times; / 1.54&times; cl6x.</td><td class="num"><span class="w b">size -O1</span></td></tr>
+<tr><td>7</td><td class="num"><b>c90: size at <code>-O1</code>.</b> The same cause as rows 1 and 2: values kept in memory cost instructions as well as time.</td><td class="num">Vincenty: 2.5&times; gcc, 2.6&times; cl, 2.2&times; cl6x. Kernels: 2.1&times; gcc, 2.3&times; cl, 2.4&times; / 2.8&times; cl6x.</td><td class="num"><span class="w b">size -O1</span></td></tr>
+<tr><td>8</td><td class="num"><b>cpp11: speed at <code>-O1</code> on the PCs.</b> <code>-O1</code> gained most on 20 December and still trails most.</td><td class="num">Compiler++: <b>1.61&times; g++ -O1</b>, 1.39&times; cl /O1. Kernels: 1.18&times; g++, 1.26&times; cl (<i>matmul</i> 30 against 9 ms).</td><td class="num"><span class="w c">both</span></td></tr>
+<tr><td>9</td><td class="num"><b>Housekeeping from this review.</b> Test cases for the 20 December changes (F2), starting with <code>s1.c</code> and <code>s2.c</code>; the <code>std::string</code> fault (F3); correct the commit-message figures in the record (M1, M2); decide whether a <code>map</code> should keep erased nodes on the C6747.</td><td class="num">The suites cannot see a repeat of F1. Seven C6747 emulator cases still fail at every level, <code>-O0</code> included, as before 20 December: <code>include-streams</code>, <code>memory-shared-ptr</code>, <code>noexcept-terminates</code>, <code>noexcept-terminates-callee</code>, <code>stream-long-long</code>, <code>stream-number-stops</code>, <code>throw</code>.</td><td class="num"><span class="w c">correctness</span></td></tr>
+</table>
+</section>
+<section class="s6"><h2><span class="n">7</span>How this was measured, and what could not be</h2>
+<ul>
+<li><b>Builds.</b> Both compilers were built from a fresh export of the two commits, in new folders: <code>~/recal/final-1221</code> on the Linux server (g++ 11.5) and
+<code>C:\Users\buildingRide\work\final-1221</code> on the Windows PC (cl 19.52). Nothing was built or run on the Mac.</li>
+<li><b>Same source, same work.</b> One source file per program for every compiler; kernels and Compiler++ from the folders the earlier sessions used (checksums compared);
+C compilers held to the 1989 standard on Vincenty (<code>-std=c89</code>, <code>/Za</code>, <code>--strict_ansi</code>).</li>
+<li><b>Timing.</b> Interleaved rounds, the order reversed every other round, one warm-up dropped, medians reported. Linux: processor 1 (<code>taskset -c 1</code>).
+Windows: processor 0 for PC programs, processor 1 for the C6747 lane, never more than two; simulator runs one at a time, none longer than three minutes.</li>
+<li><b>Windows uses processor cycles.</b> Another project's test gate was running on the PC all evening. A first pass, taken while this review's simulator runs were also going, had wall-clock times 40% above a quiet PC's. Windows can report the processor cycles a program itself consumed, which leaves out the time other programs had the processor; the Windows ratios use that count. The second pass, reported here, ran at about 25% load and its wall-clock times match the quiet-PC records (Compiler++ <code>-O2</code>: 116.8 ms today, 116.9 recorded); both passes give the same ratios within 2%.</li>
+<li><b>Review programs</b> are in <code>final-1221/t</code> on both machines, with every output; simulator logs in <code>final-1221\tms</code>; timing logs in <code>final-1221/m</code>.</li>
+</ul>
+<div class="card note"><b>Could not be measured, or was not:</b>
+<ul><li><b>A truly quiet Windows PC.</b> Another project used it throughout. The second pass matched the quiet-PC records, so this is a caution, not a gap.</li><li><b>Compiler++ on the C6747 beyond one workload file</b> (<i>adventure</i>). One file is a 2&ndash;3 minute simulator run per compiler; the full ten-file set for six compilers would have held the shared simulator for hours. Earlier rounds used the same single file.</li><li><b>Vincenty on the C6747 at full size.</b> 2,000 pairs instead of 1,000,000, for every compiler, to stay inside 30 minutes per run. The ratios are valid; the absolute cycles are for 2,000 pairs.</li><li><b>cpp11's C6747 cases on TI's simulator.</b> They ran on the emulator only (<code>vm6747</code>), as the suite does on Linux. The performance programs ran on TI's simulator and every one printed its reference output.</li><li><b>c90 has no sixth kernel.</b> <i>virtual</i> is C++; c90's kernel totals are of five.</li><li><b>The debug-line risk</b> under <code>-g -O2</code> on Windows (section 3.3) was reasoned from the code, not reproduced.</li></ul></div>
+</section>
+</div>
+<footer>Fable 5.2 &middot; cpp11 2.9 <code>e9bf87d3</code>, c90 1.28 <code>b937960</code> &middot; cl 19.52.37032, g++ 11.5.0, cl6x 7.4.4 and 8.2.2 on CCS 5.5's C6747 cycle-accurate simulator &middot;
+nothing committed, nothing pushed</footer>
+</main>
+</body>
+</html>

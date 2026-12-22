@@ -9,3 +9,6 @@ The finished reviews - of cpp11 1.25 and 1.30, of the runtimes, the user trials 
 name one mean the file as git has it:
 
     git show "acb0850:docs/reviews/<its path>"
+
+Fable 5.2's three reviews of 20 and 21 December 2026 - the recalibration audit, the review of the large and medium
+changes to cpp11 and c90, and the LNK6x review - are in `fable-2026-12-20-21\`, with what has been mended since.
