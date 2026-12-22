@@ -90,7 +90,7 @@ static void rm_code(Code &c, bool w, int regf, const Operand &m, const unsigned 
     if (m.base < 0) {
         put(c, 0x04 | r);
         put(c, (sb << 6) | ((m.index < 0 ? 4 : m.index & 7) << 3) | 5);
-        if (m.sym >= 0) { c.disp_at = c.n; c.sym = m.sym; c.kind = R_ADDR32; c.addend = m.value; }
+        if (m.sym >= 0) { c.disp_at = c.n; c.sym = m.sym; c.kind = m.secrel ? R_SECREL : R_ADDR32; c.addend = m.value; }
         put32(c, m.value);
         return;
     }
@@ -107,7 +107,7 @@ static void rm_code(Code &c, bool w, int regf, const Operand &m, const unsigned 
     }
     if (mod == 0x40) put(c, (unsigned)m.value & 0xFF);
     else if (mod == 0x80) {
-        if (m.sym >= 0) { c.disp_at = c.n; c.sym = m.sym; c.kind = R_ADDR32; c.addend = m.value; }
+        if (m.sym >= 0) { c.disp_at = c.n; c.sym = m.sym; c.kind = m.secrel ? R_SECREL : R_ADDR32; c.addend = m.value; }
         put32(c, m.value);
     }
 }
@@ -221,9 +221,9 @@ struct SseOp {
     unsigned char op;
     int form;
     int msize;
-    int elem;
-    unsigned char esc;
-    bool imm;
+    int elem = 0;            // left out of a row: none (clang's -Wextra wants it said)
+    unsigned char esc = 0;
+    bool imm = false;
 };
 
 static const SseOp sse_ops[] = {
@@ -520,6 +520,12 @@ void X64Target::instruction(Unit &u, const std::string &name, std::vector<Operan
     start(c);
     for (size_t i = 0; i < n; i++)
         note(c, ops[i]);
+    for (size_t i = 0; i < n; i++)
+        if (ops[i].seg) {
+            if (ops[i].kind != O_MEM) { u.error("a segment override needs a memory operand"); return; }
+            u.emit8((unsigned)ops[i].seg);
+            break;
+        }
     int k;
 
     if (name == "INT") {

@@ -22,6 +22,8 @@ struct Operand {
     bool near;      /* a code label (a NEAR label or PROC): its bare use is its address */
     bool short_ptr; /* SHORT written: the 8-bit jump, or an error */
     bool near_ptr;  /* NEAR PTR written: the 32-bit form */
+    int seg;        /* a segment override written before the address, FS: 64 or GS: 65 (the TEB, thread_local), else 0 */
+    bool secrel;    /* [reg + SECTIONREL label]: the label's offset in its section, SECREL as ml64 makes it */
 };
 
 struct Code {

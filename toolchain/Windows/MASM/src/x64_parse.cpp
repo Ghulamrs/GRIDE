@@ -829,6 +829,7 @@ void X64Target::segment(Unit &u, const std::vector<Token> &t)
     int align = 16;
     int comdat = -1;
     bool associative = false;
+    bool info = false;
     /* .debug$S and .debug$T: CodeView a compiler writes itself - records and types it describes
        its variables by; masm adds its line tables, files and strings after what .debug$S holds */
     const bool debug = name == ".debug$S" || name == ".debug$T";
@@ -856,6 +857,8 @@ void X64Target::segment(Unit &u, const std::vector<Token> &t)
             comdat = u.ref(t[k + 2].text);
             k += 4;
         }
+        /* INFO: linker directives (.drectve), as a compiler writes /include: for a symbol it needs */
+        else if (is_word(t, k, "INFO")) { info = true; align = 1; k++; }
         else if (t[k].kind == T_STR) {
             std::string cls = upper(t[k].text);
             if (cls == "CODE") code = true;
@@ -871,6 +874,7 @@ void X64Target::segment(Unit &u, const std::vector<Token> &t)
     segnames.push_back(t[0].text);
     u.section(name, code, bss, readonly, align, comdat, associative);
     if (debug) u.sections[u.current].debug = true;
+    if (info) u.sections[u.current].info = true;
 }
 
 static size_t dup_at(const std::vector<Token> &t, size_t a, size_t b)
@@ -1005,6 +1009,8 @@ bool X64Target::operand(Unit &u, const std::vector<Token> &t, size_t a, size_t b
     o.near = false;
     o.short_ptr = false;
     o.near_ptr = false;
+    o.seg = 0;
+    o.secrel = false;
 
     if (is_word(t, a, "SHORT") && b - a > 1) {
         o.short_ptr = true;
@@ -1027,6 +1033,19 @@ bool X64Target::operand(Unit &u, const std::vector<Token> &t, size_t a, size_t b
             return false;
         }
     }
+    /* gs:[88], as a compiler reaches the thread's TEB: the override goes in front of the instruction */
+    static const char *const seg_names[] = { "ES", "CS", "SS", "DS", "FS", "GS" };
+    static const int seg_bytes[] = { 0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65 };
+    for (int s = 0; s < 6; s++)
+        if (b - a > 2 && is_word(t, a, seg_names[s]) && is_punct(t, a + 1, ':')) {
+            o.seg = seg_bytes[s];
+            a += 2;
+            if (!is_punct(t, a, '[')) {
+                u.error("a segment override needs an address in brackets");
+                return false;
+            }
+            break;
+        }
     if (b - a == 1) {
         const RegName *r = find_reg(t[a]);
         if (r) {
@@ -1214,7 +1233,7 @@ bool X64Target::memory(Unit &u, const std::vector<Token> &t, const std::vector<s
                     u.error(err);
                     return false;
                 }
-                if (v.imagerel || v.offset || v.sub >= 0 || v.secrel || v.secidx) {
+                if (v.imagerel || v.offset || v.sub >= 0 || v.secidx) {
                     u.error("bad label term in address");
                     return false;
                 }
@@ -1226,6 +1245,7 @@ bool X64Target::memory(Unit &u, const std::vector<Token> &t, const std::vector<s
                 if (addr) {
                     acc.sym = v.sym;
                     acc.sec = v.sec;
+                    acc.secrel = v.secrel;
                 }
                 acc.v += sign * v.v;
             }
@@ -1239,6 +1259,13 @@ bool X64Target::memory(Unit &u, const std::vector<Token> &t, const std::vector<s
         o.sym = acc.sym;
     }
     o.label = o.sym >= 0 && o.base < 0 && o.index < 0;
+    o.secrel = acc.secrel;
+    /* a thread_local, as a compiler reaches it: [the thread's block + SECTIONREL x], x's offset in
+       the TLS template - ml64 relocates it SECREL; with no register it would be an address */
+    if (o.secrel && o.label) {
+        u.error("SECTIONREL in an address needs a register");
+        return false;
+    }
     o.value = acc.v;
     if (o.value < -2147483648LL || o.value > 2147483647LL) {
         u.error("displacement does not fit in 32 bits");

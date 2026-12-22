@@ -35,7 +35,7 @@ static void job(Assembler *a, bool *ok)
 
 /* 1.0 is the first number this assembler has had (2026-11-12). It came into GRIDE on 2026-10-16 with no number
    and no --version, taking ml64's switches; its own tree and its own history, so its own number from here. */
-#define MASM_VERSION "1.0"
+#define MASM_VERSION "1.1"
 
 static int usage()
 {
