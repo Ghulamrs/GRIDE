@@ -59,14 +59,17 @@
     <ClCompile Include="src\C6xDis.cpp" />
     <ClCompile Include="src\C6xExec.cpp" />
     <ClCompile Include="src\C6xHost.cpp" />
+    <ClCompile Include="src\C6xHostIo.cpp" />
     <ClCompile Include="src\C6xImage.cpp" />
     <ClCompile Include="src\C6xIsa.cpp" />
     <ClCompile Include="src\C6xLoop.cpp" />
     <ClCompile Include="src\C6xMem.cpp" />
+    <ClCompile Include="src\C6xServe.cpp" />
     <ClCompile Include="src\Cpu.cpp" />
     <ClCompile Include="src\Debug.cpp" />
     <ClCompile Include="src\Demangle.cpp" />
     <ClCompile Include="src\DebugC6x.cpp" />
+    <ClCompile Include="src\DebugImage.cpp" />
     <ClCompile Include="src\DebugVm.cpp" />
     <ClCompile Include="src\Isa.cpp" />
     <ClCompile Include="src\Runtime.cpp" />

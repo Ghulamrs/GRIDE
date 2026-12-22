@@ -5,6 +5,8 @@
 #include "Asm.h"
 #include "C6xDis.h"
 #include "C6xHost.h"
+#include "C6xMem.h"
+#include "C6xServe.h"
 #include "Cpu.h"
 #include "DebugVm.h"
 #include "Runtime.h"
@@ -72,6 +74,18 @@ int main(int argc, char **argv) {
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
 #endif
+    // --map NAME anywhere: the memory map --run, --serve and --debug use (c6747, the default, or core6x)
+    std::vector<char *> kept;
+    for (int i = 0; i < argc; i++) {
+        if (i > 0 && std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {
+            if (!c6x::Memory::useMap(argv[++i])) { std::fprintf(stderr, "sim6747: no memory map %s (c6747 or core6x)\n", argv[i]); return 2; }
+            continue;
+        }
+        kept.push_back(argv[i]);
+    }
+    argc = int(kept.size());
+    kept.push_back(nullptr);
+    argv = kept.data();
     if (argc > 1 && (std::strcmp(argv[1], "--dis") == 0 || std::strcmp(argv[1], "--dis-words") == 0))
         return c6x::disMain(argc - 1, argv + 1);
     // --run anywhere before a "--" (sim6747 -c --run prog.out as well as sim6747 --run -c prog.out): runMain takes
@@ -83,6 +97,7 @@ int main(int argc, char **argv) {
         run.push_back(nullptr);
         return c6x::runMain(static_cast<int>(run.size()) - 1, run.data());
     }
+    if (argc > 1 && std::strcmp(argv[1], "--serve") == 0) return c6x::serveMain(argc - 1, argv + 1);
     std::vector<std::string> files, args;
     bool trace = false;
     bool counts = false;
