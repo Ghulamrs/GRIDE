@@ -1280,6 +1280,17 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     // the map beside the program, as Black, Grey and the block's links leave it (2026-12-07: a CCS project built here
     // left none, where CCS writes ${ProjName}.map) - TI's spelling, which GRIDE's lnk6x takes too
     link += " --map_file=" + q(out.substr(0, out.size() - 4) + ".map");
+    // and the program as Intel HEX beside it, for a device programmer (the user, 2026-12-22), as Black's and Grey's links
+    // leave it: GRIDE's own lnk6x since 1.16 writes it (--hex). TI's lnk6x, which a project may link with, has no such
+    // option - its hex6x makes the file - so it is asked of a linker whose --version says it is GRIDE's 1.16 or later.
+    {
+        std::string said;
+        runCaptured(q(choice.path) + " --version", said);
+        unsigned major = 0, minor = 0;
+        if (said.compare(0, 6, "lnk6x ") == 0 && sscanf(said.c_str() + 6, "%u.%u", &major, &minor) == 2 &&
+            (major > 1 || (major == 1 && minor >= 16)))
+            link += " --hex";
+    }
     link += " -o " + q(out);
     tell("$ lnk6x " + std::to_string(objects.size()) + " objects, " + (shmPacked ? shmLib + ", " : std::string()) + rts + ownLibs +
                     (given.given && !given.cmdFiles.empty() ? ", " + path::filename(given.cmdFiles[0]) : std::string()) +

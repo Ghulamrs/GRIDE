@@ -11,6 +11,7 @@ package (WP1.0 of the mending plan). It needs Git Bash, node and Visual Studio's
 | `fuzz.sh` | `fuzz.sh FROM TO [TOOLS]` runs the seeds FROM..TO. TOOLS is the folder with `c90.exe`, `cpp11.exe` and `sim6747.exe`, by default this tree's `GRIDEd\x64\Release`. |
 | `clc.bat` | cl with its environment: finds the newest Visual Studio with the C++ tools by `vswhere` and runs `cl /nologo /EHsc /O2 /W3`. |
 | `known.txt` | the builds that differ today, "seed build" per line (below): reported as known, and as a failure once they agree. A build the antivirus blocks is never one of them. |
+| `blocked.txt` | the builds the antivirus of this machine takes away every time, "seed build" per line: not built again, and counted as blocked. |
 | `i2.c` | finding 28's program: cl /O2 folds `(long long)(double)l` away, which is why `gen.js` leaves that shape out (below). |
 
 ## Running it

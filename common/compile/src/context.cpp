@@ -297,4 +297,9 @@ std::string Context::findLibraryDir(const LibraryDef &lib) const {
     return std::string();
 }
 
+std::string Context::versionOf(const ToolDef &tool, const std::string &program) const {
+    if (tool.versionArgs.empty() || (tool.versionMin.empty() && tool.versionTested.empty()) || !fs.isFile(program)) return std::string();
+    return ToolDef::versionIn(env.versionLine(program, tool.versionArgs));
+}
+
 }}

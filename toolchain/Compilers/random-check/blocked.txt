@@ -1,0 +1,4 @@
+# programs of the random check that the antivirus of the machine this is kept on takes away ("seed build" per line);
+# fuzz.sh does not build them and counts them as blocked. Not faults: every other build of these seeds agrees.
+9 c90wO2
+91 c90wO2

@@ -23,7 +23,7 @@
 <body>
 <header>
   <h1>RTS6747 - programming the C6747</h1>
-  <p>Building, timing and placing a program for the TMS320C6747 with GRIDE: optimisation levels, cycles, <code>clock()</code>, the memory map and TI's extensions. Written at cpp11 1.90, c90 1.7, RTS6x 1.9 and sim6747 1.7; its rows say since when each is taken (at Setup 1.10.41: cpp11 2.9, c90 1.28, RTS6x 1.11, sim6747 1.17).</p>
+  <p>Building, timing and placing a program for the TMS320C6747 with GRIDE: optimisation levels, cycles, <code>clock()</code>, the memory map and TI's extensions. Written at cpp11 1.90, c90 1.7, RTS6x 1.9 and sim6747 1.7; its rows say since when each is taken (at Setup 1.10.43: cpp11 2.10, c90 1.29, RTS6x 1.13, sim6747 1.18).</p>
 </header>
 <main>
 
@@ -70,7 +70,7 @@ control loops, fixed-point kernels, a benchmark - or were measured for this page
 <code>-O0</code> than at <code>-O2</code>, whole programs 3 to 7 times. And a loop whose speed matters is better compiled by
 cpp11 - C that is also valid C++ goes into a <code>.cpp</code> file unchanged, and only cpp11 pipelines.</p>
 <p>A level is set per project and per configuration in the <code>.pro</code>, or on the C++ and C tabs of Project &gt; Properties:</p>
-<pre>"options": { "release": { "cpp11.opt": "-O1", "c90.opt": "-O1" } }</pre>
+<pre>"options": { "release": { "cxx.opt": "-O1", "c.opt": "-O1" } }</pre>
 <div class="note"><b>-O2 since cpp11 1.84.</b> The trial found 1.83's pipeliner reading an array element before the
 store two to four turns back had written it (<code>y[i] = y[i - 2] * 0.5f</code>), and qualified the C6747 at
 <code>-O1</code> only. cpp11 1.84 fixed it; the conformance suite has since run every such loop shape at every trip count
@@ -181,7 +181,10 @@ assembler's way, hex with an <code>h</code> after it: TI's own <code>c6747.cmd</
   where. Before, no <code>.stack</code> was made at all, <code>__TI_STACK_END</code> was 0, and the program started with its stack
   pointer at address 0.</li>
 </ul>
-<p>To place one object, TI's <code>#pragma DATA_SECTION</code> does nothing here (section 6): put such objects in a file of
+<p>To place one function, TI's <code>#pragma CODE_SECTION(f, ".text:fast")</code> - in C++ also <code>CODE_SECTION(".text:fast")</code>
+before the function - puts it in <code>.text:fast</code> (c90 1.29, cpp11 2.10), and the command file places that section:
+<code>.text:fast &gt; FAST</code>. The entry point <code>_c_int00</code> is in <code>.text:_c_int00</code> (RTS6x 1.13), as in TI's runtime,
+so <code>.text:_c_int00 &gt; RESET</code> pins it. To place one object, TI's <code>#pragma DATA_SECTION</code> does nothing here (section 6): put such objects in a file of
 their own and map that file's sections in the command file. To align one, write <code>alignas(64)</code> on a static or
 global object in C++; it is honoured. On a local, an alignment above 8 is refused by name - the stack is kept
 8-aligned.</p>
@@ -206,7 +209,8 @@ intrinsics undeclared functions. What happens to each, in cpp11 and c90 (where t
   <tr><td><code>near</code>, <code>far</code></td><td>an error, and a note naming the keyword as TI's</td><td>left out (scalars are near data, as cl6x makes them)</td></tr>
   <tr><td>Intrinsics: <code>_sadd</code>, <code>_mpy2</code>, <code>_amem4</code>, <code>_itof</code> ...</td><td>cpp11: an error (not declared), and a note that it is an intrinsic of TI's. c90: a warning, the same note, and C90's implicit declaration - the compile goes on, and the link stops, as no library has it</td><td>what it does, in C: <code>_sadd</code> a saturating add, <code>_itof</code> a <code>memcpy</code> of the bits</td></tr>
   <tr><td><code>#pragma DATA_ALIGN</code></td><td>ignored, with a warning</td><td><code>alignas(N)</code> on the object, in C++</td></tr>
-  <tr><td><code>#pragma DATA_SECTION</code>, <code>CODE_SECTION</code></td><td>ignored, with a warning</td><td>a file of its own and the linker command file (section 5)</td></tr>
+  <tr><td><code>#pragma DATA_SECTION</code></td><td>ignored, with a warning</td><td>a file of its own and the linker command file (section 5)</td></tr>
+  <tr><td><code>#pragma CODE_SECTION</code></td><td>honoured: the function in that section (c90 1.29, cpp11 2.10); on Windows ignored, with a warning</td><td>the linker command file places the section (section 5)</td></tr>
   <tr><td><code>#pragma pack</code></td><td>refused for the C6747 by both: its loads are aligned only</td><td>read and write a wire format byte by byte; never lay a struct over received bytes</td></tr>
   <tr><td>An assembly file written for COFF: its C names spelled with a leading <code>_</code> (<code>_intcVectorTable</code>, <code>_timer_isr</code>), as TI's PSP <code>intvecs.asm</code> spells them</td><td>its names are not C's under EABI, which adds no <code>_</code>: the link says <code>unresolved symbol: intcVectorTable</code>. asm6x 1.8 reads TI's remedy - <code>.if $isdefed("__TI_EABI__")</code> (or <code>.if __TI_EABI__</code>), <code>.asg intcVectorTable, _intcVectorTable</code> for each name, <code>.endif</code> - with <code>.if</code>, <code>.elseif</code>, <code>.else</code> and <code>.endif</code>, and an <code>.asg</code> name renamed in the label field as well as in the operands</td><td>that block at the head of the file, or the <code>_</code> taken off each name C shares; <code>_c_int00</code> keeps its <code>_</code>, which is its EABI name</td></tr>
   <tr><td>An interrupt service routine written in assembly</td><td>assembled by asm6x 1.5, which reads TI's <code>.macro</code>, <code>.copy</code>, <code>B IRP</code> and <code>.nocmp</code>; run by sim6747 1.9 and vm6747 1.6, which model the interrupt, Timer64P0 and the interrupt controller</td><td>take the frame before storing (<code>STW reg, *--B15[2]</code>): GRIDE's compilers keep a live word at <code>*B15</code>, where TI's convention has a free one</td></tr>

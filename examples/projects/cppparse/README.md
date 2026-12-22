@@ -1,6 +1,6 @@
 # cppparse
 
-*This is the copy GRIDE carries as an example, cppparse 6.1.50. It leaves out that project's own test programs
+*This is the copy GRIDE carries as an example, cppparse 6.1.58. It leaves out that project's own test programs
 (`examples\`, `VectorTest.cpp`, `MatrixTest.cpp`), test scripts (`sandbox\`), design notes (`docs\`) and checksums
 (`crc32.txt`), which the text below speaks of.*
 
@@ -84,7 +84,7 @@ dashed box = base class not defined in the parsed files.
 --text-only      write only the .txt, health and symbol files
 --stdout         print the text report, write nothing
 --health         print the health report, write nothing
---version        print the release (6.1.50) and exit
+--version        print the release (6.1.58) and exit
 --strict         exit code 3 when the health check finds errors (for build scripts)
 -O0 .. -O3       version 3 optimisation level (default -O0)
 --no-compile     skip version 3 and 4
@@ -403,9 +403,10 @@ must find every cppparse frame, and the registers it restores in the ml64 frame 
 
 These run in four models (setjmp, table, and each mixed with the other in `probe-mix.cpp`) at `-O0` to `-O3`.
 Each output must equal the cl build's. That reference is built with `/EHa`, because cl 19.52 (preview)
-miscompiles a throw out of a recursion with destructors under `/EHsc` at `/O1` and above, and with
-`/Zc:implicitNoexcept-`, C++98's destructors that may throw. `terminate.cpp`, a whole program, checks that an
-exception leaving a destructor run by the stack unwinding calls terminate (the output and the exit code of cl's
+miscompiles a throw out of a recursion with destructors under `/EHsc` at `/O1` and above, with
+`/Zc:implicitNoexcept-`, C++98's destructors that may throw, and with `/Ob0`, so that each call of `probeDeep` keeps
+the frame the unwind walk counts (cl 19.44 inlines one at `/O2`, row G274). `terminate.cpp`, a whole program, checks
+that an exception leaving a destructor run by the stack unwinding calls terminate (the output and the exit code of cl's
 build, table and setjmp models at `-O0` and `-O2`); so does `terminate-catch.cpp` for a copy constructor that
 throws while it initializes a by-value catch parameter.
 
@@ -612,22 +613,29 @@ Debug and Release, `/W4 /permissive-` with warnings as errors, output in
 `cppparse\`; `include\`, `platform\`, `libcpp\`, `runtime\`, `docs\` and this
 README appear in Solution Explorer as non-compiled items, each under a filter
 of its folder's name (`cppparse.vcxproj.filters`). Every list is a wildcard,
-so a new file is picked up without editing the project. The project names the v143 toolset; a
-newer Visual Studio retargets it on opening, and MSBuild builds it with
-`/p:PlatformToolset=<installed toolset>`:
+so a new file is picked up without editing the project. The project names the v143 toolset, the reference
+compiler's (below); Visual Studio 2026 builds it as it is where its v143 build tools are installed (the installer's
+component `Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64`), and without them offers to retarget it, and
+MSBuild builds it with `/p:PlatformToolset=<installed toolset>`:
 
 ```
 msbuild cpp\cppparse.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145
 ```
 
-**The reference compiler.** The scripts build cppparse and every cl-built reference with the toolset Visual
-Studio defaults to (`VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt`, its newest release toolset), and
-with the newest toolset folder that holds `cl.exe` only where that file names none (`scripts\toolset.ps1`,
-`build-cppparse.ps1`, `build.ps1`). Up to 2026-12-11 that was cl 19.52.36725, the compiler the rows of
-`docs/next-targets.md` were measured against; on that day Visual Studio 18.12 replaced it with cl 19.52.37029
-(toolset 14.52.37025) and installed the preview toolset 14.53.36930 beside it. The preview is not used: cl
-19.53.36930 places a trailing empty base class otherwise than cl 19.52 does (row G193, `examples/sample-layout`),
-and the folder with the highest number, which the scripts took before, is now the preview's.
+**The reference compiler.** The scripts build cppparse and every cl-built reference with cl 19.44.35230 (toolset
+14.44.35207, v143) and the Windows SDK 10.0.26100.0 from release 6.1.53 on, the user's choice of 2026-12-18. The
+scripts that choose a toolset (`scripts\toolset.ps1`, `build-cppparse.ps1`, `build.ps1`) name it in three pins at
+their top: `$VsVersion`, the range of Visual Studio versions vswhere looks in (`[18.0,19.0)`: Visual Studio 2026
+18.13, installed in `C:\Program Files\Microsoft Visual Studio\18\Community`), `$MsvcPin`, the toolset folder (Visual
+Studio's own default, 14.52.37025 with cl 19.52.37032, is not used), and `$SdkPin` (10.0.28000.0 is installed too,
+unused); with a pin of "" they take Visual Studio's default toolset
+(`VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt`) and the newest SDK with the UCRT, and they stop with a
+message where what a pin names is missing. Up to 2026-12-11 the reference was cl 19.52.36725, the compiler the rows
+of `docs/next-targets.md` up to row G192 were measured against, then cl 19.52.37029 (release 6.1.33, rows G193 to
+G271); on 2026-12-18 Visual Studio 18.12 in `D:\Microsoft Visual Studio 2026` was removed. Where cl 19.44 and cl
+19.52 differ, the rows say so (row G193: where a trailing empty base class lies, which cppparse takes from cl 19.44
+since release 6.1.53, so that its older objects and cl 19.52's differ from it there; rows G272 to G274: a copy a
+conditional may elide, the static initialisation of aggregates with reference members, an inlined call).
 **The self-host owns its runtime** (row P1 stage 3, level 1 of `docs/design-selfhost.md`). `selfhost.ps1` compiles
 `runtime/cppparse_rt.cpp` with the compiler of each generation, at the generation's `-O` and always `--eh=table` (the
 object has no construct of a model and so no mark), into the folder beside libcpp's object: every object of
@@ -659,10 +667,13 @@ checks after it are reported as not run. `-Quick` runs the suite and `selfhost.p
 minutes on 12 threads; the whole harness about 21 before the checks under GRIDE's link, which add about five).
 `sandbox\scripts\gate.ps1` is the gate before a release commit or tag:
 the worktree must be clean (`git status --porcelain` empty) before and after the harness, and the harness must
-pass; it exits 0 only then (`-Quick` and `-RequireGride` are passed on).
+pass; it exits 0 only then (`-Quick`, `-RequireGride` and `-SelfhostO3` are passed on; `-Quick` leaves the `-O3`
+check out). `-SelfhostO3` adds `selfhost.ps1 -Lvl 3` as the last check: both generations at `-O3`, generation two
+identical (about 23 minutes). The gate of a release that gets both runs, in the default model and with `-Eh cl`,
+uses it in both (from 6.1.58).
 
 ```
-powershell -ExecutionPolicy Bypass -File cpp\sandbox\scripts\gate.ps1 [-Quick] [-RequireGride]
+powershell -ExecutionPolicy Bypass -File cpp\sandbox\scripts\gate.ps1 [-Quick] [-RequireGride] [-SelfhostO3]
 ```
 
 **GRIDE's link** (row P1, `docs/design-selfhost.md`; stage 0a, 2026-11-20). Microsoft's link is the default of
@@ -805,6 +816,42 @@ larger functions and fully unrolls loops with a constant trip count of at
 most 8. The folder `examples/sample-opt/` shows each transformation; the test
 checks, for example, that `constants()` folds to `ret #14` at `-O1`,
 `square` is inlined at `-O2` and `unroll()` becomes `ret #6` at `-O3`.
+
+From `-O3` on, loop-invariant code motion takes C++'s type rule (3.10/15) at
+its word: a store of a `float` or `double` changes no `int` or pointer
+member, so `m.cols()` and a vector's data pointer are read once before a loop
+that stores doubles (a matrix product takes about three quarters of the time). It does
+so only for members of a class with a constructor, destructor or copy of its
+own that is in no union, and not in a function with a cast of another
+object's address or reference straight to one of `float` or `double`. A program
+that writes a `float` into an `int` member through a pointer cast elsewhere,
+or through `void*`, which C++ gives no meaning, can get another result than
+from cl at `-O3`: the loop may see the member's old value. Up to `-O2` a store
+may change any object, as with cl. Every release from 6.0 to 6.1.57 took the
+rule at `-O2` as well, and before 6.1.57 without these limits (rows G302 and
+G313): such a program built at `-O2` by one of them can differ from cl's. A
+matrix product at `-O2` takes 1.4 times as long now.
+
+**Wrong code in earlier releases**: every release from 6.0 to 6.1.56 can
+build wrong code from `-O1` up. Release 6.1.56 fixed seven faults of the
+optimiser (rows G295 to G300 and G307 of `docs/next-targets.md`): a variable
+that lives through a loop, or a value read through a pointer or a reference,
+could keep an older or take a newer value. Release 6.1.57 fixes five more
+(rows G301 to G304 and G310): from `-O1` reads of volatile objects and the
+negated `long long` constant -2147483648, from `-O2` divisions, reads through
+a pointer that is not always set and union members in loops, at `-O3` loops
+that were unrolled though they are no plain counted loops; and a crash of the
+compiler, not wrong code, on a constant `INT_MIN / -1` or `INT_MIN % -1` from
+`-O1` (row G305). `-O0` is not affected by any of these; objects built with
+optimisation by those releases should be built again. A cppparse that
+release 6.1.55 built from its own sources at `-O3` never ends on a file that
+defines a class with a virtual function; one built by cl, or by itself at
+`-O0` or `-O2`, is right.
+
+Still open, and at `-O0` too: `volatile` of a member function is lost (row
+G309): in `int f() volatile` the members count as not volatile, so that an
+overload for `int&` is chosen where one for `volatile int&` is right, and
+from `-O2` a loop in it that waits for such a member never ends.
 
 **Lowering** targets a virtual 64-bit machine with eight integer and
 eight floating registers: linear-scan register allocation with spilling,
@@ -1194,7 +1241,12 @@ MSVC without `__declspec(empty_bases)`: an empty base takes no space
 (`struct EB : E { int w; }` is 4 bytes, w at 0), a byte of padding
 separates a base ending with a zero-sized subobject from a following base
 that leads with one (`EM : E, E2 { int w; }` is 8, w at 4), and an empty
-base left at the end of a class sits on its last byte. Bit-fields are laid
+base at the end of a class lies at that end, past the last byte where no
+padding follows (`DE : D8, E {}` is 8, E at 8), as cl 19.44 places it.
+cl 19.52 and cppparse up to release 6.1.52 place it on the last byte (E at
+7): objects compiled by them and by cppparse from 6.1.53 on disagree on
+where such a base lies, so compile everything that shares such a class
+again (row G193). Bit-fields are laid
 out as cl does: a bit-field takes a unit of its declared type's size, the
 next one shares it (from the low bit up) when its type has the same size
 and its bits fit, and a zero-width bit-field closes the unit when it

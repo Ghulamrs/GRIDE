@@ -242,6 +242,8 @@ namespace Gride { namespace UI {
         void OnBuildMenuOpening(Object^ sender, EventArgs^ e);
         void OnRecentFileClick(Object^ sender, EventArgs^ e);
         void OnRecentWorkspaceClick(Object^ sender, EventArgs^ e);
+        void AskRemoveRecent(System::Collections::Generic::List<String^>^ list, String^ path, String^ what);
+        void RebuildStartPage();
         void OnWindowDocClick(Object^ sender, EventArgs^ e);
         void OnExternalToolClick(Object^ sender, EventArgs^ e);
         void OnConfigChanged(Object^ sender, EventArgs^ e);

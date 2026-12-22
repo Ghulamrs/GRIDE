@@ -30,7 +30,17 @@ struct ToolDef {
     std::map<std::string, Named> configFlagsByTarget;
     Words environmentNames;                       // the variables the tool is documented to read
     std::vector<OperationDef> operations;
-    ToolDef() : lookupPath(false), lookupVcvars(false) {}
+    // the tool's contract (1.18): what its compile writes, "assembly" or "object" ("": told from $(ObjFile), as before);
+    // the command-line contract it keeps (1 is the one docs\TOOLCHAIN-FORMAT.md describes); how its version is asked, and
+    // the oldest it may be and the newest tested ("": not said)
+    std::string writes, versionArgs, versionMin, versionTested;
+    int contract;
+    ToolDef() : lookupPath(false), lookupVcvars(false), contract(1) {}
+
+    bool writesObject() const;
+    // the version in the line a tool answered with: its first word that starts with a digit and holds a dot
+    static std::string versionIn(const std::string &line);
+    std::string versionSaid(const std::string &version) const;     // it is outside min and tested, in words; else ""
 
     const OperationDef *operation(const std::string &id) const;
     bool takes(const std::string &language) const { return contains(languages, language); }
@@ -58,7 +68,7 @@ struct LibraryDef {
 };
 
 struct OptionDef {
-    std::string id, control, flag, flagOn, flagOff, flagEach, silent, needs, environment;
+    std::string id, tab, label, hint, control, flag, flagOn, flagOff, flagEach, silent, needs, environment;
     Words choices;                                // a "choice" option's values; empty: any
     Named defaults;                               // "Debug" / "Release"; "" is both
     std::string defaultFor(const std::string &configuration) const;
@@ -89,6 +99,8 @@ struct Definitions {
     std::vector<ToolDef> tools;
     std::vector<LibraryDef> libraries;
     std::vector<OptionDef> options;
+    Words optionTabs;
+    Named optionAliases;                      // a former name of an option -> the name it has now
     std::vector<LanguageDef> languages;
     std::vector<LinkerCommandFileDef> linkerCommandFiles;
     Words headerExtensions;
@@ -127,6 +139,8 @@ struct Definitions {
 
 // objects merge field by field, anything else replaces the shipped value
 Json merged(const Json &shipped, const Json &user);
+// the user's file with the options it names by a former name (compilerOptions.aliases) under the names they have now
+Json withOptionNames(const Json &user, const Json &shipped);
 
 // reads the definitions; what is wrong with the file is said in `problems`
 Definitions readDefinitions(const Json &root, Words &problems);

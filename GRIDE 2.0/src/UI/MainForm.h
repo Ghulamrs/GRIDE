@@ -2779,7 +2779,7 @@ namespace Gride
                 if (bc->DefinesInOptions)
                 {
                     String^ defines = String::Join(";", CcsEditing::Edited(bc->Defines, c == nullptr ? nullptr : c->Defines, b->Dir, false));
-                    for each (String^ id in gcnew array<String^>{ "c90.defines", "cpp11.defines" })
+                    for each (String^ id in gcnew array<String^>{ "c.defines", "cxx.defines" })
                         if (c == nullptr || c->Options == nullptr || !c->Options->ContainsKey(id)) shown->Set(bc->Name, id, defines);
                 }
             }
@@ -2798,7 +2798,7 @@ namespace Gride
                     for each (CompilerOptionEntry^ o in ToolchainFile::Current->CompilerOptions)
                     {
                         String^ v = chosen->Value(bc->Name, o->Id);
-                        if (bc->DefinesInOptions && (o->Id == "c90.defines" || o->Id == "cpp11.defines"))
+                        if (bc->DefinesInOptions && (o->Id == "c.defines" || o->Id == "cxx.defines"))
                         {
                             if (was != nullptr && was->ContainsKey(o->Id)) { if (!String::Equals(v, ccs->Value(bc->Name, o->Id))) c->Options[o->Id] = v; }
                             continue;
@@ -2808,10 +2808,10 @@ namespace Gride
                     // the defines typed in c90's (else cpp11's) Defines: the configuration's defines, as GRIDE's change
                     if (bc->DefinesInOptions)
                     {
-                        String^ before = shown->Value(bc->Name, "c90.defines");
-                        String^ after = chosen->Value(bc->Name, "c90.defines");
-                        if (String::Equals(before, after)) { before = shown->Value(bc->Name, "cpp11.defines"); after = chosen->Value(bc->Name, "cpp11.defines"); }
-                        if (!String::Equals(before, after) && (was == nullptr || (!was->ContainsKey("c90.defines") && !was->ContainsKey("cpp11.defines"))))
+                        String^ before = shown->Value(bc->Name, "c.defines");
+                        String^ after = chosen->Value(bc->Name, "c.defines");
+                        if (String::Equals(before, after)) { before = shown->Value(bc->Name, "cxx.defines"); after = chosen->Value(bc->Name, "cxx.defines"); }
+                        if (!String::Equals(before, after) && (was == nullptr || (!was->ContainsKey("c.defines") && !was->ContainsKey("cxx.defines"))))
                             c->Defines = CcsEditing::Diff(bc->Defines, CompilerOptionStore::Entries(after), b->Dir, false);
                     }
                 }

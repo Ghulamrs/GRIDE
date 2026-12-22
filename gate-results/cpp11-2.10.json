@@ -1,0 +1,100 @@
+{
+    "compiler":  "cpp11",
+    "version":  "2.10",
+    "passed":  true,
+    "date":  "2026-12-22 13:51",
+    "sha256":  "38221d9761afdb47862195ca32b3791e712c505f7b2e2e883ea6cc136f70c508",
+    "minutes":  35.9,
+    "checks":  [
+                   {
+                       "check":  "contract",
+                       "passed":  true,
+                       "seconds":  0,
+                       "said":  "cpp11 2.10"
+                   },
+                   {
+                       "check":  "runtime-rts6x",
+                       "passed":  true,
+                       "seconds":  24,
+                       "said":  "built by the candidate"
+                   },
+                   {
+                       "check":  "runtime-grt",
+                       "passed":  true,
+                       "seconds":  26,
+                       "said":  "built by the candidate"
+                   },
+                   {
+                       "check":  "examples-cppparse-debug",
+                       "passed":  true,
+                       "seconds":  401,
+                       "said":  "1 builds: 1 built, 0 failed; 1 programs with the same output as Black\u0027s, 0 that differ, 0 Black has no program for"
+                   },
+                   {
+                       "check":  "examples-cppparse-release",
+                       "passed":  true,
+                       "seconds":  537,
+                       "said":  "1 builds: 1 built, 0 failed; 1 programs with the same output as Black\u0027s, 0 that differ, 0 Black has no program for"
+                   },
+                   {
+                       "check":  "examples-compilerpp",
+                       "passed":  true,
+                       "seconds":  188,
+                       "said":  "4 builds: 4 built, 0 failed; 4 programs with the same output as Black\u0027s, 0 that differ, 0 Black has no program for"
+                   },
+                   {
+                       "check":  "rts6x",
+                       "passed":  true,
+                       "seconds":  98,
+                       "said":  "38 of 38 runs as expected (rts6x.lib)"
+                   },
+                   {
+                       "check":  "examples-others",
+                       "passed":  true,
+                       "seconds":  182,
+                       "said":  "72 builds: 72 built, 0 failed; 68 programs with the same output as Black\u0027s, 2 that differ, 2 Black has no program for"
+                   },
+                   {
+                       "check":  "grt-complete",
+                       "passed":  true,
+                       "seconds":  6,
+                       "said":  "4 entries started their programs (of 4 in the catalogue done for x86_64-windows)"
+                   },
+                   {
+                       "check":  "volatile",
+                       "passed":  true,
+                       "seconds":  1,
+                       "said":  "-O2: the same accesses and the same output as -O0 (29 objects watched)"
+                   },
+                   {
+                       "check":  "own",
+                       "passed":  true,
+                       "seconds":  733,
+                       "said":  "pos O0: pass=1226; pos O1: pass=1226; pos O2: pass=1226; neg O0: refused=912; neg O1: refused=912; neg O2: refused=912; neg-warn O0: warned=6; neg-warn O1: warned=6; neg-warn O2: warned=6; regressed against the baseline: 0"
+                   },
+                   {
+                       "check":  "random-1-12",
+                       "passed":  true,
+                       "seconds":  62,
+                       "said":  "random check: 12 agreed, 0 known to differ (known.txt), 0 differed, 0 blocked (antivirus?), 0 not built by cl"
+                   },
+                   {
+                       "check":  "random-13-24",
+                       "passed":  true,
+                       "seconds":  62,
+                       "said":  "random check: 12 agreed, 0 known to differ (known.txt), 0 differed, 0 blocked (antivirus?), 0 not built by cl"
+                   },
+                   {
+                       "check":  "grt-conformance",
+                       "passed":  true,
+                       "seconds":  289,
+                       "said":  "O2: differs=1, pass=1225, none new"
+                   },
+                   {
+                       "check":  "own-c6747",
+                       "passed":  true,
+                       "seconds":  2127,
+                       "said":  "pos O0: differs=50, link-fail=3, pass=1170, refused=3; pos O1: differs=50, link-fail=3, pass=1170, refused=3; pos O2: differs=50, link-fail=3, pass=1170, refused=3; neg O0: accepted=3, refused=909; neg O1: accepted=3, refused=909; neg O2: accepted=3, refused=909; neg-warn O0: warned=6; neg-warn O1: warned=6; neg-warn O2: warned=6; regressed against the baseline: 0"
+                   }
+               ]
+}

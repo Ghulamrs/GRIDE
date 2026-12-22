@@ -2,68 +2,75 @@
 
 #include <vector>
 
+#include "block.h"
 #include "settings.h"
 
 namespace editor {
 
 namespace options {
 
-// The rows, in the order each tab shows them. A Choice's first value is the compiler's own default,
-// which is never written on a command line; the defaults below are GRIDE's, per configuration.
-static const Def kDefs[] = {
-    { "general.nologo", "General", "Hide the compiler's banner (-nologo)", Check, "", "c90, cpp11 and shalimar" },
-    { "general.jobs", "General", "Parallel jobs (-j)", Choice, "Auto|1|2|4|8", "c90 and cpp11; Auto is serial below four files" },
-    { "general.time", "General", "Phase timings (-time)", Check, "", "c90 and cpp11" },
-    { "c90.opt", "C (c90)", "Optimization", Choice, "-O0|-O1|-O2", "x86_64 targets only; -O2 is -O1 today" },
-    { "c90.g", "C (c90)", "Debug line table (-g)", Check, "", "" },
-    { "c90.defines", "C (c90)", "Defines (-D)", Text, "", "one per line: NAME or NAME=value" },
-    { "c90.undefines", "C (c90)", "Undefines (-U)", Text, "", "one per line: NAME" },
-    { "cpp11.opt", "C++ (cpp11)", "Optimization", Choice, "-O0|-O1|-O2", "tms6747: -O1 schedules packets and keeps locals in registers, -O2 adds pipelining; x86_64: -O2 adds inlining" },
-    { "cpp11.g", "C++ (cpp11)", "Debug line table (-g)", Check, "", "" },
-    { "cpp11.defines", "C++ (cpp11)", "Defines (-D)", Text, "", "one per line: NAME or NAME=value" },
-    { "cpp11.undefines", "C++ (cpp11)", "Undefines (-U)", Text, "", "one per line: NAME" },
-    { "cpp11.declines", "C++ (cpp11)", "Report what the optimizer declined (CPP11_DECLINES)", Check, "", "one line on stderr per function or call not optimized" },
-    { "cpp11.compress", "C++ (cpp11)", "Compact 16-bit instructions (off: --no_compress)", Check, "", "tms6747 only; the C674x runs them natively, and TI's cl6x writes them by default" },
-    { "shc.opt", "Shalimar", "Optimization", Choice, "-O0|-O1|-O2", "x86_64 targets only; -O2 is -O1 today" },
-    { "shc.debugrt", "Shalimar", "Debug runtime (--debug)", Check, "", "" },
-    { "shc.g", "Shalimar", "Debug information (-g)", Check, "", "DWARF on x86_64-linux and arm64-darwin, CodeView on x86_64-windows, .dwpsn on tms6747 (D1 to D5)" },
-    { "shc.search", "Shalimar", "Compile sibling .shl and .shm files", Check, "", "off passes --no-search" },
-};
-static const char* const kTabs[] = { "General", "C (c90)", "C++ (cpp11)", "Shalimar" };
+namespace {
 
-size_t count() { return sizeof kDefs / sizeof kDefs[0]; }
-const Def& at(size_t index) { return kDefs[index]; }
+struct Table {
+    std::vector<Def> rows;
+    std::vector<std::string> tabs;
+    std::map<std::string, std::string> names;      // former name -> the name now
+};
+
+// toolchain.json's table, read once. Empty when the block cannot be used - nothing builds then - and a store keeps
+// what it was given unread, so that a project saved meanwhile loses no option.
+const Table& table() {
+    static Table* found = 0;                        // a pointer: see activeStore below
+    if (found) return *found;
+    Table* t = new Table();
+    std::vector<block::OptionRow> given;
+    if (block::compilerOptions(given, t->tabs, t->names)) {
+        for (size_t i = 0; i < given.size(); ++i) {
+            Def d;
+            d.id = given[i].id; d.tab = given[i].tab; d.label = given[i].label; d.hint = given[i].hint;
+            d.control = given[i].control == "choice" ? Choice : given[i].control == "text" ? Text : Check;
+            for (size_t k = 0; k < given[i].choices.size(); ++k) d.choices += (k ? "|" : "") + given[i].choices[k];
+            const std::string own = d.control == Choice && !given[i].choices.empty() ? given[i].choices[0] : d.control == Check ? "0" : "";
+            d.defaults[ConfigDebug] = given[i].debugDefault.empty() ? own : given[i].debugDefault;
+            d.defaults[ConfigRelease] = given[i].releaseDefault.empty() ? own : given[i].releaseDefault;
+            t->rows.push_back(d);
+        }
+    }
+    found = t;
+    return *found;
+}
+
+}
+
+size_t count() { return table().rows.size(); }
+const Def& at(size_t index) { return table().rows[index]; }
+std::string nameNow(const std::string& id) {
+    std::map<std::string, std::string>::const_iterator it = table().names.find(id);
+    return it == table().names.end() ? id : it->second;
+}
 const Def* find(const std::string& id) {
-    for (size_t i = 0; i < count(); ++i) if (id == kDefs[i].id) return &kDefs[i];
+    const std::string now = nameNow(id);
+    for (size_t i = 0; i < count(); ++i) if (now == at(i).id) return &at(i);
     return 0;
 }
-size_t tabCount() { return sizeof kTabs / sizeof kTabs[0]; }
-const char* tabName(size_t tab) { return tab < tabCount() ? kTabs[tab] : ""; }
+size_t tabCount() { return table().tabs.size(); }
+const char* tabName(size_t tab) { return tab < tabCount() ? table().tabs[tab].c_str() : ""; }
 
 std::string defaultValue(Configuration config, const std::string& id) {
-    const bool release = config == ConfigRelease;
-    if (id == "c90.opt" || id == "cpp11.opt") return release ? "-O2" : "-O0";
-    if (id == "shc.opt") return "-O0";
-    if (id == "c90.g" || id == "cpp11.g" || id == "shc.debugrt" || id == "shc.g") return release ? "0" : "1";
-    if (id == "c90.defines" || id == "cpp11.defines") return release ? "NDEBUG=1" : "_DEBUG=1";
-    if (id == "shc.search" || id == "cpp11.compress") return "1";
     const Def* def = find(id);
-    if (def && def->control == Choice) {
-        std::string all(def->choices);
-        return all.substr(0, all.find('|'));
-    }
-    return def && def->control == Check ? "0" : "";
+    return def ? def->defaults[config] : std::string();
 }
 
 std::string Store::value(Configuration config, const std::string& id) const {
     const Values& v = values_[config];
-    Values::const_iterator it = v.find(id);
+    Values::const_iterator it = v.find(nameNow(id));
     return it == v.end() ? defaultValue(config, id) : it->second;
 }
 
 void Store::set(Configuration config, const std::string& id, const std::string& value) {
-    if (value == defaultValue(config, id)) values_[config].erase(id);
-    else values_[config][id] = value;
+    const std::string now = nameNow(id);
+    if (value == defaultValue(config, now)) values_[config].erase(now);
+    else values_[config][now] = value;
 }
 
 void Store::reset(Configuration config) { values_[config].clear(); }
@@ -89,19 +96,25 @@ void Store::fromJson(const Json& json) {
     for (int c = 0; c < ConfigCount; ++c) {
         values_[c].clear();
         const Json& one = json.get(configName(static_cast<Configuration>(c)));
-        for (size_t i = 0; i < one.size(); ++i)
-            if (find(one.keyAt(i))) set(static_cast<Configuration>(c), one.keyAt(i), one.valueAt(i).text());
+        for (size_t i = 0; i < one.size(); ++i) {
+            // a former name reads as the name now, which wins where a file has both
+            const std::string id = one.keyAt(i), now = nameNow(id);
+            if (now != id && one.has(now)) continue;
+            if (count() == 0) values_[c][id] = one.valueAt(i).text();
+            else if (find(now)) set(static_cast<Configuration>(c), now, one.valueAt(i).text());
+        }
     }
 }
 
-bool available(const std::string& id, const std::string& arch, std::string& why) {
+bool available(const std::string& given, const std::string& arch, std::string& why) {
+    const std::string id = nameNow(given);
     why.clear();
-    if (id == "c90.g" || id == "cpp11.g" || id == "shc.g") {
-        if (emitsDebugInfo(id == "c90.g" ? ToolCc1 : id == "cpp11.g" ? ToolCxx1 : ToolShc, arch)) return true;
+    if (id == "c.g" || id == "cxx.g" || id == "shc.g") {
+        if (emitsDebugInfo(id == "c.g" ? ToolCc1 : id == "cxx.g" ? ToolCxx1 : ToolShc, arch)) return true;
         why = "no line table for " + arch + " (x86_64-linux and arm64-darwin have one)";
         return false;
     }
-    if (id == "cpp11.compress" && !isEmulated(arch)) {
+    if (id == "asm.compress" && !isEmulated(arch)) {
         why = "compact instructions are the C6000's; tms6747 only";
         return false;
     }
@@ -150,11 +163,11 @@ static std::string quoted(const std::string& s) {
 std::string flags(const Store& store, ToolchainKind kind, Configuration config, const std::string& arch,
                   const path::Names* names) {
     std::string why, out;
-    const char* tool = kind == ToolCc1 ? "c90" : kind == ToolCxx1 ? "cpp11" : kind == ToolShc ? "shc" : 0;
+    const char* tool = kind == ToolCc1 ? "c" : kind == ToolCxx1 ? "cxx" : kind == ToolShc ? "shc" : 0;
     if (!tool) return out;
     const std::string t(tool);
     std::string opt = store.value(config, t + ".opt");
-    if (opt != "-O0") out += " " + opt;
+    if (!opt.empty() && opt != "-O0") out += " " + opt;
     if (kind == ToolShc) {
         if (store.value(config, "shc.debugrt") == "1" && available("shc.debugrt", arch, why)) out += " --debug";
         if (store.value(config, "shc.g") == "1" && available("shc.g", arch, why)) out += " -g";
@@ -163,7 +176,7 @@ std::string flags(const Store& store, ToolchainKind kind, Configuration config, 
         return out;
     }
     if (store.value(config, t + ".g") == "1" && available(t + ".g", arch, why)) out += " -g";
-    if (kind == ToolCxx1 && store.value(config, "cpp11.compress") == "0" && available("cpp11.compress", arch, why))
+    if (kind == ToolCxx1 && store.value(config, "asm.compress") == "0" && available("asm.compress", arch, why))
         out += " --no_compress";
     std::vector<std::string> defs = entries(store.value(config, t + ".defines"));
     for (size_t i = 0; i < defs.size(); ++i) out += " -D" + quoted(names ? names->expand(defs[i]) : defs[i]);
@@ -171,14 +184,14 @@ std::string flags(const Store& store, ToolchainKind kind, Configuration config, 
     for (size_t i = 0; i < undefs.size(); ++i) out += " -U" + quoted(names ? names->expand(undefs[i]) : undefs[i]);
     if (store.value(config, "general.nologo") == "1") out += " -nologo";
     std::string jobs = store.value(config, "general.jobs");
-    if (jobs != "Auto") out += " -j" + jobs;
+    if (!jobs.empty() && jobs != "Auto") out += " -j" + jobs;
     if (store.value(config, "general.time") == "1") out += " -time";
     return out;
 }
 
 std::map<std::string, std::string> environment(const Store& store, Configuration config) {
     std::map<std::string, std::string> env;
-    env["CPP11_DECLINES"] = store.value(config, "cpp11.declines") == "1" ? "1" : "";
+    env["CPP11_DECLINES"] = store.value(config, "cxx.declines") == "1" ? "1" : "";
     return env;
 }
 

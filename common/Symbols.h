@@ -267,6 +267,7 @@ namespace GrideSymbols {
             int start;
             System::String^ name = WordAt(text, index, start);
             if (name == nullptr) { message = gcnew System::String(verb) + ": no name at the cursor"; return false; }
+            if (IsKeyword(name)) { message = gcnew System::String(verb) + ": " + name + " is a keyword of C and C++, not a name"; return false; }
             if (!Readable(path)) { message = gcnew System::String(verb) + ": this is not a saved C, C++ or assembly file"; return false; }
             SetText(path, text);
             int line = 1;
@@ -296,6 +297,7 @@ namespace GrideSymbols {
             int start;
             name = WordAt(text, index, start);
             if (name == nullptr) { message = "References: no name at the cursor"; return nullptr; }
+            if (IsKeyword(name)) { message = "References: " + name + " is a keyword of C and C++, not a name"; name = nullptr; return nullptr; }
             if (!Readable(path)) { message = "References: this is not a saved C, C++ or assembly file"; return nullptr; }
             // the project's files not all read yet (a large project just opened): said at once, nothing waited for
             if (reading_) { message = "Still indexing the project's files - References in a moment"; return gcnew System::Collections::Generic::List<Reference^>(); }
@@ -478,6 +480,27 @@ namespace GrideSymbols {
             start = a;
             length = b - a;
             return true;
+        }
+
+        // **A keyword of C or C++** (SymbolScan.h's list: types, specifiers, struct and the like, return, sizeof, this,
+        // true ...): a word, not a name, so Go to Definition, Go to Declaration and References are not offered on it (the
+        // user, 2026-12-22: Go to Definition was in the right-click menu on `return`)
+        static bool IsKeyword(System::String^ word)
+        {
+            if (word == nullptr || word->Length == 0) return false;
+            std::string w;
+            for (int i = 0; i < word->Length; ++i) {
+                if (word[i] > 127) return false;
+                w += static_cast<char>(word[i]);
+            }
+            return gride::symbols::detail::keyword(w);
+        }
+        // the name at `index` of `text`: WordAt's word, a keyword not one; what the editors' right-click menus offer
+        // Go to Definition, Go to Declaration and References on
+        static System::String^ NameAt(System::String^ text, int index, int% start)
+        {
+            System::String^ w = WordAt(text, index, start);
+            return w != nullptr && IsKeyword(w) ? nullptr : w;
         }
 
         // the identifier at `index` of `text` (on it, or just after it), or null

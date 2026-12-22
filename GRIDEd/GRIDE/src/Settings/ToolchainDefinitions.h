@@ -394,7 +394,7 @@ namespace Gride { namespace Settings {
             FlagOn = String::Empty; FlagOff = String::Empty; Flag = String::Empty; Silent = nullptr; FlagEach = String::Empty;
             EnvironmentVariable = String::Empty; Needs = String::Empty; Unavailable = String::Empty;
         }
-        property String^ Id;                       // c90.opt, general.jobs
+        property String^ Id;                       // c.opt, general.jobs
         property String^ Tab;
         property String^ Label;
         property String^ Hint;
@@ -428,7 +428,7 @@ namespace Gride { namespace Settings {
             return IsCheck() ? "0" : String::Empty;
         }
         String^ SilentChoice() { return Silent != nullptr ? Silent : Choices->Count > 0 ? Choices[0] : String::Empty; }
-        // the compiler word in front of the dot (c90.opt -> c90); general.* belongs to no one compiler
+        // the compiler word in front of the dot (shc.opt -> shc); general.* belongs to no one compiler
         String^ ToolWord()
         {
             int dot = Id->IndexOf(L'.');
@@ -538,7 +538,7 @@ namespace Gride { namespace Settings {
             d->UserJson = d->UserFile->Length > 0 && File::Exists(d->UserFile) ? d->ReadFile(d->UserFile, "the user's " + FileName, false) : nullptr;
             if (d->UserJson != nullptr) d->CheckDocument(d->UserJson, d->UserLabel(), false);
             d->MergedJson = Clone(d->ShippedJson);
-            if (d->UserJson != nullptr) MergeInto(d->MergedJson, d->UserJson);
+            if (d->UserJson != nullptr) MergeInto(d->MergedJson, NamesNow(d->UserJson, d->ShippedJson));
             d->Build();
             return d;
         }
@@ -570,13 +570,21 @@ namespace Gride { namespace Settings {
         // RIDE's Compiler Options table: the tabs in order, the options in the order the tabs show them
         property String^ CompilerOptionsDescription;
         property List<String^>^ CompilerOptionTabs;
+        property Dictionary<String^, String^>^ CompilerOptionAliases;   // former name -> the name now
         property List<CompilerOptionDefinition^>^ CompilerOptions;
 
         CompilerOptionDefinition^ CompilerOption(String^ id)
         {
             if (id == nullptr) return nullptr;
+            id = OptionName(id);
             for each (CompilerOptionDefinition^ o in CompilerOptions) if (o->Id == id) return o;
             return nullptr;
+        }
+        // the name an option has now: "c.opt" for "c90.opt", as files written before 1.18 of the block name it
+        String^ OptionName(String^ id)
+        {
+            String^ now;
+            return id != nullptr && CompilerOptionAliases != nullptr && CompilerOptionAliases->TryGetValue(id, now) ? now : id;
         }
         // the options of a tab, in order
         List<CompilerOptionDefinition^>^ CompilerOptionsOf(String^ tab)
@@ -779,6 +787,37 @@ namespace Gride { namespace Settings {
 
         static JsonValue^ Clone(JsonValue^ v) { return v == nullptr ? nullptr : JsonParser::Parse(JsonWriter::Write(v)); }
 
+        // the user's file with the options it names by a former name (compilerOptions.aliases) under the names they have
+        // now, as the block reads it; the file itself is left as it is
+        static JsonValue^ NamesNow(JsonValue^ user, JsonValue^ shipped)
+        {
+            JsonValue^ section = shipped == nullptr ? nullptr : shipped->GetObject("compilerOptions");
+            JsonValue^ names = section == nullptr ? nullptr : section->GetObject("aliases");
+            if (names == nullptr) return user;
+            JsonValue^ r = Clone(user);
+            JsonValue^ mine = r->GetObject("compilerOptions");
+            JsonValue^ opts = mine == nullptr ? nullptr : mine->GetObject("options");
+            if (opts != nullptr)
+                for each (String^ id in names->KeyNames)
+                {
+                    if (!opts->Has(id)) continue;
+                    String^ now = names->GetString(id, id);
+                    if (!opts->Has(now)) opts->SetValue(now, opts->Get(id));
+                    opts->Remove(id);
+                }
+            JsonValue^ tools = r->GetObject("tools");
+            if (tools != nullptr)
+                for each (String^ t in tools->KeyNames)
+                {
+                    JsonValue^ tool = tools->GetObject(t);
+                    if (tool == nullptr || !tool->Has("options")) continue;
+                    List<String^>^ ids = gcnew List<String^>();
+                    for each (String^ id in tool->GetStringList("options")) ids->Add(names->GetString(id, id));
+                    tool->SetList("options", ids);
+                }
+            return r;
+        }
+
         // the user's fields laid over the shipped ones: objects recurse, everything else is replaced
         static void MergeInto(JsonValue^ into, JsonValue^ from)
         {
@@ -811,6 +850,7 @@ namespace Gride { namespace Settings {
             ShippedFile = String::Empty; UserFile = String::Empty;
             CompilerOptionsDescription = String::Empty;
             CompilerOptionTabs = gcnew List<String^>();
+            CompilerOptionAliases = gcnew Dictionary<String^, String^>();
             CompilerOptions = gcnew List<CompilerOptionDefinition^>();
         }
 
@@ -1141,6 +1181,8 @@ namespace Gride { namespace Settings {
             {
                 CompilerOptionsDescription = co->GetString("description", String::Empty);
                 CompilerOptionTabs = ReadList(co, "tabs");
+                JsonValue^ former = co->GetObject("aliases");
+                if (former != nullptr) for each (String^ id in former->KeyNames) CompilerOptionAliases[id] = former->GetString(id, id);
                 JsonValue^ opts = co->GetObject("options");
                 if (opts != nullptr)
                     for each (String^ id in opts->KeyNames)

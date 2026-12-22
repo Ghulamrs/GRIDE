@@ -1,5 +1,5 @@
 // gride_compile.h - the block: one piece of code that turns a project, its settings and toolchain.json into the
-// commands of a build, for GRIDE's three outlooks. It plans and never runs: it starts no process, opens no
+// commands of a build, for GRIDE's three outlooks. It plans and never runs a build: it opens no
 // window and keeps no state between calls. Design: common\Common_Compilation_Design.md.
 //
 // The DLL is compile.dll; this header is not compile.h because White's own runner is src\compile.h.
@@ -93,8 +93,17 @@
 // projectAsPro's `edits`; and the libraries a configuration links, the user's "add the Libraries field"). A value the user has not changed still follows the CCS files. The block plans a CCS 3.x
 // project (.pjt) with them; the outlooks read a CCS 7.4 / 5.5 project themselves and lay the same changes over it. A
 // configuration of a .pro may now say its own "excludeFromBuild", beside the project's.
-#define GRIDE_COMPILE_MINOR 17
-#define GRIDE_COMPILE_NUMBER "1.17"
+//
+// 1.18 (2026-12-21, the mending plan's WP6.1, the plug-in study's S1): a tool of toolchain.json says its contract - what
+// its compile "writes" (assembly or an object; it was guessed from $(ObjFile) alone, so a compiler that names its own
+// object was given to the assembler), the "contract" its command line keeps, and the versions of it this GRIDE takes
+// ("version"."min") and was tested with ("tested"). A build says a tool whose version is outside them. The version is
+// asked through Environment::versionLine - a tool that names none of the two is never asked. And the Compiler Options
+// go by neutral names (S3): "c.opt" and "cxx.opt" where they were "c90.opt" and "cpp11.opt", so that the name does not say
+// which compiler reads it; "asm.compress" is the assembler's, which toolchain.json now says. A project, settings file or
+// toolchain.json of the user's with the former names is read as before (compilerOptions.aliases).
+#define GRIDE_COMPILE_MINOR 18
+#define GRIDE_COMPILE_NUMBER "1.18"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -125,6 +134,9 @@ struct Environment {
     virtual ~Environment() {}
     virtual std::string variable(const std::string &name) = 0;                     // "" when not set
     virtual std::string registry(const std::string &key, const std::string &value) = 0;   // HKLM; "" when absent
+    // 1.18: the first line `program` prints for `arguments` ("--version"); "" where it cannot be asked. This machine's
+    // starts the tool, waits three seconds at most, and remembers the answer while the file stays as it is.
+    virtual std::string versionLine(const std::string &, const std::string &) { return std::string(); }
 };
 
 GRIDE_COMPILE_API FileSystem &systemFileSystem();
@@ -231,6 +243,13 @@ struct EntriesChange {
     std::string note;                 // one line for the outlook's Output, or ""
     EntriesChange() : changed(false) {}
 };
+// one row of toolchain.json's Compiler Options, as a dialog shows it (1.18: White's table, which had its own copy)
+struct CompilerOption {
+    std::string id, tab, label, hint, control;        // control: "check" | "choice" | "text"
+    std::vector<std::string> choices;
+    std::string debugDefault, releaseDefault;
+};
+
 // ---- the workspace ---------------------------------------------------------------------------------------
 // toolchain.json (shipped, with the user's changes merged in) and the build settings, read once by load().
 // A project is read afresh by every plan(). Only this class and the functions below are exported; the records
@@ -266,6 +285,11 @@ public:
     // the first of `files` that makes a project C++ - a C++ source by toolchain.json, or a .hpp .hh .hxx .h++ header -
     // or "" (1.14): the one rule the outlooks' own planners ask, as the block's plan does
     std::string cppFileOf(const std::vector<std::string> &files) const;
+    // the version of a tool toolchain.json defines, by its program's path; "" where it says none or none is asked. `said`:
+    // that it is outside the versions toolchain.json takes, or "" (1.18: Black's Toolchain Check)
+    std::string toolVersion(const std::string &program, std::string &said) const;
+    // toolchain.json's Compiler Options in order, its tabs, and the former names of options -> the names they have (1.18)
+    std::vector<CompilerOption> compilerOptions(std::vector<std::string> &tabs, std::map<std::string, std::string> &aliases) const;
     // steps 6 to 8 of the design add here: settings(), compilerOptions(), tools(), change()
     Workspace(const Workspace &);
     Workspace &operator=(const Workspace &);

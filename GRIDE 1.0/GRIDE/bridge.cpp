@@ -2679,12 +2679,12 @@ int gride_option_count(void) { return static_cast<int>(editor::options::count())
 static const editor::options::Def* optionAt(int index) {
     return index >= 0 && static_cast<size_t>(index) < editor::options::count() ? &editor::options::at(index) : 0;
 }
-const char* gride_option_id(int index) { const editor::options::Def* d = optionAt(index); return d ? d->id : ""; }
-const char* gride_option_tab(int index) { const editor::options::Def* d = optionAt(index); return d ? d->tab : ""; }
-const char* gride_option_label(int index) { const editor::options::Def* d = optionAt(index); return d ? d->label : ""; }
+const char* gride_option_id(int index) { const editor::options::Def* d = optionAt(index); return d ? d->id.c_str() : ""; }
+const char* gride_option_tab(int index) { const editor::options::Def* d = optionAt(index); return d ? d->tab.c_str() : ""; }
+const char* gride_option_label(int index) { const editor::options::Def* d = optionAt(index); return d ? d->label.c_str() : ""; }
 int gride_option_control(int index) { const editor::options::Def* d = optionAt(index); return d ? static_cast<int>(d->control) : 0; }
-const char* gride_option_choices(int index) { const editor::options::Def* d = optionAt(index); return d ? d->choices : ""; }
-const char* gride_option_hint(int index) { const editor::options::Def* d = optionAt(index); return d ? d->hint : ""; }
+const char* gride_option_choices(int index) { const editor::options::Def* d = optionAt(index); return d ? d->choices.c_str() : ""; }
+const char* gride_option_hint(int index) { const editor::options::Def* d = optionAt(index); return d ? d->hint.c_str() : ""; }
 int gride_option_tab_count(void) { return static_cast<int>(editor::options::tabCount()); }
 const char* gride_option_tab_name(int tab) { return tab >= 0 ? editor::options::tabName(static_cast<size_t>(tab)) : ""; }
 

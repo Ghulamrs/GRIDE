@@ -126,6 +126,7 @@ namespace Gride { namespace UI {
             list->Columns->Add("Tool", 150);
             list->Columns->Add("Resolved path", 300);
             list->Columns->Add("Status", 90);
+            list->Columns->Add("Version", 60);
             list->Columns->Add("Looked in", 260);
             list->SmallImageList = IconFactory::CreateImageList(gcnew array<String^>{ "info", "warning" });
             int found = 0, missing = 0;
@@ -204,7 +205,12 @@ namespace Gride { namespace UI {
         {
             ListViewItem^ it = gcnew ListViewItem(name, icon);
             it->SubItems->Add(shown);
+            // the tool's own number, held to the versions toolchain.json takes (compile 1.18, the mending plan's S1)
+            String^ said = String::Empty;
+            String^ version = state == "Found" ? GrideBlock::Block::ToolVersion(shown, said) : String::Empty;
+            if (said->Length > 0) { it->ImageKey = "warning"; state = "Check"; lookedIn = said; }
             it->SubItems->Add(state);
+            it->SubItems->Add(version);
             it->SubItems->Add(lookedIn);
             it->Group = g;
             list->Items->Add(it);

@@ -324,7 +324,7 @@ $ linking with link
 <p><code>paths</code>, when it is there, holds this machine's <a href="#paths">named paths</a>. There is no dialog for it: edit the file, and the next build reads it, with no need to restart GRIDE.</p>
 <p><code>compilerOptions</code> is Tools &gt; Options &gt; Projects &gt; Compiler Options: the options that differ from <code>toolchain.json</code>&#x27;s defaults, per configuration - what a new project starts with, and what a file built with no project open takes (a project&#x27;s own are its <code>.pro</code>&#x27;s <code>options</code>, in the same form). The Defines (-D) box takes one definition per line, <code>NAME</code> or <code>NAME=value</code>, and each line reaches the compiler as a <code>-D</code> of its own, so <code>#if defined(__ABC__)</code> in a source sees <code>__ABC__</code>; Undefines (-U) is the same. The file keeps <code>;</code> between the definitions, as all three outlooks have always written them, so a <code>settings.json</code> from before the box had lines reads unchanged, each definition on a line of its own (a <code>;</code> typed in a line still separates two):</p>
 <pre><code>&quot;compilerOptions&quot;: {
-  &quot;debug&quot;: { &quot;cpp11.defines&quot;: &quot;_DEBUG=1;__ABC__;LEVEL=2&quot; }
+  &quot;debug&quot;: { &quot;cxx.defines&quot;: &quot;_DEBUG=1;__ABC__;LEVEL=2&quot; }
 }</code></pre>
 
 <h3 id="sample-toolchain">toolchain.json: the part a C++ build on Windows uses</h3>

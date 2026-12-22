@@ -18,18 +18,21 @@ namespace options {
 // What a menu already decides - the assembler, include paths, libraries, tool paths, the target - is not here.
 enum Control { Check, Choice, Text };
 
+// The table is toolchain.json's compilerOptions, read through the block (S3): White had a copy of it here.
 struct Def {
-    const char* id;        // "cpp11.opt": the tab's compiler, then the option
-    const char* tab;       // General, C (c90), C++ (cpp11), Shalimar
-    const char* label;
+    std::string id;        // "cxx.opt": the language, then the option; "asm.compress": the assembler's
+    std::string tab;       // General, C (c90), C++ (cpp11), Shalimar
+    std::string label;
     Control control;
-    const char* choices;   // a Choice's values, '|' between them; the first is the compiler's default
-    const char* hint;      // a line under the control, or ""
+    std::string choices;   // a Choice's values, '|' between them; the first is the compiler's default
+    std::string hint;      // a line under the control, or ""
+    std::string defaults[ConfigCount];
 };
 
 size_t count();
 const Def& at(size_t index);
-const Def* find(const std::string& id);
+const Def* find(const std::string& id);          // a former name ("cpp11.opt") finds its option too
+std::string nameNow(const std::string& id);     // the name an option has now, for one of its former names
 size_t tabCount();
 const char* tabName(size_t tab);
 

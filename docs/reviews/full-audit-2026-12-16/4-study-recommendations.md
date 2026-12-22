@@ -16,6 +16,10 @@ and it holds no version number for any tool - only the arguments that ask a tool
 
 # Part 1 - The study: cppparse, or a similar compiler, in place of cpp11
 
+**Status, 2026-12-21:** decided as recommended - cpp11 stays, cppparse is an example and a second opinion. Phases S0 to
+S3 are done in wave 6 of the mending plan; S4 waits for cppparse to take `-c <file> -o <file>`; S5's condition is in the
+design log, section 6.7.
+
 ## 1.1 Verdict
 
 1. **Not required, and not possible today.** cppparse 6.1.40 cannot stand in for cpp11: it is C++98 with one target

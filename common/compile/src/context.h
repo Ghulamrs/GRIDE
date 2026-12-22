@@ -51,6 +51,8 @@ public:
     // a tool as its lookup says; "" when it is nowhere, with every place looked in said in `looked`
     std::string findTool(const ToolDef &tool, const TargetDef *target, Words *looked) const;
     std::string findLibraryDir(const LibraryDef &lib) const;
+    // the version of the program found for a tool, "" where toolchain.json names no version of it to hold it to
+    std::string versionOf(const ToolDef &tool, const std::string &program) const;
 
     // the newest of the names under a folder that read as versions (14.44.35207, 10.0.26100.0)
     std::string newestVersionUnder(const std::string &folder, const std::string &prefix = std::string()) const;

@@ -320,7 +320,11 @@ namespace Gride { namespace UI {
     }
 
     void MainForm::OnStartPageCommand(String^ id) { commands->Execute(id); }
-    void MainForm::OnStartPageRecent(String^ path) { OpenPath(path); }
+    void MainForm::OnStartPageRecent(String^ path)
+    {
+        if (File::Exists(path) || Directory::Exists(path)) OpenPath(path);
+        else AskRemoveRecent(settings->Recent->Workspaces, path, "project");
+    }
 
     void MainForm::OnDocumentActivated(Object^ sender, EventArgs^ e)
     {

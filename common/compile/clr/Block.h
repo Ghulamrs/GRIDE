@@ -133,6 +133,9 @@ namespace GrideBlock {
         static System::Collections::Generic::Dictionary<String^, String^>^ UserNames();
         // the first of the files that makes a project C++, or null (compile 1.14): the one rule of the three planners
         static String^ CppFileOf(System::Collections::Generic::IEnumerable<String^>^ files);
+        // the version of a tool, by its program's path, "" where toolchain.json asks none; `said`: that it is outside the
+        // versions toolchain.json takes, else "" (compile 1.18)
+        static String^ ToolVersion(String^ program, String^% said);
 
         // A project's text as the block reads it: a .pro's as it is, a CCS 3.x .pjt's as the .pro it means, and what
         // GRIDE does not honour of a .pjt added to `notes`. Null when the block cannot be used; an IOException when

@@ -32,7 +32,7 @@ namespace Gride
         // the libraries the configuration links: full paths, and a bare name (libc.a) as CCS names it
         property List<String^>^ Libraries;
         property CompilerOptionStore^ Options;
-        // CCS 7.4: c90.defines and cpp11.defines in Compiler Options stand for the configuration's defines
+        // CCS 7.4: c.defines and cxx.defines in Compiler Options stand for the configuration's defines
         property bool DefinesInOptions;
     };
 
@@ -188,7 +188,7 @@ namespace Gride
             return CcsEdits::Tidy(r);
         }
 
-        // the changes in a few words: "files added hello2.c; Debug: include folders added inc; Compiler Options c90.opt=-O1"
+        // the changes in a few words: "files added hello2.c; Debug: include folders added inc; Compiler Options c.opt=-O1"
         static String^ Summary(CcsEdits^ e)
         {
             if (e == nullptr || e->IsEmpty) return "none";
@@ -313,7 +313,7 @@ namespace Gride
                             String^ s = v == nullptr ? nullptr : v->AsString();
                             if (s == nullptr) continue;
                             if (ce->Options == nullptr) ce->Options = gcnew Dictionary<String^, String^>();
-                            ce->Options[k] = s;
+                            ce->Options[ToolchainFile::Current->OptionName(k)] = s;
                         }
                 }
             return CcsEdits::Tidy(e);
@@ -522,7 +522,7 @@ namespace Gride
                 b->Defines->AddRange(c->Defines);
                 // the compilers' configuration flags: CCS's optimisation (RIDE's default where it stored none:
                 // -O2 for Release, nothing for Debug; -O0 is never written) and -g as CCS says (RIDE's default
-                // where it did not); --no_compress is cpp11's (RIDE's cpp11.compress)
+                // where it did not); --no_compress is cpp11's (the option asm.compress)
                 List<String^>^ flags = gcnew List<String^>();
                 String^ opt = c->Opt->Length > 0 ? c->Opt : (c->IsDebug ? String::Empty : Str("-O2"));
                 if (opt->Length > 0 && opt != "-O0") flags->Add(opt);
@@ -616,14 +616,14 @@ namespace Gride
             if (c == nullptr) return s;
             String^ opt = c->Opt->Length > 0 ? c->Opt : (c->IsDebug ? Str("-O0") : Str("-O2"));
             String^ g = (c->DebugSaid ? c->Debug : c->IsDebug) ? Str("1") : Str("0");
-            for each (String^ lang in gcnew array<String^>{ "c90", "cpp11" })
+            for each (String^ lang in gcnew array<String^>{ "c", "cxx" })
             {
                 s->Set(config, lang + ".opt", opt);
                 s->Set(config, lang + ".g", g);
                 s->Set(config, lang + ".defines", String::Join(";", c->Defines));
                 s->Set(config, lang + ".undefines", String::Join(";", c->Undefines));
             }
-            s->Set(config, "cpp11.compress", c->NoCompress ? Str("0") : Str("1"));
+            s->Set(config, "asm.compress", c->NoCompress ? Str("0") : Str("1"));
             return s;
         }
 
@@ -767,7 +767,7 @@ namespace Gride
                         s->Set(b->Name, o.Key, o.Value);
                         chosen->Set(b->Name, o.Key, o.Value);
                     }
-                    for each (String^ id in gcnew array<String^>{ "c90.defines", "cpp11.defines" })
+                    for each (String^ id in gcnew array<String^>{ "c.defines", "cxx.defines" })
                         if (!c->Options->ContainsKey(id)) s->Set(b->Name, id, String::Empty);
                     b->Flags = String::Empty;
                     TargetEntry^ te = ToolIds::TargetEntryOf(TargetKind::TMS6747);

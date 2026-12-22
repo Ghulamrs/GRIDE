@@ -252,6 +252,15 @@ namespace GrideBlock {
         return found.empty() ? nullptr : Wide(found);
     }
 
+    String^ Block::ToolVersion(String^ program, String^% said)
+    {
+        said = String::Empty;
+        if (Problem != nullptr || String::IsNullOrEmpty(program)) return String::Empty;
+        std::string why, version = Loaded().toolVersion(Narrow(program), why);
+        said = Wide(why);
+        return Wide(version);
+    }
+
     BlockEntries^ Block::AsPatterns(String^ project, BlockEntries^ held)
     {
         if (Problem != nullptr) return nullptr;

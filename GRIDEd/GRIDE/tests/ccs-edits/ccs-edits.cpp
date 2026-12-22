@@ -129,6 +129,24 @@ int main(array<String^>^ args)
     GrideProject^ m2 = CcsProjectReader::Read(work7, nullptr);
     CcsEdits::Load(m2, problem);
     check(CcsEdits::ConfigOf(m2, "Debug")->Defines->Contains("SEVEN") && CcsEdits::Text(m2) == CcsEdits::Text(m), "...and read back at the next open, the same");
+    // a file written before the options had neutral names (compile 1.18), and the user's own toolchain.json with them
+    String^ edits7 = CcsEdits::FileOf(m);
+    text = File::ReadAllText(edits7);
+    File::WriteAllText(edits7, text->Replace("\"Debug\": {", "\"Debug\": { \"options\": { \"c90.opt\": \"-O1\", \"cpp11.compress\": \"0\" },"));
+    GrideProject^ m3 = CcsProjectReader::Read(work7, nullptr);
+    CcsEdits::Load(m3, problem);
+    check(m3->Options->Value("Debug", "c.opt") == "-O1" && m3->Options->Value("Debug", "asm.compress") == "0" && m3->Options->Value("Debug", "c90.opt") == "-O1",
+          "former option names in .gride\\edits.json are read: " + m3->Options->Value("Debug", "c.opt"));
+    check(CcsEdits::Text(m3)->Contains("\"c.opt\"") && !CcsEdits::Text(m3)->Contains("c90.opt"), "...and written by the names they have now: " + oneLine(CcsEdits::Text(m3)));
+    File::WriteAllText(edits7, text);
+    CompilerOptionStore^ pro = gcnew CompilerOptionStore();
+    pro->FromJson(JsonParser::Parse("{\"debug\":{\"cpp11.opt\":\"-O2\",\"cxx.opt\":\"-O1\",\"cpp11.g\":\"0\"}}"));
+    check(pro->Value("Debug", "cxx.opt") == "-O1" && pro->Value("Debug", "cxx.g") == "0", "a project's options by either name; the present one wins where it has both");
+    String^ mine = Path::Combine(work7, "toolchain.user.json");
+    File::WriteAllText(mine, "{\"compilerOptions\":{\"options\":{\"cpp11.opt\":{\"label\":\"Mine\"}}},\"tools\":{\"cpp11\":{\"options\":[\"cpp11.opt\",\"cpp11.g\"]}}}");
+    ToolchainDefinitions^ user = ToolchainDefinitions::Load(ToolchainDefinitions::Current->ShippedFile, mine);
+    check(user->CompilerOption("cxx.opt")->Label == "Mine" && user->CompilerOption("cxx.opt")->Choices->Count == 3 && user->ToolByRole("cppCompiler")->TakesOption("cxx.g") &&
+              !user->ToolByRole("cppCompiler")->TakesOption("cxx.defines"), "the user's toolchain.json with the former names is laid over the present ones");
     String^ blockSays;
     check(Block::ReadCcsEdits(work7, "MathLib", "ccs7", blockSays) != nullptr && blockSays == nullptr, "the block reads Black's file");
     Console::WriteLine("{0} checks, {1} failed", checks, failed);

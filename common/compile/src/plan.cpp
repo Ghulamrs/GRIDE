@@ -476,6 +476,13 @@ Step Planner::make(const std::string &kind, const ToolDef &tool, const std::stri
     step.kind = kind;
     const OperationDef *op = tool.operation(operation);
     if (!op) { error("toolchain.json: " + tool.id + " has no \"" + operation + "\" operation", forFile); ok = false; return step; }
+    if (tool.contract != 1) {
+        char number[16];
+        std::snprintf(number, sizeof number, "%d", tool.contract);
+        error("toolchain.json: " + tool.id + " keeps contract " + number + ", and this GRIDE knows contract 1", forFile);
+        ok = false;
+        return step;
+    }
     step.program = locate(tool, forFile);
     Words unknown;
     step.argv = fill(op->args, table_, &unknown);
@@ -753,8 +760,7 @@ Plan Planner::run() {
             compiler = choose(s);
             if (!compiler) continue;
             s.compiler = compiler;
-            const OperationDef *op = compiler->operation("compileToAssembly");
-            writesObject = op && op->args.find("$(ObjFile)") != std::string::npos;
+            writesObject = compiler->writesObject();
 
             // rule 4: a Debug build on a target carrying CodeView asks the compiler for its own and stays on
             // GRIDE's assembler and linker; only a compiler without it goes to the Debug assembler and linker
@@ -831,8 +837,11 @@ Plan Planner::run() {
         if (!ok) continue;
         // "Compact 16-bit instructions" off is the assembler's to honour: cpp11 -S passes the word on only when it runs
         // asm6x itself, so in a planned build the option changed nothing (the review of 2026-12-02). The whole program.
-        const OptionDef *compress = d_.option("cpp11.compress");
-        if (t_->emulated && compress && optionValue(*compress) == "0") step.argv.insert(step.argv.begin(), "--no_compress");
+        // Which options are an assembler's, toolchain.json's entry says (1.18); the code named cpp11's.
+        if (!as->options.empty()) {
+            Words given = configFlags(*as, true);
+            step.argv.insert(step.argv.begin(), given.begin(), given.end());
+        }
         step.shown = leaf(asmFile);
         step.why = asWhy;
         step.inputs = one(asmFile);
@@ -1129,7 +1138,17 @@ void Planner::link(const std::vector<Source> &sources, const Words &objects, con
 
 Plan makePlan(const WorkspaceData &w, const Request &r) {
     Planner planner(w, r);
-    return planner.run();
+    Plan plan = planner.run();
+    // a tool outside the versions toolchain.json takes is said once, and the build goes on (1.18)
+    Context cx(w);
+    std::set<std::string> asked;
+    for (size_t i = 0; i < plan.steps.size(); ++i) {
+        const ToolDef *tool = w.defs.tool(plan.steps[i].tool);
+        if (!tool || !asked.insert(lower(plan.steps[i].program)).second) continue;
+        std::string said = tool->versionSaid(cx.versionOf(*tool, plan.steps[i].program));
+        if (!said.empty()) plan.notes.push_back(said);
+    }
+    return plan;
 }
 
 }}

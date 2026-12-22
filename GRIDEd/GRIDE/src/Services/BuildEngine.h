@@ -1683,7 +1683,7 @@ namespace Gride { namespace Services {
                     assemble->Before->Add(String::Format("[{0}]  {1}  ->  {2}", as->Name, Path::GetFileName(asmFile), PathUtil::MakeRelative(p->ProjectDir, objFile)));
                     assemble->Command = mx->Expand(as->Cmd);
                     // compact instructions off is the assembler's to honour (cpp11 -S only passes the word to an asm6x it runs)
-                    if (emulated && p->Options != nullptr && p->Options->Value(cfg->Config, "cpp11.compress") == "0") assemble->Command += " --no_compress";
+                    if (emulated && p->Options != nullptr && p->Options->Value(cfg->Config, "asm.compress") == "0") assemble->Command += " --no_compress";
                     assemble->Options = run;
                     assemble->Source = asmFile; assemble->ToolName = as->Name; assemble->TargetName = tc->Name;
                     assemble->Writes = objFile;

@@ -122,8 +122,14 @@ namespace Gride { namespace UI {
         // a right-click away from the selection puts the caret where it was made: Go to Definition, Toggle
         // Breakpoint and Run to Cursor act on the name and line clicked (2026-12-11)
         if (at < box->SelectionStart || at > box->SelectionStart + box->SelectionLength) box->Select(at, 0);
+        // Go to Definition, Go to Declaration and References only on a name: not on a keyword (`return`, `int`), a
+        // number or a blank, where they found nothing (the user, 2026-12-22); their bar goes with them
+        int nameStart;
+        const bool named = GrideSymbols::ProjectSymbols::NameAt(box->CachedText, box->SelectionStart, nameStart) != nullptr;
+        for each (String^ item in gcnew array<String^>{ "mi_Edit.GoToDefinition", "mi_Edit.GoToDeclaration", "mi_References", "sep_Names" })
+            if (cm->Items[item] != nullptr) cm->Items[item]->Visible = named;
         ToolStripMenuItem^ refs = dynamic_cast<ToolStripMenuItem^>(cm->Items["mi_References"]);
-        if (refs != nullptr) FillReferences(refs, box);
+        if (refs != nullptr && named) FillReferences(refs, box);
         String^ name = String::Empty;
         if (box->SelectionLength > 0 && at >= box->SelectionStart && at <= box->SelectionStart + box->SelectionLength)
             name = IncludedName(box->SelectedText);

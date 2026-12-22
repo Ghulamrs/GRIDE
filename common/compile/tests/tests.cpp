@@ -58,6 +58,9 @@ struct Fake : FileSystem, Environment {
         bytes = files[key(path)];
         return true;
     }
+    std::map<std::string, std::string> answers;        // a tool's path -> the line it prints for --version
+    int askedFor = 0;
+    std::string versionLine(const std::string &program, const std::string &) { ++askedFor; return answers[key(program)]; }
     bool readOnly = false;                             // a folder that cannot be written (1.17's edits file)
     bool write(const std::string &path, const std::string &bytes) { if (readOnly) return false; put(path, bytes); return true; }
     bool remove(const std::string &path) { if (readOnly || !isFile(path)) return false; files.erase(key(path)); spelled.erase(key(path)); times.erase(key(path)); return true; }
@@ -881,6 +884,76 @@ void testPlan() {
 }
 
 // G3 of the user trial of Setup 1.10.5: a key nothing reads is said, and a library target is refused by name
+// 1.18: a tool's contract - what its compile writes, and the versions of it toolchain.json takes
+void testToolContract() {
+    const std::string project = "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\"]}}", cxx = "\"cxx\":{\"role\":\"cppCompiler\",";
+    {
+        // the audit's trial of cppparse: the compiler names its own object, and the plan gave that to the assembler
+        Bench b;
+        b.fs.put("C:\\p\\x.cpp");
+        check(b.plan(project).steps.size() == 3, "writes: a compiler that says nothing and names no $(ObjFile) is assembled, as before");
+        b.fs.put(b.paths.shippedToolchain, replaceAll(toolchainForTests, cxx, cxx + "\"writes\":\"object\","));
+        Plan p = b.plan(project);
+        check(p.runnable() && p.steps.size() == 2 && p.steps[1].kind == "link" && p.steps[0].outputs.size() == 1 && endsWith(p.steps[0].outputs[0], "x.o"),
+              "writes: \"object\" goes straight to the link - " + problemsOf(p));
+        b.fs.put(b.paths.shippedToolchain, replaceAll(toolchainForTests, cxx, cxx + "\"writes\":\"listing\","));
+        check(problemsOf(b.plan(project)).find("writes \"listing\"") != std::string::npos, "writes: a word that is neither is an error");
+        b.fs.put(b.paths.shippedToolchain, replaceAll(toolchainForTests, cxx, cxx + "\"contract\":2,"));
+        Plan other = b.plan(project);
+        check(!other.runnable() && problemsOf(other).find("cxx keeps contract 2") != std::string::npos, "contract: another number is refused: " + problemsOf(other));
+    }
+    Bench b;
+    b.fs.put("C:\\p\\x.cpp"); b.fs.put("C:\\p\\y.cpp");
+    const std::string two = "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\",\"y.cpp\"]}}";
+    b.plan(two);
+    check(b.fs.askedFor == 0, "version: a tool that names no version is not asked");
+    b.fs.put(b.paths.shippedToolchain, replaceAll(toolchainForTests, cxx, cxx + "\"version\":{\"args\":\"--version\",\"min\":\"1.9\",\"tested\":\"2.3\"},"));
+    struct { const char *line, *said; } cases[] = {
+        { "cxx 2.5 - a compiler", "cxx is 2.5, newer than 2.3" }, { "cxx 1.8 - a compiler", "cxx is 1.8, older than 1.9" },
+        { "cxx 1.10 - a compiler", "" }, { "cxx 2.3 - a compiler", "" }, { "no number here", "" }, { "", "" } };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        b.fs.answers[Fake::key("C:\\gride\\cxx.exe")] = cases[i].line;
+        b.fs.askedFor = 0;
+        Plan p = b.plan(two);
+        std::string notes = join(p.notes, " | ");
+        check(p.runnable() && b.fs.askedFor == 1 && (*cases[i].said ? notes.find(cases[i].said) != std::string::npos : notes.find("toolchain.json)") == std::string::npos),
+              std::string("version: \"") + cases[i].line + "\", asked once for two files - " + notes);
+    }
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    b.fs.answers[Fake::key("C:\\gride\\cxx.exe")] = "cxx 2.5 - a compiler";
+    std::string said;
+    check(w.toolVersion("C:\\gride\\cxx.exe", said) == "2.5" && said.find("newer than 2.3") != std::string::npos, "toolVersion: the number, and that it is outside: " + said);
+    check(w.toolVersion("C:\\gride\\as.exe", said).empty() && said.empty(), "toolVersion: nothing where none is asked");
+}
+
+// the Compiler Options' neutral names (1.18): a file with the former ones - a project, the user's toolchain.json - plans the
+// same, and an assembler takes the options its entry lists
+void testOptionNames() {
+    Bench b;
+    b.fs.put("C:\\p\\main.c");
+    std::string neutral = replaceAll(replaceAll(toolchainForTests, "\"cc.", "\"c."), "\"compilerOptions\":{", "\"compilerOptions\":{\"tabs\":[\"C\"],\"aliases\":{\"cc.opt\":\"c.opt\",\"cc.g\":\"c.g\",\"cc.defines\":\"c.defines\",\"cc.squeeze\":\"asm.squeeze\"},");
+    neutral = replaceAll(replaceAll(neutral, "\"c.exe\"", "\"cc.exe\""), "\"options\":{\"c.opt\"", "\"options\":{\"asm.squeeze\":{\"tab\":\"C\",\"label\":\"Squeeze\",\"control\":\"check\",\"default\":\"1\",\"flagOff\":\"--loose\"},\"c.opt\"");
+    neutral = replaceAll(neutral, "\"as\":{\"role\":\"assembler\",", "\"as\":{\"role\":\"assembler\",\"options\":[\"asm.squeeze\"],");
+    b.fs.put(b.paths.shippedToolchain, neutral);
+    const std::string head = "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"options\":{\"debug\":";
+    Plan now = b.plan(head + "{\"c.opt\":\"-O1\",\"c.g\":\"0\",\"c.defines\":\"A=1\",\"asm.squeeze\":\"0\"}}}");
+    Plan was = b.plan(head + "{\"cc.opt\":\"-O1\",\"cc.g\":\"0\",\"cc.defines\":\"A=1\",\"cc.squeeze\":\"0\"}}}");
+    check(now.runnable() && now.steps.size() == 3 && was.steps.size() == 3, "option names: both plan - " + problemsOf(now) + problemsOf(was));
+    for (size_t i = 0; i < now.steps.size() && i < was.steps.size(); ++i) equal(line(was.steps[i]), line(now.steps[i]), std::string("option names: a former name plans the same"));
+    check(line(now.steps[0]).find("-O1 -DA=1") != std::string::npos && line(now.steps[1]).find("as.exe --loose") == 0, "option names: they reach the compiler and the assembler - " + line(now.steps[0]) + " / " + line(now.steps[1]));
+    check(line(b.plan(head + "{}}}").steps[1]).find("--loose") == std::string::npos, "option names: the assembler's default writes nothing");
+    check(line(b.plan(head + "{\"cc.opt\":\"-O2\",\"c.opt\":\"-O1\"}}}").steps[0]).find("-O1") != std::string::npos, "option names: the name now wins where a project has both");
+    b.paths.userToolchain = "C:\\user\\toolchain.json";
+    b.fs.put(b.paths.userToolchain, "{\"compilerOptions\":{\"options\":{\"cc.opt\":{\"default\":{\"Debug\":\"-O2\"}}}},\"tools\":{\"cc\":{\"options\":[\"cc.opt\",\"cc.g\"]}}}");
+    const std::string mine = line(b.plan(head + "{}}}").steps[0]);
+    check(mine.find("-O2 -g") != std::string::npos && mine.find("-D_DEBUG") == std::string::npos, "option names: the user's toolchain.json with the former ones - " + mine);
+    std::vector<std::string> tabs;
+    std::map<std::string, std::string> names;
+    const std::vector<CompilerOption> rows = Workspace::load(b.paths, b.fs, b.fs).compilerOptions(tabs, names);
+    check(rows.size() == 5 && rows[0].id == "asm.squeeze" && rows[0].label == "Squeeze" && rows[1].choices.size() == 3 && rows[1].debugDefault == "-O2" &&
+              rows[1].releaseDefault == "-O2" && tabs.size() == 1 && names["cc.g"] == "c.g", "compilerOptions: the table a dialog draws");
+}
+
 void testProjectKeys() {
     Bench b;
     b.fs.put("C:\\p\\main.c");
@@ -950,7 +1023,7 @@ void testCcsEdits() {
     equal(join(def, " "), "_DEBUG TRACE=1", "edits: a define taken out, one added");
     check(rel.get("defines").size() == 1 && rel.get("defines").at(0).text() == "FAST" && rel.get("includeDirs").size() == 1,
           "edits: Release has its own changes, and keeps CCS's folder");
-    equal(pro.get("options").get("debug").get("cpp11.opt").text(), "-O1", "edits: a Compiler Option of Debug's");
+    equal(pro.get("options").get("debug").get("cpp11.opt").text(), "-O1", "edits: a Compiler Option of Debug's, by its former name");
     check(!pro.get("options").has("release"), "edits: Release's options are CCS's");
     check(dbg.get("excludeFromBuild").size() == 1 && dbg.get("excludeFromBuild").at(0).text() == "main.c", "edits: Debug leaves main.c out");
     check(!pro.has("excludeFromBuild") && rel.get("excludeFromBuild").size() == 1 && rel.get("excludeFromBuild").at(0).text() == "spare.c",
@@ -1489,6 +1562,8 @@ int main(int argc, char **argv) {
     testOneCompiler();
     testNamesAndCppRule();
     testLog();
+    testToolContract();
+    testOptionNames();
     testProjectKeys();
     testSettingsFile();
     testCcsEdits();

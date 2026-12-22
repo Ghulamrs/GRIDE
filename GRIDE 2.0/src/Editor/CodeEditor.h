@@ -813,7 +813,8 @@ namespace Gride
             cmGoToDeclaration = AddMenu(cm, "Go To Declaration", "Ctrl+F12", gcnew EventHandler(this, &CodeEditor::OnMenuGoToDeclaration));
             // References (2026-12-16): a submenu of the name's uses, filled as the menu opens
             cmReferences = AddMenu(cm, "References", nullptr, nullptr);
-            cm->Items->Add(gcnew ToolStripSeparator());
+            cmNamesSep = gcnew ToolStripSeparator();
+            cm->Items->Add(cmNamesSep);
             cmUndo = AddMenu(cm, "Undo", "Ctrl+Z", gcnew EventHandler(this, &CodeEditor::OnMenuUndo));
             cmRedo = AddMenu(cm, "Redo", "Ctrl+Y", gcnew EventHandler(this, &CodeEditor::OnMenuRedo));
             cm->Items->Add(gcnew ToolStripSeparator());
@@ -844,6 +845,7 @@ namespace Gride
         ToolStripMenuItem^ cmGoToDeclaration;
         ToolStripMenuItem^ cmReferences;
         ToolStripSeparator^ cmOpenIncludedSep;
+        ToolStripSeparator^ cmNamesSep;       // after References: hidden with the name's three items
 
         void OnMenuOpening(Object^ sender, System::ComponentModel::CancelEventArgs^ e)
         {
@@ -858,10 +860,17 @@ namespace Gride
             // a right-click away from the selection puts the caret where it was made: Go to Definition acts on the name
             int at = box->MenuIndex();
             if (at < box->SelectionStart || at > box->SelectionStart + box->SelectionLength) box->Select(at, 0);
+            // Go to Definition, Go to Declaration and References only on a name: not on a keyword (`return`, `int`), a
+            // number or a blank, where they found nothing (the user, 2026-12-22); their bar goes with them
             int start;
-            cmGoToDefinition->Enabled = Symbols != nullptr && GrideSymbols::ProjectSymbols::WordAt(box->Text, box->SelectionStart, start) != nullptr;
+            const bool named = GrideSymbols::ProjectSymbols::NameAt(box->Text, box->SelectionStart, start) != nullptr;
+            cmGoToDefinition->Visible = named;
+            cmGoToDeclaration->Visible = named;
+            cmReferences->Visible = named;
+            cmNamesSep->Visible = named;
+            cmGoToDefinition->Enabled = Symbols != nullptr;
             cmGoToDeclaration->Enabled = cmGoToDefinition->Enabled;
-            FillReferences();
+            if (named) FillReferences();
             ShowOpenIncluded();
         }
 

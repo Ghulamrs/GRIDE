@@ -136,7 +136,7 @@ namespace Gride { namespace Model {
                 for each (String^ inc in c->Includes) b->IncludeDirs->Add(Relative(dir, inc));
                 // CCS's level and debug model, as the Compiler Options a build reads: they were shown as mapped and
                 // every Debug was built -g, every Release -O2 -DNDEBUG (the review of 2026-12-02)
-                for each (String^ tool in gcnew array<String^>{ "c90", "cpp11" })
+                for each (String^ tool in gcnew array<String^>{ "c", "cxx" })
                 {
                     if (c->Opt->Length > 0) p->Options->Set(b->Config, tool + ".opt", c->Opt);
                     if (c->DebugSaid) p->Options->Set(b->Config, tool + ".g", c->Debug ? "1" : "0");
@@ -149,7 +149,7 @@ namespace Gride { namespace Model {
                 for each (String^ u in c->Undefines) extra->Add("-U" + u);
                 // --no_compress is the Compiler Option, which cpp11 and the assembler are given: among the extra flags it
                 // went to c90 too, which refuses it - a CCS C project that stored it could not be built
-                if (c->NoCompress) p->Options->Set(b->Config, "cpp11.compress", "0");
+                if (c->NoCompress) p->Options->Set(b->Config, "asm.compress", "0");
                 b->ExtraCompileFlags = String::Join(" ", extra);
                 for each (String^ s in c->Link->SearchPaths) b->LibDirs->Add(Relative(dir, s));
                 // The libraries and objects lying in the project, as CCS hands them to its linker (CcsReading::LinkInputs):

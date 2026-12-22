@@ -1,0 +1,88 @@
+{
+    "compiler":  "c90",
+    "version":  "1.28",
+    "passed":  true,
+    "date":  "2026-12-22 11:47",
+    "sha256":  "f56d30fd95b45f25f6577696e925632b0222766e2e50b7df54356c05a7f7f71a",
+    "minutes":  8.7,
+    "checks":  [
+                   {
+                       "check":  "contract",
+                       "passed":  true,
+                       "seconds":  1,
+                       "said":  "c90 1.28"
+                   },
+                   {
+                       "check":  "runtime-rts6x",
+                       "passed":  true,
+                       "seconds":  26,
+                       "said":  "built by the candidate"
+                   },
+                   {
+                       "check":  "runtime-grt",
+                       "passed":  true,
+                       "seconds":  28,
+                       "said":  "built by the candidate"
+                   },
+                   {
+                       "check":  "examples-compilerpp",
+                       "passed":  true,
+                       "seconds":  127,
+                       "said":  "4 builds: 4 built, 0 failed; 4 programs with the same output as Black\u0027s, 0 that differ, 0 Black has no program for"
+                   },
+                   {
+                       "check":  "examples-cppparse-debug",
+                       "passed":  true,
+                       "seconds":  180,
+                       "said":  "1 builds: 1 built, 0 failed; 1 programs with the same output as Black\u0027s, 0 that differ, 0 Black has no program for"
+                   },
+                   {
+                       "check":  "rts6x",
+                       "passed":  true,
+                       "seconds":  63,
+                       "said":  "38 of 38 runs as expected (rts6x.lib)"
+                   },
+                   {
+                       "check":  "own",
+                       "passed":  true,
+                       "seconds":  255,
+                       "said":  "c90: as expected"
+                   },
+                   {
+                       "check":  "grt-complete",
+                       "passed":  true,
+                       "seconds":  6,
+                       "said":  "4 entries started their programs (of 4 in the catalogue done for x86_64-windows)"
+                   },
+                   {
+                       "check":  "examples-others",
+                       "passed":  true,
+                       "seconds":  143,
+                       "said":  "72 builds: 72 built, 0 failed; 68 programs with the same output as Black\u0027s, 2 that differ, 2 Black has no program for"
+                   },
+                   {
+                       "check":  "examples-cppparse-release",
+                       "passed":  true,
+                       "seconds":  300,
+                       "said":  "1 builds: 1 built, 0 failed; 1 programs with the same output as Black\u0027s, 0 that differ, 0 Black has no program for"
+                   },
+                   {
+                       "check":  "random-1-12",
+                       "passed":  true,
+                       "seconds":  97,
+                       "said":  "random check: 11 agreed, 0 known to differ (known.txt), 0 differed, 1 blocked (antivirus?), 0 not built by cl"
+                   },
+                   {
+                       "check":  "random-13-24",
+                       "passed":  true,
+                       "seconds":  97,
+                       "said":  "random check: 12 agreed, 0 known to differ (known.txt), 0 differed, 0 blocked (antivirus?), 0 not built by cl"
+                   },
+                   {
+                       "check":  "grt-conformance",
+                       "passed":  true,
+                       "seconds":  249,
+                       "said":  "O2: differs=1, pass=1225, none new"
+                   }
+               ]
+}

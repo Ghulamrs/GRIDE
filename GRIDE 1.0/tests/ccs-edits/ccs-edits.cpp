@@ -104,6 +104,20 @@ int main(int argc, char** argv) {
         check(has(r.takeCcsSaid(), ".bad") && r.ccsEditsProblem().empty(), "unparseable: the .bad is said, the problem gone");
         check(r.ccsRevert("", error) && !exists(file), "and back to CCS's");
     }
+    // a file written before the options had neutral names (compile 1.18), and the table, which is toolchain.json's
+    spill(file, "{ \"gride\": \"ccs-edits\", \"project\": \"Hello\", \"kind\": \"ccs7\", \"edits\": { \"configurations\": { \"Debug\": { \"options\": { \"c90.opt\": \"-O1\", \"cpp11.compress\": \"0\" } } } } }");
+    {
+        Project r;
+        check(r.load(folder, error) && r.ccsEditsProblem().empty() && r.compilerOptions().value(ConfigDebug, "c.opt") == "-O1" &&
+                  r.compilerOptions().value(ConfigDebug, "asm.compress") == "0" && r.compilerOptions().value(ConfigDebug, "c90.opt") == "-O1",
+              "former option names in edits.json are read: " + r.compilerOptions().value(ConfigDebug, "c.opt") + " " + r.ccsEditsProblem());
+        options::Store s;
+        s.fromJson(Json::parse("{\"debug\":{\"cpp11.opt\":\"-O2\",\"cxx.opt\":\"-O1\",\"cpp11.g\":\"0\"}}", error));
+        check(s.value(ConfigDebug, "cxx.opt") == "-O1" && s.value(ConfigDebug, "cxx.g") == "0" && has(options::flags(s, ToolCxx1, ConfigDebug, "tms6747"), "-O1 -D_DEBUG=1"),
+              "a project's options by either name; the present one wins where it has both:" + options::flags(s, ToolCxx1, ConfigDebug, "tms6747"));
+        check(options::count() == 17 && options::tabCount() == 4 && options::find("cpp11.opt") && std::string(options::find("cpp11.opt")->label) == "Optimization" &&
+                  options::defaultValue(ConfigRelease, "c.opt") == "-O2" && options::defaultValue(ConfigDebug, "general.jobs") == "Auto", "the options' table is toolchain.json's");
+    }
     // another project's file
     spill(file, "{ \"gride\": \"ccs-edits\", \"project\": \"Other\", \"kind\": \"ccs7\", \"edits\": { \"configurations\": { \"Debug\": { \"includes\": { \"add\": [\"stray\"] } } } } }");
     {

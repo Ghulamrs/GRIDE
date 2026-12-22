@@ -188,6 +188,9 @@ std::string Project::option(const Definitions &d, const std::string &config, con
     const Json *store = member(options, config);
     if (store) {
         const Json *v = member(*store, id);
+        // under a former name of the option (1.18): "cpp11.opt" in a project written before it was "cxx.opt"
+        for (Named::const_iterator it = d.optionAliases.begin(); !v && it != d.optionAliases.end(); ++it)
+            if (it->second == id) v = member(*store, it->first);
         // a number is its digits (1.4): "cpp11.g": 1 and "general.jobs": 4, written by hand, were read as nothing
         if (v && v->is(Json::Number)) return std::to_string(v->integer());
         if (v) return v->is(Json::Bool) ? (v->boolean() ? "1" : "0") : v->text();

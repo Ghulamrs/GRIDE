@@ -326,6 +326,28 @@ Json normalisedCcsEdits(const ccs::Reading& raw, const Json& edits, const option
 }
 
 // the object at `key` of `parent`, or a new one
+// GRIDE's changes with the options they name by a former name ("cpp11.opt") under the names they have now
+Json optionNamesNow(const Json& edits) {
+    const Json& configs = edits.get("configurations");
+    if (!configs.is(Json::Object)) return edits;
+    Json all = configs;
+    for (size_t c = 0; c < configs.size(); ++c) {
+        const Json& given = configs.valueAt(c).get("options");
+        if (!given.is(Json::Object)) continue;
+        Json now = Json::object();
+        for (size_t i = 0; i < given.size(); ++i) {
+            const std::string id = options::nameNow(given.keyAt(i));
+            if (id == given.keyAt(i) || !given.has(id)) now.set(id, given.valueAt(i));
+        }
+        Json one = configs.valueAt(c);
+        one.set("options", now);
+        all.set(configs.keyAt(c), one);
+    }
+    Json r = edits;
+    r.set("configurations", all);
+    return r;
+}
+
 Json objectAt(const Json& parent, const std::string& key) {
     return parent.get(key).is(Json::Object) ? parent.get(key) : Json::object();
 }
@@ -1534,7 +1556,7 @@ bool Project::loadCcs(const std::string& folder, std::string& error, const std::
         } else if (!text.empty()) {
             std::string why;
             const Json parsed = Json::parse(text, why);
-            if (why.empty() && parsed.is(Json::Object)) ccsEdits_ = parsed;
+            if (why.empty() && parsed.is(Json::Object)) ccsEdits_ = optionNamesNow(parsed);
             else ccsEditsProblem_ = ccsEditsFile() + ": its changes cannot be read (" + why + ") - CCS's own values stand";
         }
     }
@@ -1634,7 +1656,7 @@ options::Store Project::ccsOptionsOf(const ccs::Reading& reading) {
     options::Store store;
     for (size_t c = 0; c < reading.configs.size(); ++c) {
         const ccs::Config& config = reading.configs[c];
-        const char* tools[2] = { "c90", "cpp11" };
+        const char* tools[2] = { "c", "cxx" };
         for (int t = 0; t < 2; ++t) {
             std::string tool(tools[t]);
             if (!config.opt.empty()) store.set(config.which, tool + ".opt", config.opt);
@@ -1647,7 +1669,7 @@ options::Store Project::ccsOptionsOf(const ccs::Reading& reading) {
             store.set(config.which, tool + ".defines", defines);
             if (!config.undefines.empty()) store.set(config.which, tool + ".undefines", undefines);
         }
-        store.set(config.which, "cpp11.compress", config.noCompress ? "0" : "1");
+        store.set(config.which, "asm.compress", config.noCompress ? "0" : "1");
     }
     return store;
 }
@@ -1847,8 +1869,8 @@ bool Project::setCcsCompilerOptions(const options::Store& draft, std::string& er
         }
         mine.set("options", o);
         // the defines: the C++ tab's list where it was changed, else the C tab's - both are CCS's one list
-        std::string now = draft.value(rc.which, "cpp11.defines");
-        if (now == options_.value(rc.which, "cpp11.defines")) now = draft.value(rc.which, "c90.defines");
+        std::string now = draft.value(rc.which, "cxx.defines");
+        if (now == options_.value(rc.which, "cxx.defines")) now = draft.value(rc.which, "c.defines");
         std::vector<std::string> want;
         size_t from = 0;
         while (from <= now.size()) {

@@ -2577,7 +2577,9 @@ private:
         ToolStripMenuItem^ references = gcnew ToolStripMenuItem("References");
         references->Name = "references";
         menu->Items->Add(references);
-        menu->Items->Add(gcnew ToolStripSeparator());
+        ToolStripSeparator^ namesBar = gcnew ToolStripSeparator();
+        namesBar->Name = "namesBar";        // hidden with the name's three items where no name was clicked
+        menu->Items->Add(namesBar);
         menu->Items->Add("Undo", nullptr, gcnew EventHandler(this, &MainForm::OnUndo))->Name = "undo";
         menu->Items->Add("Redo", nullptr, gcnew EventHandler(this, &MainForm::OnRedo))->Name = "redo";
         menu->Items->Add(gcnew ToolStripSeparator());
@@ -2636,10 +2638,13 @@ private:
         int at = rightBox_ == box && Environment::TickCount - rightTick_ < 1500 ? rightIndex_ : box->SelectionStart;
         // a right-click away from the selection puts the caret where it was made: Go to definition acts on the name
         if (at < box->SelectionStart || at > box->SelectionStart + box->SelectionLength) box->Select(at, 0);
+        // Go to definition, Go to declaration and References only on a name: not on a keyword (`return`, `int`), a
+        // number or a blank, where they found nothing (the user, 2026-12-22); their bar goes with them
         int wordStart;
-        menu->Items["definition"]->Enabled = GrideSymbols::ProjectSymbols::WordAt(box->Text, box->SelectionStart, wordStart) != nullptr;
-        menu->Items["declaration"]->Enabled = menu->Items["definition"]->Enabled;
-        FillReferences(safe_cast<ToolStripMenuItem^>(menu->Items["references"]), box);
+        const bool named = GrideSymbols::ProjectSymbols::NameAt(box->Text, box->SelectionStart, wordStart) != nullptr;
+        for each (String^ item in gcnew array<String^>{ "definition", "declaration", "references", "namesBar" })
+            menu->Items[item]->Visible = named;
+        if (named) FillReferences(safe_cast<ToolStripMenuItem^>(menu->Items["references"]), box);
         bool inSelection = box->SelectionLength > 0 && at >= box->SelectionStart && at <= box->SelectionStart + box->SelectionLength;
         String^ text = inSelection ? box->SelectedText : String::Empty;
         if (String::IsNullOrEmpty(text)) {

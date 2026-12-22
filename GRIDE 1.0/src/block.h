@@ -75,6 +75,15 @@ bool renamed(const std::string& project, const Entries& held, const std::string&
 // A list of names, on a save: written as patterns where nothing is lost by it.
 bool asPatterns(const std::string& project, const Entries& held, Entries& answer);
 
+// toolchain.json's Compiler Options (compile 1.18), the shipped file's with the user's own over it: the rows in order,
+// the tabs, and the former names -> the names now. False when the block cannot be used.
+struct OptionRow {
+    std::string id, tab, label, hint, control;          // control: "check" | "choice" | "text"
+    std::vector<std::string> choices;
+    std::string debugDefault, releaseDefault;
+};
+bool compilerOptions(std::vector<OptionRow>& rows, std::vector<std::string>& tabs, std::map<std::string, std::string>& aliases);
+
 // settings.json's "paths", filled in (compile 1.13): what a CCS project's ${NAME} is looked up in
 std::map<std::string, std::string> userNames();
 

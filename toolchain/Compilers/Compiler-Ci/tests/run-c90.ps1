@@ -194,8 +194,16 @@ foreach ($target in "windows", "tms6747") {
          $b.Text -match "'ours' is called.*or include its header") "$target header28: the library's headers named" $b.Text
     # pragmasection: TI's placement pragmas ignored, and the warning says where the object goes instead
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "pragmasection.c"), "-o", (Join-Path $w "pragmasection.s")))
-    Say ($b.Code -eq 0 -and $b.Text -match "object stays in the section c90 gives it \(\.bss, \.data or \.const\)" -and
-         $b.Text -match "function stays in \.text, which the linker command file places" -and $b.Text -notmatch "one memory") "$target pragmasection: the warnings say where" $b.Text
+    # 1.29: on the C6747 CODE_SECTION is honoured - f's code in .text:f, its unwind entry in .c6xabi.exidx:.text:f, no warning
+    if ($target -eq "tms6747") {
+        $s = if ($b.Code -eq 0) { Get-Content (Join-Path $w "pragmasection.s") -Raw } else { "" }
+        Say ($b.Code -eq 0 -and $b.Text -match "object stays in the section c90 gives it \(\.bss, \.data or \.const\)" -and
+             $b.Text -notmatch "CODE_SECTION" -and $s -match '\.sect\s+"\.text:f"\s*\r?\n(\s*\.global\s+f\s*\r?\n)?f:' -and
+             $s -match '\.sect\s+"\.c6xabi\.exidx:\.text:f"') "$target pragmasection: CODE_SECTION honoured, DATA_SECTION said" ($b.Text + $s)
+    } else {
+        Say ($b.Code -eq 0 -and $b.Text -match "object stays in the section c90 gives it \(\.bss, \.data or \.const\)" -and
+             $b.Text -match "function stays in \.text, which the linker command file places" -and $b.Text -notmatch "one memory") "$target pragmasection: the warnings say where" $b.Text
+    }
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "frontend20bad.c"), "-o", (Join-Path $w "frontend20bad.s")))
     Say ($b.Code -ne 0 -and $b.Text -match "member 'r' is declared twice in struct S") "$target frontend20: a member declared twice refused" $b.Text
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "frontend20if.c"), "-o", (Join-Path $w "frontend20if.s")))

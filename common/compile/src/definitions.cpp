@@ -38,6 +38,47 @@ const OperationDef *ToolDef::operation(const std::string &operationId) const {
     return 0;
 }
 
+bool ToolDef::writesObject() const {
+    if (!writes.empty()) return writes == "object";
+    const OperationDef *op = operation("compileToAssembly");
+    return op && op->args.find("$(ObjFile)") != std::string::npos;
+}
+
+std::string ToolDef::versionIn(const std::string &line) {
+    for (size_t i = 0; i < line.size(); ++i) {
+        if (!isdigit(static_cast<unsigned char>(line[i])) || (i > 0 && line[i - 1] != ' ')) continue;
+        size_t end = i;
+        while (end < line.size() && (isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
+        std::string word = line.substr(i, end - i);
+        if (word.find('.') != std::string::npos) return word;
+        i = end;
+    }
+    return std::string();
+}
+
+namespace {
+
+// below, equal to or above 0, number by number: 1.10 is after 1.9
+int versionOrder(const std::string &a, const std::string &b) {
+    Words x = split(a, "."), y = split(b, ".");
+    for (size_t i = 0; i < x.size() || i < y.size(); ++i) {
+        int m = i < x.size() ? std::atoi(x[i].c_str()) : 0, n = i < y.size() ? std::atoi(y[i].c_str()) : 0;
+        if (m != n) return m - n;
+    }
+    return 0;
+}
+
+}
+
+std::string ToolDef::versionSaid(const std::string &version) const {
+    if (version.empty()) return std::string();
+    if (!versionMin.empty() && versionOrder(version, versionMin) < 0)
+        return name + " is " + version + ", older than " + versionMin + ", the oldest this GRIDE's command lines are for (toolchain.json)";
+    if (!versionTested.empty() && versionOrder(version, versionTested) > 0)
+        return name + " is " + version + ", newer than " + versionTested + ", the one this GRIDE was tested with (toolchain.json)";
+    return std::string();
+}
+
 Words ToolDef::names() const {
     Words r, all;
     all.push_back(exe);
@@ -170,6 +211,39 @@ Json merged(const Json &shipped, const Json &user) {
     return r;
 }
 
+Json withOptionNames(const Json &user, const Json &shipped) {
+    const Named names = named(shipped.get("compilerOptions").get("aliases"));
+    if (names.empty() || !user.is(Json::Object)) return user;
+    Json r = user;
+    const Json &opts = user.get("compilerOptions").get("options");
+    if (opts.is(Json::Object)) {
+        Json renamed = Json::object();
+        for (size_t i = 0; i < opts.size(); ++i) {
+            Named::const_iterator it = names.find(opts.keyAt(i));
+            if (it == names.end()) renamed.set(opts.keyAt(i), opts.valueAt(i));
+            else if (!opts.has(it->second)) renamed.set(it->second, opts.valueAt(i));
+        }
+        Json section = user.get("compilerOptions");
+        section.set("options", renamed);
+        r.set("compilerOptions", section);
+    }
+    const Json &tools = user.get("tools");
+    if (tools.is(Json::Object)) {
+        Json all = tools;
+        for (size_t i = 0; i < tools.size(); ++i) {
+            if (!tools.valueAt(i).get("options").is(Json::Array)) continue;
+            Words ids = list(tools.valueAt(i).get("options"));
+            Json now = Json::array();
+            for (size_t k = 0; k < ids.size(); ++k) now.push(Json::fromText(names.count(ids[k]) ? names.find(ids[k])->second : ids[k]));
+            Json tool = tools.valueAt(i);
+            tool.set("options", now);
+            all.set(tools.keyAt(i), tool);
+        }
+        r.set("tools", all);
+    }
+    return r;
+}
+
 Definitions readDefinitions(const Json &root, Words &problems) {
     Definitions d;
     if (!root.is(Json::Object)) { problems.push_back("toolchain.json is not an object"); return d; }
@@ -242,6 +316,13 @@ Definitions readDefinitions(const Json &root, Words &problems) {
         t.lookupVcvars = lookup.get("vcvars").boolean();
         t.outputEncoding = lower(j.get("outputEncoding").text("utf-8"));
         t.diagnostics = j.get("diagnostics").text("none");
+        t.writes = lower(j.get("writes").text());
+        if (!t.writes.empty() && t.writes != "assembly" && t.writes != "object")
+            problems.push_back("toolchain.json: tool \"" + t.id + "\" writes \"" + t.writes + "\" - \"assembly\" or \"object\"");
+        if (j.has("contract")) t.contract = static_cast<int>(j.get("contract").integer());
+        t.versionArgs = j.get("version").get("args").text();
+        t.versionMin = j.get("version").get("min").text();
+        t.versionTested = j.get("version").get("tested").text();
         t.archFlag = j.get("archFlag").text();
         t.includeFlag = j.get("includeFlag").text();
         t.defineFlag = j.get("defineFlag").text();
@@ -285,11 +366,16 @@ Definitions readDefinitions(const Json &root, Words &problems) {
         d.libraries.push_back(l);
     }
 
+    d.optionAliases = named(root.get("compilerOptions").get("aliases"));
+    d.optionTabs = list(root.get("compilerOptions").get("tabs"));
     const Json &opts = root.get("compilerOptions").get("options");
     for (size_t i = 0; i < opts.size(); ++i) {
         const Json &j = opts.valueAt(i);
         OptionDef o;
         o.id = opts.keyAt(i);
+        o.tab = j.get("tab").text();
+        o.label = j.get("label").text(o.id);
+        o.hint = j.get("hint").text();
         o.control = j.get("control").text();
         o.flag = j.get("flag").text();
         o.flagOn = j.get("flagOn").text();

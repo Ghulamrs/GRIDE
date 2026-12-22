@@ -466,6 +466,8 @@ namespace Gride { namespace UI {
     {
         System::Windows::Forms::ContextMenuStrip^ m = MakeContextMenu(gcnew array<String^>{ "Edit.GoToDefinition", "Edit.GoToDeclaration", "-", "Edit.Undo", "Edit.Redo", "-", "Edit.Cut", "Edit.Copy", "Edit.Paste", "-",
             "Edit.SelectAll", "-", "Debug.ToggleBreakpoint", "Edit.ToggleBookmark", "-", "Debug.RunToCursor" });
+        // the bar after the name's three items, hidden with them where no name was clicked (OnEditorMenuOpening)
+        m->Items[2]->Name = "sep_Names";
         // References (2026-12-16): after Go To Declaration, a submenu of the name's uses that OnEditorMenuOpening fills
         ToolStripMenuItem^ refs = gcnew ToolStripMenuItem("References");
         refs->Name = "mi_References";
@@ -595,23 +597,30 @@ namespace Gride { namespace UI {
     {
         String^ f = safe_cast<String^>(safe_cast<ToolStripItem^>(sender)->Tag);
         if (File::Exists(f)) OpenDocument(f, 0);
-        else
-        {
-            settings->Recent->Files->Remove(f);
-            MessageBox::Show(this, "File not found:\n" + f, "GRIDE");
-        }
+        else AskRemoveRecent(settings->Recent->Files, f, "file");
     }
 
     void MainForm::OnRecentWorkspaceClick(Object^ sender, EventArgs^ e)
     {
         String^ f = safe_cast<String^>(safe_cast<ToolStripItem^>(sender)->Tag);
         if (File::Exists(f) || Directory::Exists(f)) OpenPath(f);
-        else
-        {
-            settings->Recent->Workspaces->Remove(f);
-            MessageBox::Show(this, "Not found:\n" + f, "GRIDE");
-        }
+        else AskRemoveRecent(settings->Recent->Workspaces, f, "project");
     }
+
+    // a recent entry whose path is gone - moved, renamed, a drive not attached - is taken off the list only if the
+    // user says so (the user, 2026-12-22): the menu used to drop it without asking, and the Welcome view's Recent
+    // list did not check at all. The same question from the Welcome view and from File > Recent.
+    void MainForm::AskRemoveRecent(List<String^>^ list, String^ path, String^ what)
+    {
+        if (MessageBox::Show(this, "This " + what + " is no longer there:\n" + path + "\n\nRemove it from the Recent list?",
+                             "GRIDE", MessageBoxButtons::YesNo, MessageBoxIcon::Question) != System::Windows::Forms::DialogResult::Yes)
+            return;
+        list->Remove(path);
+        // the Welcome view is rebuilt after the click that asked has finished: its own link is among what it clears
+        if (list == settings->Recent->Workspaces) BeginInvoke(gcnew MethodInvoker(this, &MainForm::RebuildStartPage));
+    }
+
+    void MainForm::RebuildStartPage() { docs->Start->Build(settings->Recent->Workspaces); }
 
     void MainForm::OnWindowDocClick(Object^ sender, EventArgs^ e)
     {

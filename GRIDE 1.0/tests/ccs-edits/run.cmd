@@ -19,6 +19,8 @@ rem the C runtime's headers first: White has a process.h of its own
 cl /nologo /EHsc /MD /std:c++14 /D_CRT_SECURE_NO_WARNINGS /I"%UniversalCRTSdkDir%Include\%UCRTVersion%\ucrt" /I"%W%" /Fo"%T%\obj\\" /Fe"%T%\ccs-edits.exe" "%~dp0ccs-edits.cpp" "%W%\project.cpp" "%W%\workspace.cpp" "%W%\settings.cpp" "%W%\json.cpp" "%W%\path.cpp" "%W%\options.cpp" "%W%\about.cpp" "%W%\utf8.cpp" "%W%\block.cpp" "%W%\toolchain.cpp" "%W%\process.cpp" "%W%\compile.cpp" "%W%\convert.cpp" "%W%\indent.cpp" "%W%\buffer.cpp" "%W%\syntax.cpp" "%W%\symbols.cpp" "%W%\find.cpp" "%W%\demangle_win.cpp" "%W%\ccs\ccsproject.cpp" "%W%\ccs\ccsoptions.cpp" "%W%\ccs\ccsxml.cpp" "%W%\ccs\ccsworkspace.cpp" "%W%\debugger.cpp" "%W%\shalimar\channel.cpp" "%W%\shalimar\session.cpp" /link "%BLOCK%\compile.lib" > "%T%\build.log" 2>&1
 if errorlevel 1 ( echo ccs-edits: does not build - see %T%\build.log & exit /b 2 )
 copy /y "%BLOCK%\compile.dll" "%T%" >nul
+rem the Compiler Options' table (compile 1.18)
+copy /y "%ROOT%\common\toolchain.json" "%T%" >nul
 set APPDATA=%T%\home\AppData\Roaming
 set USERPROFILE=%T%\home
 set HOME=%T%\home

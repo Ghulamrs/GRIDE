@@ -255,6 +255,9 @@ A package that is listed as parallel touches different files and can be develope
 
 ### Wave 6 - the compiler plug-in boundary
 
+**WP6.0, WP6.1, WP6.2 and WP6.3 are done (2026-12-21, on `feature/plan-wave-6`; compile 1.18 holds both 6.1 and 6.3).** WP6.4 stays
+on the user's word.
+
 | WP | Branch | Items | Files touched | Versions | Effort | Order and dependencies |
 |---|---|---|---|---|---|---|
 | WP6.0 | `docs/compiler-decision` | S0, S5 | The design log (section 6.5 and a row), the study's status | none | S | Once question Q14 is answered. It can run at any time. |

@@ -403,8 +403,8 @@ namespace Gride
             int y = 8;
             String^ root = IdeSettingsPaths::RideRootDir();
             Section(p, "The installation's headers (settings.json include / lib)", y); y += 24;
-            txtRideInclude = PathRow(p, "cpp11's headers (include):", y, nullptr); y += 28;
-            txtRideLib = PathRow(p, "c90's headers (lib):", y, nullptr); y += 28;
+            txtRideInclude = PathRow(p, ToolchainFile::Current->ToolByRole("cppCompiler") == nullptr ? Str("C++ headers (include):") : ToolchainFile::Current->ToolByRole("cppCompiler")->Name + "'s headers (include):", y, nullptr); y += 28;
+            txtRideLib = PathRow(p, ToolchainFile::Current->ToolByRole("cCompiler") == nullptr ? Str("C headers (lib):") : ToolchainFile::Current->ToolByRole("cCompiler")->Name + "'s headers (lib):", y, nullptr); y += 28;
             Note(p, String::Format("Every cpp11 compile is given the include directory and every c90 compile the lib directory, after the project's own. "
                                    "Relative to the toolchain's installation ({0}); empty: the directory of that name there.", root == nullptr ? Str("none found") : root), y, 30); y += 38;
 

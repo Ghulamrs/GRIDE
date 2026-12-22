@@ -86,7 +86,51 @@ struct SystemFiles : FileSystem {
     }
 };
 
+// A tool asked for its version (1.18): the first line it prints. The pipe is read only once the tool has ended, and only
+// what is there, so a tool that hangs, asks something or starts another cannot hold the planner.
+std::string firstLineOf(const std::string &program, const std::string &arguments) {
+    SECURITY_ATTRIBUTES inherit = { sizeof inherit, 0, TRUE };
+    HANDLE out = 0, in = 0;
+    if (!CreatePipe(&out, &in, &inherit, 1 << 16)) return std::string();
+    SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nothing = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, 0);
+    STARTUPINFOW s = { sizeof s };
+    s.dwFlags = STARTF_USESTDHANDLES;
+    s.hStdInput = nothing;
+    s.hStdOutput = in;
+    s.hStdError = in;
+    PROCESS_INFORMATION p;
+    std::wstring line = wide("\"" + program + "\" " + arguments);
+    std::string text;
+    if (CreateProcessW(wide(program).c_str(), &line[0], 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &s, &p)) {
+        if (WaitForSingleObject(p.hProcess, 3000) != WAIT_OBJECT_0) TerminateProcess(p.hProcess, 1);
+        char buffer[1024];
+        DWORD there = 0, got = 0;
+        if (PeekNamedPipe(out, 0, 0, 0, &there, 0) && there > 0 && ReadFile(out, buffer, sizeof buffer, &got, 0)) text.assign(buffer, got);
+        CloseHandle(p.hThread);
+        CloseHandle(p.hProcess);
+    }
+    if (nothing != INVALID_HANDLE_VALUE) CloseHandle(nothing);
+    CloseHandle(in);
+    CloseHandle(out);
+    size_t end = text.find_first_of("\r\n");
+    return end == std::string::npos ? text : text.substr(0, end);
+}
+
 struct SystemEnvironment : Environment {
+    SRWLOCK lock;
+    std::map<std::string, std::pair<long long, std::string> > versions;      // program and arguments -> the file's time, its line
+    SystemEnvironment() { InitializeSRWLock(&lock); }
+    std::string versionLine(const std::string &program, const std::string &arguments) {
+        const std::string key = lower(program) + "\n" + arguments;
+        const long long time = systemFileSystem().modified(program);
+        AcquireSRWLockExclusive(&lock);
+        std::pair<long long, std::string> &known = versions[key];
+        if (known.first != time) { known.second = firstLineOf(program, arguments); known.first = time; }
+        std::string line = known.second;
+        ReleaseSRWLockExclusive(&lock);
+        return line;
+    }
     std::string variable(const std::string &name) {
         std::wstring n = wide(name);
         DWORD size = GetEnvironmentVariableW(n.c_str(), 0, 0);
@@ -107,7 +151,7 @@ struct SystemEnvironment : Environment {
 
 }
 
-// neither has a member, so neither has anything to destroy when the DLL is unloaded
+// made once and never destroyed: there is nothing to run when the DLL is unloaded
 FileSystem &systemFileSystem() {
     static SystemFiles *files = new SystemFiles();
     return *files;

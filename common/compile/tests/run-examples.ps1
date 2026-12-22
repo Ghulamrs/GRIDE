@@ -2,7 +2,7 @@
 # would - and runs what was built. Where Black's program of the same build is at hand (the census's working
 # copies under %TEMP%\gcensus\w\Black), the two programs' output is compared.
 #
-#   run-examples.ps1 -Tools <folder with the tools and toolchain.json> [-Only c-bank,cpp-*] [-Patterns]
+#   run-examples.ps1 -Tools <folder with the tools and toolchain.json> [-Only c-bank,cpp-*] [-Configuration Debug|Release] [-Patterns]
 #
 # -Patterns rewrites each copy's .pro with its name lists as patterns first (compile-tests' rule), so the same
 # builds are made from projects that list no file by name.
@@ -17,6 +17,7 @@ param(
     [string]$Black = (Join-Path $env:TEMP "gcensus\w\Black"),
     [string]$Work = (Join-Path $env:TEMP "gride-plan-examples"),
     [string[]]$Only = @(),
+    [ValidateSet("Debug", "Release", "Both")][string]$Configuration = "Both",
     [switch]$Patterns,
     [switch]$SelfTest
 )
@@ -83,7 +84,7 @@ foreach ($pro in $pros) {
     if ($json.build -and $json.build.args) { $arguments = @($json.build.args) }
     if ($SelfTest) { $targets = @("x86_64-windows") }
     foreach ($target in $targets) {
-        foreach ($config in $(if ($SelfTest) { @("Debug") } else { @("Debug", "Release") })) {
+        foreach ($config in $(if ($SelfTest) { @("Debug") } elseif ($Configuration -ne "Both") { @($Configuration) } else { @("Debug", "Release") })) {
             $case = "$id.$config.$target"
             # in a folder of the project's own name, as the census has it: a program may print its folder's name
             New-Item -ItemType Directory (Join-Path $Work $case) | Out-Null

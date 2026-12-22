@@ -390,6 +390,21 @@ Built build(const Asked& asked, LineSink sink, void* context) {
     return second;
 }
 
+bool compilerOptions(std::vector<OptionRow>& rows, std::vector<std::string>& tabs, std::map<std::string, std::string>& aliases) {
+    if (!problem().empty()) return false;
+    bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());
+    const std::vector<bc::CompilerOption> given = workspace.compilerOptions(tabs, aliases);
+    for (size_t i = 0; i < given.size(); ++i) {
+        OptionRow r;
+        r.id = given[i].id; r.tab = given[i].tab; r.label = given[i].label; r.hint = given[i].hint; r.control = given[i].control;
+        r.choices = given[i].choices;
+        r.debugDefault = given[i].debugDefault;
+        r.releaseDefault = given[i].releaseDefault;
+        rows.push_back(r);
+    }
+    return true;
+}
+
 std::map<std::string, std::string> userNames() {
     if (!problem().empty()) return std::map<std::string, std::string>();
     bc::Workspace workspace = bc::Workspace::load(pathsNow(), bc::systemFileSystem(), bc::systemEnvironment());

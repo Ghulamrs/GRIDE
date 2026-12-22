@@ -223,6 +223,18 @@ int main(array<String^>^)
     int start;
     Expect(GrideSymbols::ProjectSymbols::WordAt("  total += sum;", 4, start) == "total" && start == 2, "the name at a character");
     Expect(GrideSymbols::ProjectSymbols::WordAt("x = 10;", 5, start) == nullptr, "no name in a number");
+    // a keyword is no name: the right-click menus offer Go to Definition, Declaration and References on none (2026-12-22)
+    Expect(GrideSymbols::ProjectSymbols::NameAt("    return total;", 6, start) == nullptr, "return is a keyword, no name");
+    Expect(GrideSymbols::ProjectSymbols::NameAt("    return total;", 13, start) == "total", "total after return is a name");
+    Expect(GrideSymbols::ProjectSymbols::NameAt("unsigned int sizeof_x;", 3, start) == nullptr &&
+           GrideSymbols::ProjectSymbols::NameAt("unsigned int sizeof_x;", 15, start) == "sizeof_x", "unsigned no name, sizeof_x one");
+    Expect(GrideSymbols::ProjectSymbols::IsKeyword("while") && GrideSymbols::ProjectSymbols::IsKeyword("struct") &&
+           GrideSymbols::ProjectSymbols::IsKeyword("nullptr") && !GrideSymbols::ProjectSymbols::IsKeyword("main"), "the keywords");
+    {
+        String^ f; int l, c; String^ why;
+        String^ t = "int main(void) { return 0; }";
+        Expect(!s->GoToDefinition(t, t->IndexOf("return") + 2, calc, f, l, c, why) && why->Contains("keyword"), "F12 on return: " + why);
+    }
     EntryPoints();
     Console::WriteLine(failures == 0 ? "clr: as expected" : "clr: " + failures + " failed");
     return failures == 0 ? 0 : 1;

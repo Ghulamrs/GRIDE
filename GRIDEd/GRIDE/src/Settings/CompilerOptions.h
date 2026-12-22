@@ -40,6 +40,7 @@ namespace Gride { namespace Settings {
         {
             Dictionary<String^, String^>^ one;
             String^ v;
+            id = ToolchainDefinitions::Current->OptionName(id);
             if (values->TryGetValue(Canon(config), one) && one->TryGetValue(id, v)) return v;
             return DefaultValue(config, id);
         }
@@ -48,6 +49,7 @@ namespace Gride { namespace Settings {
         void Set(String^ config, String^ id, String^ value)
         {
             String^ c = Canon(config);
+            id = ToolchainDefinitions::Current->OptionName(id);
             Dictionary<String^, String^>^ one;
             if (!values->TryGetValue(c, one)) { one = gcnew Dictionary<String^, String^>(); values[c] = one; }
             if (value == nullptr || String::Equals(value, DefaultValue(config, id))) one->Remove(id);
@@ -95,7 +97,12 @@ namespace Gride { namespace Settings {
                 if (one == nullptr) continue;
                 String^ c = Canon(key);
                 for each (String^ id in one->KeyNames)
-                    if (ToolchainDefinitions::Current->CompilerOption(id) != nullptr) Set(c, id, one->GetString(id, String::Empty));
+                {
+                    // a former name ("c90.opt") reads as the name now, which wins where a file has both
+                    String^ now = ToolchainDefinitions::Current->OptionName(id);
+                    if (now != id && one->Has(now)) continue;
+                    if (ToolchainDefinitions::Current->CompilerOption(now) != nullptr) Set(c, now, one->GetString(id, String::Empty));
+                }
             }
         }
 

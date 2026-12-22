@@ -48,7 +48,7 @@ Workspace Workspace::load(const Paths &paths, FileSystem &fs, Environment &env) 
     }
     Json all = shipped;
     if (!paths.userToolchain.empty() && fs.isFile(paths.userToolchain)) {
-        if (readJson(fs, paths.userToolchain, user, why)) { all = merged(shipped, user); d.defs.userChanges = user.size() > 0; }
+        if (readJson(fs, paths.userToolchain, user, why)) { all = merged(shipped, withOptionNames(user, shipped)); d.defs.userChanges = user.size() > 0; }
         else d.problems.push_back(problem("warning", paths.userToolchain, "the user's toolchain.json is not read: " + why));
     }
     Words wrong;
@@ -210,6 +210,39 @@ std::map<std::string, std::string> Workspace::userNames() const {
 
 std::string Workspace::cppFileOf(const std::vector<std::string> &files) const {
     for (size_t i = 0; i < files.size(); ++i) if (data_->defs.makesCpp(files[i])) return files[i];
+    return std::string();
+}
+
+std::vector<CompilerOption> Workspace::compilerOptions(std::vector<std::string> &tabs, std::map<std::string, std::string> &aliases) const {
+    const Definitions &d = data_->defs;
+    tabs = d.optionTabs;
+    aliases = d.optionAliases;
+    std::vector<CompilerOption> r;
+    for (size_t i = 0; i < d.options.size(); ++i) {
+        const OptionDef &o = d.options[i];
+        CompilerOption c;
+        c.id = o.id; c.tab = o.tab; c.label = o.label; c.hint = o.hint; c.control = o.control;
+        c.choices = o.choices;
+        c.debugDefault = o.defaultFor("Debug");
+        c.releaseDefault = o.defaultFor("Release");
+        r.push_back(c);
+    }
+    return r;
+}
+
+std::string Workspace::toolVersion(const std::string &program, std::string &said) const {
+    said.clear();
+    const Definitions &d = data_->defs;
+    for (size_t i = 0; i < d.tools.size(); ++i) {
+        Words names = d.tools[i].names();
+        bool is = false;
+        for (size_t n = 0; n < names.size() && !is; ++n) is = same(names[n], leaf(program));
+        if (!is) continue;
+        std::string version = Context(*data_).versionOf(d.tools[i], program);
+        if (version.empty()) continue;              // Microsoft's link.exe has GRIDE's link's name, and no version here
+        said = d.tools[i].versionSaid(version);
+        return version;
+    }
     return std::string();
 }
 
