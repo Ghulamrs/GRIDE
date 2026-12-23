@@ -1,0 +1,131 @@
+{
+  "what": [
+    "Which versions of GRIDE's tools and libraries go together; compile.dll reads it from beside toolchain.json.",
+    "An interface is what one part writes or asks for and another part reads or provides.",
+    "It has levels, 1 and up; a level adds something to the one before, and \"levels\" says what.",
+    "A part says the level it \"needs\" and the level it \"has\" by its own version: \"1.16\": 2 is level 2 from 1.16 on.",
+    "Two parts go together when the one that has an interface has at least the level the other needs.",
+    "A version may move freely; a line changes here only when something between two parts changes.",
+    "gride-plan -compat -tools <folder> prints each part's levels; exit 1: a pair does not go, or it could not check.",
+    "A file that is missing or does not read is said, with line and column, and the copy in compile.dll is used."
+  ],
+  "format": 1,
+
+  "interfaces": {
+    "c6x-asm": {
+      "what": "the C6747 assembly the compilers write and asm6x reads",
+      "levels": { "1": "as first released", "2": "the entries of interrupt functions", "3": "control registers by name (cregister)", "4": "a C name that is also a register's, written ||name||" }
+    },
+    "c6x-object": {
+      "what": "the C6747 object files asm6x writes and lnk6x and ar6x read",
+      "levels": { "1": "as first released" }
+    },
+    "c6x-image": {
+      "what": "the C6747 program lnk6x writes and sim6747 loads",
+      "levels": { "1": "as first released", "2": "a section loaded at one address and run at another, moved by the program's copy table" }
+    },
+    "c6x-runtime": {
+      "what": "what C6747 code and its link ask of RTS6x",
+      "levels": { "1": "as first released", "2": "an unwinder that takes a throw(T...) list", "3": "C99's float functions, sqrtf to fmaf", "4": "copy_in, which moves what a copy table names" }
+    },
+    "win-asm": {
+      "what": "the x64 assembly the compilers write and masm reads",
+      "levels": { "1": "as first released", "2": "the packed SSE2 operations of loops written several elements a turn" }
+    },
+    "win-object": {
+      "what": "the x64 object files masm writes and link reads",
+      "levels": { "1": "as first released" }
+    },
+    "win-runtime": {
+      "what": "what Windows code asks of grt",
+      "levels": { "1": "as first released", "2": "C99's float functions, sqrtf to fmaf" }
+    },
+    "win-debug": {
+      "what": "the debug information of a Windows program that gride-dbg reads",
+      "levels": { "1": "as first released", "2": "a local kept in a register at -O1 and -O2" }
+    }
+  },
+
+  "tools": {
+    "c90": {
+      "needs": {
+        "c6x-asm":   { "1.0": 1, "1.10": 2, "1.11": 3, "1.19": 4 },
+        "win-asm":   { "1.0": 1, "1.31": 2 },
+        "win-debug": { "1.0": 1, "1.26": 2 }
+      }
+    },
+    "cpp11": {
+      "needs": {
+        "c6x-asm":     { "1.0": 1, "1.93": 2, "1.94": 3, "2.4": 4 },
+        "c6x-runtime": { "1.0": 1, "1.71": 2, "1.86": 3 },
+        "win-asm":     { "1.0": 1 },
+        "win-runtime": { "1.0": 1, "1.86": 2 },
+        "win-debug":   { "1.0": 1, "2.8": 2 }
+      }
+    },
+    "shalimar": {
+      "needs": {
+        "c6x-asm": { "1.0": 1 },
+        "win-asm": { "1.0": 1 }
+      }
+    },
+    "masm": {
+      "needs": {
+        "win-object": { "1.0": 1 }
+      },
+      "has": {
+        "win-asm": { "1.0": 1, "1.2": 2 }
+      }
+    },
+    "link": {
+      "has": {
+        "win-object": { "1.0": 1 }
+      }
+    },
+    "asm6x": {
+      "needs": {
+        "c6x-object": { "1.0": 1 }
+      },
+      "has": {
+        "c6x-asm": { "1.0": 1, "1.5": 2, "1.6": 3, "1.9": 4 }
+      }
+    },
+    "lnk6x": {
+      "needs": {
+        "c6x-image":   { "1.0": 1, "1.16": 2 },
+        "c6x-runtime": { "1.0": 1, "1.16": 4 }
+      },
+      "has": {
+        "c6x-object": { "1.0": 1 }
+      }
+    },
+    "ar6x": {
+      "has": {
+        "c6x-object": { "1.0": 1 }
+      }
+    },
+    "sim6747": {
+      "has": {
+        "c6x-image": { "1.0": 1, "1.18": 2 }
+      }
+    },
+    "grideDbg": {
+      "has": {
+        "win-debug": { "1.0": 1, "1.7": 2 }
+      }
+    }
+  },
+
+  "libraries": {
+    "rts6x": {
+      "has": {
+        "c6x-runtime": { "1.0": 1, "1.5": 2, "1.9": 3, "1.13": 4 }
+      }
+    },
+    "grt": {
+      "has": {
+        "win-runtime": { "1.0": 1, "1.2": 2 }
+      }
+    }
+  }
+}

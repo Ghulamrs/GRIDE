@@ -1,13 +1,11 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - Help (R13: GRIDEd's Help lookup and RIDE's help, as GRIDEd has them)
+//  GRIDE 2.0 - Help (R13: the Help lookup and the pages, as GRIDEd has them)
 //    View Help (F1)        GRIDE_Help - GRIDE 2.0's own page: its example, which
-//                          Help item opens which page, RIDE 5.17's Express Help
+//                          Help item opens which page, the Express Help
 //                          with an "In GRIDE 2.0" note on each part
-//    Language Reference    C90, C++11 (RIDE 5.17's Complete Manual at a chapter),
-//                          Shalimar (the Shalimar language)
-//    Toolchain Reference   MASM / LINK, ASM6x / LNK6x, RTS6747 (the manual's
-//                          chapters), VM6747 / SIM6747 (GRIDE's own page)
+//    Reference             GRIDE_Reference - the one page of the languages' and the
+//                          tools' references and the settings files
 //  Each is <name>.pdf / .chm / .html / .htm / .md / .txt in the first folder that
 //  holds one: beside GRIDE.exe, docs and help under it, then ..\help and ..\docs
 //  (an installed layout). Every build copies docs\ beside GRIDE.exe.
@@ -16,22 +14,20 @@
 
 namespace Gride
 {
-    // one Help item: the submenu it is under ("" for the Help menu itself), its text, the page's name
+    // one Help item: its text, the page's name
     public ref class HelpItem sealed
     {
     public:
-        String^ Menu;
         String^ Text;
         String^ File;
-        HelpItem(String^ menu, String^ text, String^ file) : Menu(menu), Text(text), File(file) {}
+        HelpItem(String^ text, String^ file) : Text(text), File(file) {}
     };
 
     public ref class HelpFiles abstract sealed
     {
     public:
-        literal String^ LanguageMenu = "&Language Reference";
-        literal String^ ToolchainMenu = "&Toolchain Reference";
         literal String^ ViewHelpFile = "GRIDE_Help";
+        literal String^ ReferenceFile = "GRIDE_Reference";
 
         static array<String^>^ Extensions() { return gcnew array<String^>{ ".pdf", ".chm", ".html", ".htm", ".md", ".txt" }; }
 
@@ -39,14 +35,8 @@ namespace Gride
         static List<HelpItem^>^ Items()
         {
             List<HelpItem^>^ r = gcnew List<HelpItem^>();
-            r->Add(gcnew HelpItem("", "View &Help", ViewHelpFile));
-            r->Add(gcnew HelpItem(LanguageMenu, "C90", "C90_Reference"));
-            r->Add(gcnew HelpItem(LanguageMenu, "C++11", "Cpp11_Reference"));
-            r->Add(gcnew HelpItem(LanguageMenu, "Shalimar", "Shalimar_Reference"));
-            r->Add(gcnew HelpItem(ToolchainMenu, "MASM / LINK (Windows)", "MASM_LINK_Reference"));
-            r->Add(gcnew HelpItem(ToolchainMenu, "ASM6x / LNK6x", "ASM6x_LNK6x_Reference"));
-            r->Add(gcnew HelpItem(ToolchainMenu, "RTS6747 Runtime", "RTS6747_Reference"));
-            r->Add(gcnew HelpItem(ToolchainMenu, "VM6747 / SIM6747", "VM6747_Reference"));
+            r->Add(gcnew HelpItem("View &Help", ViewHelpFile));
+            r->Add(gcnew HelpItem("&Reference", ReferenceFile));
             return r;
         }
 

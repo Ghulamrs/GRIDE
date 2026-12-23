@@ -24,7 +24,7 @@ std::string get(const Named &n, const std::string &key) {
 
 // a header named as one of a compiler's own - the C library's, POSIX's commonest, the Windows SDK's master headers.
 // c90 and cpp11 search their own headers after every -I, so a project folder holding one would stand in front of it
-// for an #include <...> (1.8): cppparse lists its own string.h, time.h and windows.h, for the programs it compiles.
+// for an #include <...> (1.8): cppparse once listed its own string.h, time.h and windows.h, for the programs it compiles.
 bool standardHeaderName(const std::string &name) {
     static const char *const names[] = {
         "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h", "iso646.h", "limits.h",
@@ -552,7 +552,7 @@ Plan Planner::run() {
     // says, as CCS's archiver's -o; else <name>.lib among the outputs.
     const bool library = p_.kind.find("Library") != std::string::npos;
     const ToolDef *archiver = library ? d_.toolFor(*t_, "archiver") : 0;
-    // **A project builds a program** (the manual's chapter 11): `"target": "x.lib"` was planned as x.lib.exe without a
+    // **A project builds a program**: `"target": "x.lib"` was planned as x.lib.exe without a
     // word (the user trial of Setup 1.10.5, G3), and is refused by name.
     if (!archiver) {
         const std::string low = lower(programName);
@@ -605,7 +605,7 @@ Plan Planner::run() {
     // the configuration. The folders are those of the sources this build compiles and of every header the project
     // lists, in the order they are listed, after the ones the project names. A folder holding a header named as a
     // compiler's own (string.h, windows.h) is left out and said: the compiler reads its own headers after every -I, so
-    // the project's would stand in front of them - cppparse lists its own C library for the programs it compiles, and
+    // the project's would stand in front of them - cppparse once listed its own C library for the programs it compiles, and
     // with them its build took platform\windows.h for <windows.h>. Two headers of one name in two folders are said.
     fileDirs_.clear();
     Words standardDirs;

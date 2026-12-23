@@ -1,0 +1,4 @@
+// compile-tests.rc - the definitions the block carries (1.20), in the tests' own program as compile.rc puts them in
+// compile.dll: the tests take the block's sources in, and host.cpp's builtIn asks the module its code is in.
+TOOLCHAIN_JSON     RCDATA "..\\..\\toolchain.json"
+COMPATIBILITY_JSON RCDATA "..\\..\\compatibility.json"

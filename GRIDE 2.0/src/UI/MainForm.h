@@ -186,7 +186,7 @@ namespace Gride
         System::Windows::Forms::Timer^ flushTimer;
         ErrorParser^ parser;
         FindReplaceDialog^ findDialog;
-        ProgramRunner^ runner;              // the program running in the Output pane (RIDE's window)
+        ProgramRunner^ runner;              // the program running in the Output pane (White's window)
         CancellationTokenSource^ verifyCts; // a Verify running on its own thread
         bool verifying;
         bool debugAtEntry;                  // the build for the debugger was F7 / F6's: the session stops at main's first line
@@ -438,7 +438,7 @@ namespace Gride
 
             bottomTabs = gcnew TabControl();
             bottomTabs->Dock = DockStyle::Fill;
-            // the running program's input line (RIDE's window): Enter hands the line over, Ctrl+Z ends the input
+            // the running program's input line (White's window): Enter hands the line over, Ctrl+Z ends the input
             txtInput = gcnew TextBox();
             txtInput->Dock = DockStyle::Fill;
             txtInput->Font = txtOutput->Font;
@@ -469,7 +469,7 @@ namespace Gride
             pageFind->Controls->Add(findPane);
             bottomTabs->TabPages->Add(pageFind);
             findCase = findWord = findRegex = false;
-            // the debugger's panes (R10: RIDE's DebugView in GRIDEd's panes)
+            // the debugger's panes (R10: White's DebugView in GRIDEd's panes)
             localsPane = gcnew LocalsPane();
             localsPane->KeysLine = KeysLine();
             localsPane->SetRequested += gcnew VariableSetHandler(this, &MainForm::OnVariableSet);
@@ -660,9 +660,9 @@ namespace Gride
             AddSep(build);
             miBuildStop = AddItem(build, "Cancel Build", GRIDE_EH(OnStop), Keys::Control | Keys::Cancel, "Ctrl+Break");
 
-            // ---- Debug: the program runs in the Output pane (RIDE's window); on the C6747 the simulator,
+            // ---- Debug: the program runs in the Output pane (White's window); on the C6747 the simulator,
             // or the emulator on the assembly; Verify runs both and compares them
-            // the debugger (R10), on RIDE's keys: F8 starts and carries on, F7 steps over, F6 steps into, F9 sets a
+            // the debugger (R10), on White's keys: F8 starts and carries on, F7 steps over, F6 steps into, F9 sets a
             // breakpoint, Ctrl+Up / Ctrl+Down walk the stack
             miDebugStart = AddItem(debug, "Start / &Continue Debugging", GRIDE_EH(OnDebugStart), Keys::F8, nullptr);
             miToggleBreakpoint = AddItem(debug, "Toggle &Breakpoint", GRIDE_EH(OnToggleBreakpoint), Keys::F9, nullptr);
@@ -696,17 +696,12 @@ namespace Gride
             AddItem(tools, "&Toolchain Settings...", GRIDE_EH(OnToolchainOptions), Keys::None, nullptr);
             AddItem(tools, "Check Tool&chain", GRIDE_EH(OnCheckToolchain), Keys::None, nullptr);
 
-            // ---- Help (R13: GRIDEd's items - this page, RIDE's manual at a chapter, the Shalimar language)
-            ToolStripMenuItem^ languageRef = gcnew ToolStripMenuItem(HelpFiles::LanguageMenu);
-            ToolStripMenuItem^ toolchainRef = gcnew ToolStripMenuItem(HelpFiles::ToolchainMenu);
+            // ---- Help (R13: GRIDEd's items - this page, the reference page)
             for each (HelpItem^ h in HelpFiles::Items())
             {
-                ToolStripMenuItem^ under = h->Menu == HelpFiles::LanguageMenu ? languageRef : h->Menu == HelpFiles::ToolchainMenu ? toolchainRef : help;
-                ToolStripMenuItem^ mi = AddItem(under, h->Text, GRIDE_EH(OnHelpPage), h->File == HelpFiles::ViewHelpFile ? Keys::F1 : Keys::None, nullptr);
+                ToolStripMenuItem^ mi = AddItem(help, h->Text, GRIDE_EH(OnHelpPage), h->File == HelpFiles::ViewHelpFile ? Keys::F1 : Keys::None, nullptr);
                 mi->Tag = h->File;
             }
-            help->DropDownItems->Add(languageRef);
-            help->DropDownItems->Add(toolchainRef);
             AddSep(help);
             AddItem(help, "&Placeholder Reference", GRIDE_EH(OnPlaceholderHelp), Keys::None, nullptr);
             AddItem(help, "&Keyboard Shortcuts", GRIDE_EH(OnShortcutHelp), Keys::None, nullptr);
@@ -900,7 +895,7 @@ namespace Gride
             tmDryRun->Enabled = canBuild;
             miShowLog->Enabled = canBuild;
             miShowMap->Enabled = canBuild;
-            // one program at a time; Stop ends a build or the running program (RIDE's Stop)
+            // one program at a time; Stop ends a build or the running program (White's Stop)
             bool programBusy = ProgramBusy();
             bool canRun = canBuild && !programBusy;
             bool emulatedTarget = hasProject && TargetInfo::Get(project->TargetValue)->Emulated;
@@ -993,7 +988,7 @@ namespace Gride
             return p->Ccs->CcsVersion->Length == 0 ? Str("CCS 5.5") : String::Concat("CCS ", p->Ccs->CcsVersion->Length >= 3 ? p->Ccs->CcsVersion->Substring(0, 3) : p->Ccs->CcsVersion);
         }
 
-        // Project > CCS / VS Mapping: RIDE's read-only dialog - what CCS set and what GRIDE builds with; for a Visual
+        // Project > CCS / VS Mapping: White's read-only dialog - what CCS set and what GRIDE builds with; for a Visual
         // Studio project the reading (every configuration's values, the items, what is not mapped) and GRIDE's lines
         void OnCcsMapping(Object^ sender, EventArgs^ e)
         {
@@ -1007,7 +1002,7 @@ namespace Gride
                          project->Ccs->MappingText(BuildEngine::IsDebugConfig(project->ActiveConfig()->Name))->Replace("\n", "\r\n"));
         }
 
-        // a Visual Studio project's mapping: GRIDE's lines, what RIDE's compilers are given, the reading
+        // a Visual Studio project's mapping: GRIDE's lines, what GRIDE's compilers are given, the reading
         static String^ VsMappingText(GrideProject^ p)
         {
             StringBuilder^ t = gcnew StringBuilder();
@@ -1116,7 +1111,7 @@ namespace Gride
             }
             else if (project->IsCcs)
             {
-                // RIDE's Messages lines about the reading: what is not supported, RIDE's own instead, the sources, the refusals
+                // White's Messages lines about the reading: what is not supported, GRIDE's own instead, the sources, the refusals
                 for each (String^ line in project->CcsReportLines) EnqueueOutput(line);
                 if (project->CcsReportLines->Count > 0) ShowBottom(pageOutput);
                 SetStatus(String::Format("Opened CCS project '{0}' ({1} files{2}): its CCS files are read, never written - GRIDE's changes to it are kept in {3}",
@@ -1139,7 +1134,7 @@ namespace Gride
             if (entry != nullptr && FindTab(entry) == nullptr) OpenFile(entry);
         }
 
-        // RIDE's own state for a CCS project lives in the settings (ccs.projects), never in CCS's files: the
+        // GRIDE's own state for a CCS project lives in the settings (ccs.projects), never in CCS's files: the
         // configuration chosen, the program's arguments, emulateOnly; a Visual Studio project's likewise, by its project
         // file (R08). GRIDE's own changes to a CCS project (its files, include folders, defines, libraries, Compiler
         // Options, files not built) are kept in the file beside it, which the three outlooks share (the user,
@@ -2737,7 +2732,7 @@ namespace Gride
             Ui::Warn(this, String::Concat(String::Join("\n\n", said), "\n\nThe libraries are kept as you named them."));
         }
 
-        // RIDE's Compiler Options of the project, per configuration; a CCS project's are its configurations' with GRIDE's
+        // the Compiler Options of the project, per configuration; a CCS project's are its configurations' with GRIDE's
         // changes over them (2026-12-17): Back to CCS takes CCS's again, and OK keeps what differs from CCS's in GRIDE's
         // settings; a Visual Studio project's mapping is shown
         void OnCompilerOptions(Object^ sender, EventArgs^ e)
@@ -2901,7 +2896,7 @@ namespace Gride
             return page;
         }
 
-        // RIDE's keys line under the variables, from the Debug menu's keys
+        // White's keys line under the variables, from the Debug menu's keys
         static String^ KeysLine()
         {
             return "F8 carries on   F7 steps over   F6 steps into   F9 sets a breakpoint   Ctrl+Up / Ctrl+Down walks the stack   name = value below sets a variable";
@@ -3005,7 +3000,7 @@ namespace Gride
             if (library != nullptr) { ShowBottom(pageOutput); EnqueueOutput(library); SetStatus(library); return; }
             if (!BuildEngine::IsDebugConfig(p->ActiveConfig()->Name))
             {
-                // RIDE's refusal before anything is built
+                // the refusal before anything is built
                 DebugLaunch^ l = DebuggerChoice::For(p, settings);
                 ShowBottom(pageOutput);
                 EnqueueOutput(l->WhyNot);
@@ -3019,7 +3014,7 @@ namespace Gride
             StartJob(job, true);
         }
 
-        // the engine that debugs the build (DebuggerChoice: RIDE's), its events marshalled to the window
+        // the engine that debugs the build (DebuggerChoice: White's), its events marshalled to the window
         void StartDebugging()
         {
             GrideProject^ p = RunProject();
@@ -3093,7 +3088,7 @@ namespace Gride
                 registersPane->ClearView();
                 memoryPane->ClearView();
                 watchPane->ClearView();
-                // RIDE's end line, and where to go from there
+                // White's end line, and where to go from there
                 if (d->Exited)
                 {
                     EnqueueOutput("[debug] F8 starts it again. The breakpoints are still where you put them.");
@@ -3186,8 +3181,8 @@ namespace Gride
             d->Stop();
         }
 
-        // Ctrl+Up / Ctrl+Down (RIDE's): the frame above or below looked at, the editor on its line, the panes
-        // refreshed; the status bar says where that is (RIDE's sentences)
+        // Ctrl+Up / Ctrl+Down (White's): the frame above or below looked at, the editor on its line, the panes
+        // refreshed; the status bar says where that is (White's sentences)
         void OnUpStack(Object^ sender, EventArgs^ e) { if (debugger != nullptr && debugger->State == DebugState::Break) LookAtFrame(debugger->CurrentFrame + 1); }
         void OnDownStack(Object^ sender, EventArgs^ e) { if (debugger != nullptr && debugger->State == DebugState::Break) LookAtFrame(debugger->CurrentFrame - 1); }
 
@@ -3319,7 +3314,7 @@ namespace Gride
             job->Kind = kind;
             GrideProject^ p = RunProject();           // the one PrepareBuild chose
             // Work on copies so the UI can never change them under the worker thread. A CCS or Visual Studio
-            // project is read afresh for every build, as RIDE reads it (its configurations carry what a .pro cannot hold).
+            // project is read afresh for every build, as White reads it (its configurations carry what a .pro cannot hold).
             if (p->IsImported)
             {
                 job->Project = p->IsVs ? VsImporter::Read(p->FilePath, p->Vs->SolutionPath) : CcsImporter::Import(p->FilePath);
@@ -3470,7 +3465,7 @@ namespace Gride
         void OnEmulate(Object^ sender, EventArgs^ e) { StartRun(RunHow::Emulate, true); }
         void OnVerify(Object^ sender, EventArgs^ e) { StartRun(RunHow::Verify, true); }
 
-        // RIDE's Stop: the build, else the program running in the Output pane and everything it started
+        // White's Stop: the build, else the program running in the Output pane and everything it started
         void OnStop(Object^ sender, EventArgs^ e)
         {
             if (busy && cts != nullptr)
@@ -3494,7 +3489,7 @@ namespace Gride
         bool ProgramBusy() { return runner != nullptr && (runner->IsRunning || verifying); }
 
         // F5, Ctrl+F5, Emulate, Verify: a run this machine cannot make is turned away before anything is
-        // built (RIDE's buildAndRun); otherwise the build, then the program in the Output pane
+        // built; otherwise the build, then the program in the Output pane
         void StartRun(RunHow how, bool build)
         {
             if (busy || ProgramBusy()) return;
@@ -3522,7 +3517,7 @@ namespace Gride
             StartJob(job, true);
         }
 
-        // the project's program, run as RIDE's window runs one: in the Output pane with an input line and
+        // the project's program, run as White's window runs one: in the Output pane with an input line and
         // "[program returned N]" at the end; on the C6747 the simulator on the .out (the emulator on the
         // assembly when the project says emulateOnly), Emulate the emulator, Verify both, compared
         void RunChosen(RunHow how)
@@ -3667,7 +3662,7 @@ namespace Gride
         void EnqueueOutput(String^ s) { outQueue->Enqueue(s); }
         void EnqueueMessage(BuildMessage^ m) { msgQueue->Enqueue(m); }
 
-        // the native question (RIDE's askNative) asked from the build's thread: a Yes/No box on the window's
+        // the native question (White's askNative) asked from the build's thread: a Yes/No box on the window's
         bool AskFromBuild(String^ question)
         {
             if (closing || IsDisposed) return false;
@@ -3756,7 +3751,7 @@ namespace Gride
                 else if (job->Result->Success) SetStatus(String::Format("Build succeeded  ({0} warning(s))", job->Result->Warnings));
                 else SetStatus(String::Format("Build failed  ({0} error(s))", job->Result->Errors));
                 if (errorCount > 0) ShowBottom(pageErrors);
-                // RIDE puts the caret on the first error of a failed build
+                // the caret goes to the first error of a failed build
                 if (!job->Result->Success && !job->Result->Cancelled && settings->JumpToFirstError && job->Result->FirstError != nullptr)
                 {
                     BuildMessage^ first = job->Result->FirstError;
@@ -3893,7 +3888,7 @@ namespace Gride
         }
 
         // A double-click or Enter on a line of Output goes to the place it names: a diagnostic, or a place with no
-        // severity word, "file:line[:col]:" or "file(line[,col]):" (RIDE's whereIs_). The file runs to the last
+        // severity word, "file:line[:col]:" or "file(line[,col]):" (White's whereIs_). The file runs to the last
         // "(line[,col])" before the colon (OutputPlace, WP2.10, I12), so a path holding "(" opens; the pattern stopped at
         // the first "(".
         void OnOutputDoubleClick(Object^ sender, EventArgs^ e) { OpenOutputLine(); }
@@ -4120,7 +4115,7 @@ namespace Gride
             settings->Normalize();
             StringBuilder^ sb = gcnew StringBuilder();
             sb->Append("------ Toolchain check ------\r\n");
-            sb->AppendFormat("toolchain.json (shipped): {0}{1}\r\n", f->ShippedFile, f->ShippedFound ? "" : " - not found");
+            sb->AppendFormat("toolchain.json (shipped): {0}{1}\r\n", f->ShippedFile, f->ShippedFound ? "" : f->ShippedBuiltIn ? " - not read, the built-in definitions are in use" : " - not found");
             sb->AppendFormat("toolchain.json (user): {0}{1}\r\n", f->UserFile, f->UserFileExists ? "" : " - none, the shipped values apply");
             for each (String^ p in f->Problems) sb->Append(p)->Append("\r\n");
             if (f->Problems->Count == 0) sb->Append("no problems in toolchain.json\r\n");

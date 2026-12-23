@@ -4,13 +4,13 @@
 //  A project is one JSON ".pro" file. Paths inside it are relative to the
 //  folder that holds the .pro file.
 //
-//  **One .pro format for the three outlooks** (2026-10-20): White's, which is
-//  RIDE's - "groups" (each a list of files, or { files, toolchain }),
+//  **One .pro format for the three outlooks** (2026-10-20): White's
+//  - "groups" (each a list of files, or { files, toolchain }),
 //  "include", "libraries", "arch", "build" { target, groups, args } - with the
 //  keys only GRIDE 2.0 has beside them (language, buildConfigurations,
 //  activeConfiguration), which White and GRIDEd leave alone. GRIDEd's
 //  "configurations" (an object, "Debug|Windows": {...}) is theirs, kept as read. Read with Json.h, which
-//  takes RIDE's // comments. A .pro of GRIDE 2.0's own form before it
+//  takes White's // comments. A .pro of GRIDE 2.0's own form before it
 //  (formatVersion, sourceFiles) is read as it was and saved in the one
 //  format; one standing for a Visual Studio project keeps that form.
 // ============================================================================
@@ -190,14 +190,14 @@ namespace Gride
         [DataMember(Name = "libraries", Order = 7)]           property List<String^>^ Libraries;
         [DataMember(Name = "activeConfiguration", Order = 8)] property String^ ActiveConfiguration;
         [DataMember(Name = "configurations", Order = 9)]      property List<BuildConfiguration^>^ Configurations;
-        // RIDE's toolchain word: auto (each file's own compiler), c90 / cc1, cpp11 / cxx1, shalimar / shc
+        // the toolchain word: auto (each file's own compiler), c90 / cc1, cpp11 / cxx1, shalimar / shc
         [DataMember(Name = "toolchain", Order = 10)]          property String^ Toolchain;
-        // RIDE's emulateOnly: a C6747 build stops at the assembly, which vm6747 runs - no asm6x, no lnk6x, no .out (written only when true)
+        // emulateOnly: a C6747 build stops at the assembly, which vm6747 runs - no asm6x, no lnk6x, no .out (written only when true)
         [DataMember(Name = "emulateOnly", Order = 11, EmitDefaultValue = false)] property bool EmulateOnly;
         // the program's arguments for a run, each one whole (written only when there are some)
         [DataMember(Name = "programArgs", Order = 12, EmitDefaultValue = false)] property List<String^>^ ProgramArgs;
 
-        // RIDE's Compiler Options of the project, as RIDE's .pro has them ("options": { "debug": {...}, "release": {...} },
+        // the Compiler Options of the project, as White's .pro has them ("options": { "debug": {...}, "release": {...} },
         // the differences from the defaults only; written only when there are some)
         [DataMember(Name = "options", Order = 13, EmitDefaultValue = false)] property Dictionary<String^, Dictionary<String^, String^>^>^ Options;
         // a Visual Studio solution or project the .pro stands for (R12, written only when there is one): the project
@@ -334,7 +334,7 @@ namespace Gride
         property bool IsReadOnly;                              // true for imported CCS 7.4 projects
         property List<CcsConfiguration^>^ CcsConfigurations;
         property CcsReading^ Ccs;                              // a CCS project's reading (read afresh at every open and build), or nullptr
-        property List<String^>^ CcsReportLines;                // RIDE's Messages lines about it, for the Output pane
+        property List<String^>^ CcsReportLines;                // White's Messages lines about it, for the Output pane
         property bool IsCcs { bool get() { return Ccs != nullptr; } }
         property bool CAsCpp;                                  // the project itself says its .c files are C++ (CCS's --cpp_default)
         // "Treat .c as .cpp": a .c file of a C++ project is a C++ source where the project or Options (`option`) says so
@@ -395,7 +395,7 @@ namespace Gride
                    b->VsConfig->ConfigurationType->EndsWith("Library", StringComparison::OrdinalIgnoreCase);
         }
 
-        // where a CCS project's program goes: the temporary directory, never the CCS folder (RIDE's ride-ccs-<name>)
+        // where a CCS project's program goes: the temporary directory, never the CCS folder (gride-ccs-<name>)
         // By the name and by where the project is: two projects called Hello - two checkouts, or the installed example
         // and one's own - shared one folder, and the second was "up to date" with the first one's objects and ran its
         // code (the review of 2026-12-02).
@@ -679,7 +679,7 @@ namespace Gride
             return p;
         }
 
-        // a new project as RIDE starts one: the compiler and the Compiler Options the settings name (RIDE's
+        // a new project as White starts one: the compiler and the Compiler Options the settings name (White's
         // settings.json compiler and options)
         static GrideProject^ Create(String^ name, String^ folder, LanguageKind lang, TargetKind target, IdeSettings^ s)
         {

@@ -1,7 +1,12 @@
 // compile.rc - the version resource of compile.dll, which Windows shows in the file's Properties > Details. The
 // numbers are gride_compile.h's, the same the DLL answers through version() and the outlooks check at start-up.
+// And the definitions the block carries (1.20): common\toolchain.json and common\compatibility.json as they are at
+// this build, for a file beside the program that is not there or does not read (src\host.cpp, builtIn).
 #include <winres.h>
 #include "gride_compile.h"
+
+TOOLCHAIN_JSON     RCDATA "..\\toolchain.json"
+COMPATIBILITY_JSON RCDATA "..\\compatibility.json"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    GRIDE_COMPILE_MAJOR, GRIDE_COMPILE_MINOR, 0, 0

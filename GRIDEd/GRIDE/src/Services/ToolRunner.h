@@ -72,7 +72,7 @@ namespace Gride { namespace Services {
 
         // .NET's StandardInput is a StreamWriter in Console.InputEncoding with AutoFlush on, and the
         // AutoFlush setter writes the encoding's byte-order mark into the child's input at Start - a
-        // UTF-8 console (code page 65001) hands every tool "<BOM>" before its first line (RIDE's
+        // UTF-8 console (code page 65001) hands every tool "<BOM>" before its first line (the
         // debuggers answered 'Undefined command: "﻿set"'). An input encoding without a preamble
         // prevents it; a window without a console has one without a preamble to begin with.
         static void PlainInputEncoding()

@@ -450,7 +450,7 @@ namespace Gride { namespace UI {
             if (w != nullptr)
                 for each (GrideProject^ o in w->Projects)
                     if (o != p) depsList->Items->Add(o->Name, p->DependsOn->Contains(o->Name));
-            // the compiler the project's C and C++ go to, and a folder's own choice (RIDE's "a compiler per group")
+            // the compiler the project's C and C++ go to, and a folder's own choice (White's "a compiler per group")
             compilerBox = gcnew ComboBox();
             compilerBox->Dock = DockStyle::Top;
             compilerBox->DropDownStyle = ComboBoxStyle::DropDownList;
@@ -462,7 +462,7 @@ namespace Gride { namespace UI {
             emulateOnly->Text = "Emulate only (TMS320C6747): no .out is linked, Run is Emulate on vm6747";
             emulateOnly->Checked = p->EmulateOnly;
             emulateOnly->AutoSize = true;
-            // RIDE's build.args: one argument per line, so a path with a space in it stays one argument
+            // the .pro's build.args: one argument per line, so a path with a space in it stays one argument
             argsBox = gcnew TextBox();
             argsBox->Dock = DockStyle::Top;
             argsBox->Multiline = true;
@@ -531,7 +531,7 @@ namespace Gride { namespace UI {
             grid->Dock = DockStyle::Fill;
             grid->ToolbarVisible = false;
             grid->PropertySort = WF::PropertySort::Categorized;
-            // the configuration's values, and RIDE's Compiler Options of the project (read-only for a CCS project, as in RIDE)
+            // the configuration's values, and the Compiler Options of the project (read-only for a CCS project, as in White)
             pages = gcnew TabControl();
             pages->Dock = DockStyle::Fill;
             TabPage^ cfgPage = gcnew TabPage("Configuration");
@@ -633,9 +633,9 @@ namespace Gride { namespace UI {
             }
             // the compiler words, the arguments and emulateOnly: a .pro's own, an imported project's kept in
             // the workspace's entry (Workspace.h), never in Visual Studio's or CCS's files
-            // a word already meaning the chosen compiler is kept as written ("cl" stays "cl", RIDE's own word being "msvc")
+            // a word already meaning the chosen compiler is kept as written ("cl" stays "cl", the .pro's own word being "msvc")
             String^ chosen = WordOf(safe_cast<String^>(compilerBox->SelectedItem));
-            if (RideToolchain::FromWord(project->Toolchain) != RideToolchain::FromWord(chosen)) project->Toolchain = chosen;
+            if (ToolchainRules::FromWord(project->Toolchain) != ToolchainRules::FromWord(chosen)) project->Toolchain = chosen;
             folderGrid->EndEdit();
             for each (DataGridViewRow^ row in folderGrid->Rows)
             {
@@ -644,7 +644,7 @@ namespace Gride { namespace UI {
                 String^ own;
                 if (folder == nullptr) continue;
                 if (!project->FolderToolchains->TryGetValue(folder, own)) own = "auto";
-                if (RideToolchain::FromWord(own) != RideToolchain::FromWord(WordOf(choice))) project->SetFolderToolchain(folder, WordOf(choice));
+                if (ToolchainRules::FromWord(own) != ToolchainRules::FromWord(WordOf(choice))) project->SetFolderToolchain(folder, WordOf(choice));
             }
             project->EmulateOnly = emulateOnly->Checked;
             project->ProgramArgs->Clear();
@@ -689,30 +689,30 @@ namespace Gride { namespace UI {
         bool allBackToCcs;
 
         // the compilers as the dialog names them (the definitions' names), and the words behind them
-        static String^ ChoiceFor(RideTool t)
+        static String^ ChoiceFor(CompilerKind t)
         {
-            if (t == RideTool::Auto) return "auto (by language)";
-            String^ name = RideToolchain::Name(t);
-            return t == RideTool::Cl || t == RideTool::HostCxx ? name + " (the machine's own)" : name;
+            if (t == CompilerKind::Auto) return "auto (by language)";
+            String^ name = ToolchainRules::Name(t);
+            return t == CompilerKind::Cl || t == CompilerKind::HostCxx ? name + " (the machine's own)" : name;
         }
         static array<Object^>^ CompilerChoices()
         {
             List<Object^>^ r = gcnew List<Object^>();
-            r->Add(ChoiceFor(RideTool::Auto));
-            for each (RideTool t in RideToolchain::Compilers()) r->Add(ChoiceFor(t));
+            r->Add(ChoiceFor(CompilerKind::Auto));
+            for each (CompilerKind t in ToolchainRules::Compilers()) r->Add(ChoiceFor(t));
             return r->ToArray();
         }
         static String^ ChoiceOf(String^ word)
         {
-            RideTool t = RideToolchain::FromWord(word);
-            if (t == RideTool::HostCxx) t = RideTool::Cl;
+            CompilerKind t = ToolchainRules::FromWord(word);
+            if (t == CompilerKind::HostCxx) t = CompilerKind::Cl;
             return ChoiceFor(t);
         }
         static String^ WordOf(String^ choice)
         {
             if (choice == nullptr) return "auto";
-            for each (RideTool t in RideToolchain::Compilers())
-                if (choice == ChoiceFor(t)) return RideToolchain::Word(t);
+            for each (CompilerKind t in ToolchainRules::Compilers())
+                if (choice == ChoiceFor(t)) return ToolchainRules::Word(t);
             return "auto";
         }
 

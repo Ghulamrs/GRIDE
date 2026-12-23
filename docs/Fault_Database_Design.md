@@ -454,7 +454,7 @@ record says the issue in words; Claude can group them by `fingerprint` without t
   keeps it; (d) runs one tool to a known record - see D13 for how without shipping a crash switch; (e) the existing
   "`%APPDATA%\GRIDE` removed" checks are joined by one for `%LOCALAPPDATA%\GRIDE`, which, like them, fails inside the
   Claude desktop app's package and passes in the user's own shell.
-- The **Help** (`GRIDE_Help.html`, "where things are") names the folder and the command; `Settings_Files.html`
+- The **Help** (`GRIDE_Help.html`, "where things are") names the folder and the command; `GRIDE_Reference.html#settings`
   names `faults.record` and `GRIDE_FAULTS`; the design history gets an entry; `GRIDE_Design_Diagrams.html` gets
   `gride-faults.exe` and the `gride_fault` sources in its list of every exe, lib and dll; Help > About lists
   `gride-faults 1.0 - reads GRIDE's fault database`.

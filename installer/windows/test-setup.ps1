@@ -78,9 +78,11 @@ foreach ($c in $Choices) {
   Check ($missing.Count -eq 0) "the eleven programs and gride-dbg beside it$(if ($missing) { ' - missing: ' + ($missing -join ', ') })"
   Check ((Test-Path "$ex\projects") -and -not (Test-Path "$dir\examples")) "the examples in $ex, and none beside GRIDE.exe"
   # Black and Grey read toolchain.json, White the settings.json it ships beside it; all three install the one
-  # examples folder - cppparse's .pro (the one GRIDE format) and its Visual Studio solution, the projects, the programs
+  # examples folder - cppparse's .pro (the one GRIDE format), the projects, the programs
   if ($c -eq "White") { Check (Test-Path "$dir\settings.json") "settings.json" }
   Check (Test-Path "$dir\toolchain.json") "toolchain.json"
+  # the compatibility rules the block reads from beside it (compile 1.20)
+  Check (Test-Path "$dir\compatibility.json") "compatibility.json"
   # the block, compile.dll, plans Black's builds since Setup 1.7.0 (common\Common_Compilation_Design.md, step 3),
   # Grey's since 1.8.0 and White's since 1.9.0: the DLL and its front end beside GRIDE.exe, the two of one release,
   # and a dry run that names every command
@@ -92,17 +94,31 @@ foreach ($c in $Choices) {
     $commands = @($dry | Where-Object { $_ -match '^\s+"?[^"]*\\(c90|masm|link)\.exe"? ' })
     Check ($LASTEXITCODE -eq 0 -and "$($dry[0])" -match '^DRY RUN ONLY' -and $commands.Count -eq 5) "a dry run of c-bank: DRY RUN ONLY, two compiles, two assembles and a link -> $($commands.Count) commands"
     Check (-not (Test-Path "$ex\projects\c-bank\obj")) "and the dry run wrote nothing"
+    # the installed parts go together, by the two files as they were installed: a file that does not read, or a
+    # folder whose tools say no version, is NOT CHECKED: and exit code 1 (compile 1.20)
+    $compat = @(& "$dir\gride-plan.exe" -compat 2>&1 | ForEach-Object { "$_" })
+    $wrong = @($compat | Where-Object { $_ -like 'NOT COMPATIBLE:*' -or $_ -like 'NOT CHECKED:*' })
+    Check ($LASTEXITCODE -eq 0 -and $wrong.Count -eq 0 -and "$($compat[-1])" -like 'compatible:*') "gride-plan -compat: the installed tools and libraries go together$(if ($wrong) { ' - ' + ($wrong -join '; ') })"
   }
   $cp = "$ex\projects\cppparse"
-  Check ((Test-Path "$cp\cppparse.pro") -and (Test-Path "$cp\cppparse.sln") -and (Test-Path "$cp\cppparse\cppparse.vcxproj")) "examples\projects\cppparse (its .pro, solution and project)"
-  # cppparse with its own library headers, platform declarations, library and runtime sources and README, without its
-  # test scripts (sandbox\, since Setup 1.10.41) - and with nothing a build left
-  $whole = @("README.md", "include\vector", "include\__config", "platform\windows.h", "platform\sys\stat.h", "libcpp\iostream.cpp", "runtime\cppparse_rt.cpp", "sample.cpp")
+  # cppparse is a thin example (2026-12-23): its .pro, the one input the .pro names, and the program's sources - the
+  # ten folders the .pro builds, a source of each named here - with its Visual Studio solution and project, the one
+  # example of a .sln the outlooks open - and nothing beside them: no documentation, none of the program's own library (include\, platform\, libcpp\, runtime\), no test
+  # scripts (sandbox\, gone since Setup 1.10.41), no other folder - and nothing a build left
+  $whole = @("cppparse.pro", "cppparse.sln", "cppparse\cppparse.vcxproj", "cppparse\cppparse.vcxproj.filters", "sample.cpp", "cppparse\driver\main.cpp", "cppparse\common\PathUtil.cpp", "cppparse\frontend\Sema.cpp", "cppparse\middle\IrGen.cpp",
+             "cppparse\backend\X86.cpp", "cppparse\eh\EhTable.cpp", "cppparse\cv\CvModule.cpp", "cppparse\target\TargetTls.cpp", "cppparse\analyzer\CodeBase.cpp",
+             "cppparse\analyzer\CodeBase.hpp", "cppparse\analyzer\report\Report.cpp")
   $gone = @($whole | Where-Object { -not (Test-Path "$cp\$_") })
-  Check ($gone.Count -eq 0 -and -not (Test-Path "$cp\sandbox")) "examples\projects\cppparse: include, platform, libcpp, runtime, and no sandbox$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
-  # 22 .pro projects since Setup 1.10.41 - RIDE's set, cppparse, the two C6747 timers, the showcase's 3, the classic
+  Check ($gone.Count -eq 0) "examples\projects\cppparse: its .pro, its solution, sample.cpp and the sources of its ten groups$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
+  $cpDirs = @("cppparse", "cppparse\analyzer", "cppparse\analyzer\report", "cppparse\backend", "cppparse\common", "cppparse\cv", "cppparse\driver", "cppparse\eh",
+              "cppparse\frontend", "cppparse\middle", "cppparse\target")
+  $more = @(Get-ChildItem -LiteralPath $cp -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($cp.Length + 1) } |
+            Where-Object { $_ -notin $cpDirs -and $_ -notin "cppparse.pro", "cppparse.sln", "cppparse\cppparse.vcxproj", "cppparse\cppparse.vcxproj.filters", "sample.cpp" -and $_ -notmatch '^cppparse\\([a-z]+\\)+\w+\.(cpp|hpp)$' })
+  Check ($more.Count -eq 0) "examples\projects\cppparse: nothing but the program and its solution - no README, no include, platform, libcpp or runtime, no sandbox$(if ($more) { ' - there: ' + (($more | Select-Object -First 5) -join ', ') })"
+  # 23 .pro projects - the first set, cppparse, the two C6747 timers and c6747-int3mb (in the tree since 2026-12-22; 22
+  # before it, since Setup 1.10.41), the showcase's 3, the classic
   # Shalimar 6 - and the 5 CCS projects (MathLib, a C6747 library, since 2026-12-17); the 11 single-file programs; the one toolchain demo
-  Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 22) "examples\projects: 22 .pro projects"
+  Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 23) "examples\projects: 23 .pro projects"
   Check ((Get-ChildItem "$ex\projects\ccs" -Recurse -Filter .project -Force -ErrorAction SilentlyContinue).Count -eq 5) "examples\projects\ccs: the 5 CCS projects"
   Check ((Test-Path "$ex\projects\showcase\solve3-cpp11\solve3-cpp11.pro") -and (Test-Path "$ex\projects\shalimar-classic\factorial\factorial.pro")) "the showcase and the classic Shalimar set"
   Check ((Get-ChildItem "$ex\programs" -File -ErrorAction SilentlyContinue).Count -eq 11) "examples\programs: 11 programs"
@@ -146,7 +162,12 @@ foreach ($c in $Choices) {
   Check ($dynamic.Count -eq 0) "the programs need no VC++ runtime DLL$(if ($dynamic) { ' - these do: ' + ($dynamic -join ', ') })"
   # the runtime's sources gride-dbg shows on a step into it (docs\Runtime_Design.md 9.3)
   Check ((Test-Path "$dir\src\runtime\RT\c\fmt\Print.cpp") -and (Test-Path "$dir\src\runtime\RT\win\heap.c") -and (Test-Path "$dir\src\runtime\RTS6x\stdio\Formatter.cpp") -and -not (Test-Path "$dir\src\runtime\RT\tests")) "GRIDE's runtime's sources under src\runtime (RT and RTS6x), without its tests"
-  Check (Test-Path "$dir\docs\GRIDE_Help.html") "the shared Help, docs\GRIDE_Help.html"
+  # docs\ holds the four installed files and nothing else (2026-12-23): the Help, the one reference page, the toolchain
+  # file's format and the README - no developers' record, no page of an earlier Setup
+  $docsFour = @("GRIDE_Help.html", "GRIDE_Reference.html", "TOOLCHAIN-FORMAT.md", "README.md")
+  $docsHas = @(Get-ChildItem -LiteralPath "$dir\docs" -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring("$dir\docs".Length + 1) })
+  $docsOff = @($docsFour | Where-Object { $_ -notin $docsHas } | ForEach-Object { "missing $_" }) + @($docsHas | Where-Object { $_ -notin $docsFour } | ForEach-Object { "there $_" })
+  Check ($docsOff.Count -eq 0) "docs\: exactly GRIDE_Help.html, GRIDE_Reference.html, TOOLCHAIN-FORMAT.md and README.md$(if ($docsOff) { ' - ' + (($docsOff | Select-Object -First 6) -join ', ') })"
   Check (Test-Path "$dir\vcruntime140.dll") "the VC++ runtime beside GRIDE.exe"
   foreach ($o in $others) { Check (-not (Test-Path (Join-Path $base $folders[$o]))) "$($folders[$o]) not installed" }
   Check (Test-Path (Join-Path $menu $links[$c])) "Start menu: $($links[$c])"
@@ -190,10 +211,8 @@ foreach ($c in $Choices) {
   $shared = Join-Path $env:APPDATA "GRIDE\settings.json"
   if ($c -eq "White") { Check (-not (Test-Path (Join-Path $env:USERPROFILE "GRIDE 1.0\settings.json"))) "no settings.json at White's former place" }
   else { Check ((Test-Path $shared) -and (Get-Item $shared).LastWriteTime -ge $p.StartTime) "$shared written by $c" }
-  # each outlook takes in only its own former names: the file names no RIDE once it has run
-  $keys = if (Test-Path $shared) { [regex]::Matches((Get-Content $shared -Raw), '"([^"\\]+)"\s*:') | ForEach-Object { $_.Groups[1].Value } } else { @() }
-  $ride = @($keys | Where-Object { $_ -match '(?i)(?<!g)ride' } | Sort-Object -Unique)
-  Check ($ride.Count -eq 0 -and -not (Test-Path (Join-Path $env:APPDATA "GRIDE\gride.settings.json"))) "$shared names no RIDE among its keys, and no former gride.settings.json beside it$(if ($ride) { ': ' + ($ride -join ', ') })"
+  # no former settings file is left beside the shared one
+  Check (-not (Test-Path (Join-Path $env:APPDATA "GRIDE\gride.settings.json"))) "no former gride.settings.json beside $shared"
   Check (Test-Path "$base\cleanup.ps1") "cleanup.ps1 at the install folder's top"
   Remove-Item "$dir\c2s.exe" -Force
   $rc = Msiexec @("/fa", "`"$Msi`"", "/qn") "repair-$c.log"

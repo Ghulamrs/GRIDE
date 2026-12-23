@@ -484,6 +484,7 @@ struct Bench {
         paths.programFolder = "C:\\gride";
         paths.shippedToolchain = "C:\\gride\\toolchain.json";
         fs.put(paths.shippedToolchain, toolchainForTests);
+        fs.put("C:\\gride\\compatibility.json", "{}");      // 1.20: beside it; one that is not there is said in every plan
         const char *tools[] = { "cc.exe", "cxx.exe", "as.exe", "ld.exe", "uc.exe", "ar.exe", "lib\\urt.lib", "lib\\urtd.lib" };
         for (int i = 0; i < 8; ++i) fs.put(std::string("C:\\gride\\") + tools[i]);
     }
@@ -926,7 +927,9 @@ void testToolContract() {
     check(w.toolVersion("C:\\gride\\as.exe", said).empty() && said.empty(), "toolVersion: nothing where none is asked");
 }
 
-// 1.19: the parts held to each other by their versions - toolchain.json's "interfaces", what each part needs and has
+// 1.19: the parts held to each other by their versions - the "interfaces", what each part needs and has. Here a
+// toolchain.json says them itself, as the shipped file did until 1.20 and a user's own still may; the rules in their
+// own file, compatibility.json, are testBuiltIn's
 void testInterfaces() {
     const std::string two = "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\",\"y.cpp\"]}}";
     std::string json = toolchainForTests;
@@ -972,6 +975,184 @@ void testInterfaces() {
     std::string wrong = problemsOf(b.plan(two));
     check(wrong.find("names the interface \"asn\", which \"interfaces\" does not have") != std::string::npos &&
           wrong.find("interface \"asm\": \"x\" - a version (1.16) and a level from 1 up are wanted") != std::string::npos, "interfaces: an unknown one and a bad level are said - " + wrong);
+}
+
+std::string problemsOf(const Workspace &w) {
+    std::vector<Problem> all = w.problems();
+    Words r;
+    for (size_t i = 0; i < all.size(); ++i) r.push_back(all[i].severity + ": " + all[i].text);
+    return join(r, " / ");
+}
+
+// 1.20: where the JSON reader says a file is wrong - a line and a column, as an editor counts them
+void testJsonPlaces() {
+    struct { const char *text, *said; } cases[] = {
+        { "{\n  \"a\": 1\n  \"b\": 2\n}", "expected a comma or a closing brace at line 2, column 9" },      // where the comma belongs
+        { "{\r\n  \"a\": [1, 2\r\n  \"b\": 2\r\n}", "expected a comma or a closing bracket at line 2, column 13" },
+        { "{\n\t\"a\" 1\n}", "expected a colon at line 2, column 6" },
+        { "{\n  \"a\": 1,\n}", "expected a string at line 3, column 1" },
+        { "{\n  \"a\": tru\n}", "expected a value at line 2, column 8" },
+        { "{\n  \"\xC3\xA9\xC3\xA9\": \"x\\q\"\n}", "unknown escape in a string at line 2, column 11" },   // two bytes a letter: one column
+        { "{\n  \"a\": \"never\n}\n", "a string was never closed: it begins at line 2, column 8" },
+        { "{\n  \"a\": 1", "expected a comma or a closing brace at line 2, column 9" },
+        // a closing quote lost: what is wrong is found on the next line, and the string that ran on is named
+        { "{\n  \"a\": { \"1.31: 2 },\n  \"b\": 3\n}", "expected a colon at line 3, column 4 - the string that begins at line 2, column 10 runs over the end of its line: "
+                                                   "its closing quote may be missing" },
+        { "{\n  \"a\": \"two\nlines\",\n  \"b\": 3,\n  \"c\" 4\n}", "expected a colon at line 5, column 7" },      // read as it always was, and not blamed later
+        { "{}\n\n  x", "there is more text after the end of the value at line 3, column 3" },
+        { "", "the file ended too early at line 1, column 1" },
+        { "{\n  // a note\n  \"a\": 1\n}", "" } };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        std::string error;
+        Json::parse(cases[i].text, error);
+        equal(error, cases[i].said, "json: the place of what is wrong, case " + std::to_string(i));
+    }
+}
+
+// 1.20: toolchain.json and compatibility.json as the block carries them, which stand for a file that is not there or
+// does not read; the compatibility rules a file of their own; and what could not be checked said as that
+void testBuiltIn() {
+    // (equal): two strings and a literal would be std::equal's by the arguments' namespace
+    const std::string project = "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\"]}}";
+    const std::string number = GRIDE_COMPILE_NUMBER;
+    // the copies are in this program, and they read: a build with a file that does not would carry one that does not
+    std::string error;
+    Words wrong, unruly;
+    const Json tc = Json::parse(builtIn("toolchain.json"), error);
+    check(error.empty() && tc.get("tools").size() > 10, "built in: toolchain.json is in the program and reads - " + error);
+    const Json rules = Json::parse(builtIn("compatibility.json"), error);
+    check(error.empty() && rules.get("interfaces").size() == 8, "built in: compatibility.json is in the program and reads - " + error);
+    check(builtIn("nothing.json").empty(), "built in: a name the program does not hold is nothing");
+    check(builtInDefinitions("toolchain.json") == builtIn("toolchain.json") && builtInDefinitions("compatibility.json").find("\"interfaces\"") != std::string::npos,
+          "built in: a caller with its own reader is given the same bytes");
+    check(!tc.has("interfaces") && !tc.get("tools").get("c90").has("interfaces") && !tc.get("libraries").get("rts6x").has("interfaces"),
+          "the rules are out of toolchain.json");
+    const Definitions real = readDefinitions(withCompatibility(tc, rules), wrong, &unruly);
+    check(wrong.empty() && unruly.empty(), "built in: nothing is wrong with the two - " + words(wrong) + words(unruly));
+    // every part the rules name is a part of toolchain.json, and the levels are those compile 1.19 read from it
+    size_t named = 0;
+    for (size_t i = 0; i < rules.get("tools").size(); ++i) named += real.tool(rules.get("tools").keyAt(i)) ? 1 : 0;
+    for (size_t i = 0; i < rules.get("libraries").size(); ++i) named += real.library(rules.get("libraries").keyAt(i)) ? 1 : 0;
+    check(named == rules.get("tools").size() + rules.get("libraries").size() && named == 12, "the rules name parts toolchain.json has");
+    const ToolDef *c90 = real.tool("c90"), *cpp11 = real.tool("cpp11"), *masm = real.tool("masm"), *lnk = real.tool("lnk6x");
+    check(c90 && c90->needs.size() == 3 && c90->has.empty() && c90->needs[1].id == "win-asm" && c90->needs[1].at("1.30") == 1 && c90->needs[1].at("1.32") == 2,
+          "the rules: c90 needs level 2 of win-asm from 1.31 on");
+    check(cpp11 && cpp11->needs.size() == 5 && cpp11->needs[0].at("2.12") == 4 && cpp11->needs[4].at("2.7") == 1 && cpp11->needs[4].at("2.8") == 2, "the rules: cpp11's levels");
+    check(masm && masm->has.size() == 1 && masm->has[0].at("1.1") == 1 && masm->has[0].at("1.2") == 2 && masm->needs.size() == 1, "the rules: masm has level 2 of win-asm from 1.2 on");
+    check(lnk && lnk->needs.size() == 2 && lnk->needs[1].id == "c6x-runtime" && lnk->needs[1].at("1.16") == 4 && lnk->has.size() == 1, "the rules: lnk6x's levels");
+    check(real.library("rts6x")->has.size() == 1 && real.library("rts6x")->has[0].at("1.13") == 4 && real.library("grt")->has[0].at("1.3") == 2, "the rules: the two libraries' levels");
+
+    {
+        // a comma lost from toolchain.json: the built-in copy, a warning with the line and the column, and a plan
+        Bench b;
+        b.fs.put(b.paths.shippedToolchain, "{\r\n  \"format\": 1\r\n  \"languages\": {}\r\n}\r\n");
+        b.fs.put("C:\\gride\\compatibility.json", builtIn("compatibility.json"));
+        Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+        std::vector<Problem> said = w.problems();
+        check(said.size() == 1 && said[0].severity == "warning" && said[0].file == "C:\\gride\\toolchain.json", "damaged toolchain.json: one warning, of the file - " + problemsOf(w));
+        (equal)(said.empty() ? std::string() : said[0].text,
+              "toolchain.json is not read - C:\\gride\\toolchain.json: expected a comma or a closing brace at line 2, column 14 - the built-in definitions of compile " + number + " are in use",
+              "damaged toolchain.json: the file, what is wrong, its line and column, and what stands for it");
+        (equal)(w.describe(), "compile " + number + ", toolchain.json as built in; from C:\\gride", "damaged toolchain.json: the log's tools line says which is read");
+        std::vector<std::string> tabs;
+        std::map<std::string, std::string> aliases;
+        check(w.compilerOptions(tabs, aliases).size() > 10 && w.cppFileOf(Words(1, "a.cxx")) == "a.cxx", "damaged toolchain.json: the definitions are the block's own");
+        // a build goes on: GRIDE's own tools planned from the built-in definitions, the warning in the plan
+        const char *tools[] = { "c90.exe", "masm.exe", "link.exe", "lib\\x86_64-windows\\grtstart.lib", "lib\\x86_64-windows\\grtcompat.lib", "lib\\x86_64-windows\\grtcxx.lib",
+                                "lib\\x86_64-windows\\grtc.lib", "lib\\x86_64-windows\\grtwin.lib", "lib\\x86_64-windows\\kernel32.lib" };
+        for (size_t i = 0; i < sizeof tools / sizeof *tools; ++i) b.fs.put(std::string("C:\\gride\\") + tools[i]);
+        b.fs.answers[Fake::key("C:\\gride\\c90.exe")] = "c90 1.32 - ISO C 90 compiler";
+        b.fs.answers[Fake::key("C:\\gride\\masm.exe")] = "masm 1.2 - an assembler";
+        b.fs.put("C:\\p\\x.c");
+        Plan p = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.c\"]}}", "Release", "x86_64-windows");
+        check(p.runnable() && p.steps.size() == 3 && p.steps[0].tool == "c90" && p.steps[2].kind == "link" &&
+              problemsOf(p).find("warning: toolchain.json is not read - ") == 0, "damaged toolchain.json: the build is planned, with the warning - " + problemsOf(p));
+        std::vector<std::string> table, unchecked;
+        check(w.compatibility("C:\\gride", table, unchecked).empty() && unchecked.size() == 1 && unchecked[0] == said[0].text && table.size() > 3,
+              "damaged toolchain.json: the parts are held to the block's rules, and the folder's own are said not to be checked - " + words(unchecked));
+
+        // none at all
+        b.fs.remove(b.paths.shippedToolchain);
+        Workspace none = Workspace::load(b.paths, b.fs, b.fs);
+        (equal)(problemsOf(none), "warning: toolchain.json is not read - there is no C:\\gride\\toolchain.json - the built-in definitions of compile " + number + " are in use",
+              "no toolchain.json: the same, said as that");
+        // and the user's own file is still laid over the block's copy
+        b.paths.userToolchain = "C:\\user\\toolchain.json";
+        b.fs.put(b.paths.userToolchain, "{\"languages\":{\"C++\":{\"extensions\":[\".cpp\",\".cc\",\".cxx\",\".c++\",\".mine\"]}}}");
+        Workspace mine = Workspace::load(b.paths, b.fs, b.fs);
+        check(mine.cppFileOf(Words(1, "a.mine")) == "a.mine" && mine.describe().find("toolchain.json as built in, with the user's changes;") != std::string::npos,
+              "no toolchain.json: the user's file over the built-in copy - " + mine.describe());
+    }
+    {
+        // compatibility.json damaged, and not there: a warning, the block's copy, and the build as ever
+        Bench b;
+        b.fs.put("C:\\p\\x.cpp");
+        b.fs.put("C:\\gride\\compatibility.json", "{\n  \"interfaces\": {\n    \"asm\": { \"what\": \"x\" }\n    \"rt\": {}\n  }\n}\n");
+        Plan p = b.plan(project);
+        (equal)(problemsOf(p), "warning: compatibility.json is not read - C:\\gride\\compatibility.json: expected a comma or a closing brace at line 3, column 27 - "
+                             "the built-in compatibility rules of compile " + number + " are in use", "damaged compatibility.json: a warning with the place");
+        check(p.runnable() && p.steps.size() == 3, "damaged compatibility.json: the build is planned");
+        Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+        (equal)(w.describe(), "compile " + number + ", toolchain.json as shipped; from C:\\gride", "damaged compatibility.json: toolchain.json is the folder's own");
+        std::vector<std::string> table, unchecked;
+        w.compatibility("", table, unchecked);
+        check(unchecked.size() == 2 && unchecked[0].find("compatibility.json is not read - ") == 0 && unchecked[1].find("none of the 6 tools in C:\\gride said a version") == 0,
+              "damaged compatibility.json: not checked, and why - " + words(unchecked));
+        b.fs.remove("C:\\gride\\compatibility.json");
+        Plan q = b.plan(project);
+        (equal)(problemsOf(q), "warning: compatibility.json is not read - there is no C:\\gride\\compatibility.json - the built-in compatibility rules of compile " + number + " are in use",
+              "no compatibility.json: a warning");
+        check(q.runnable() && q.steps.size() == 3, "no compatibility.json: the build is planned");
+    }
+
+    // the rules in their own file, laid over a toolchain.json that says nothing of them: the verdicts of 1.19
+    Bench b;
+    b.fs.put("C:\\p\\x.cpp");
+    std::string json = toolchainForTests;
+    json = replaceAll(json, "\"cxx\":{", "\"cxx\":{\"version\":{\"args\":\"--version\"},");
+    json = replaceAll(json, "\"as\":{", "\"as\":{\"version\":{\"args\":\"--version\"},");
+    json = replaceAll(json, "\"urt\":{", "\"urt\":{\"version\":{\"name\":\"urt\",\"file\":\"urt.lib\"},");
+    b.fs.put(b.paths.shippedToolchain, json);
+    const std::string ruled =
+        "{\"what\":[\"how to read it\"],\"format\":1,"
+        "\"interfaces\":{\"asm\":{\"what\":\"the assembly cxx writes and as reads\",\"levels\":{\"2\":\"wide moves\"}},\"rt\":{\"what\":\"what a program asks of urt\"}},"
+        "\"tools\":{\"cxx\":{\"needs\":{\"asm\":{\"1.0\":1,\"2.0\":2},\"rt\":{\"1.0\":1,\"2.4\":3}}},\"as\":{\"has\":{\"asm\":{\"1.0\":1,\"1.5\":2}}},"
+        "\"nobody\":{\"has\":{\"asm\":{\"1.0\":1}}}},"
+        "\"libraries\":{\"urt\":{\"has\":{\"rt\":{\"1.0\":1,\"1.2\":2}}}}}";
+    b.fs.put("C:\\gride\\compatibility.json", ruled);
+    b.fs.put("C:\\gride\\lib\\urt.lib", std::string("\0urt 1.2 - a runtime\0", 21));
+    b.fs.answers[Fake::key("C:\\gride\\cxx.exe")] = "cxx 2.3 - a compiler";
+    b.fs.answers[Fake::key("C:\\gride\\as.exe")] = "as 1.4 - an assembler";
+    Plan apartPlan = b.plan(project);
+    const std::string pair = "cxx 2.3 and as 1.4 do not go together: cxx 2.3 needs level 2 of the assembly cxx writes and as reads (wide moves), and as 1.4 has level 1 - "
+                             "as 1.5 or later has it (compatibility.json)";
+    check(apartPlan.runnable() && problemsOf(apartPlan).empty() && join(apartPlan.notes, " | ").find(pair) != std::string::npos,
+          "the rules' own file: a build says the pair, and goes on - " + join(apartPlan.notes, " | ") + problemsOf(apartPlan));
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    std::vector<std::string> table, unchecked, apart = w.compatibility("C:\\gride", table, unchecked);
+    check(apart.size() == 1 && apart[0] == pair && unchecked.empty() && table.size() == 6, "the rules' own file: the pair, checked - " + words(apart) + words(unchecked));
+    b.fs.answers[Fake::key("C:\\gride\\as.exe")] = "as 1.5 - an assembler";
+    check(w.compatibility("C:\\gride", table, unchecked).empty() && unchecked.empty() && table.size() == 6, "the rules' own file: none when every level is had, and checked");
+    // a folder with no tool, and tools that say nothing: not "compatible"
+    check(w.compatibility("C:\\empty", table, unchecked).empty() && unchecked.size() == 1 && unchecked[0] == "there is no tool in C:\\empty - nothing was held to anything",
+          "an empty folder is not checked - " + words(unchecked));
+    b.fs.answers.clear();
+    check(w.compatibility("C:\\gride", table, unchecked).empty() && unchecked.size() == 1 &&
+          unchecked[0] == "none of the 6 tools in C:\\gride said a version to hold it by - nothing was held to anything", "tools that say no version are not checked - " + words(unchecked));
+    b.fs.put("C:\\one\\ld.exe");
+    check(w.compatibility("C:\\one", table, unchecked).empty() && unchecked.size() == 1 && unchecked[0] == "the one tool in C:\\one said no version to hold it by - nothing was held to anything",
+          "one tool that says no version is not checked - " + words(unchecked));
+    // a rule that is wrong is said and stops nothing; a toolchain.json's own "interfaces" are read under the file's
+    b.fs.put("C:\\gride\\compatibility.json", replaceAll(ruled, "\"needs\":{\"asm\":", "\"needs\":{\"asn\":"));
+    Plan unruly2 = b.plan(project);
+    check(unruly2.runnable() && problemsOf(unruly2) == "warning: compatibility.json: tool \"cxx\" names the interface \"asn\", which \"interfaces\" does not have",
+          "a rule that is wrong is a warning - " + problemsOf(unruly2));
+    b.fs.put(b.paths.shippedToolchain, replaceAll(json, "\"ld\":{", "\"ld\":{\"version\":{\"args\":\"--version\"},\"interfaces\":{\"needs\":{\"rt\":{\"1.0\":3}}},"));
+    b.fs.put("C:\\gride\\compatibility.json", ruled);
+    b.fs.answers[Fake::key("C:\\gride\\ld.exe")] = "ld 1.0 - a linker";
+    Workspace both = Workspace::load(b.paths, b.fs, b.fs);
+    apart = both.compatibility("C:\\gride", table, unchecked);
+    check(apart.size() == 1 && apart[0].find("ld 1.0 and urt 1.2 do not go together") == 0 && unchecked.empty(), "a toolchain.json's own rule for its tool is read too - " + words(apart));
 }
 
 // the Compiler Options' neutral names (1.18): a file with the former ones - a project, the user's toolchain.json - plans the
@@ -1613,6 +1794,8 @@ int main(int argc, char **argv) {
     testToolContract();
     testOptionNames();
     testInterfaces();
+    testJsonPlaces();
+    testBuiltIn();
     testProjectKeys();
     testSettingsFile();
     testCcsEdits();

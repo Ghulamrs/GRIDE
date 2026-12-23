@@ -735,7 +735,7 @@ void X64Target::unwind(Unit &u, const std::vector<Token> &t, const std::string &
 }
 
 /* The source a compiler assembled this file from, for the debugger - a directive of this
-   assembler's own (ml64 has no words for it; documented in docs\MASM_LINK_Reference.html):
+   assembler's own (ml64 has no words for it; documented in docs\GRIDE_Reference.html, MASM / LINK):
 
        .FILE n, "path"        source file n (1, 2, ...) is path
        .LINE line [, n]       the instructions that follow come from that line of file n - the file

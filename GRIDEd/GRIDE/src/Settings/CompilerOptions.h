@@ -1,10 +1,10 @@
 // =============================================================================
-//  CompilerOptions.h - RIDE's Compiler Options store (options.cpp's Store): one value per
+//  CompilerOptions.h - the Compiler Options store (White's options::Store): one value per
 //  option id and configuration, kept only where it differs from the definition's default,
 //  so an untouched project's file is unchanged. The table itself (ids, controls, defaults,
 //  flags) is toolchain.json's compilerOptions section; what a store becomes on a command
-//  line is RideToolchain::OptionFlags. A project carries its store in the .pro under
-//  "options" as RIDE does ({ "debug": {...}, "release": {...} }); the settings carry one
+//  line is ToolchainRules::OptionFlags. A project carries its store in the .pro under
+//  "options" as White does ({ "debug": {...}, "release": {...} }); the settings carry one
 //  under "compilerOptions" - the options a new project starts with.
 // =============================================================================
 #pragma once
@@ -22,12 +22,12 @@ namespace Gride { namespace Settings {
 
         static array<String^>^ Configurations() { return gcnew array<String^>{ "Debug", "Release" }; }
 
-        // RIDE's two configurations, however a caller spells them
+        // the two configurations, however a caller spells them
         static String^ Canon(String^ config)
         {
             return config != nullptr && String::Compare(config->Trim(), "Release", true) == 0 ? "Release" : "Debug";
         }
-        static String^ RideName(String^ config) { return Canon(config)->ToLowerInvariant(); }
+        static String^ ConfigKey(String^ config) { return Canon(config)->ToLowerInvariant(); }
 
         // the definition's default for a configuration; "" for an option the file does not know
         static String^ DefaultValue(String^ config, String^ id)
@@ -45,7 +45,7 @@ namespace Gride { namespace Settings {
             return DefaultValue(config, id);
         }
 
-        // a value equal to the default is not kept, as RIDE's set
+        // a value equal to the default is not kept, as White's set
         void Set(String^ config, String^ id, String^ value)
         {
             String^ c = Canon(config);
@@ -71,7 +71,7 @@ namespace Gride { namespace Settings {
             }
         }
 
-        // only what differs from the defaults, under RIDE's lowercase configuration names
+        // only what differs from the defaults, under the .pro's lowercase configuration names
         JsonValue^ ToJson()
         {
             JsonValue^ root = JsonValue::MakeObject();
@@ -81,12 +81,12 @@ namespace Gride { namespace Settings {
                 if (!values->TryGetValue(c, one) || one->Count == 0) continue;
                 JsonValue^ o = JsonValue::MakeObject();
                 for each (KeyValuePair<String^, String^> kv in one) o->SetString(kv.Key, kv.Value);
-                root->SetValue(RideName(c), o);
+                root->SetValue(ConfigKey(c), o);
             }
             return root;
         }
 
-        // an id the definitions do not know is left out, as RIDE's fromJson; either spelling of the configuration reads
+        // an id the definitions do not know is left out, as White's fromJson; either spelling of the configuration reads
         void FromJson(JsonValue^ json)
         {
             values->Clear();
@@ -119,7 +119,7 @@ namespace Gride { namespace Settings {
             if (other != nullptr) FromJson(other->ToJson());
         }
 
-        // the entries of a text option: ';' between them, blanks trimmed, empty ones dropped (RIDE's entries);
+        // the entries of a text option: ';' between them, blanks trimmed, empty ones dropped (White's entries);
         // a line break separates them too - the dialog's box has one entry per line
         static List<String^>^ Entries(String^ list)
         {
@@ -134,7 +134,7 @@ namespace Gride { namespace Settings {
         }
 
         // a list's value as the dialog's box shows it, one entry per line; and the box's lines back into
-        // the value the files keep, ';' between the entries as RIDE reads them (an older settings.json reads as it is)
+        // the value the files keep, ';' between the entries as White reads them (an older settings.json reads as it is)
         static String^ AsLines(String^ list) { return String::Join("\r\n", Entries(list)); }
         static String^ FromLines(String^ text) { return String::Join(";", Entries(text)); }
 

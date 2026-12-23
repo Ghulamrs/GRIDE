@@ -4,7 +4,7 @@
 //  Stored as JSON in %APPDATA%\GRIDE\settings.json
 //  The tools are a flat list, one entry per thing the IDE runs, each with a
 //  program and an argument template. Every entry is made from toolchain.json
-//  (ToolchainFile.h) - RIDE's names, arguments and lookup - and follows the
+//  (ToolchainFile.h) - the tools' names, arguments and lookup - and follows the
 //  file until the user changes it under Tools > Options, where it is marked
 //  custom; "Restore from toolchain.json" takes the file's definition back.
 // ============================================================================
@@ -119,7 +119,7 @@ namespace Gride
         literal String^ MacRunner          = "macos.run";
         literal String^ TmsAssembler       = "tms.asm6x";
         literal String^ TmsLinker          = "tms.lnk6x";
-        literal String^ TmsNativeLinker    = "tms.tilnk6x";    // TI's lnk6x, offered when RIDE's fails
+        literal String^ TmsNativeLinker    = "tms.tilnk6x";    // TI's lnk6x, offered when GRIDE's fails
         literal String^ TmsArchiver        = "tms.ar6x";       // ar6x: a CCS library project's objects into its .lib
         literal String^ TmsRuntime         = "tms.rts6747";
         literal String^ TmsSimulator       = "tms.vm6747";      // the emulator, which runs the assembly
@@ -215,7 +215,7 @@ namespace Gride
         }
     };
 
-    // RIDE's toolchain words (toolchain.cpp: toolchainFrom / toolchainWord): what a project may
+    // The toolchain words (White's toolchain.cpp: toolchainFrom / toolchainWord): what a project may
     // name as its compiler - auto takes each file's own, the others take every file or refuse it.
     // The words are the compilers' "words" in toolchain.json (c90 / cc1, cpp11 / cxx1, shalimar / shc)
     public ref class ToolWords abstract sealed
@@ -263,7 +263,7 @@ namespace Gride
             return e != nullptr && e->Languages->Count > 0 ? e->Languages[0] : String::Empty;
         }
 
-        // RIDE's refusal: the named compiler does not take the file's language
+        // White's refusal: the named compiler does not take the file's language
         static String^ Refusal(String^ namedTool, String^ fileTool)
         {
             String^ picks = String::Concat(", and it picks ", WordOfTool(fileTool));
@@ -274,17 +274,17 @@ namespace Gride
         }
     };
 
-    // Where RIDE's tools are looked for (editor.cpp: beside the program; the installation): the
+    // Where GRIDE's tools are looked for (editor.cpp: beside the program; the installation): the
     // IDE's own folder, the installation root named under Tools > Options (root, or its bin), else
     // toolchain.json's default roots holding one of its markers under its bin
     public ref class IdeSettingsPaths abstract sealed
     {
     public:
-        static String^ RideRoot;                 // the setting in force (IdeSettings::Normalize keeps it current)
-        static String^ RideIncludeDir;           // RIDE's settings.json "include" / "lib": the installation's header
-        static String^ RideLibDir;               // directories named (relative to the installation, or absolute); "" for the defaults
-        static String^ CcsRoot;                  // RIDE's ccs.root: the CCS installation ${CG_TOOL_ROOT} is found under
-        static String^ TiLibDir;                 // RIDE's tilib: a second directory TI's runtime is looked for in
+        static String^ InstallationRoot;         // the setting in force (IdeSettings::Normalize keeps it current)
+        static String^ InstallationIncludeDir;   // White's settings.json "include" / "lib": the installation's header
+        static String^ InstallationLibDir;       // directories named (relative to the installation, or absolute); "" for the defaults
+        static String^ CcsRoot;                  // White's ccs.root: the CCS installation ${CG_TOOL_ROOT} is found under
+        static String^ TiLibDir;                 // White's tilib: a second directory TI's runtime is looked for in
 
         static String^ IdeDirectory()
         {
@@ -294,10 +294,10 @@ namespace Gride
 
         static String^ BinDir() { return ToolchainFile::Current->Installation->BinDir; }
 
-        // RIDE's installation root: the named one (a root, or its bin), else the first default root with a marker in its bin
-        static String^ RideRootDir()
+        // the installation's root: the named one (a root, or its bin), else the first default root with a marker in its bin
+        static String^ InstallRootDir()
         {
-            String^ named = String::IsNullOrWhiteSpace(RideRoot) ? String::Empty : System::Environment::ExpandEnvironmentVariables(RideRoot->Trim()->Trim(L'"'));
+            String^ named = String::IsNullOrWhiteSpace(InstallationRoot) ? String::Empty : System::Environment::ExpandEnvironmentVariables(InstallationRoot->Trim()->Trim(L'"'));
             if (named->Length > 0)
             {
                 if (!Directory::Exists(named)) return nullptr;
@@ -320,13 +320,13 @@ namespace Gride
         }
 
         // the folders an installation-relative directory is looked for under, in order: beside the
-        // IDE, under RIDE's bin (where it keeps lib), under its root
+        // IDE, under the installation's bin (where it keeps lib), under its root
         static List<String^>^ BaseDirs()
         {
             List<String^>^ dirs = gcnew List<String^>();
             String^ ide = IdeDirectory();
             if (ide != nullptr) dirs->Add(ide);
-            String^ root = RideRootDir();
+            String^ root = InstallRootDir();
             if (root != nullptr)
             {
                 String^ bin = Path::Combine(root, BinDir());
@@ -403,7 +403,7 @@ namespace Gride
             return nullptr;
         }
 
-        // the installation's header directories a compiler is given (RIDE's includeFlags: lib for c90,
+        // the installation's header directories a compiler is given (White's includeFlags: lib for c90,
         // include for cpp11), each where it is found under the base folders
         static List<String^>^ InstallIncludeDirs(ToolEntry^ e)
         {
@@ -417,14 +417,14 @@ namespace Gride
                 bool isInclude = String::Equals(which, "include", StringComparison::OrdinalIgnoreCase) || String::Equals(which, inst->IncludeDir, StringComparison::OrdinalIgnoreCase);
                 if (isLib && inst->LibDir->Length > 0) name = inst->LibDir;
                 else if (isInclude && inst->IncludeDir->Length > 0) name = inst->IncludeDir;
-                // the directory the settings name (RIDE's installedDir): absolute, or against the installation; nothing when it is not there
-                String^ named = isLib ? RideLibDir : isInclude ? RideIncludeDir : nullptr;
+                // the directory the settings name (White's installedDir): absolute, or against the installation; nothing when it is not there
+                String^ named = isLib ? InstallationLibDir : isInclude ? InstallationIncludeDir : nullptr;
                 if (!String::IsNullOrWhiteSpace(named))
                 {
                     try
                     {
                         String^ n = System::Environment::ExpandEnvironmentVariables(named->Trim()->Trim(L'"'));
-                        String^ root = RideRootDir();
+                        String^ root = InstallRootDir();
                         String^ dir = Path::IsPathRooted(n) ? n : Path::Combine(root != nullptr ? root : IdeDirectory(), n);
                         if (Directory::Exists(dir) && !r->Contains(Path::GetFullPath(dir))) r->Add(Path::GetFullPath(dir));
                     }
@@ -454,11 +454,11 @@ namespace Gride
                 dirs->Add(ide);
                 if (!String::IsNullOrEmpty(installDir)) dirs->Add(Path::Combine(ide, installDir));
             }
-            String^ root = RideRootDir();
+            String^ root = InstallRootDir();
             if (root != nullptr)
             {
                 String^ bin = Path::Combine(root, BinDir());
-                // RIDE keeps lib beside its programs, under bin: <root>\bin\lib\... as well as <root>\lib\...
+                // the installation keeps lib beside its programs, under bin: <root>\bin\lib\... as well as <root>\lib\...
                 if (!String::IsNullOrEmpty(installDir)) { dirs->Add(Path::Combine(root, installDir)); if (bin != root) dirs->Add(Path::Combine(bin, installDir)); }
                 if (bin != root) dirs->Add(bin);
                 dirs->Add(root);
@@ -509,7 +509,7 @@ namespace Gride
         property String^ EnvVar;              // the environment variable that names it outright ($C90, $VM6747, $RTS6X ...)
         property List<String^>^ Aliases;      // the other names tried, in order (cc1.exe, shc.exe, ASM6x.exe ...)
         property String^ InstallDir;          // the installation sub-folder it lives in (bin; lib\tms6747 for the runtime)
-        property bool OnPath;                 // also looked for on PATH (not RIDE's link, which Microsoft's would be taken for)
+        property bool OnPath;                 // also looked for on PATH (not GRIDE's link, which Microsoft's would be taken for)
         property bool Vcvars;                 // Visual Studio's: looked for in its folders (VendorTools.h), as vcvars64.bat would put them on PATH
         property bool TiCompilerDir;          // TI's: looked for in TI's C6000 compiler directory's bin
         property String^ Definition;          // the file's tool (or library) id behind this entry; empty when the file lacks it
@@ -589,8 +589,8 @@ namespace Gride
         property bool IsRuntime { bool get() { return String::Equals(Category, "Runtime"); } }
         property bool Defined { bool get() { return !String::IsNullOrEmpty(Definition); } }
 
-        // Where the tool is: a path as given, else the name looked for as RIDE looks - the tool's
-        // environment variable, beside the IDE, RIDE's installation, then PATH - the aliases after
+        // Where the tool is: a path as given, else the name looked for as White looks - the tool's
+        // environment variable, beside the IDE, the installation, then PATH - the aliases after
         // the name. A runtime library is a file in its installation directory ($RTS6X names the
         // directory). nullptr when nowhere.
         String^ ResolvedPath()
@@ -669,7 +669,7 @@ namespace Gride
                     }
                 }
                 // beside the IDE and in the installation only for a tool that lives there (installDir): Visual
-                // Studio's and TI's tools are never taken from RIDE's bin, where RIDE's own link and lnk6x are
+                // Studio's and TI's tools are never taken from the installation's bin, where GRIDE's own link and lnk6x are
                 if (InstallDir->Length > 0)
                     for each (String^ dir in IdeSettingsPaths::SearchDirs(InstallDir))
                     {
@@ -811,7 +811,7 @@ namespace Gride
         }
     };
 
-    // RIDE's ccs.projects.<dir>: GRIDE's own state for a CCS project, never written into CCS's files
+    // White's ccs.projects.<dir>: GRIDE's own state for a CCS project, never written into CCS's files
     [DataContract(Name = "ccsProject", Namespace = "")]
     public ref class CcsProjectState
     {
@@ -838,27 +838,22 @@ namespace Gride
         [DataMember(Order = 3)]  property String^ LastProject;
         [DataMember(Order = 4)]  property List<String^>^ RecentProjects;
         [DataMember(Order = 5)]  property List<String^>^ RecentFiles;
-        // RIDE's installation (its root, or its bin): where the tools are looked for after the IDE's own folder.
-        // In settings.json under GRIDE's names since GRIDEx3 (GrideRoot, GrideIncludeDir, GrideLibDir); the
-        // Former* members read the names before, once, and are never written.
-        [DataMember(Name = "GrideRoot", Order = 6)]  property String^ RideRoot;
-        // RIDE's way after a failed build: the editor on the first error
+        // The toolchain's installation (its root, or its bin): where the tools are looked for after the IDE's own folder.
+        // In settings.json under GRIDE's names (GrideRoot, GrideIncludeDir, GrideLibDir).
+        [DataMember(Name = "GrideRoot", Order = 6)]  property String^ InstallationRoot;
+        // White's way after a failed build: the editor on the first error
         [DataMember(Order = 7)]  property bool JumpToFirstError;
-        // RIDE's askNative: offer Visual Studio's (or TI's) assembler and linker when the project's own fail
+        // White's askNative: offer Visual Studio's (or TI's) assembler and linker when the project's own fail
         [DataMember(Order = 8)]  property bool AskNativeTools;
         // in a C++ project a .c file is a C++ source: cpp11 compiles it, and *.cpp takes it (the user, 2026-12-02)
         [DataMember(Order = 77)] property bool TreatCAsCpp;
-        // a program runs inside the IDE, in the Output pane with an input line (RIDE's window); off: in a console window of its own
+        // a program runs inside the IDE, in the Output pane with an input line (White's window); off: in a console window of its own
         [DataMember(Order = 9)]  property bool RunInIde;
         // how many of a project's files compile and assemble at once: 0 one per processor, 1 one at a time
         [DataMember(Order = 76)] property int BuildJobs;
-        // ---- RIDE's settings.json, merged (R07)
-        [DataMember(Name = "GrideIncludeDir", Order = 60)] property String^ RideIncludeDir;   // "include": cpp11's headers, against the installation ("" = its include)
-        [DataMember(Name = "GrideLibDir", Order = 61)] property String^ RideLibDir;           // "lib": c90's headers ("" = the installation's lib)
-        [DataMember(Name = "RideRoot", Order = 90, EmitDefaultValue = false)] property String^ FormerRideRoot;
-        [DataMember(Name = "RideIncludeDir", Order = 91, EmitDefaultValue = false)] property String^ FormerRideIncludeDir;
-        [DataMember(Name = "RideLibDir", Order = 92, EmitDefaultValue = false)] property String^ FormerRideLibDir;
-        static array<String^>^ FormerNames() { return gcnew array<String^>{ "RideRoot", "RideIncludeDir", "RideLibDir" }; }
+        // ---- White's settings.json, merged (R07)
+        [DataMember(Name = "GrideIncludeDir", Order = 60)] property String^ InstallationIncludeDir;   // "include": cpp11's headers, against the installation ("" = its include)
+        [DataMember(Name = "GrideLibDir", Order = 61)] property String^ InstallationLibDir;           // "lib": c90's headers ("" = the installation's lib)
         [DataMember(Order = 62)] property String^ Vcvars;                    // "vcvars": a vcvars64.bat whose Visual Studio is taken (never run)
         [DataMember(Order = 63)] property String^ TiCompilerDir;             // "ti": TI's C6000 compiler directory ("" = the newest one found)
         [DataMember(Order = 64)] property String^ TiLibDir;                  // "tilib": a second directory TI's runtime is looked for in
@@ -867,8 +862,8 @@ namespace Gride
         [DataMember(Order = 67)] property List<String^>^ SharedLibraries;    // "libraries": given to every host link
         [DataMember(Order = 68)] property bool CcsEnabled;                   // "ccs.enabled": CCS projects open
         [DataMember(Order = 69)] property String^ CcsRoot;                   // "ccs.root": the CCS installation ${CG_TOOL_ROOT} is found under
-        [DataMember(Order = 70)] property String^ C6747Debugger;             // the C6747's debugger: "" RIDE's choice, else the emulator's or the simulator's tool id
-        // "options": the Compiler Options a new project starts with (RIDE's form: debug / release, the differences)
+        [DataMember(Order = 70)] property String^ C6747Debugger;             // the C6747's debugger: "" White's choice, else the emulator's or the simulator's tool id
+        // "options": the Compiler Options a new project starts with (White's form: debug / release, the differences)
         [DataMember(Order = 71, EmitDefaultValue = false)] property Dictionary<String^, Dictionary<String^, String^>^>^ CompilerOptions;
         // "ccs.projects": a CCS project's state, by its folder
         [DataMember(Order = 72, EmitDefaultValue = false)] property Dictionary<String^, CcsProjectState^>^ CcsProjects;
@@ -930,13 +925,13 @@ namespace Gride
             LastProject = String::Empty;
             RecentProjects = gcnew List<String^>();
             RecentFiles = gcnew List<String^>();
-            RideRoot = String::Empty;
+            InstallationRoot = String::Empty;
             JumpToFirstError = true;
             AskNativeTools = true;
             RunInIde = true;
             BuildJobs = 0;
-            RideIncludeDir = String::Empty;
-            RideLibDir = String::Empty;
+            InstallationIncludeDir = String::Empty;
+            InstallationLibDir = String::Empty;
             Vcvars = String::Empty;
             TiCompilerDir = String::Empty;
             TiLibDir = String::Empty;
@@ -995,13 +990,9 @@ namespace Gride
             if (RecentProjects == nullptr) RecentProjects = gcnew List<String^>();
             if (RecentFiles == nullptr) RecentFiles = gcnew List<String^>();
             if (BuildJobs < 0) BuildJobs = 0;
-            if (String::IsNullOrEmpty(RideRoot) && !String::IsNullOrEmpty(FormerRideRoot)) RideRoot = FormerRideRoot;
-            if (String::IsNullOrEmpty(RideIncludeDir) && !String::IsNullOrEmpty(FormerRideIncludeDir)) RideIncludeDir = FormerRideIncludeDir;
-            if (String::IsNullOrEmpty(RideLibDir) && !String::IsNullOrEmpty(FormerRideLibDir)) RideLibDir = FormerRideLibDir;
-            FormerRideRoot = nullptr; FormerRideIncludeDir = nullptr; FormerRideLibDir = nullptr;
-            if (RideRoot == nullptr) RideRoot = String::Empty;
-            if (RideIncludeDir == nullptr) RideIncludeDir = String::Empty;
-            if (RideLibDir == nullptr) RideLibDir = String::Empty;
+            if (InstallationRoot == nullptr) InstallationRoot = String::Empty;
+            if (InstallationIncludeDir == nullptr) InstallationIncludeDir = String::Empty;
+            if (InstallationLibDir == nullptr) InstallationLibDir = String::Empty;
             if (Vcvars == nullptr) Vcvars = String::Empty;
             if (TiCompilerDir == nullptr) TiCompilerDir = String::Empty;
             if (TiLibDir == nullptr) TiLibDir = String::Empty;
@@ -1062,7 +1053,7 @@ namespace Gride
             if (oldVersion < 5)
             {
                 // before version 5 a tool carried no custom mark: one still at an earlier default (version
-                // 4's RIDE names, or the names before) follows toolchain.json, one the user changed is custom
+                // 4's names, or the names before) follows toolchain.json, one the user changed is custom
                 List<ToolDefinition^>^ v4 = LegacyToolsV4();
                 List<ToolDefinition^>^ v3 = LegacyTools();
                 for each (ToolDefinition^ t in Tools)
@@ -1082,9 +1073,9 @@ namespace Gride
         // directories, Visual Studio's named vcvars64.bat, TI's directories, the CCS root)
         void PublishPaths()
         {
-            IdeSettingsPaths::RideRoot = RideRoot;
-            IdeSettingsPaths::RideIncludeDir = RideIncludeDir;
-            IdeSettingsPaths::RideLibDir = RideLibDir;
+            IdeSettingsPaths::InstallationRoot = InstallationRoot;
+            IdeSettingsPaths::InstallationIncludeDir = InstallationIncludeDir;
+            IdeSettingsPaths::InstallationLibDir = InstallationLibDir;
             IdeSettingsPaths::CcsRoot = CcsRoot;
             IdeSettingsPaths::TiLibDir = TiLibDir;
             VisualStudio::NamedVcvars = Vcvars;
@@ -1096,7 +1087,7 @@ namespace Gride
         void SetOptionStore(CompilerOptionStore^ store) { CompilerOptions = store == nullptr ? nullptr : store->ToData(); }
 
         // the C6747's debugger in force: GRIDE_DEBUG_VM6747 or GRIDE_DEBUG_SIM6747 in the environment at start
-        // wins (as in RIDE), else the setting; "" is RIDE's choice
+        // wins (as in White), else the setting; "" is White's choice
         String^ EffectiveC6747Debugger()
         {
             for each (String^ id in gcnew array<String^>{ ToolIds::TmsSimulator, ToolIds::TmsSim })
@@ -1244,7 +1235,7 @@ namespace Gride
             error = nullptr;
             try
             {
-                JsonSaveKeeping<IdeSettings>(SettingsPath(), this, FormerNames());
+                JsonSaveKeeping<IdeSettings>(SettingsPath(), this);
                 return true;
             }
             catch (Exception^ ex)
@@ -1373,7 +1364,7 @@ namespace Gride
             return t;
         }
 
-        // The tool defaults of version 4 (RIDE's names and arguments in the code, before toolchain.json): migration data
+        // The tool defaults of version 4 (the toolchain's names and arguments in the code, before toolchain.json): migration data
         static List<ToolDefinition^>^ LegacyToolsV4()
         {
             List<ToolDefinition^>^ t = gcnew List<ToolDefinition^>();

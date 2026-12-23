@@ -149,7 +149,7 @@ namespace Gride { namespace UI {
         commands->BeginCategory("Debug");
         c = Cmd("Debug.Start", "&Start Debugging", "F5", "debug", DO(DebugStart)); c->CanExecute = WHEN(CanStartDebug);
         c = Cmd("Debug.StartNoDebug", "Start &Without Debugging", "Ctrl+F5", "run", DO(DebugStartNoDebug)); c->CanExecute = WHEN(CanBuild);
-        // RIDE's Build > Emulate on vm6747 and Build > Verify (tms6747), and the stop of a program running in the Output pane
+        // White's Build > Emulate on vm6747 and Build > Verify (tms6747), and the stop of a program running in the Output pane
         // - for the C6747 alone: with Windows chosen they only said so in the status bar (WP3.2, the full-scale audit's D22)
         c = Cmd("Debug.Emulate", "&Emulate on VM6747", nullptr, "run", DO(DebugEmulate)); c->CanExecute = WHEN(CanEmulate);
         c = Cmd("Debug.Verify", "&Verify (vm6747 against sim6747)", nullptr, nullptr, DO(DebugVerify)); c->CanExecute = WHEN(CanEmulate);
@@ -162,7 +162,7 @@ namespace Gride { namespace UI {
         c = Cmd("Debug.StepOver", "Step &Over", "F10", "stepover", DO(DebugStepOver)); c->CanExecute = WHEN(CanStartDebug);
         c = Cmd("Debug.StepOut", "Step O&ut", "Shift+F11", "stepout", DO(DebugStepOut)); c->CanExecute = WHEN(IsInBreak);
         c = Cmd("Debug.RunToCursor", "Run to &Cursor", "Ctrl+F10", nullptr, DO(DebugRunToCursor)); c->CanExecute = WHEN(IsInBreak);
-        // RIDE's Debug menu: up and down the stack (its Ctrl-Up / Ctrl-Down), a watch, a variable set
+        // White's Debug menu: up and down the stack (its Ctrl-Up / Ctrl-Down), a watch, a variable set
         c = Cmd("Debug.UpStack", "&Up the Stack", nullptr, nullptr, DO(DebugUpStack)); c->CanExecute = WHEN(IsInBreak);
         c = Cmd("Debug.DownStack", "Do&wn the Stack", nullptr, nullptr, DO(DebugDownStack)); c->CanExecute = WHEN(IsInBreak);
         c = Cmd("Debug.AddWatch", "&Watch Expression...", nullptr, "find", DO(DebugAddWatch)); c->CanExecute = WHEN(IsDebugging);
@@ -209,17 +209,7 @@ namespace Gride { namespace UI {
         // ------------------------------------------------------------- Help
         commands->BeginCategory("Help");
         Cmd("Help.ViewHelp", "View &Help", "F1", "help", DO(HelpView));
-        array<String^>^ refIds = gcnew array<String^>{ "Help.RefC90", "Help.RefCpp11", "Help.RefShalimar",
-                                                        "Help.RefMasm", "Help.RefAsm6x", "Help.RefRts", "Help.RefVm" };
-        array<String^>^ refText = gcnew array<String^>{ "C90", "C++11", "Shalimar",
-                                                         "MASM / LINK (Windows)", "ASM6x / LNK6x", "RTS6747 Runtime", "VM6747 / SIM6747" };
-        array<String^>^ refFile = gcnew array<String^>{ "C90_Reference", "Cpp11_Reference", "Shalimar_Reference",
-                                                         "MASM_LINK_Reference", "ASM6x_LNK6x_Reference", "RTS6747_Reference", "VM6747_Reference" };
-        for (int i = 0; i < refIds->Length; i++)
-        {
-            ValueCommand^ vc = gcnew ValueCommand(refFile[i], gcnew Action<String^>(this, &MainForm::OpenHelpFile), nullptr);
-            Cmd(refIds[i], refText[i], nullptr, nullptr, gcnew Action(vc, &ValueCommand::Run));
-        }
+        Cmd("Help.Reference", "Re&ference", nullptr, nullptr, DO(HelpReference));
         Cmd("Help.Shortcuts", "&Keyboard Shortcuts", nullptr, nullptr, DO(HelpShortcuts));
         Cmd("Help.ReleaseNotes", "&Release Notes", nullptr, nullptr, DO(HelpReleaseNotes));
         Cmd("Help.About", "&About GRIDE...", nullptr, nullptr, DO(HelpAbout));
@@ -331,10 +321,7 @@ namespace Gride { namespace UI {
 
         // ---- Help
         ToolStripMenuItem^ help = TopMenu("&Help");
-        AddItems(help, gcnew array<String^>{ "Help.ViewHelp" });
-        AddItems(SubMenu(help, "&Language Reference"), gcnew array<String^>{ "Help.RefC90", "Help.RefCpp11", "Help.RefShalimar" });
-        AddItems(SubMenu(help, "&Toolchain Reference"), gcnew array<String^>{ "Help.RefMasm", "Help.RefAsm6x", "Help.RefRts", "Help.RefVm" });
-        AddItems(help, gcnew array<String^>{ "Help.Shortcuts", "-", "Help.ReleaseNotes", "Help.About" });
+        AddItems(help, gcnew array<String^>{ "Help.ViewHelp", "Help.Reference", "Help.Shortcuts", "-", "Help.ReleaseNotes", "Help.About" });
     }
 
     // =========================================================================
@@ -674,7 +661,7 @@ namespace Gride { namespace UI {
     bool MainForm::HasSelectedFile() { return explorer->SelectedFile != nullptr; }
     bool MainForm::CanBuild() { Workspace^ w = BuildSpace(); return w != nullptr && w->Projects->Count > 0 && !engine->IsBuilding && !IsDebugging() && !runner->IsRunning && !ProgramRunner::IsVerifying; }
     bool MainForm::CanBatch() { return workspace != nullptr && CanBuild(); }     // a lone file has no batch
-    bool MainForm::CanEmulate() { return CanBuild() && RideToolchain::IsEmulated(CurrentTarget()); }
+    bool MainForm::CanEmulate() { return CanBuild() && ToolchainRules::IsEmulated(CurrentTarget()); }
     bool MainForm::IsBuilding() { return engine->IsBuilding || runner->IsRunning || ProgramRunner::IsVerifying; }
     bool MainForm::IsRunning() { return runner->IsRunning || ProgramRunner::IsVerifying; }
     // no engine before the first session (WP3.2, D20): not debugging, not stopped

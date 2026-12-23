@@ -1,5 +1,5 @@
 // =============================================================================
-//  CompilerOptionsEditor.h - RIDE's Compiler Options dialog as a panel: one tab per
+//  CompilerOptionsEditor.h - the Compiler Options dialog as a panel: one tab per
 //  toolchain.json compilerOptions tab, a control per option (check box, choice, text;
 //  a list's box one entry per line), the configuration edited chosen above, an option
 //  that means nothing for the target greyed with the reason as its tip, the command
@@ -162,7 +162,7 @@ namespace Gride { namespace UI {
         void SetTarget(Target t)
         {
             target = t;
-            targetLabel->Text = "Target: " + RideToolchain::Arch(t) + " (" + TargetInfo::Name(t) + ")";
+            targetLabel->Text = "Target: " + ToolchainRules::Arch(t) + " (" + TargetInfo::Name(t) + ")";
             Push();
         }
 
@@ -204,7 +204,7 @@ namespace Gride { namespace UI {
                 else if (pick != nullptr) { pick->SelectedItem = value; if (pick->SelectedIndex < 0 && pick->Items->Count > 0) pick->SelectedIndex = 0; }
                 else if (field != nullptr) field->Text = field->Multiline ? CompilerOptionStore::AsLines(value) : value;
                 String^ why;
-                bool usable = RideToolchain::OptionAvailable(pair.Key, target, why);
+                bool usable = ToolchainRules::OptionAvailable(pair.Key, target, why);
                 CompilerOptionDefinition^ o = ToolchainDefinitions::Current->CompilerOption(pair.Key);
                 String^ tip = readOnly ? "Read from the project - GRIDE does not change it" : usable ? (o == nullptr ? String::Empty : o->Hint) : "Unavailable: " + why;
                 if (ccs != nullptr && usable) tip = CcsTip(pair.Key) + (tip->Length > 0 ? "\n" + tip : String::Empty);
@@ -246,7 +246,7 @@ namespace Gride { namespace UI {
             return "Changed in GRIDE, kept beside the project (.gride\\edits.json) - the CCS project says " + (said->Length == 0 ? "nothing" : "\"" + said + "\"") + "; Back to CCS takes its value again";
         }
 
-        // the tab's compiler and the flags it would be given (RIDE's preview line)
+        // the tab's compiler and the flags it would be given (the preview line)
         void ShowPreview()
         {
             if (tabs->SelectedTab == nullptr) { preview->Text = String::Empty; return; }
@@ -255,13 +255,13 @@ namespace Gride { namespace UI {
             for each (CompilerOptionDefinition^ o in defs->CompilerOptionsOf(tabs->SelectedTab->Text))
             {
                 tool = defs->ToolOfOption(o->Id);
-                if (tool != nullptr && tool->Role != "cCompiler" && o->ToolWord()->Length == 0) continue;   // general.*: cpp11 shows them, as in RIDE
+                if (tool != nullptr && tool->Role != "cCompiler" && o->ToolWord()->Length == 0) continue;   // general.*: cpp11 shows them, as in White
                 if (tool != nullptr) break;
             }
             if (tool == nullptr) tool = defs->ToolByRole("cppCompiler");
             if (tool == nullptr) { preview->Text = String::Empty; return; }
-            String^ archFlag = tool->ArchFlag->Replace("$(Arch)", RideToolchain::Arch(target));
-            String^ flags = RideToolchain::OptionFlags(draft, tool, Config, target);
+            String^ archFlag = tool->ArchFlag->Replace("$(Arch)", ToolchainRules::Arch(target));
+            String^ flags = ToolchainRules::OptionFlags(draft, tool, Config, target);
             preview->Text = (tool->Name + " " + archFlag + " " + flags)->Trim();
         }
 

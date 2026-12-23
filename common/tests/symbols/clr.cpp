@@ -116,6 +116,106 @@ static void EntryPoints()
     Expect(GrideSymbols::EntryPoint::Same(m, s->EntryPoints(gcnew array<String^>{ util, app }, nullptr, "Debug", false)), "asked again, the same marks");
 }
 
+// a made-up list of references: n lines of one file
+static System::Collections::Generic::List<GrideSymbols::Reference^>^ Lines(int n)
+{
+    System::Collections::Generic::List<GrideSymbols::Reference^>^ rows = gcnew System::Collections::Generic::List<GrideSymbols::Reference^>();
+    for (int i = 0; i < n; ++i)
+    {
+        GrideSymbols::Reference^ r = gcnew GrideSymbols::Reference();
+        r->File = "C:\\work\\long.c";
+        r->Line = i + 1;
+        rows->Add(r);
+    }
+    return rows;
+}
+
+// whether a menu's list has its scroll arrows: Windows Forms keeps that to itself, so it is read by name
+static bool Scrolls(System::Windows::Forms::ToolStripDropDown^ list)
+{
+    Reflection::PropertyInfo^ p = System::Windows::Forms::ToolStripDropDownMenu::typeid->GetProperty("RequiresScrollButtons",
+        Reflection::BindingFlags::NonPublic | Reflection::BindingFlags::Instance);
+    return p != nullptr && safe_cast<bool>(p->GetValue(list, nullptr));
+}
+
+// how many handlers a control's MouseWheel holds
+static int WheelHandlers(System::Windows::Forms::Control^ c)
+{
+    Reflection::FieldInfo^ key = System::Windows::Forms::Control::typeid->GetField("EventMouseWheel", Reflection::BindingFlags::NonPublic | Reflection::BindingFlags::Static);
+    Reflection::PropertyInfo^ events = System::ComponentModel::Component::typeid->GetProperty("Events", Reflection::BindingFlags::NonPublic | Reflection::BindingFlags::Instance);
+    if (key == nullptr || events == nullptr) return -1;
+    Delegate^ d = safe_cast<System::ComponentModel::EventHandlerList^>(events->GetValue(c, nullptr))[key->GetValue(nullptr)];
+    return d == nullptr ? 0 : d->GetInvocationList()->Length;
+}
+
+static void Wheel(System::Windows::Forms::ToolStripDropDown^ list, int delta)
+{
+    GrideSymbols::ProjectSymbols::OnMenuWheel(list, gcnew System::Windows::Forms::MouseEventArgs(System::Windows::Forms::MouseButtons::None, 0, 0, 0, delta));
+}
+
+// **A long list of references** (the user, 2026-12-23: one longer than the screen "showed it statically, may show a
+// scroll-able list, showing all the occurences"): every line has its row up to MaxMenuRows, the submenu is held to a
+// part of the screen's height so that it has the menu's scroll arrows, and the mouse wheel moves it - as far as its
+// ends, and not at all where the list fits. The list is given a handle and laid out; it is never shown.
+static void LongList()
+{
+    System::Windows::Forms::ToolStripMenuItem^ menu = gcnew System::Windows::Forms::ToolStripMenuItem("References");
+    GrideSymbols::ProjectSymbols::FillMenu(menu, Lines(500), "long: 500 lines in 1 file", nullptr);
+    System::Windows::Forms::ToolStripItemCollection^ rows = menu->DropDownItems;
+    int enabled = 0;
+    for each (System::Windows::Forms::ToolStripItem^ i in rows) if (i->Enabled) ++enabled;
+    Expect(rows->Count == 500 && enabled == 500 && rows[499]->Text == "long.c   line 500", "500 lines: " + enabled + " rows, the last " + rows[rows->Count - 1]->Text);
+
+    System::Windows::Forms::ToolStripDropDown^ list = menu->DropDown;
+    int screen = System::Windows::Forms::Screen::FromPoint(System::Windows::Forms::Cursor::Position)->WorkingArea.Height;
+    System::Drawing::Size most = list->MaximumSize;
+    Expect(most.Width == 0 && most.Height > 0 && most.Height < screen, "the list is held to " + most.Height + " of the screen's " + screen + " pixels");
+    IntPtr h = list->Handle;
+    list->PerformLayout();
+    Expect(!list->Visible && list->Height > 0 && list->Height <= most.Height && Scrolls(list), "laid out it is " + list->Height + " high, with the menu's scroll arrows");
+
+    // the wheel: Windows' count of rows a notch, back again, and no further than the top
+    int row = rows[1]->Bounds.Top - rows[0]->Bounds.Top, top = rows[0]->Bounds.Top;
+    int lines = System::Windows::Forms::SystemInformation::MouseWheelScrollLines;
+    if (lines < 1 || lines > 20) lines = 3;
+    Wheel(list, -120);
+    Expect(row > 0 && rows[0]->Bounds.Top == top - lines * row, "a notch of the wheel moves it " + lines + " rows: the first row from " + top + " to " + rows[0]->Bounds.Top);
+    Wheel(list, 120);
+    int back = rows[0]->Bounds.Top;
+    Wheel(list, 120);
+    Expect(back == top && rows[0]->Bounds.Top == top, "a notch back and it is at the top, where another leaves it");
+    // a touchpad's parts of a notch add up to rows
+    for (int i = 0; i < 12; ++i) Wheel(list, -10);
+    Expect(rows[0]->Bounds.Top == top - lines * row, "twelve twelfths of a notch, one after another, are a notch: " + rows[0]->Bounds.Top);
+
+    // the same parent filled again: at its top again, the wheel's handler there once; and the wheel stops at the end
+    GrideSymbols::ProjectSymbols::FillMenu(menu, Lines(100), "long: 100 lines in 1 file", nullptr);
+    list->PerformLayout();
+    Expect(WheelHandlers(list) == 1, "filled twice, the list holds the wheel's handler once: " + WheelHandlers(list));
+    Expect(rows->Count == 100 && rows[0]->Bounds.Top == top && Scrolls(list), "filled again it starts at its top: " + rows[0]->Bounds.Top);
+    for (int i = 0; i < 100; ++i) Wheel(list, -120);
+    System::Drawing::Rectangle seen = list->DisplayRectangle, last = rows[99]->Bounds;
+    Expect(last.Top >= seen.Top && last.Bottom <= seen.Bottom && last.Bottom > seen.Bottom - 2 * row,
+           "the wheel stops at the end, the last row the lowest in sight: " + last.Top + " to " + last.Bottom + " of " + seen.Top + " to " + seen.Bottom);
+
+    // a list that fits has no arrows and the wheel leaves it alone
+    GrideSymbols::ProjectSymbols::FillMenu(menu, Lines(5), "long: 5 lines in 1 file", nullptr);
+    list->PerformLayout();
+    int still = rows[0]->Bounds.Top;
+    Wheel(list, -120);
+    Expect(rows->Count == 5 && !Scrolls(list) && rows[0]->Bounds.Top == still && list->Height < most.Height, "5 lines: no arrows, and the wheel moves nothing");
+
+    // more than MaxMenuRows: the rest in one greyed line; and filled in a moment (a row at a time laid out, 2,000 rows
+    // took over a minute)
+    System::Diagnostics::Stopwatch^ time = System::Diagnostics::Stopwatch::StartNew();
+    GrideSymbols::ProjectSymbols::FillMenu(menu, Lines(2100), "long: 2100 lines in 1 file", nullptr);
+    long long ms = time->ElapsedMilliseconds;
+    Expect(GrideSymbols::ProjectSymbols::MaxMenuRows == 2000 && rows->Count == 2001 && rows[1999]->Enabled && rows[1999]->Text == "long.c   line 2000" &&
+           !rows[2000]->Enabled && rows[2000]->Text == "... and 100 more lines", "2,100 lines: 2,000 rows and \"" + rows[rows->Count - 1]->Text + "\", greyed");
+    Expect(ms < 5000, "and filled in " + ms + " ms");
+    delete menu;
+}
+
 int main(array<String^>^)
 {
     String^ dir = IO::Path::GetFullPath("cases");
@@ -235,6 +335,7 @@ int main(array<String^>^)
         String^ t = "int main(void) { return 0; }";
         Expect(!s->GoToDefinition(t, t->IndexOf("return") + 2, calc, f, l, c, why) && why->Contains("keyword"), "F12 on return: " + why);
     }
+    LongList();
     EntryPoints();
     Console::WriteLine(failures == 0 ? "clr: as expected" : "clr: " + failures + " failed");
     return failures == 0 ? 0 : 1;

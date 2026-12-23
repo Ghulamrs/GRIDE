@@ -7,13 +7,13 @@
 //  Then:                       link (LINK / LNK6x / ld) objects + libs (+RTS6747)
 //  Incremental: a file is rebuilt only when it, a project header, or the
 //  build settings changed since its object file was made.
-//  RIDE's rules: a part per compiler with its "$ group (compiler)" line, a
+//  The build's rules: a part per compiler with its "$ group (compiler)" line, a
 //  Shalimar program compiled as one, a Windows Debug build's CodeView written
 //  by the compilers for GRIDE's masm and link /DEBUG (clang and Microsoft's
 //  link.exe /DEBUG for one that cannot), GRIDE's C runtime or Microsoft's on
 //  the Windows link, the C6747 program through asm6x and lnk6x
 //  against RTS6x, the environment the compilers read, Visual Studio's folders
-//  found without cmd.exe, the native question, and RIDE's refusals.
+//  found without cmd.exe, the native question, and the refusals.
 // ============================================================================
 #include "../Toolchain/Toolchain.h"
 #include "../../../common/compile/clr/Block.h"      // the bridge to compile.dll, which Black and Grey share
@@ -32,10 +32,10 @@ namespace Gride
         property String^ Tool;
     };
 
-    // The shapes a tool's lines take, read as RIDE's parseDiagnostic reads a build's output
+    // The shapes a tool's lines take, read as White's parseDiagnostic reads a build's output
     // (compile.cpp): the toolchain's own pattern first, then the built-in ones - GNU's
     // file:line:col: error: message (c90, cpp11), MSVC's and MASM's file(line,col): error CODE:,
-    // TI's "file", line N: error, asm6x's "file", ERROR! at line N:, LINK's, RIDE's masm's
+    // TI's "file", line N: error, asm6x's "file", ERROR! at line N:, LINK's, GRIDE's masm's
     // file: line N: message - then shalimar's one diagnostic "Error: line N: message", which names
     // no file and is filed under the source being compiled, and c90's two-line preprocessor
     // diagnostic (the directive line, then a caret line carrying the message; the column is where
@@ -67,7 +67,7 @@ namespace Gride
                 gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+):(?<line>\d+):(?:(?<col>\d+):)?\s*(?<sev>fatal error|error|warning|note)\s*:\s*(?<msg>.*)$)RX", o),
                 // LINK : fatal error LNK1104: cannot open file 'x.lib'   (the blanks before the colon go to the file, trimmed after)
                 gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]*):\s*(?<sev>fatal error|error|warning)\s+(?<code>[A-Za-z]+\d+)\s*:\s*(?<msg>.*)$)RX", o),
-                // RIDE's masm:   bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's   a.s: line 4: warning: the constant ...
+                // GRIDE's masm:   bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's   a.s: line 4: warning: the constant ...
                 gcnew Regex(R"RX(^(?>\s*)(?<file>(?:[A-Za-z]:)?[^:]+\.(?:s|asm)):\s+line\s+(?<line>\d+):\s*(?:(?<sev>warning|error):\s*)?(?<msg>.*)$)RX", o),
                 // error: something / warning #10247-D: something
                 gcnew Regex(R"RX(^(?>\s*>*\s*)(?<sev>fatal error|error|warning)\s*(?<code>#?[\w-]*)\s*:\s*(?<msg>.*)$)RX", o)
@@ -170,10 +170,10 @@ namespace Gride
             return b;
         }
 
-        // A line naming a place with no severity word, for a double-click or Enter on the Output pane (RIDE's whereIs_),
+        // A line naming a place with no severity word, for a double-click or Enter on the Output pane (White's whereIs_),
         // is read by UI\ListText.h's OutputPlace (WP2.10, I12), which a console harness tests.
 
-        // RIDE's reading of one line of a tool's output, every rule in RIDE's order; previous is the
+        // White's reading of one line of a tool's output, every rule in White's order; previous is the
         // line before (the caret rule), source the file being compiled (shalimar's rule), toolName the
         // tool's own name (its own lines)
         BuildMessage^ ParseIn(String^ line, Regex^ customRegex, String^ baseDir, String^ previous, String^ source, String^ toolName)
@@ -289,14 +289,14 @@ namespace Gride
         property int Errors;
         property int Warnings;
         property TimeSpan Elapsed;
-        property BuildMessage^ FirstError;      // where RIDE puts the caret after a failed build: the first error
+        property BuildMessage^ FirstError;      // where the caret goes after a failed build: the first error
         property bool Native;                   // built again with the vendor's assembler and linker, as the native question asked
         property bool DryRun;                   // a dry run: nothing was built, nothing is to follow it
     };
 
-    // The build, by RIDE's rules (ride-port\RIDE-conventions.md 4.3-4.7): a part per compiler, a Shalimar
+    // The build, by White's rules: a part per compiler, a Shalimar
     // program compiled as one, a Debug build's CodeView through clang and Microsoft's link.exe /DEBUG,
-    // the C6747 program through asm6x and lnk6x against RTS6x with RIDE's own linker command file, the
+    // the C6747 program through asm6x and lnk6x against RTS6x with GRIDE's own linker command file, the
     // environment the compilers read, Visual Studio's INCLUDE / LIB / PATH found without cmd.exe, the
     // native question, and the refusals (another machine's target only reaches assembly; a folder that
     // cannot be written to). Every tool, name and argument comes from the settings' entries, which come
@@ -309,7 +309,7 @@ namespace Gride
 
         // For BuildAction::CompileFile: the one file to compile (full path).
         property String^ SingleFile;
-        // who answers the native question (RIDE's askNative), on the window's thread; nullptr: nothing here
+        // who answers the native question (White's askNative), on the window's thread; nullptr: nothing here
         // can ask, and the build stands
         property Func<String^, bool>^ Asker;
         // Build > Dry Run: Execute writes the build's commands and runs none (ExecuteDry)
@@ -335,7 +335,7 @@ namespace Gride
             failedStep = String::Empty;
             optionStore = project->OptionStore();
             names = NamesOf();
-            clSettingsSaid = false; rideHeadersSaid = false; noCrtList = false;
+            clSettingsSaid = false; installHeadersSaid = false; noCrtList = false;
             clangChecked = false; clangMissing = false;
             ownPdb = false; crtLibs = nullptr; crtChosen = String::Empty;
             planning = nullptr;
@@ -383,14 +383,14 @@ namespace Gride
             return own;
         }
 
-        // RIDE's configuration: Debug unless the name says Release
+        // the configuration: Debug unless the name says Release
         static bool IsDebugConfig(String^ name)
         {
             return name == nullptr || name->IndexOf("release", StringComparison::OrdinalIgnoreCase) < 0;
         }
 
-        // RIDE's refusal before any tool runs: the program's folder must take a file (a probe written and
-        // removed); nullptr when it does, else RIDE's sentence
+        // the refusal before any tool runs: the program's folder must take a file (a probe written and
+        // removed); nullptr when it does, else the sentence
         static String^ Unwritable(String^ dir)
         {
             try
@@ -474,7 +474,7 @@ namespace Gride
         {
             TargetInfo^ t = TargetInfo::Get(p->TargetValue);
             String^ exe = OutputFileOf(p);
-            // RIDE's whyNotRun before a run of another machine's target
+            // White's whyNotRun before a run of another machine's target
             if (!t->RunsHere && t->CrossOnly)
             {
                 out->Invoke(String::Format("error: {0}", TargetInfo::WhyNotRun(p->TargetValue)));
@@ -559,7 +559,7 @@ namespace Gride
         }
 
         // the printed name of a tool: the file's name for it while the entry runs one of its programs
-        // (link.exe is "link" as RIDE's linker and "link.exe" as Microsoft's), else the program's own
+        // (link.exe is "link" as GRIDE's linker and "link.exe" as Microsoft's), else the program's own
         static String^ ToolName(ToolDefinition^ t)
         {
             if (t == nullptr) return String::Empty;
@@ -593,7 +593,7 @@ namespace Gride
         String^ currentDir;
         String^ currentSource;      // the file being compiled (shalimar's diagnostic names none)
         String^ previousLine;       // the line before (c90's preprocessor caret)
-        // RIDE's rules
+        // the build's rules
         List<String^>^ lines;       // the build's output, which the native question looks through
         String^ failedStep;         // compile / assemble / link: where the build failed
         bool placedError;           // an error naming a file and a line was seen: a fault in the source
@@ -609,13 +609,13 @@ namespace Gride
         String^ lastPart;           // the part whose "$ group (compiler)" line was said last
         String^ envAssembler;       // what C90_AS ... name (worked out once a build)
         String^ envLinker;
-        CompilerOptionStore^ optionStore;   // the project's Compiler Options (RIDE's options.cpp)
+        CompilerOptionStore^ optionStore;   // the project's Compiler Options (White's options.cpp)
         NamedPaths^ names;                  // what the project's lists, the shared lists and the defines may name
         String^ tiRuntimeDir;       // TI's lib, when the C6747 links against TI's runtime (the link's $(RuntimeDir))
-        String^ tiExtraDir;         // the second directory TI's runtime is looked for in (RIDE's tilib)
+        String^ tiExtraDir;         // the second directory TI's runtime is looked for in (White's tilib)
         bool romModelForTi;         // TI's linker given --rom_model where the project names no model
         bool clSettingsSaid;        // a Visual Studio project's own settings for cl were named (once a build)
-        bool rideHeadersSaid;       // an installation header directory kept from cl was named (once)
+        bool installHeadersSaid;    // an installation header directory kept from cl was named (once)
         bool noCrtList;             // every object cl's: they name their own C runtime, no CRT list is added
         bool ownPdb;                // every compiled file wrote its own CodeView: GRIDE's link /DEBUG writes the PDB
         String^ crtLibs;            // the link's $(CrtLibs) once the Windows C runtime is chosen (ChooseCrt); nullptr before
@@ -1002,7 +1002,7 @@ namespace Gride
         bool Clean()
         {
             if (!Directory::Exists(outDir)) { Out("Nothing to clean."); return true; }
-            // a CCS project's program goes to the temporary directory (RIDE's ride-ccs-<name>), which Clean may empty too
+            // a CCS project's program goes to the temporary directory (gride-ccs-<name>), which Clean may empty too
             bool ccsScratch = project->IsCcs && PathUtil::IsStrictlyUnder(GrideProject::CcsBuildRoot(project->Name, project->Ccs->Dir), outDir);
             if (!PathUtil::IsStrictlyUnder(projectDir, outDir) && !ccsScratch)
             {
@@ -1092,7 +1092,7 @@ namespace Gride
         ToolDefinition^ LinkerFor(bool codeView)
         {
             if (native && Usable(target->NativeLinkerId) != nullptr) return settings->GetTool(target->NativeLinkerId);
-            // on the emulated target TI's lnk6x stands in for a linker that is not there (RIDE's tilinker, TI's bin)
+            // on the emulated target TI's lnk6x stands in for a linker that is not there (White's tilinker, TI's bin)
             if (target->Emulated && Usable(target->LinkerId) == nullptr && Usable(target->NativeLinkerId) != nullptr)
             {
                 ToolDefinition^ ti = settings->GetTool(target->NativeLinkerId);
@@ -1141,7 +1141,7 @@ namespace Gride
                 if (named != nullptr) for each (String^ k in named->KeyNames) n->Add(k, named->GetString(k, String::Empty));
             }
             catch (Exception^) { /* an unreadable file: its other keys say so where they are read */ }
-            String^ root = IdeSettingsPaths::RideRootDir();
+            String^ root = IdeSettingsPaths::InstallRootDir();
             if (root == nullptr) root = AppDomain::CurrentDomain->BaseDirectory;
             InstallationEntry^ inst = ToolchainFile::Current->Installation;
             n->AddFolder("ProjectDir", projectDir);
@@ -1149,9 +1149,9 @@ namespace Gride
             n->Add("Config", IsDebugConfig(config->Name) ? Str("Debug") : Str("Release"));
             n->Add("Arch", target->Arch);
             n->AddFolder("GrideRoot", root);
-            if (!String::IsNullOrWhiteSpace(IdeSettingsPaths::RideIncludeDir)) n->AddFolder("GrideInclude", PathUtil::Resolve(root, IdeSettingsPaths::RideIncludeDir));
+            if (!String::IsNullOrWhiteSpace(IdeSettingsPaths::InstallationIncludeDir)) n->AddFolder("GrideInclude", PathUtil::Resolve(root, IdeSettingsPaths::InstallationIncludeDir));
             n->AddFolder("GrideInclude", Path::Combine(root, inst->IncludeDir));
-            if (!String::IsNullOrWhiteSpace(IdeSettingsPaths::RideLibDir)) n->AddFolder("GrideLib", PathUtil::Resolve(root, IdeSettingsPaths::RideLibDir));
+            if (!String::IsNullOrWhiteSpace(IdeSettingsPaths::InstallationLibDir)) n->AddFolder("GrideLib", PathUtil::Resolve(root, IdeSettingsPaths::InstallationLibDir));
             n->AddFolder("GrideLib", Path::Combine(root, inst->LibDir));
             for each (LibraryEntry^ l in ToolchainFile::Current->Libraries) n->AddFolder(l->Id, IdeSettingsPaths::FindLibraryDir(l));
             return n;
@@ -1172,7 +1172,7 @@ namespace Gride
             return false;
         }
 
-        // the defines, each after the tool's switch as RIDE's options.cpp writes them (quoted()): one holding a space,
+        // the defines, each after the tool's switch as White's options.cpp writes them (quoted()): one holding a space,
         // a tab or a quote is quoted whole, an inner quote escaped, so a CCS project's "GREETING=hi there" reaches the
         // compiler as one argument (-D"GREETING=hi there"); -DNAME and -DNAME=1 as they are - the Compiler Options' rule
         static String^ DefineArgument(String^ d) { return CompilerOptionRules::Argument(d->Trim()); }
@@ -1194,14 +1194,14 @@ namespace Gride
             ToolEntry^ e = ToolchainFile::Current->Tool(tool->Definition);
             bool debug = IsDebugConfig(config->Name);
             String^ configFlags = ConfigFlags(tool);
-            // the project's include folders, then the installation's a compiler is given (RIDE's includeFlags:
+            // the project's include folders, then the installation's a compiler is given (White's includeFlags:
             // lib for c90, include for cpp11; none for shalimar, which takes no -I)
             List<String^>^ includeDirs = gcnew List<String^>(project->IncludePaths);
             includeDirs->AddRange(config->IncludePathsHere);
             includeDirs->AddRange(settings->SharedIncludes);
             includeDirs->AddRange(IdeSettingsPaths::InstallIncludeDirs(e));
             includeDirs = names->ExpandAll(includeDirs);
-            // the machine's own compiler (cl) reads Visual Studio's INCLUDE: RIDE's header directories would stand in front of it
+            // the machine's own compiler (cl) reads Visual Studio's INCLUDE: the installation's header directories would stand in front of it
             if (IsHostCompiler(tool)) KeepInstallHeadersFrom(includeDirs);
             String^ includes = JoinSwitch(tool->IncludeSwitch, includeDirs, true);
             String^ defines = JoinDefines(tool->DefineSwitch, names->ExpandAll(config->Defines));
@@ -1325,7 +1325,7 @@ namespace Gride
             bool debug = IsDebugConfig(config->Name);
             // a compiler writing its own CodeView keeps -g with no clang to carry it
             bool clangCompiler = (e->Role == "cCompiler" || e->Role == "cppCompiler" || e->Role == "shalimarCompiler") && !OwnCodeView(tool);
-            // RIDE's Compiler Options: a compiler listing options takes the project's (the defaults where it set none)
+            // the Compiler Options: a compiler listing options takes the project's (the defaults where it set none)
             if (CompilerOptionRules::Governs(e))
             {
                 String^ chosen = CompilerOptionRules::Flags(optionStore, e, debug ? "Debug" : "Release", target->Entry, names);
@@ -1337,7 +1337,7 @@ namespace Gride
             return flags;
         }
 
-        // the compiler's assembler spelling (RIDE's assemblerFlag, the compiler's asmSyntaxFlags): ownCodeView's
+        // the compiler's assembler spelling (White's assemblerFlag, the compiler's asmSyntaxFlags): ownCodeView's
         // for a Debug build of a compiler writing its own CodeView, codeview's for one carrying CodeView through
         // clang, assemblerNamed's for the host target when an assembler is named, else none
         String^ AsmSyntaxFlag(ToolDefinition^ compiler, bool codeView)
@@ -1455,7 +1455,7 @@ namespace Gride
             return env;
         }
 
-        // the environment RIDE sets before a compiler runs (prepareFor): each compiler's *_AS and *_LD
+        // the environment set before a compiler runs (White's prepareFor): each compiler's *_AS and *_LD
         // name the project's assembler and linker - empty for a Debug build carrying CodeView, which clang
         // and link.exe take; the variables are the compilers' own (toolchain.json's environment)
         List<String^>^ CompileEnvironment(ToolDefinition^ compiler, bool codeView)
@@ -1677,7 +1677,7 @@ namespace Gride
         }
 
         // the build's compile steps in project order (single: the one file of Compile File, which a
-        // Shalimar file takes alone); nullptr with RIDE's refusal when the project's toolchain word names a
+        // Shalimar file takes alone); nullptr with the refusal when the project's toolchain word names a
         // compiler that does not take a file
         List<Unit^>^ Units(Dictionary<String^, String^>^ stems, String^ single, String^% refusal, String^% refusedFile)
         {
@@ -1698,12 +1698,12 @@ namespace Gride
                 if (project->TakesCAsCpp(src, settings->TreatCAsCpp)) ext = ".cpp";      // Treat .c as .cpp: the C++ compiler's
                 String^ why;
                 String^ compilerId = TargetInfo::CompilerFor(ext, settings, project->ToolchainFor(src), why);
-                if (compilerId == nullptr && why->Length > 0) { refusal = why; refusedFile = src; return nullptr; }   // RIDE's refusal
+                if (compilerId == nullptr && why->Length > 0) { refusal = why; refusedFile = src; return nullptr; }   // the refusal
                 if (compilerId == nullptr && !TargetInfo::IsAssemblySource(ext)) continue;
                 if (config->Excludes(src)) continue;                 // excluded in this configuration (a CCS project's sourceEntries)
                 if (compilerId != nullptr && target->Emulated && String::Equals(ToolIds::RoleOfCompiler(compilerId), "hostCompiler"))
                 {
-                    // RIDE's whyNotRun: the machine's own compiler builds for the machine it is on
+                    // White's whyNotRun: the machine's own compiler builds for the machine it is on
                     refusal = String::Format("{0} has no {1} target - it is c90's, cpp11's and shalimar's", ToolWords::WordOfTool(compilerId) == "msvc" ? Str("cl") : ToolWords::WordOfTool(compilerId), target->Arch);
                     refusedFile = src;
                     return nullptr;
@@ -1762,7 +1762,7 @@ namespace Gride
             return MakeStem(Path::GetFileNameWithoutExtension(exePath), used);
         }
 
-        // RIDE's parts: the files one compiler takes go together, the compilers in the order they first appear
+        // the parts: the files one compiler takes go together, the compilers in the order they first appear
         static List<Unit^>^ InParts(List<Unit^>^ units)
         {
             List<String^>^ order = gcnew List<String^>();
@@ -1815,14 +1815,14 @@ namespace Gride
 
             List<String^>^ names = gcnew List<String^>();
             for each (String^ s in u->Sources) names->Add(Path::GetFileName(s));
-            // a Debug build of compiled code on a target carrying CodeView (RIDE's debugsWithCodeView) through clang -
+            // a Debug build of compiled code on a target carrying CodeView (White's debugsWithCodeView) through clang -
             // not for a compiler writing its own CodeView, which GRIDE's masm carries
             bool codeView = !isAsm && IsDebugConfig(config->Name) && target->CodeView && !OwnCodeView(settings->GetTool(u->CompilerId)) && !NoClang();
             if (!isAsm)
             {
                 ToolDefinition^ compiler = RequireTool(u->CompilerId);
                 if (compiler == nullptr) return StepResult::Failed;
-                // RIDE's "$ group (compiler)" line as each part starts; the project is GRIDE 2.0's one group
+                // the "$ group (compiler)" line as each part starts; the project is GRIDE 2.0's one group
                 String^ word = ToolWords::WordOfTool(u->CompilerId);
                 String^ part = String::Format("{0} ({1})", project->Name, String::Equals(word, ToolWords::Auto) ? ToolName(compiler) : word);
                 if (u->WritesObject) part = String::Format("{0} ({1})", project->Name, FileToolName(compiler));     // the compiler's own name (cl)
@@ -2085,7 +2085,7 @@ namespace Gride
 
         bool DoBuild(bool rebuild)
         {
-            // RIDE refuses a build whose program could not be written where it would go, before anything runs
+            // a build whose program could not be written where it would go is refused, before anything runs
             for each (String^ dir in gcnew array<String^>{ outDir, objDir })
             {
                 String^ why = dry ? nullptr : Unwritable(dir);       // the probe makes the folder: not in a dry run
@@ -2147,7 +2147,7 @@ namespace Gride
 
             if (target->CrossOnly)
             {
-                // another machine's target only reaches assembly here (RIDE's whyNotRun)
+                // another machine's target only reaches assembly here (White's whyNotRun)
                 Out(TargetInfo::WhyNotRun(target->Kind));
                 Out(String::Format("[assembly written to {0} - nothing here assembles or links it]", project->RelativePath(objDir)));
                 return true;
@@ -2235,26 +2235,26 @@ namespace Gride
             return own;
         }
 
-        // takes the installation's header directories (RIDE's include and lib, named or found) out of a host
+        // takes the installation's header directories (its include and lib, named or found) out of a host
         // compiler's list, and says so once
         void KeepInstallHeadersFrom(List<String^>^ inc)
         {
-            List<String^>^ ride = gcnew List<String^>();
+            List<String^>^ installDirs = gcnew List<String^>();
             for each (String^ role in gcnew array<String^>{ "cCompiler", "cppCompiler" })
-                for each (String^ d in IdeSettingsPaths::InstallIncludeDirs(ToolchainFile::Current->ToolByRole(role))) ride->Add(d);
+                for each (String^ d in IdeSettingsPaths::InstallIncludeDirs(ToolchainFile::Current->ToolByRole(role))) installDirs->Add(d);
             List<String^>^ kept = gcnew List<String^>();
             for (int i = inc->Count - 1; i >= 0; i--)
             {
                 String^ full;
                 try { full = PathUtil::Resolve(projectDir, inc[i]); } catch (Exception^) { continue; }
                 bool theirs = false;
-                for each (String^ d in ride) if (PathUtil::SamePath(full, d)) theirs = true;
+                for each (String^ d in installDirs) if (PathUtil::SamePath(full, d)) theirs = true;
                 if (!theirs) continue;
                 if (!kept->Contains(full)) kept->Insert(0, full);
                 inc->RemoveAt(i);
             }
-            if (kept->Count == 0 || rideHeadersSaid) return;
-            rideHeadersSaid = true;
+            if (kept->Count == 0 || installHeadersSaid) return;
+            installHeadersSaid = true;
             Out(String::Format("[{0} {1} not given to cl: the installation's headers would stand in front of Visual Studio's]", String::Join(" and ", kept), kept->Count == 1 ? Str("is") : Str("are")));
         }
 
@@ -2280,7 +2280,7 @@ namespace Gride
         // ---------------------------------------------------------------- link
         // the project's libraries: a bare name (kernel32.lib) as it is, a path resolved; on a target with a
         // runtime library (RTS6x) every name a project may give it - libc.a, rts6740*, rts6x.lib ... - is
-        // the configuration's file, which is linked when the project names none (RIDE's makeTiProgram)
+        // the configuration's file, which is linked when the project names none (White's makeTiProgram)
         List<String^>^ ProjectLibraries(ToolDefinition^ linker, String^ runtime)
         {
             List<String^>^ libs = gcnew List<String^>();
@@ -2288,7 +2288,7 @@ namespace Gride
             bool runtimeNamed = false;
             List<String^>^ named = gcnew List<String^>(project->Libraries);
             named->AddRange(config->LibrariesHere);
-            if (target->Host) named->AddRange(settings->SharedLibraries);      // RIDE's shared libraries, on every host link
+            if (target->Host) named->AddRange(settings->SharedLibraries);      // the shared libraries, on every host link
             for each (String^ l in named)
             {
                 if (String::IsNullOrWhiteSpace(l)) continue;
@@ -2382,7 +2382,7 @@ namespace Gride
         }
 
         // the configuration's library search paths that are on this machine, as the target's libraryDirFlag
-        // spells them; one that is not is left out, and said when `say` (RIDE's makeTiProgram)
+        // spells them; one that is not is left out, and said when `say` (White's makeTiProgram)
         String^ LibraryDirFlags(bool say)
         {
             StringBuilder^ sb = gcnew StringBuilder();
@@ -2445,9 +2445,9 @@ namespace Gride
             return true;
         }
 
-        // the host link (RIDE's linkRecipe): "$ linking with <linker>", then "[built <program>]"; a Shalimar
+        // the host link (White's linkRecipe): "$ linking with <linker>", then "[built <program>]"; a Shalimar
         // program takes the target's Shalimar runtime library first, the configuration's - the Debug one
-        // carries the program's own session (R09: RIDE's shalimar links it itself; here the objects are linked)
+        // carries the program's own session (R09: in White shalimar links it itself; here the objects are linked)
         bool HostLink(ToolDefinition^ linker, List<String^>^ objs, bool shalimarProgram, bool changed)
         {
             List<String^>^ libs = ProjectLibraries(linker, nullptr);
@@ -2476,17 +2476,17 @@ namespace Gride
             return true;
         }
 
-        // the C6747 program (RIDE's makeTiProgram): lnk6x against RTS6x - the configuration's library for
+        // the C6747 program (White's makeTiProgram): lnk6x against RTS6x - the configuration's library for
         // every name the project gives it, and alone when it names none - the Shalimar runtime's library
         // before it for a Shalimar program (its assembly copied in and assembled here where no library is
-        // packed), the project's linker command files, else RIDE's own written into the object folder
+        // packed), the project's linker command files, else GRIDE's own written into the object folder
         bool TiLink(ToolDefinition^ linker, List<String^>^ objs, List<String^>^ cmdFiles, bool shalimarProgram, bool changed)
         {
             bool debug = IsDebugConfig(config->Name);
             CcsEntry^ cd = ToolchainFile::Current->Ccs;
-            // RTS6x unless TI's own compiler directory is named under Tools (RIDE 5.1): then, or when RTS6x is
-            // not here, TI's runtime from the compiler directory's lib (and the second library directory, RIDE's
-            // tilib), the exception-handling build where there is one (RIDE's makeTiProgram)
+            // RTS6x unless TI's own compiler directory is named under Tools: then, or when RTS6x is
+            // not here, TI's runtime from the compiler directory's lib (and the second library directory, White's
+            // tilib), the exception-handling build where there is one (White's makeTiProgram)
             String^ rt = RuntimePath();
             bool tiNamed = TiCompiler::Named();
             bool rts6x = !tiNamed && rt != nullptr;
@@ -2526,7 +2526,7 @@ namespace Gride
                 if (packed != nullptr && File::Exists(packed)) { libs->Remove(packed); libs->Insert(0, packed); }
                 else if (shm != nullptr && !AssembleShalimarRuntime(shm, debug, objs)) return false;
             }
-            // the linker command file: the project's, else the one toolchain.json writes (RIDE's ti-link.cmd)
+            // the linker command file: the project's, else the one toolchain.json writes (ti-link.cmd)
             bool ownCmd = cmdFiles->Count > 0;
             if (!ownCmd && target->Entry != nullptr)
             {
@@ -2602,7 +2602,7 @@ namespace Gride
         }
 
         // ---------------------------------------------------------------- the native question
-        // RIDE's nativeFallbackWanted: a failed build the vendor's tools might make - the project's own
+        // White's nativeFallbackWanted: a failed build the vendor's tools might make - the project's own
         // assembler or linker failed, the compilers named no fault in the source, nothing in the output
         // names an unresolved or duplicate symbol, and the settings say to ask (askNative). Yes builds
         // again with the target's nativeAssembler / nativeLinker; no, or nobody to ask, and the build stands.

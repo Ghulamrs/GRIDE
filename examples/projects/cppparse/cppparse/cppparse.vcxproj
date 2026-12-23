@@ -88,12 +88,5 @@
     <ClInclude Include="analyzer\*.hpp" />
     <ClInclude Include="analyzer\report\*.hpp" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include="..\README.md" />
-    <None Include="..\include\*" />
-    <None Include="..\platform\**\*.h" />
-    <None Include="..\runtime\cppparse_rt.cpp" />
-    <None Include="..\libcpp\iostream.cpp" />
-  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

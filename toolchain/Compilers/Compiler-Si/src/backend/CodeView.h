@@ -2,7 +2,7 @@
 
 // **CodeView, the debug information Microsoft's tools read**: cpp11's CodeView.cpp brought
 // across (review of 2026-10-12) and fed from DebugInfo.h. Written as assembly text for clang's
-// COFF assembler on x86_64-windows; link.exe /DEBUG makes a PDB of it, and cdb and RIDE read that.
+// COFF assembler on x86_64-windows; link.exe /DEBUG makes a PDB of it, and cdb and the IDE read that.
 // `.debug$S` holds the symbols and the line tables - S_OBJNAME and S_COMPILE3; per function
 // S_GPROC32, S_FRAMEPROC, S_REGREL32 off RBP per parameter and local, S_BLOCK32 per block, S_END,
 // then `.cv_linetable`; S_GDATA32 per global - and `.debug$T` the types. The line entries are the

@@ -15,7 +15,7 @@
   },
 
   "installation": {
-    "defaultRoots": ["%ProgramFiles%\\RIDE", "%ProgramFiles(x86)%\\RIDE", "%ProgramW6432%\\RIDE"],
+    "defaultRoots": [],
     "binDir": "bin",
     "markers": ["c90.exe", "cpp11.exe"],
     "includeDir": "include",
@@ -231,8 +231,7 @@
       "lookup": { "env": "C90", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "tested": "1.31" },
-      "interfaces": { "needs": { "c6x-asm": { "1.0": 1, "1.10": 2, "1.11": 3, "1.19": 4 }, "win-asm": { "1.0": 1, "1.31": 2 }, "win-debug": { "1.0": 1, "1.26": 2 } } },
+      "version": { "args": "--version", "tested": "1.32" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {
@@ -293,8 +292,7 @@
       "lookup": { "env": "CPP11", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "min": "1.90", "tested": "2.11" },
-      "interfaces": { "needs": { "c6x-asm": { "1.0": 1, "1.93": 2, "1.94": 3, "2.4": 4 }, "c6x-runtime": { "1.0": 1, "1.71": 2, "1.86": 3 }, "win-asm": { "1.0": 1 }, "win-runtime": { "1.0": 1, "1.86": 2 }, "win-debug": { "1.0": 1, "2.8": 2 } } },
+      "version": { "args": "--version", "min": "1.90", "tested": "2.12" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {
@@ -360,7 +358,6 @@
       "contract": 1,
       "writes": "assembly",
       "version": { "args": "--version", "tested": "1.4" },
-      "interfaces": { "needs": { "c6x-asm": { "1.0": 1 }, "win-asm": { "1.0": 1 } } },
       "outputEncoding": "utf-8",
       "diagnostics": "shalimar",
       "environment": {
@@ -520,7 +517,6 @@
       "lookup": { "env": "", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "version": { "args": "--version", "tested": "1.2" },
-      "interfaces": { "needs": { "win-object": { "1.0": 1 } }, "has": { "win-asm": { "1.0": 1, "1.2": 2 } } },
       "outputEncoding": "utf-8",
       "diagnostics": "masm",
       "environment": {},
@@ -555,7 +551,6 @@
       "lookup": { "env": "", "installDir": "bin", "path": false, "vcvars": false },
       "contract": 1,
       "version": { "args": "--version", "tested": "1.2" },
-      "interfaces": { "has": { "win-object": { "1.0": 1 } } },
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": { "LIB": "the library directories (vcvars64.bat) - read for Microsoft's CRT and a project's own libraries; GRIDE's runtime is named by its paths" },
@@ -718,7 +713,6 @@
       "lookup": { "env": "ASM6X", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "version": { "args": "--version", "tested": "1.10" },
-      "interfaces": { "needs": { "c6x-object": { "1.0": 1 } }, "has": { "c6x-asm": { "1.0": 1, "1.5": 2, "1.6": 3, "1.9": 4 } } },
       "outputEncoding": "utf-8",
       "diagnostics": "ti",
       "environment": {},
@@ -746,8 +740,7 @@
       "words": [],
       "lookup": { "env": "", "installDir": "bin", "path": false, "vcvars": false },
       "contract": 1,
-      "version": { "args": "--version", "tested": "1.16" },
-      "interfaces": { "needs": { "c6x-image": { "1.0": 1, "1.16": 2 }, "c6x-runtime": { "1.0": 1, "1.16": 4 } }, "has": { "c6x-object": { "1.0": 1 } } },
+      "version": { "args": "--version", "tested": "1.17" },
       "outputEncoding": "utf-8",
       "diagnostics": "ti",
       "environment": {},
@@ -791,7 +784,6 @@
       "lookup": { "env": "", "installDir": "bin", "path": false, "vcvars": false },
       "contract": 1,
       "version": { "args": "--version", "tested": "1.0" },
-      "interfaces": { "has": { "c6x-object": { "1.0": 1 } } },
       "outputEncoding": "utf-8",
       "diagnostics": "ti",
       "environment": {},
@@ -850,7 +842,6 @@
       "lookup": { "env": "SIM6747", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "version": { "args": "--version", "tested": "1.18" },
-      "interfaces": { "has": { "c6x-image": { "1.0": 1, "1.18": 2 } } },
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": { "GRIDE_DEBUG_SIM6747": "set by GRIDE for a debugging session, as White sets it" },
@@ -939,7 +930,6 @@
       "lookup": { "env": "GRIDE_DBG", "installDir": "bin", "path": false, "vcvars": false },
       "contract": 1,
       "version": { "args": "--version", "tested": "1.8" },
-      "interfaces": { "has": { "win-debug": { "1.0": 1, "1.7": 2 } } },
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": {},
@@ -1116,41 +1106,6 @@
     }
   },
 
-  "interfaces": {
-    "c6x-asm": {
-      "what": "the C6747 assembly the compilers write and asm6x reads",
-      "levels": { "1": "as first released", "2": "the entries of interrupt functions", "3": "control registers by name (cregister)", "4": "a C name that is also a register's, written ||name||" }
-    },
-    "c6x-object": {
-      "what": "the C6747 object files asm6x writes and lnk6x and ar6x read",
-      "levels": { "1": "as first released" }
-    },
-    "c6x-image": {
-      "what": "the C6747 program lnk6x writes and sim6747 loads",
-      "levels": { "1": "as first released", "2": "a section loaded at one address and run at another, moved by the program's copy table" }
-    },
-    "c6x-runtime": {
-      "what": "what C6747 code and its link ask of RTS6x",
-      "levels": { "1": "as first released", "2": "an unwinder that takes a throw(T...) list", "3": "C99's float functions, sqrtf to fmaf", "4": "copy_in, which moves what a copy table names" }
-    },
-    "win-asm": {
-      "what": "the x64 assembly the compilers write and masm reads",
-      "levels": { "1": "as first released", "2": "the packed SSE2 operations of loops written several elements a turn" }
-    },
-    "win-object": {
-      "what": "the x64 object files masm writes and link reads",
-      "levels": { "1": "as first released" }
-    },
-    "win-runtime": {
-      "what": "what Windows code asks of grt",
-      "levels": { "1": "as first released", "2": "C99's float functions, sqrtf to fmaf" }
-    },
-    "win-debug": {
-      "what": "the debug information of a Windows program that gride-dbg reads",
-      "levels": { "1": "as first released", "2": "a local kept in a register at -O1 and -O2" }
-    }
-  },
-
   "libraries": {
     "rts6x": {
       "name": "RTS6x",
@@ -1161,7 +1116,6 @@
       "directoryEnv": "RTS6X",
       "marker": "rts6x.lib",
       "version": { "name": "RTS6x", "file": "rts6x.lib" },
-      "interfaces": { "has": { "c6x-runtime": { "1.0": 1, "1.5": 2, "1.9": 3, "1.13": 4 } } },
       "files": { "Debug": "rts6xd.lib", "Release": "rts6x.lib" },
       "aliases": ["libc.a", "rts6740*", "rts6747.lib", "rts6x.lib", "rts6xd.lib"],
       "when": "always"
@@ -1242,7 +1196,6 @@
       "directoryEnv": "GRT",
       "marker": "grtc.lib",
       "version": { "name": "grt", "file": "grtc.lib" },
-      "interfaces": { "has": { "win-runtime": { "1.0": 1, "1.2": 2 } } },
       "files": { "Debug": "grtstartd.lib grtcompatd.lib grtcxxd.lib grtcd.lib grtwind.lib kernel32.lib", "Release": "grtstart.lib grtcompat.lib grtcxx.lib grtc.lib grtwin.lib kernel32.lib" },
       "aliases": ["grtstart.lib", "grtcompat.lib", "grtcxx.lib", "grtc.lib", "grtwin.lib", "grtstartd.lib", "grtcompatd.lib", "grtcxxd.lib", "grtcd.lib", "grtwind.lib"],
       "when": "always"

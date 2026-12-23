@@ -1,16 +1,16 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - RIDE's Compiler Options (options.cpp), ported from GRIDEd's
-//  CompilerOptions.h and RideToolchain's OptionFlags
+//  GRIDE 2.0 - the Compiler Options (White's options.cpp), ported from GRIDEd's
+//  CompilerOptions.h and its OptionFlags
 //  CompilerOptionStore : one value per option id and configuration, kept only
 //                        where it differs from the definition's default, so an
 //                        untouched project's file is unchanged; a .pro carries
-//                        it as RIDE writes it - "options": { "debug": {...},
+//                        it as White writes it - "options": { "debug": {...},
 //                        "release": {...} } - and the settings carry the store a
 //                        new project starts with
 //  CompilerOptionRules : what a store becomes for a compiler and a target - the
 //                        flags in the order the tool's options list them, the
-//                        availability with RIDE's sentences, the environment
+//                        availability with its sentences, the environment
 //  The table itself (ids, tabs, controls, defaults, flags) is toolchain.json's
 //  compilerOptions section; no flag of it is in the code.
 // ============================================================================
@@ -25,12 +25,12 @@ namespace Gride
 
         static array<String^>^ Configurations() { return gcnew array<String^>{ "Debug", "Release" }; }
 
-        // RIDE's two configurations, however a caller spells them (a name saying Release is Release)
+        // the two configurations, however a caller spells them (a name saying Release is Release)
         static String^ Canon(String^ config)
         {
             return config != nullptr && config->IndexOf("release", StringComparison::OrdinalIgnoreCase) >= 0 ? Str("Release") : Str("Debug");
         }
-        static String^ RideName(String^ config) { return Canon(config)->ToLowerInvariant(); }
+        static String^ ConfigKey(String^ config) { return Canon(config)->ToLowerInvariant(); }
 
         // the definition's default for a configuration; "" for an option the file does not know
         static String^ DefaultValue(String^ config, String^ id)
@@ -48,7 +48,7 @@ namespace Gride
             return DefaultValue(config, id);
         }
 
-        // a value equal to the default is not kept, as RIDE's set
+        // a value equal to the default is not kept, as White's set
         void Set(String^ config, String^ id, String^ value)
         {
             String^ c = Canon(config);
@@ -74,7 +74,7 @@ namespace Gride
             }
         }
 
-        // the form a .pro and the settings keep: RIDE's lowercase configuration names, the differences
+        // the form a .pro and the settings keep: the lowercase configuration names, the differences
         // only; nullptr when there are none (so nothing is written)
         Dictionary<String^, Dictionary<String^, String^>^>^ ToData()
         {
@@ -84,12 +84,12 @@ namespace Gride
             {
                 Dictionary<String^, String^>^ one;
                 if (!values->TryGetValue(c, one) || one->Count == 0) continue;
-                r[RideName(c)] = gcnew Dictionary<String^, String^>(one);
+                r[ConfigKey(c)] = gcnew Dictionary<String^, String^>(one);
             }
             return r;
         }
 
-        // either spelling of a configuration reads; an id the definitions do not know is left out (RIDE's fromJson)
+        // either spelling of a configuration reads; an id the definitions do not know is left out (White's fromJson)
         static CompilerOptionStore^ FromData(Dictionary<String^, Dictionary<String^, String^>^>^ data)
         {
             CompilerOptionStore^ s = gcnew CompilerOptionStore();
@@ -118,7 +118,7 @@ namespace Gride
             for each (KeyValuePair<String^, Dictionary<String^, String^>^> kv in c->values) values[kv.Key] = kv.Value;
         }
 
-        // the entries of a text option: ';' between them, blanks trimmed, empty ones dropped (RIDE's entries);
+        // the entries of a text option: ';' between them, blanks trimmed, empty ones dropped (White's entries);
         // a line break separates them too - the dialog's box has one entry per line
         static List<String^>^ Entries(String^ list)
         {
@@ -133,7 +133,7 @@ namespace Gride
         }
 
         // a list's value as the dialog's box shows it, one entry per line; and the box's lines back into
-        // the value the files keep, ';' between the entries as RIDE reads them (an older settings.json reads as it is)
+        // the value the files keep, ';' between the entries as White reads them (an older settings.json reads as it is)
         static String^ AsLines(String^ list) { return String::Join("\r\n", Entries(list)); }
         static String^ FromLines(String^ text) { return String::Join(";", Entries(text)); }
 
@@ -141,7 +141,7 @@ namespace Gride
         Dictionary<String^, Dictionary<String^, String^>^>^ values;
     };
 
-    // RIDE's options::flags, available, environment, on the file's table and a target of the file
+    // White's options::flags, available, environment, on the file's table and a target of the file
     public ref class CompilerOptionRules abstract sealed
     {
     public:
@@ -201,7 +201,7 @@ namespace Gride
             return String::Join(" ", out);
         }
 
-        // a define (any one entry of a list) as one argument, as RIDE's options.cpp writes it: as it is, unless it
+        // a define (any one entry of a list) as one argument, as White's options.cpp writes it: as it is, unless it
         // holds a space, a tab or a quote - then in quotes, a quote inside escaped as \" and the backslashes in front
         // of a quote, or of the closing one, doubled, as the C runtime splits a command line:
         // MSG="hi there" -> "MSG=\"hi there\""
@@ -219,7 +219,7 @@ namespace Gride
             return sb->Append(L'\\', 2 * slashes)->Append(L'"')->ToString();
         }
 
-        // NAME=value for every option of the tool that names a variable (RIDE's CPP11_DECLINES: 1 when asked for, empty otherwise)
+        // NAME=value for every option of the tool that names a variable (cpp11's CPP11_DECLINES: 1 when asked for, empty otherwise)
         static List<String^>^ Environment(CompilerOptionStore^ store, ToolEntry^ tool, String^ config)
         {
             List<String^>^ r = gcnew List<String^>();

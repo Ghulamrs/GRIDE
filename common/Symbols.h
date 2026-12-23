@@ -340,7 +340,51 @@ namespace GrideSymbols {
             return rows;
         }
 
-        literal int MaxMenuRows = 300;     // more: the rest said in one line, the menu stays one screen's scroll
+        literal int MaxMenuRows = 2000;    // more than any name has in practice: the rest is said in one line
+
+        // **A long list of references scrolls** (the user, 2026-12-23: a list longer than the screen "showed it
+        // statically, may show a scroll-able list, showing all the occurences"). Windows Forms did give such a list its
+        // scroll arrows, but as two strips nine pixels high at the very top and bottom of a list as tall as the screen,
+        // moved by a press on them or by the arrow keys, and the wheel did nothing. Now the submenu is held to a part
+        // of the screen's height, so its arrows are seen, and the mouse wheel moves it, three rows a notch (Windows' own
+        // count of lines a notch; a touchpad's parts of a notch add up). The wheel is the menu's own scrolling - what a
+        // press on an arrow does - asked for by name since Windows Forms keeps it to itself. As the arrow does, it
+        // stops where the arrow is greyed: the scrolling itself would run on past the last row. A list that fits is left
+        // alone. The row the mouse then rests on is the selected one. Where a name is not found, the arrows and the
+        // keys remain.
+        static void OnMenuWheel(System::Object^ sender, System::Windows::Forms::MouseEventArgs^ e)
+        {
+            System::Windows::Forms::ToolStripDropDownMenu^ list = dynamic_cast<System::Windows::Forms::ToolStripDropDownMenu^>(sender);
+            if (list == nullptr || e->Delta == 0) return;
+            try
+            {
+                const System::Reflection::BindingFlags inside = System::Reflection::BindingFlags::NonPublic | System::Reflection::BindingFlags::Instance;
+                System::Type^ menu = System::Windows::Forms::ToolStripDropDownMenu::typeid;
+                System::Reflection::PropertyInfo^ scrolls = menu->GetProperty("RequiresScrollButtons", inside);
+                System::Reflection::PropertyInfo^ arrow = menu->GetProperty(e->Delta > 0 ? "UpScrollButton" : "DownScrollButton", inside);
+                System::Reflection::MethodInfo^ scroll = menu->GetMethod("ScrollInternal", inside, nullptr,
+                    gcnew array<System::Type^>{ bool::typeid }, nullptr);
+                if (scrolls == nullptr || arrow == nullptr || scroll == nullptr) return;
+                if (!safe_cast<bool>(scrolls->GetValue(list, nullptr))) return;      // it fits: nothing to move
+                System::Windows::Forms::ToolStripItem^ button = dynamic_cast<System::Windows::Forms::ToolStripItem^>(arrow->GetValue(list, nullptr));
+                if (button == nullptr) return;
+                int lines = System::Windows::Forms::SystemInformation::MouseWheelScrollLines;
+                if (lines < 1 || lines > 20) lines = 3;                              // "a page a notch": three rows
+                if ((menuWheel_ > 0) != (e->Delta > 0)) menuWheel_ = 0;              // turned the other way
+                menuWheel_ += e->Delta * lines;
+                int rows = menuWheel_ / 120;
+                menuWheel_ -= rows * 120;
+                if (rows < 0) rows = -rows;
+                array<System::Object^>^ up = gcnew array<System::Object^>{ e->Delta > 0 };
+                for (int i = 0; i < rows && button->Enabled; i++) scroll->Invoke(list, up);
+                System::Windows::Forms::HandledMouseEventArgs^ taken = dynamic_cast<System::Windows::Forms::HandledMouseEventArgs^>(e);
+                if (taken != nullptr) taken->Handled = true;
+                System::Windows::Forms::ToolStripMenuItem^ under = dynamic_cast<System::Windows::Forms::ToolStripMenuItem^>(
+                    list->GetItemAt(list->PointToClient(System::Windows::Forms::Cursor::Position)));
+                if (under != nullptr) under->Select();
+            }
+            catch (System::Exception^) { }
+        }
 
         // **The References submenu**, the same rows in the three outlooks: "calc.c   line 21", with "definition" or
         // "declaration" where the name is declared there; the full path as the row's tip, the Reference as its Tag. Each
@@ -360,24 +404,45 @@ namespace GrideSymbols {
                 parent->DropDownItems->Add(note);
                 return;
             }
-            int shown = 0;
-            for each (Reference^ r in rows)
+            // the list's height: seven tenths of the screen the mouse is on, so a long one scrolls and is seen to
+            System::Windows::Forms::ToolStripDropDown^ list = parent->DropDown;
+            if (list != nullptr)
             {
-                if (shown == MaxMenuRows)
+                int room = 0;
+                try { room = System::Windows::Forms::Screen::FromPoint(System::Windows::Forms::Cursor::Position)->WorkingArea.Height; } catch (System::Exception^) { room = 0; }
+                if (room < 300) room = 600;
+                list->MaximumSize = System::Drawing::Size(0, room * 7 / 10);
+                list->MouseWheel -= gcnew System::Windows::Forms::MouseEventHandler(&ProjectSymbols::OnMenuWheel);
+                list->MouseWheel += gcnew System::Windows::Forms::MouseEventHandler(&ProjectSymbols::OnMenuWheel);
+            }
+            // the rows go in with the list's layout held, and it is laid out once at the end: laid out after each row,
+            // as it was, 300 rows took over a second to fill and 2,000 a minute (measured, 2026-12-23)
+            if (list != nullptr) list->SuspendLayout();
+            try
+            {
+                int shown = 0;
+                for each (Reference^ r in rows)
                 {
-                    System::Windows::Forms::ToolStripMenuItem^ more = gcnew System::Windows::Forms::ToolStripMenuItem(
-                        "... and " + (rows->Count - shown) + " more lines");
-                    more->Enabled = false;
-                    parent->DropDownItems->Add(more);
-                    break;
+                    if (shown == MaxMenuRows)
+                    {
+                        System::Windows::Forms::ToolStripMenuItem^ more = gcnew System::Windows::Forms::ToolStripMenuItem(
+                            "... and " + (rows->Count - shown) + " more lines");
+                        more->Enabled = false;
+                        parent->DropDownItems->Add(more);
+                        break;
+                    }
+                    System::String^ text = System::IO::Path::GetFileName(r->File) + "   line " + r->Line +
+                                           (r->Definition ? "   definition" : r->Declaration ? "   declaration" : "");
+                    System::Windows::Forms::ToolStripMenuItem^ row = gcnew System::Windows::Forms::ToolStripMenuItem(text, nullptr, chosen);
+                    row->ToolTipText = r->File;
+                    row->Tag = r;
+                    parent->DropDownItems->Add(row);
+                    ++shown;
                 }
-                System::String^ text = System::IO::Path::GetFileName(r->File) + "   line " + r->Line +
-                                       (r->Definition ? "   definition" : r->Declaration ? "   declaration" : "");
-                System::Windows::Forms::ToolStripMenuItem^ row = gcnew System::Windows::Forms::ToolStripMenuItem(text, nullptr, chosen);
-                row->ToolTipText = r->File;
-                row->Tag = r;
-                parent->DropDownItems->Add(row);
-                ++shown;
+            }
+            finally
+            {
+                if (list != nullptr) list->ResumeLayout();
             }
         }
 
@@ -537,6 +602,7 @@ namespace GrideSymbols {
         static bool IdentChar(wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'$'; }
 
     private:
+        static int menuWheel_;         // the wheel's turn not yet a row (OnMenuWheel)
         gride::symbols::Index *index_;
         System::Collections::Generic::Dictionary<System::String^, int>^ lastText_;
         System::Collections::Generic::Dictionary<System::String^, bool>^ projectFiles_;   // (a set: HashSet needs System.Core)

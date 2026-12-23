@@ -136,6 +136,11 @@ namespace GrideBlock {
         // the version of a tool, by its program's path, "" where toolchain.json asks none; `said`: that it is outside the
         // versions toolchain.json takes, else "" (compile 1.18)
         static String^ ToolVersion(String^ program, String^% said);
+        // "toolchain.json" or "compatibility.json" as compile.dll carries it (compile 1.20): the text of the file of the
+        // build the DLL is of, for an outlook's own reader of toolchain.json where the file beside GRIDE.exe is not there
+        // or does not read. Null when the block cannot be used or it carries no file of that name.
+        static String^ BuiltInDefinitions(String^ name);
+        static property String^ Number { String^ get(); }       // "1.20", for the warning that says whose copy is in use
 
         // A project's text as the block reads it: a .pro's as it is, a CCS 3.x .pjt's as the .pro it means, and what
         // GRIDE does not honour of a .pjt added to `notes`. Null when the block cannot be used; an IOException when

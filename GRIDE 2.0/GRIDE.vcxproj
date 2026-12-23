@@ -206,15 +206,18 @@
     <ClInclude Include="src\UI\MainForm.h" />
   </ItemGroup>
   <ItemGroup>
-    <!-- the one toolchain.json of the three outlooks, common\toolchain.json (2026-11-12): this project keeps no copy -->
+    <!-- the one toolchain.json of the three outlooks, common\toolchain.json (2026-11-12): this project keeps no copy;
+         and the compatibility rules the block reads from beside it, common\compatibility.json (compile 1.20) -->
     <None Include="..\common\toolchain.json" />
+    <None Include="..\common\compatibility.json" />
     <None Include="lib\ccs\options-ccs74-C6000_8.2.tsv" />
     <None Include="lib\ccs\options-ccs55-C6000_7.4.tsv" />
     <None Include="..\docs\GRIDE_Help.html" />
+    <None Include="..\docs\GRIDE_Reference.html" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CopyToolchainFile" AfterTargets="Build">
-    <Copy SourceFiles="$(ProjectDir)..\common\toolchain.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\common\toolchain.json;$(ProjectDir)..\common\compatibility.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)..\common\compile\$(Platform)\$(Configuration)\compile.dll;$(ProjectDir)..\common\compile\$(Platform)\$(Configuration)\gride-plan.exe" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <!-- TI's option definitions for reading CCS projects (toolchain.json's ccs section names them) -->
     <ItemGroup>
@@ -223,12 +226,15 @@
     <Copy SourceFiles="@(CcsDefinitionFiles)" DestinationFolder="$(OutDir)share\ccs" SkipUnchangedFiles="true" />
     <RemoveDir Directories="$(OutDir)lib\ccs" />
   </Target>
-  <!-- Help: GRIDEx3's docs\, which the three outlooks share - GRIDE_Help.html, RIDE's manual and its chapter pages,
-       the Shalimar reference and the toolchain file's format - in docs beside the exe, where Help looks -->
+  <!-- Help: the four files of GRIDEx3's docs\ that are installed, which the three outlooks share - the Help, the one
+       reference page, the toolchain file's format and the README - in docs beside the exe, where Help looks. The
+       folder is made anew on every build, so that it holds these four and nothing an earlier build left: the Setup
+       packs it whole. The rest of docs\ are developers' records -->
   <Target Name="CopyHelpFiles" AfterTargets="Build">
     <ItemGroup>
-      <HelpFiles Include="$(ProjectDir)..\docs\*.html;$(ProjectDir)..\docs\*.md" Exclude="$(ProjectDir)..\docs\Build_Policy.md;$(ProjectDir)..\docs\Fault_Database_Design.md" />
+      <HelpFiles Include="$(ProjectDir)..\docs\GRIDE_Help.html;$(ProjectDir)..\docs\GRIDE_Reference.html;$(ProjectDir)..\docs\TOOLCHAIN-FORMAT.md;$(ProjectDir)..\docs\README.md" />
     </ItemGroup>
-    <Copy SourceFiles="@(HelpFiles)" DestinationFolder="$(OutDir)docs" SkipUnchangedFiles="true" />
+    <RemoveDir Directories="$(OutDir)docs" />
+    <Copy SourceFiles="@(HelpFiles)" DestinationFolder="$(OutDir)docs" />
   </Target>
 </Project>

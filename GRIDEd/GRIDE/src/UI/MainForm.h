@@ -89,7 +89,7 @@ namespace Gride { namespace UI {
         Func<String^>^ getter;
     };
 
-    // what a build was started for: nothing more, a run, the debugger, RIDE's Emulate on vm6747, RIDE's Verify
+    // what a build was started for: nothing more, a run, the debugger, Emulate on vm6747, Verify
     public enum class AfterBuild { Nothing, Run, Debug, DebugAtEntry, Emulate, Verify };
 
     // =========================================================================
@@ -422,6 +422,7 @@ namespace Gride { namespace UI {
         // Help
         void HelpView();
         void HelpUserGuide();
+        void HelpReference();
         void OpenHelpFile(String^ baseName);
         List<String^>^ HelpFolders();
         String^ FindHelpFile(String^ baseName, array<String^>^ extensions);

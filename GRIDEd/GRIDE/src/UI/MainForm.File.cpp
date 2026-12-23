@@ -23,7 +23,7 @@ namespace Gride { namespace UI {
     // the workspace a build or a run takes: the open one; with none open, the C, C++ or Shalimar file
     // in the editor as a one-file program of its own - built beside it (obj\<Config>\Win, out\<Config>\Win),
     // never written as a .pro, with the installation's Compiler Options (Tools > Options) as they are now,
-    // as RIDE builds a file with no project
+    // as White builds a file with no project
     Workspace^ MainForm::BuildSpace()
     {
         if (workspace != nullptr) return workspace;
@@ -403,9 +403,9 @@ namespace Gride { namespace UI {
 
         GrideProject^ p = GrideProject::CreateNew(dlg->ProjectLocation, dlg->ProjectName, dlg->Lang, dlg->TemplateName, dlg->Targets);
         ProjectTemplates::Populate(p, dlg->SplitLayout, dlg->CreateHeader);
-        // RIDE's settings: the compiler a project starts with ("compiler") and the installation's Compiler Options ("options")
+        // settings.json: the compiler a project starts with ("compiler") and the installation's Compiler Options ("options")
         String^ word = settings->Env->DefaultCompiler;
-        if (!String::IsNullOrWhiteSpace(word) && String::Compare(word->Trim(), "auto", true) != 0 && RideToolchain::FromWord(word) != RideTool::Auto) p->Toolchain = word->Trim();
+        if (!String::IsNullOrWhiteSpace(word) && String::Compare(word->Trim(), "auto", true) != 0 && ToolchainRules::FromWord(word) != CompilerKind::Auto) p->Toolchain = word->Trim();
         if (!settings->CompilerOptions->Empty) p->Options->CopyFrom(settings->CompilerOptions);
         p->Save();
         settings->Env->DefaultProjectLocation = dlg->ProjectLocation;
@@ -474,8 +474,8 @@ namespace Gride { namespace UI {
         for each (String^ f in dlg->FileNames) OpenDocument(f, 0);
     }
 
-    // RIDE's Messages lines for every CCS project of the workspace: the options mapped, RIDE's own
-    // instead, unsupported; linked files not here; what RIDE would refuse the project for
+    // the Messages lines for every CCS project of the workspace: the options mapped, GRIDE's own
+    // instead, unsupported; linked files not here; what GRIDE would refuse the project for
     void MainForm::ReportCcsProjects()
     {
         if (workspace == nullptr) return;
@@ -491,7 +491,7 @@ namespace Gride { namespace UI {
         return p != nullptr && ((p->IsCcs && p->Ccs != nullptr && p->Ccs->Reading != nullptr) || (p->IsVs && p->Vs != nullptr && p->Vs->Reading != nullptr));
     }
 
-    // RIDE's own state for a CCS project lives in the settings, never in CCS's files (settings.json
+    // GRIDE's own state for a CCS project lives in the settings, never in CCS's files (settings.json
     // "ccs.projects"): the program's arguments and emulateOnly, which the read-only .project cannot hold,
     // and here the compiler words too. The workspace's entry keeps them as well; what the entry says
     // wins, the settings fill in what it does not (a project opened alone, a workspace written before R13).
@@ -518,13 +518,13 @@ namespace Gride { namespace UI {
             if (state == nullptr) continue;
             if (state->Has("args") && p->ProgramArgs->Count == 0) p->ProgramArgs = state->GetStringList("args");
             if (!p->EmulateOnly) p->EmulateOnly = state->GetBool("emulateOnly", false);
-            if (RideToolchain::FromWord(p->Toolchain) == RideTool::Auto) p->Toolchain = state->GetString("toolchain", p->Toolchain);
+            if (ToolchainRules::FromWord(p->Toolchain) == CompilerKind::Auto) p->Toolchain = state->GetString("toolchain", p->Toolchain);
             JsonValue^ ft = state->GetObject("folderToolchains");
             if (ft != nullptr)
                 for each (String^ folder in ft->KeyNames)
                 {
                     String^ w = ft->GetString(folder, String::Empty);
-                    if (!p->FolderToolchains->ContainsKey(folder) && RideToolchain::FromWord(w) != RideTool::Auto) p->FolderToolchains[folder] = w;
+                    if (!p->FolderToolchains->ContainsKey(folder) && ToolchainRules::FromWord(w) != CompilerKind::Auto) p->FolderToolchains[folder] = w;
                 }
         }
     }
@@ -537,7 +537,7 @@ namespace Gride { namespace UI {
         JsonValue^ state = JsonValue::MakeObject();
         if (p->ProgramArgs->Count > 0) state->SetList("args", p->ProgramArgs);
         if (p->EmulateOnly) state->SetBool("emulateOnly", true);
-        if (RideToolchain::FromWord(p->Toolchain) != RideTool::Auto) state->SetString("toolchain", p->Toolchain->Trim());
+        if (ToolchainRules::FromWord(p->Toolchain) != CompilerKind::Auto) state->SetString("toolchain", p->Toolchain->Trim());
         if (p->FolderToolchains->Count > 0)
         {
             JsonValue^ ft = JsonValue::MakeObject();
@@ -637,7 +637,7 @@ namespace Gride { namespace UI {
         return p != nullptr && p->IsCcs && p->Ccs != nullptr && p->Ccs->Reading != nullptr;
     }
 
-    // Project > CCS Mapping: RIDE's read-only dialog - every mapped option of the configuration, then the lists
+    // Project > CCS Mapping: the read-only dialog - every mapped option of the configuration, then the lists
     void MainForm::ProjectCcsMapping()
     {
         GrideProject^ p = ContextProject();
@@ -661,7 +661,7 @@ namespace Gride { namespace UI {
         FolderBrowserDialog^ dlg = gcnew FolderBrowserDialog();
         dlg->Description = "Select the Code Composer Studio project folder (the one holding .project / .ccsproject), or a CCS workspace folder";
         if (dlg->ShowDialog(this) != WF::DialogResult::OK) return;
-        // a workspace is not a project (RIDE): its members are named, and can all come in
+        // a workspace is not a project: its members are named, and can all come in
         if (CcsProjectReader::IsCcsWorkspace(dlg->SelectedPath))
         {
             String^ error;
@@ -1092,7 +1092,7 @@ namespace Gride { namespace UI {
 
     void MainForm::ProjectShowProperties() { ShowProjectProperties(nullptr); }
 
-    // RIDE's Compiler Options dialog: the project's options, per configuration
+    // the Compiler Options dialog: the project's options, per configuration
     void MainForm::ProjectCompilerOptions() { ShowProjectProperties(ProjectPropertiesDialog::CompilerOptionsTab); }
 
     void MainForm::ShowProjectProperties(String^ tab)

@@ -350,7 +350,7 @@ namespace Gride { namespace Model {
             List<String^>^ r = gcnew List<String^>();
             for each (GrideProject^ p in gcnew array<GrideProject^>{ a, b })
             {
-                JsonValue^ one = p->Options->ToJson()->GetObject(CompilerOptionStore::RideName(name));
+                JsonValue^ one = p->Options->ToJson()->GetObject(CompilerOptionStore::ConfigKey(name));
                 if (one != nullptr) for each (String^ id in one->KeyNames) if (!r->Contains(id)) r->Add(id);
             }
             return r;

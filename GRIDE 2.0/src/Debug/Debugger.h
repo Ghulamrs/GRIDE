@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - the debugger (R09: RIDE's src/debugger.cpp through GRIDEd's
+//  GRIDE 2.0 - the debugger (R09: White's src/debugger.cpp through GRIDEd's
 //  Services\Debugger.h and GdbDebugger.h, ported into GRIDE's single
 //  translation unit)
 //    DebugEngine      the contract between the window and any debugger: the moves,
@@ -21,7 +21,7 @@
 //                     asked one command at a time with a marker after it; the moves
 //                     on a worker thread
 //  The spellings of the commands come from the tool's session in toolchain.json;
-//  the shapes read are the dialect's (gdb / lldb / cdb). The sentences are RIDE's.
+//  the shapes read are the dialect's (gdb / lldb / cdb). The sentences are White's.
 // ============================================================================
 #include "DebugProcess.h"
 #include "SessionText.h"
@@ -78,10 +78,10 @@ namespace Gride
         property String^ Name;
         property String^ Value;
         property String^ Type;
-        property String^ Address;     // "0x..." where the variable lives, "" in a register or unknown (RIDE's Variable)
+        property String^ Address;     // "0x..." where the variable lives, "" in a register or unknown (White's Variable)
     };
 
-    // RIDE's Watch: an expression read again at every stop and frame change
+    // White's Watch: an expression read again at every stop and frame change
     public ref class DebugWatch
     {
     public:
@@ -105,7 +105,7 @@ namespace Gride
         event DebugStateHandler^ StateChanged;
         event DebugStopHandler^ Stopped;
         event TextLineHandler^ Output;           // the engine's own lines (the Output pane's Debug source)
-        event TextLineHandler^ ProgramOutput;    // the program's own lines, as heard through the debugger (RIDE's console)
+        event TextLineHandler^ ProgramOutput;    // the program's own lines, as heard through the debugger (White's console)
 
         property DebugState State { DebugState get() { return state; } }
         property bool IsActive { bool get() { return state == DebugState::Running || state == DebugState::Break; } }
@@ -143,15 +143,15 @@ namespace Gride
         // 64-bit: every address of a Windows x64 program is above 4 GB (WP2.8, the full-scale audit's D9)
         virtual array<Byte>^ ReadMemory(UInt64 address, int length) abstract;
 
-        // ---- what a real engine adds (RIDE's Debugger); an engine without them answers as below ----
-        // the frame looked at: its variables are then what Locals answers (RIDE's selectFrame)
+        // ---- what a real engine adds (White's Debugger); an engine without them answers as below ----
+        // the frame looked at: its variables are then what Locals answers (White's selectFrame)
         virtual bool SelectFrame(int index) { return false; }
         // a value, with whether the engine could answer; said is the complaint when it could not
         virtual String^ Evaluate(String^ expression, bool% ok) { ok = true; return Evaluate(expression); }
         virtual String^ AddressOf(String^ expression) { return String::Empty; }
         virtual String^ TypeOf(String^ expression) { return String::Empty; }
         virtual bool SetVariable(String^ name, String^ value, String^% said) { said = "this debugger cannot set a value"; return false; }
-        // RIDE's watches: read again at every stop and frame change
+        // the watches: read again at every stop and frame change
         virtual List<DebugWatch^>^ Watches() { return watches; }
         virtual void AddWatch(String^ expression) { if (!String::IsNullOrWhiteSpace(expression)) { watches->Add(gcnew DebugWatch(expression->Trim())); ReadWatches(); } }
         virtual void SetWatch(int index, String^ expression)
@@ -176,9 +176,9 @@ namespace Gride
         }
         // the breakpoints changed while the session runs: an engine that must be told resends them
         virtual void BreakpointsChanged() { }
-        // why there are no locals to show, when the engine has none to give (RIDE's reasons)
+        // why there are no locals to show, when the engine has none to give (White's reasons)
         virtual String^ WhyNoLocals() { return String::Empty; }
-        // why another frame cannot be looked at, when the engine walks no stack (RIDE's saysHowDeepOnly)
+        // why another frame cannot be looked at, when the engine walks no stack (White's saysHowDeepOnly)
         virtual String^ WhyNoStackWalk() { return String::Empty; }
         // the program's own input: whether a line typed for it reaches it, and the line handed over (the
         // program's console echoes it, so it comes back among the program's lines)
@@ -269,7 +269,7 @@ namespace Gride
             location = info;
             currentFrame = frame < 0 ? 0 : frame;
             state = DebugState::Break;
-            // RIDE: a watch is read again at every stop - here, once stopped (GRIDEd read them just before, while
+            // as in White: a watch is read again at every stop - here, once stopped (GRIDEd read them just before, while
             // still running, so a watch added before the stop said "not running" at it; found on the way in R10)
             ReadWatches();
             StateChanged(state);
@@ -280,7 +280,7 @@ namespace Gride
     // the engines; Shalimar is no debugger but the program itself, which stops itself (ShalimarSession)
     public enum class DebuggerKind { None, Lldb, Gdb, Cdb, C6x, Shalimar };
 
-    // RIDE's Stop: what a move ended in
+    // White's Stop: what a move ended in
     public ref class DebugStop
     {
     public:
@@ -479,7 +479,7 @@ namespace Gride
         // ---- why it stopped, when it was not a breakpoint or a step ----
         // WinDbg's event line, as gride-dbg 1.4 says it at an exception: "(pid.tid): <name> - code <8 hex> (first chance)"
         // or "(!!! second chance !!!)", and for a C++ exception " - thrown: <type>[, what(): "<text>"]" after it. The
-        // reason in RIDE's words: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access violation (code
+        // reason in White's words: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access violation (code
         // c0000005)"; unhandled: a second chance, which nothing in the program catches. "" for any other line, and for
         // the breakpoint and single-step events (80000003, 80000004), which are stops of the debugger's own
         static String^ CdbFault(String^ line, bool% unhandled)
@@ -589,7 +589,7 @@ namespace Gride
             return "the program was ended by its " + endedBy + " - exit code " + StatusText(status);
         }
 
-        // "... in main () at file.c:11[:col]" -> file, line (never the column), function (RIDE's placeIn)
+        // "... in main () at file.c:11[:col]" -> file, line (never the column), function (White's placeIn)
         static bool PlaceIn(String^ line, String^% file, int% ln, String^% function)
         {
             file = String::Empty; ln = 0; function = String::Empty;
@@ -834,7 +834,7 @@ namespace Gride
             return name->Length > 0 && expression->Substring(i, j - i) == name ? Str("not in scope here") : complaint;
         }
 
-        // the complaint in an answer, or "" (RIDE's complaintIn)
+        // the complaint in an answer, or "" (White's complaintIn)
         static String^ ComplaintIn(String^ answer)
         {
             array<String^>^ words = gcnew array<String^>{ "error", "No symbol", "not an lvalue", "Couldn't", "cannot be", "Syntax error", "Type conflict", "Bad register error",
@@ -984,7 +984,7 @@ namespace Gride
             return bytes->ToArray();
         }
 
-        // ---- RIDE's lines ----
+        // ---- White's lines ----
         static String^ StopLine(String^ file, int line, String^ function)
         {
             return "stopped at " + Path::GetFileName(file == nullptr ? String::Empty : file) + ":" + line + (String::IsNullOrEmpty(function) ? String::Empty : " in " + function);
@@ -1228,7 +1228,7 @@ namespace Gride
         }
     };
 
-    // RIDE's sentences about a Shalimar program (src/shalimar/session.cpp)
+    // White's sentences about a Shalimar program (src/shalimar/session.cpp)
     public ref class ShalimarWords abstract sealed
     {
     public:
@@ -1257,7 +1257,7 @@ namespace Gride
         property List<String^>^ Environment;    // NAME=value the child starts with (the session's)
         property String^ Backend;               // vm6747 / sim6747 / cdb / gdb / lldb
         property String^ BackendWhy;            // why vm6747 when sim6747 was not chosen
-        property String^ WhyNot;                // RIDE's sentence when nothing can debug the build
+        property String^ WhyNot;                // the sentence when nothing can debug the build
         property String^ Program;               // what the debugger is given
         property List<String^>^ Blind;          // the parts (folders) carrying no debug information
         property bool Possible { bool get() { return Kind != DebuggerKind::None && Session != nullptr && Command->Length > 0; } }
@@ -1278,7 +1278,7 @@ namespace Gride
         }
 
         // program: the build's program (the .out on tms6747); assembly: what the emulator runs (a .s, or the folder
-        // of them); shalimar: a Shalimar program, which stops itself where no debugger reads it (RIDE's dbg_planFor:
+        // of them); shalimar: a Shalimar program, which stops itself where no debugger reads it (White's dbg_planFor:
         // the session only where the engine would be none - cdb and the emulator read a Debug build)
         static DebugLaunch^ For(GrideProject^ p, BuildConfiguration^ cfg, IdeSettings^ s, String^ program, String^ assembly, bool shalimar, String^ shalimarRuntimeDir)
         {
@@ -1359,7 +1359,7 @@ namespace Gride
                 {
                     String^ cdbName = cdb == nullptr ? Str("cdb") : cdb->Name;
                     if (ownHere) return OwnDebugger(l, ownDbg, ownExe, program, String::Format("the setting asks for {0}, which is not installed - {1} stands in", cdbName, ownDbg->Name));
-                    // the debugger named for the role fallbackDebugger stands in where it is found (not RIDE's: cdb alone there)
+                    // the debugger named for the role fallbackDebugger stands in where it is found (not White's: cdb alone there)
                     ToolEntry^ fb = defs->ToolForArch(arch, "fallbackDebugger");
                     ToolDefinition^ fbTool = ti->Kind == TargetKind::Windows ? s->GetTool(ToolIds::WinFallbackDebugger) : nullptr;
                     String^ fbExe = fbTool == nullptr ? nullptr : fbTool->ResolvedPath();
@@ -1420,9 +1420,9 @@ namespace Gride
             return false;
         }
 
-        // RIDE's session for a Shalimar program where no engine reads it: the program itself, started with
+        // White's session for a Shalimar program where no engine reads it: the program itself, started with
         // the session's environment - or, on tms6747, its .out under the simulator's session operation
-        // (RIDE's sessionCommand); why says which engine was not there
+        // (White's sessionCommand); why says which engine was not there
         static DebugLaunch^ OwnSession(DebugLaunch^ l, ToolEntry^ shc, ToolSession^ own, String^ arch, String^ why,
                                        bool underSimulator, ToolEntry^ simDef, String^ simulator, String^ program)
         {
@@ -1445,7 +1445,7 @@ namespace Gride
             return l;
         }
 
-        // RIDE's dbg_c6xBackend with GRIDE's setting over it: auto (the simulator on the .out when it is this
+        // White's dbg_c6xBackend with GRIDE's setting over it: auto (the simulator on the .out when it is this
         // build's and carries the program's lines), sim6747, vm6747; why says what decided it when the fallback was taken
         static String^ C6xBackend(String^ assembly, String^ out, String^ simulator, String^ simName, String^ vmName, String^ setting, String^% why)
         {
@@ -1476,7 +1476,7 @@ namespace Gride
             return simName;
         }
 
-        // the settings' C6747 debugger (a tool id, "" for RIDE's choice) as the name the backend is chosen by
+        // the settings' C6747 debugger (a tool id, "" for White's choice) as the name the backend is chosen by
         static String^ SettingName(String^ id)
         {
             if (String::IsNullOrEmpty(id)) return "auto";
@@ -1512,7 +1512,7 @@ namespace Gride
     public ref class ProcessDebugger : public DebugEngine
     {
     public:
-        literal int AskTimeoutMs = 30000;        // RIDE's readUntil
+        literal int AskTimeoutMs = 30000;        // White's readUntil
         literal int MoveTimeoutMs = 600000;      // a move waits for the program; Stop ends the wait
 
         ProcessDebugger(DebugLaunch^ launch)
@@ -1540,7 +1540,7 @@ namespace Gride
         // everything the debugger said in this session, for a report
         property StringBuilder^ Said;
 
-        // RIDE's start: the command, the preamble, the marker and the wait for it; then every breakpoint, then
+        // White's start: the command, the preamble, the marker and the wait for it; then every breakpoint, then
         // run - to main's first line when F10 / F11 started it (StopAtEntry)
         virtual bool Start(String^ program, TargetKind target, String^ entryFile, int entryLine) override
         {
@@ -1755,7 +1755,7 @@ namespace Gride
             return p->Say(session->Command("input")->Replace("$(Text)", line == nullptr ? String::Empty : line));
         }
 
-        // one command, then the marker, then what came before it (RIDE's ask)
+        // one command, then the marker, then what came before it (White's ask)
         String^ Ask(String^ command)
         {
             DebugProcess^ p = proc;
@@ -1799,7 +1799,7 @@ namespace Gride
             return templ->Replace("$(Path)", file)->Replace("$(File)", Path::GetFileName(file))->Replace("$(Line)", line.ToString());
         }
 
-        // every stored breakpoint: clear, then break each (RIDE's SetEveryBreakpoint)
+        // every stored breakpoint: clear, then break each (White's SetEveryBreakpoint)
         void SetEveryBreakpoint()
         {
             if (session->Has("clearBreakpoints")) Ask(session->Command("clearBreakpoints"));
@@ -1841,7 +1841,7 @@ namespace Gride
             ThreadPool::QueueUserWorkItem(gcnew WaitCallback(gcnew Move(this, command, stepping), &Move::Run));
         }
 
-        // RIDE's afterMoving / afterStepping: the command, cdb's .lastevent and ln, the stop read, a
+        // White's afterMoving / afterStepping: the command, cdb's .lastevent and ln, the stop read, a
         // step that went nowhere repeated; then the state, the program's output and the watches
         DebugStop^ MoveNow(String^ commandId, bool stepping)
         {
@@ -2048,7 +2048,7 @@ namespace Gride
             return 0;
         }
 
-        // the stop or the end, as RIDE's window says them; frame: the frame looked at (a fault's, PlaceFault's)
+        // the stop or the end, as White's window says them; frame: the frame looked at (a fault's, PlaceFault's)
         void Announce(DebugStop^ stop, int frame)
         {
             // a fault is a stop, with its reason - where there is no source too: never silence, never "the debugger

@@ -1,11 +1,11 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - a child on a pseudo-console (R09; RIDE's startOnPseudoConsole,
+//  GRIDE 2.0 - a child on a pseudo-console (R09; White's startOnPseudoConsole,
 //  GRIDEd's NativeMethods.cpp in platform-invoke form, since GRIDE is one
 //  managed translation unit and includes no <windows.h>). For a debugger that
 //  flushes its prompt only to a console (cdb): what it writes comes through
 //  `output`, what is typed at it goes in through `input`, and it lives in a job
-//  of its own. CreatePseudoConsole is looked up at run time, as RIDE does, since
+//  of its own. CreatePseudoConsole is looked up at run time, as White does, since
 //  a Windows before 10 1809 has none.
 // ============================================================================
 #include "../Build/ProgramRunner.h"
@@ -69,7 +69,7 @@ namespace Gride
             int error = 0;
             if (listed)
             {
-                // the window's own standard handles kept from the child (RIDE's)
+                // the window's own standard handles kept from the child (as White does)
                 IntPtr keepIn = GetStdHandle(StdInput), keepOut = GetStdHandle(StdOutput), keepErr = GetStdHandle(StdError);
                 SetStdHandle(StdInput, IntPtr::Zero);
                 SetStdHandle(StdOutput, IntPtr::Zero);

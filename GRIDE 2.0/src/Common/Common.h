@@ -58,7 +58,7 @@ namespace Gride
 
     // ---------------------------------------------------------------- JSON
     // Load an object of DataContract type T from a JSON file.
-    // a dictionary is written as a JSON object (RIDE's "options": { "debug": { ... } }), not as key/value pairs
+    // a dictionary is written as a JSON object (a .pro's "options": { "debug": { ... } }), not as key/value pairs
     template<typename T>
     DataContractJsonSerializer^ JsonSerializerFor()
     {
@@ -122,10 +122,10 @@ namespace Gride
     }
 
     // As JsonSave, keeping the members of the file already there that obj does not write - in
-    // settings.json, the keys of GRIDE's other outlooks, which share the file (GRIDEx3) - except the
-    // names in dropped (a member's name before it was renamed). A file that does not read keeps nothing.
+    // settings.json, the keys of GRIDE's other outlooks, which share the file (GRIDEx3). A file that
+    // does not read keeps nothing.
     template<typename T>
-    void JsonSaveKeeping(String^ path, T^ obj, array<String^>^ dropped)
+    void JsonSaveKeeping(String^ path, T^ obj)
     {
         DataContractJsonSerializer^ ser = JsonSerializerFor<T>();
         MemoryStream^ fresh = gcnew MemoryStream();
@@ -147,7 +147,7 @@ namespace Gride
                     System::Xml::XmlElement^ e = dynamic_cast<System::Xml::XmlElement^>(n);
                     if (e == nullptr) continue;
                     String^ name = JsonMemberName(e);
-                    if (own->Contains(name) || (dropped != nullptr && Array::IndexOf(dropped, name) >= 0)) continue;
+                    if (own->Contains(name)) continue;
                     root->AppendChild(doc->ImportNode(e, true));
                 }
             }
@@ -298,7 +298,7 @@ namespace Gride
         }
 
         // an argument quoted so a program's command-line parser reads it back whole (CommandLineToArgvW's
-        // rules: backslashes doubled before a quote, the quote escaped); RIDE quotes every argument
+        // rules: backslashes doubled before a quote, the quote escaped); every argument is quoted
         static String^ QuoteArgument(String^ a)
         {
             if (a == nullptr) a = String::Empty;

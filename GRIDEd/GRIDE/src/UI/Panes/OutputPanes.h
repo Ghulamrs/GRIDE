@@ -98,7 +98,7 @@ namespace Gride { namespace UI {
             box->MouseDoubleClick += gcnew MouseEventHandler(this, &OutputPane::OnDoubleClick);
             box->PreviewKeyDown += gcnew PreviewKeyDownEventHandler(this, &OutputPane::OnBoxPreviewKey);
             box->KeyDown += gcnew KeyEventHandler(this, &OutputPane::OnBoxKey);
-            // the input line of a program running inside the IDE (RIDE's window has one): shown while one runs
+            // the input line of a program running inside the IDE (White's window has one): shown while one runs
             input = gcnew TextBox();
             input->Dock = DockStyle::Bottom;
             input->Font = PaneUtil::MonoFont();
@@ -236,7 +236,7 @@ namespace Gride { namespace UI {
         void OnClear(Object^ sender, EventArgs^ e) { Clear(CurrentSource); }
 
         // a double-click or Enter goes to the place the line names: a diagnostic, or any "file:line:col:" /
-        // "file(line,col):" line, as Enter on RIDE's Console does
+        // "file(line,col):" line, as Enter on White's Console does
         void OnDoubleClick(Object^ sender, MouseEventArgs^ e)
         {
             OpenLine(box->GetLineFromCharIndex(box->GetCharIndexFromPosition(e->Location)));

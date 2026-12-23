@@ -61,10 +61,10 @@ namespace Gride { namespace Services {
         property String^ Name;
         property String^ Value;
         property String^ Type;
-        property String^ Address;     // "0x..." where the variable lives, "" in a register or unknown (RIDE's Variable)
+        property String^ Address;     // "0x..." where the variable lives, "" in a register or unknown (White's Variable)
     };
 
-    // RIDE's Watch: an expression read again at every stop and frame change
+    // White's Watch: an expression read again at every stop and frame change
     public ref class DebugWatch
     {
     public:
@@ -88,7 +88,7 @@ namespace Gride { namespace Services {
         event DebugStateHandler^ StateChanged;
         event DebugStopHandler^ Stopped;
         event TextLineHandler^ Output;           // the engine's own lines (the Output pane's Debug source)
-        event TextLineHandler^ ProgramOutput;    // the program's own lines, as heard through the debugger (RIDE's console)
+        event TextLineHandler^ ProgramOutput;    // the program's own lines, as heard through the debugger (White's console)
 
         property DebugState State { DebugState get() { return state; } }
         property bool IsActive { bool get() { return state == DebugState::Running || state == DebugState::Break; } }
@@ -129,15 +129,15 @@ namespace Gride { namespace Services {
         // 64-bit: every address of a Windows x64 program is above 4 GB (WP2.8, the full-scale audit's D9)
         virtual array<Byte>^ ReadMemory(UInt64 address, int length) abstract;
 
-        // ---- what a real engine adds (RIDE's Debugger); an engine without them answers as below ----
-        // the frame looked at: its variables are then what Locals answers (RIDE's selectFrame)
+        // ---- what a real engine adds (White's Debugger); an engine without them answers as below ---
+        // the frame looked at: its variables are then what Locals answers (White's selectFrame)
         virtual bool SelectFrame(int index) { return false; }
         // a value, with whether the engine could answer; said is the complaint when it could not
         virtual String^ Evaluate(String^ expression, bool% ok) { ok = true; return Evaluate(expression); }
         virtual String^ AddressOf(String^ expression) { return String::Empty; }
         virtual String^ TypeOf(String^ expression) { return String::Empty; }
         virtual bool SetVariable(String^ name, String^ value, String^% said) { said = "this debugger cannot set a value"; return false; }
-        // RIDE's watches: read again at every stop and frame change
+        // the watches: read again at every stop and frame change
         virtual List<DebugWatch^>^ Watches() { return watches; }
         virtual void AddWatch(String^ expression) { if (!String::IsNullOrWhiteSpace(expression)) { watches->Add(gcnew DebugWatch(expression->Trim())); ReadWatches(); } }
         virtual void SetWatch(int index, String^ expression)
@@ -162,9 +162,9 @@ namespace Gride { namespace Services {
         }
         // the breakpoints changed while the session runs: an engine that must be told resends them
         virtual void BreakpointsChanged() { }
-        // why there are no locals to show, when the engine has none to give (RIDE's reasons)
+        // why there are no locals to show, when the engine has none to give (White's reasons)
         virtual String^ WhyNoLocals() { return String::Empty; }
-        // why another frame cannot be looked at, when the engine walks no stack (RIDE's saysHowDeepOnly)
+        // why another frame cannot be looked at, when the engine walks no stack (White's saysHowDeepOnly)
         virtual String^ WhyNoStackWalk() { return String::Empty; }
         // the program's own input: whether a line typed for it reaches it, and the line handed over (the
         // program's console echoes it, so it comes back among the program's lines)

@@ -34,7 +34,7 @@ function Add-SetupUi([string]$productName) {
         @{ Key = "WelcomeDlg"; Attr = 3; Title = "$name Setup"; First = "Next"; Default = "Next"; Cancel = "Cancel"
            Controls = @(
                @("Title", "Text", 20, 15, 330, 24, 131075, $null, "{\DlgTitleFont}Welcome to the $name Setup", $null, $null),
-               @("Description", "Text", 20, 60, 330, 120, 131075, $null, "GRIDE is an IDE for RIDE's toolchain - C90, C++11 and Shalimar for Windows and the TMS320C6747. It comes in three outlooks: Black, Grey and White - The Simple. On the next page you choose one; Setup installs GRIDE in that outlook with the toolchain beside it and a Start menu entry. Programs and Features removes it again.", $null, $null),
+               @("Description", "Text", 20, 60, 330, 120, 131075, $null, "GRIDE is an IDE with its own toolchain - C90, C++11 and Shalimar for Windows and the TMS320C6747. It comes in three outlooks: Black, Grey and White - The Simple. On the next page you choose one; Setup installs GRIDE in that outlook with the toolchain beside it and a Start menu entry. Programs and Features removes it again.", $null, $null),
                $bottom,
                @("Next", "PushButton", 236, 243, 56, 17, 3, $null, "&Next >", "Cancel", $null),
                @("Cancel", "PushButton", 304, 243, 56, 17, 3, $null, "Cancel", "Next", $null))

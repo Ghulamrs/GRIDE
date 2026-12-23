@@ -1,10 +1,10 @@
 // =============================================================================
-//  CcsReading.h - a CCS 7.4 or 5.5 project for the TMS320C6747, read as RIDE's
-//  src/ccs reads it (ride-port\RIDE-conventions.md, 7): TI's own option
+//  CcsReading.h - a CCS 7.4 or 5.5 project for the TMS320C6747, read as White's
+//  src/ccs reads it: TI's own option
 //  definitions as data (CcsOptionDefs), the three files read afresh and nothing
 //  written back (CcsReading), the workspace a project is registered in
-//  (CcsWorkspace). What RIDE's toolchain can honour is mapped; the rest is named,
-//  never dropped in silence. Where RIDE refuses a project outright (not a C674x,
+//  (CcsWorkspace). What GRIDE's toolchain can honour is mapped; the rest is named,
+//  never dropped in silence. Where White refuses a project outright (not a C674x,
 //  COFF, big-endian) GRIDEd reads on and says so in a note, so the project still
 //  opens; the build then stands on what was read.
 // =============================================================================
@@ -265,7 +265,7 @@ namespace Gride { namespace Model {
             IsLibrary = false; LibraryName = String::Empty;
         }
         property String^ Name;                 // CCS's: Debug, Release
-        property bool IsDebug;                 // RIDE's
+        property bool IsDebug;                 // GRIDE's
         property String^ Opt;                  // -O0, -O1 or -O2
         property bool Debug;                   // -g (DWARF)
         property bool DebugSaid;
@@ -526,7 +526,7 @@ namespace Gride { namespace Model {
         property Dictionary<String^, String^>^ Places;   // a NotBuilt file that is a linked resource: its name in the project -> where it is
         property List<String^>^ Headers;        // the folder's own headers, relative
         property List<String^>^ Notes;
-        property List<String^>^ Refusals;       // what RIDE refuses the project for; GRIDEd reads on
+        property List<String^>^ Refusals;       // what White refuses the project for; GRIDEd reads on
         property Dictionary<String^, String^>^ Macros;
         property String^ Workspace;
         property Dictionary<String^, String^>^ PathVariables;
@@ -623,7 +623,7 @@ namespace Gride { namespace Model {
             if (String::IsNullOrWhiteSpace(ccsRoot)) return String::Empty;
             String^ root = CcsWorkspace::WithSlashes(ccsRoot->Trim())->TrimEnd(L'/');
             // the compiler directory itself: GRIDEd's setting before the port, or TI's compiler directory
-            // named outright (RIDE's "ti"), told by its place, its name or the linker in its bin
+            // named outright (settings.json's "ti"), told by its place, its name or the linker in its bin
             if (root->Contains("/tools/compiler/") || IsCompilerDir(root)) return root;
             String^ compilers = root + "/tools/compiler";
             String^ found = nullptr;
@@ -712,7 +712,7 @@ namespace Gride { namespace Model {
             return parent == nullptr ? Dir : CcsWorkspace::WithSlashes(parent);
         }
 
-        // Reads the three files. Throws only when a file is missing or will not parse; RIDE's refusals
+        // Reads the three files. Throws only when a file is missing or will not parse; White's refusals
         // (another device, COFF, big-endian, no configuration) are notes in Refusals and the reading goes on.
         static CcsReading^ Read(String^ where, String^ ccsRootSetting, CcsWorkspace^ workspace)
         {
@@ -886,7 +886,7 @@ namespace Gride { namespace Model {
             return out;
         }
 
-        // "CCS project K6747c (Release): 2 options not supported, using RIDE's defaults: ...; RIDE's own instead of: ..."
+        // "CCS project K6747c (Release): 2 options not supported, using GRIDE's defaults: ...; GRIDE's own instead of: ..."
         String^ Report(bool debug)
         {
             CcsConfig^ config = Config(debug);
@@ -904,7 +904,7 @@ namespace Gride { namespace Model {
             return head + said;
         }
 
-        // the line about the sources: linked files not on this machine, kinds RIDE does not build, the notes
+        // the line about the sources: linked files not on this machine, kinds GRIDE does not build, the notes
         String^ SourceReport()
         {
             List<String^>^ gone = gcnew List<String^>();
@@ -963,7 +963,7 @@ namespace Gride { namespace Model {
             }
             if (config->OwnInstead->Count > 0)
             {
-                text->Append("\nRIDE's own instead of:\n");
+                text->Append("\nGRIDE's own instead of:\n");
                 for each (String^ o in config->OwnInstead) text->Append("  " + o + "\n");
             }
             if (config->Excluded->Count > 0) text->Append("\nexcluded from the build: " + String::Join(", ", config->Excluded) + "\n");
@@ -1226,8 +1226,8 @@ namespace Gride { namespace Model {
             return rest->Length == 0 ? base : base + "/" + rest;
         }
 
-        // the mapping of one configuration's stored options onto RIDE's toolchain: every stored option
-        // lands in exactly one of mapped, RIDE's own instead, unsupported
+        // the mapping of one configuration's stored options onto GRIDE's toolchain: every stored option
+        // lands in exactly one of mapped, GRIDE's own instead, unsupported
         void MapConfig(List<CcsStored^>^ compiler, List<CcsStored^>^ linker, CcsOptionDefs^ defs, CcsConfig^ out)
         {
             CcsDefinition^ cd = ToolchainDefinitions::Current->Ccs;

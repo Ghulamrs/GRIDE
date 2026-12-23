@@ -1,7 +1,7 @@
 // =============================================================================
 //  VisualStudio.h - where Visual Studio's tools are (cl, ml64, Microsoft's
 //  link.exe, clang) and the directories their environment needs, found without
-//  cmd.exe: RIDE imports vcvars64.bat's `set` output through cmd, which a policy
+//  cmd.exe: vcvars64.bat's `set` output would come through cmd, which a policy
 //  may block (it is blocked where this was written), so the same directories are
 //  taken from the installation's layout, as toolchain.json's visualStudio
 //  section describes it: the newest compiler version, or the one its msvcVersion
@@ -79,7 +79,7 @@ namespace Gride { namespace Services {
     public ref class VisualStudio abstract sealed
     {
     public:
-        // RIDE's settings.json "vcvars": the vcvars64.bat named under Tools > Options, whose installation
+        // settings.json's "vcvars": the vcvars64.bat named under Tools > Options, whose installation
         // is taken before vswhere's (the batch file is never run - its folder says where Visual Studio is)
         static property String^ NamedVcvars
         {

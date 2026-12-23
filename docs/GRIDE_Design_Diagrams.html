@@ -43,7 +43,6 @@
   .blk  { background: #1e1e1e; border-color: #000; color: #fff; }
   .gry  { background: #8a9099; border-color: #5f656d; color: #fff; }
   .wht  { background: #fff; border-color: #263238; color: #111; }
-  .mac  { background: #5d4037; border-color: #3e2723; color: #fff; }
   .lc   { background: #1976d2; color: #fff; border-color: #0d47a1; }
   .lcpp { background: #7b1fa2; color: #fff; border-color: #4a148c; }
   .lshl { background: #2e7d32; color: #fff; border-color: #1b5e20; }
@@ -94,7 +93,7 @@
       <div class="c src"><b>folder\</b><span>source code</span></div>
       <div style="margin-top:6px">
       <span class="c blk" style="display:inline-block"><b>Black</b></span> <span class="c gry" style="display:inline-block"><b>Grey</b></span>
-      <span class="c wht" style="display:inline-block"><b>White</b></span> <span class="c mac" style="display:inline-block"><b>macOS</b></span> the outlooks &nbsp;
+      <span class="c wht" style="display:inline-block"><b>White</b></span> the outlooks &nbsp;
       <span class="c lc" style="display:inline-block"><b>C</b></span> <span class="c lcpp" style="display:inline-block"><b>C++</b></span>
       <span class="c lshl" style="display:inline-block"><b>Shalimar</b></span> the languages</div>
       <div style="margin-top:6px" class="row">
@@ -106,7 +105,7 @@
     <div class="lane grow"><div class="t">The sheets</div>
       <table>
         <tr><td class="k">1</td><td>The whole of GRIDE on one sheet</td><td class="k">8</td><td>The Linux and macOS targets</td></tr>
-        <tr><td class="k">2</td><td>The three outlooks and the macOS editor, inside</td><td class="k">9</td><td>cpp11 inside</td></tr>
+        <tr><td class="k">2</td><td>The three outlooks, inside</td><td class="k">9</td><td>cpp11 inside</td></tr>
         <tr><td class="k">3</td><td>The common build block: <code>compile.dll</code>, <code>gride-plan.exe</code></td><td class="k">10</td><td>c90, shalimar and c2s inside</td></tr>
         <tr><td class="k">4</td><td>Projects, folders and settings files</td><td class="k">11</td><td>The runtime libraries, member by member</td></tr>
         <tr><td class="k">5</td><td>Three languages by four targets: the twelve chains</td><td class="k">12</td><td>The C and C++ library headers</td></tr>
@@ -150,12 +149,11 @@
       </div>
     </div>
     <div class="a v">▼</div>
-    <div class="lane"><div class="t">The outlooks: one IDE in three windows, and RIDE's window on macOS</div>
+    <div class="lane"><div class="t">The outlooks: one IDE in three windows</div>
       <div class="row">
         <div class="c blk grow"><i>1.5.0</i><b>Black · GRIDEd\ · GRIDE.exe</b><span>C++/CLI WinForms, .NET 4.8. Workspaces of projects, docking panes, three themes, Visual Studio's keys, Class View, Terminal, Generated assembly / Registers / Memory.</span></div>
         <div class="c gry grow"><i>2.0.0</i><b>Grey · GRIDE 2.0\ · GRIDE.exe</b><span>C++/CLI WinForms, .NET 4.8, one translation unit. One project at a time, White's keys, Dry Run, the debug panes.</span></div>
-        <div class="c wht grow"><i>1.0</i><b>White · GRIDE 1.0\ · GRIDE.exe</b><span>"The Simple": RIDE 4.7's window. A WinForms window over RIDE's portable native core, through a C seam. Emulate, Verify.</span></div>
-        <div class="c mac grow"><i>RIDE</i><b>macOS · macos\ · RIDE.app</b><span>AppKit (Objective-C++) over a copy of the same portable core; a console editor too. Built by Xcode, not by GRIDE3.sln.</span></div>
+        <div class="c wht grow"><i>1.0</i><b>White · GRIDE 1.0\ · GRIDE.exe</b><span>"The Simple": a WinForms window over a portable native core, through a C seam. Emulate, Verify.</span></div>
       </div>
     </div>
     <div class="a v">▼ <small>a Request: project, configuration, target, action</small></div>
@@ -211,20 +209,20 @@
 
 <!-- ============================================================ sheet 2 -->
 <div class="sheet">
-  <h2>2 · The three outlooks and the macOS editor, inside <small>the same projects, the same build block, three windows</small></h2>
-  <div class="g4">
+  <h2>2 · The three outlooks, inside <small>the same projects, the same build block, three windows</small></h2>
+  <div class="g3">
     <div class="lane" style="border-color:#000"><div class="t">Black · GRIDEd\GRIDE\src · GRIDE.exe 1.5.0</div>
       <div class="col">
         <div class="c blk"><b>UI\</b><span>MainForm (.cpp, .Build, .Commands, .Edit, .File), Commands, Theme, IconFactory; Controls\, Dialogs\, Docking\, Editor\, Panes\</span></div>
         <div class="a v">▼</div>
-        <div class="c blk"><b>Services\</b><span>BuildEngine, RideToolchain, ToolRunner, ProgramRunner, MacroExpander, VisualStudio, BuildMessage, CodeConverter (c2s), Debugger, DebugProcess, GdbDebugger, ShalimarSession, ProjectTemplates</span></div>
+        <div class="c blk"><b>Services\</b><span>BuildEngine, ToolchainRules, ToolRunner, ProgramRunner, MacroExpander, VisualStudio, BuildMessage, CodeConverter (c2s), Debugger, DebugProcess, GdbDebugger, ShalimarSession, ProjectTemplates</span></div>
         <div class="a v">▼</div>
         <div class="c blk"><b>Model\</b><span>GrideProject (.pro), Workspace (.grws), BuildConfiguration, CcsReading / CcsProjectReader, VsSolution / VsProjectReader</span></div>
         <div class="c blk"><b>Settings\</b><span>GrideSettings (SettingsManager), ToolchainDefinitions, ToolchainSettings, CompilerOptions</span></div>
         <div class="a v">▼</div>
         <div class="c blk"><b>Core\</b><span>Json, PathUtil, LanguageTarget, NativeMethods (job objects, pseudo-console)</span></div>
       </div>
-      <div class="note"><b>Only Black:</b> <code>.grws</code> workspaces with a startup project, <code>dependsOn</code> and build order; batch build, configuration manager; docking panes, Dark / Light / Blue; Class View, Terminal, Generated assembly, Registers, Memory; Visual Studio's and RIDE's key sets, snippets, external tools.</div>
+      <div class="note"><b>Only Black:</b> <code>.grws</code> workspaces with a startup project, <code>dependsOn</code> and build order; batch build, configuration manager; docking panes, Dark / Light / Blue; Class View, Terminal, Generated assembly, Registers, Memory; Visual Studio's and GRIDE's key sets, snippets, external tools.</div>
     </div>
     <div class="lane" style="border-color:#5f656d"><div class="t">Grey · GRIDE 2.0\src · GRIDE.exe 2.0.0</div>
       <div class="col">
@@ -243,21 +241,11 @@
       <div class="col">
         <div class="c wht"><b>GRIDE\ (C++/CLI window)</b><span>MainForm, DebugView (Locals, Watch, Call Stack), ErrorList, TextFile, Marshal, children, Program</span></div>
         <div class="a v">▼ <small>bridge.h / bridge.cpp: the C seam, gride_*</small></div>
-        <div class="c wht"><b>src\ (RIDE's portable native core)</b><span>buffer, syntax, indent, find, symbols · project, workspace, settings, options · toolchain, compile, <b style="display:inline;font-size:11px">block</b>, process · debugger, convert, demangle_win · json, path, utf8, about</span></div>
+        <div class="c wht"><b>src\ (the portable native core)</b><span>buffer, syntax, indent, find, symbols · project, workspace, settings, options · toolchain, compile, <b style="display:inline;font-size:11px">block</b>, process · debugger, convert, demangle_win · json, path, utf8, about</span></div>
         <div class="c wht"><b>src\ccs\</b><span>ccsproject, ccsworkspace, ccsoptions, ccsxml</span></div>
         <div class="c wht"><b>src\shalimar\</b><span>channel, session: the Shalimar debug session</span></div>
       </div>
       <div class="note"><b>White:</b> Build, Rebuild, Clean, Dry Run, Show build log; "Emulate on vm6747" and "Verify" for the C6747; Tools menu chooses the Windows C runtime and debugger; parallel compiles. <code>compile.dll</code> is delay-loaded.</div>
-    </div>
-    <div class="lane" style="border-color:#3e2723"><div class="t">macOS · macos\ · RIDE.app</div>
-      <div class="col">
-        <div class="c mac"><b>macos\macos\ (AppKit, Objective-C++)</b><span>main.mm, WindowController.mm, CodeView.mm, LineNumbers.mm; Window.xcodeproj → RIDE.app</span></div>
-        <div class="a v">▼ <small>macos\winforms\bridge.cpp: the same C seam</small></div>
-        <div class="c mac"><b>macos\src\ (the portable core, a copy)</b><span>the core as White has it, 17 files byte for byte; and the console editor: main, editor, terminal, menu, tree, help</span></div>
-        <div class="c mac"><b>macos\src\ccs\ · shalimar\</b><span>the CCS reader and the Shalimar session</span></div>
-        <div class="c mac"><b>macos\packaging · installer\macos</b><span>Installer.xcodeproj, build-pkg.sh (not run on this machine)</span></div>
-      </div>
-      <div class="note"><b>macOS:</b> plans its builds itself (no <code>block</code>); shares White's core by copy, not by reference.</div>
     </div>
   </div>
   <h3>What the three Windows outlooks share</h3>
@@ -398,7 +386,7 @@
     <tr><td class="k">x86_64-linux</td><td>Linux</td><td>c90, cpp11, shalimar</td><td>as</td><td>cc</td><td>the system's</td><td>none on this machine</td><td>gdb</td><td>the host's C++ compiler</td></tr>
     <tr><td class="k">arm64-darwin</td><td>macOS</td><td>c90, cpp11, shalimar</td><td>as</td><td>cc</td><td>the system's</td><td>none on this machine</td><td>lldb</td><td>the host's C++ compiler</td></tr>
   </table>
-  <div class="foot"><span>Sheet 4 · projects and files</span><span>the format: docs\TOOLCHAIN-FORMAT.md, docs\Settings_Files.html</span></div>
+  <div class="foot"><span>Sheet 4 · projects and files</span><span>the format: docs\TOOLCHAIN-FORMAT.md, docs\GRIDE_Reference.html#settings</span></div>
 </div>
 
 <!-- ============================================================ sheet 5 -->
@@ -443,7 +431,7 @@
     <div class="lane twin"><div class="t">Windows: what the choice of runtime changes</div>The setting <code>windowsRuntime</code> (grt / msvc / auto). With <b>grt</b> the five libraries are linked by full path and Microsoft's are refused; with <b>msvc</b> the machine's libcmt, libucrt, libvcruntime, libcpmt are, and Shalimar takes <code>lib\x86_64-windows\msvc\shmrt.lib</code>. No Visual Studio is needed for grt.</div>
     <div class="lane t6x"><div class="t">C6747: three ways to run</div><b>Run</b>: the linked <code>.out</code> on sim6747, cycle by cycle. <b>Emulate</b>: the compilers' assembly on vm6747, no link. <b>Verify</b>: both, and their outputs compared. A CCS project keeps its own memory map; TI's linker and <code>rts6740</code> may take lnk6x's and RTS6x's place.</div>
     <div class="lane tlin"><div class="t">Linux</div>On Windows the build stops at assembly (<code>-S</code>). On a Linux machine: GNU <code>as</code>, then the <code>cc</code> or <code>c++</code> driver. Nothing of this tree has been built on that host yet.</div>
-    <div class="lane tmac"><div class="t">macOS</div>The same: assembly here; <code>as</code> and <code>cc</code> / <code>c++</code> there. The macOS editor (RIDE.app) is the outlook for that host; its own compilers come from RIDE's build.</div>
+    <div class="lane tmac"><div class="t">macOS</div>The same: assembly here; <code>as</code> and <code>cc</code> / <code>c++</code> there.</div>
   </div>
   <div class="foot"><span>Sheet 5 · the twelve chains</span><span>Debug adds -g and /DEBUG; Release compiles at the project's level (-O0, -O1, -O2)</span></div>
 </div>
@@ -585,7 +573,7 @@
         <div class="a" style="color:#8e24aa">┆</div>
         <div class="col grow"><div class="c ext"><b>as</b><span>the system's assembler → Mach-O <code>.o</code></span></div><div class="c ext"><b>cc · c++</b><span>the link driver</span></div><div class="c ext"><b>libSystem · libc++</b><span>the C and C++ runtime</span></div><div class="c ext"><b>lldb</b></div></div>
       </div>
-      <div class="note">The same division. cpp11 has a peephole of its own for arm64 (A64Peep). The outlook on that host is RIDE.app (sheet 2).</div>
+      <div class="note">The same division. cpp11 has a peephole of its own for arm64 (A64Peep).</div>
     </div>
   </div>
   <div class="g3" style="margin-top:10px">

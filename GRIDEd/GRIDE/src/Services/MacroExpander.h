@@ -51,7 +51,7 @@ namespace Gride { namespace Services {
             return sb->ToString();
         }
 
-        // "-D" + list -> -DNAME -DNAME=1 -D"GREETING=hi there": as RIDE's options.cpp quotes them, only a define with a
+        // "-D" + list -> -DNAME -DNAME=1 -D"GREETING=hi there": as White's options.cpp quotes them, only a define with a
         // space, a tab or a quote in it, which then stays one argument (QuoteEntry)
         static String^ JoinDefines(String^ flag, IEnumerable<String^>^ items)
         {

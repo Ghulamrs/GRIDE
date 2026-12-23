@@ -61,6 +61,7 @@
     <ClCompile Include="..\src\stamps.cpp" />
     <ClCompile Include="..\src\workspace.cpp" />
     <ClCompile Include="..\src\host.cpp" />
+    <ResourceCompile Include="compile-tests.rc" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

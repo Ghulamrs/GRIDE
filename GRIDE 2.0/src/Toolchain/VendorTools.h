@@ -2,12 +2,12 @@
 // ============================================================================
 //  GRIDE 2.0 - the vendors' tools
 //  Visual Studio's (cl, ml64, Microsoft's link.exe, clang) and the directories
-//  their environment needs, found without cmd.exe: RIDE imports vcvars64.bat's
+//  their environment needs, found without cmd.exe: White imports vcvars64.bat's
 //  `set` output through cmd, which a policy may block (it is blocked where this
 //  was written), so the same directories are taken from the installation's
 //  layout, as toolchain.json's visualStudio section describes it. A setup
 //  script named under Tools > Options still wins. TI's C6000 compiler
-//  directory (lnk6x, the runtime) as RIDE detects it under the roots the ccs
+//  directory (lnk6x, the runtime) as White detects it under the roots the ccs
 //  section names.
 // ============================================================================
 #include "ToolchainFile.h"
@@ -77,7 +77,7 @@ namespace Gride
     public ref class VisualStudio abstract sealed
     {
     public:
-        // RIDE's settings.json "vcvars": a vcvars64.bat named under Tools > Options, whose installation
+        // White's settings.json "vcvars": a vcvars64.bat named under Tools > Options, whose installation
         // is taken before vswhere's (the batch file is never run - its folder says where Visual Studio is)
         static property String^ NamedVcvars
         {
@@ -286,7 +286,7 @@ namespace Gride
 
     // TI's C6000 compiler directory (the one with bin\lnk6x): the one named under Tools > Options when
     // it is there, else the newest one CCS's installer left under the roots toolchain.json's ccs
-    // section names (RIDE's detectedTi: C:\ti\ti-cgt-c6000_*, C:\ti\ccs*\tools\compiler\...)
+    // section names (White's detectedTi: C:\ti\ti-cgt-c6000_*, C:\ti\ccs*\tools\compiler\...)
     public ref class TiCompiler abstract sealed
     {
     public:

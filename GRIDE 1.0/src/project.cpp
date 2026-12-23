@@ -937,7 +937,7 @@ bool Project::allows(const std::string& rel, std::string& why) {
         why = "that is a directory, not a file";
         return false;
     }
-    // **Any depth under the project** (GRIDEx3, 2026-10-20). RIDE kept a file to one directory below the
+    // **Any depth under the project** (GRIDEx3, 2026-10-20). A file was once kept to one directory below the
     // .pro; the one .pro format the three outlooks share holds cppparse, whose sources are three deep
     // (cppparse/analyzer/report/Diagram.cpp), as Black and Grey take them.
     return true;

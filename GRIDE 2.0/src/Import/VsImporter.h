@@ -3,7 +3,7 @@
 //  GRIDE 2.0 - Visual Studio projects (R08: GRIDEd's VsProjectReader ported)
 //  A .vcxproj / .vcproj - opened itself, or as one of a solution's C++ projects
 //  - becomes a READ-ONLY GrideProject that builds with GRIDE's own toolchain
-//  (RIDE's compilers, the Windows target): the files in the folders of its
+//  (its compilers, the Windows target): the files in the folders of its
 //  .filters (or their directories), Debug and Release from the project's own
 //  configurations (x64 first, then Win32) with their defines, undefines,
 //  include directories, libraries, library directories and exclusions, the
@@ -238,7 +238,7 @@ namespace Gride
 
         // GRIDE's state for a Visual Studio project, written into the .pro that stands for it (only the .pro: the
         // Visual Studio files are never written). A compiler word meaning the compiler already written is kept as
-        // written (cl stays cl, not RIDE's msvc), so a save with nothing changed leaves the file as it was.
+        // written (cl stays cl, not White's msvc), so a save with nothing changed leaves the file as it was.
         static void SaveState(GrideProject^ p)
         {
             if (p == nullptr || !p->IsVs || String::IsNullOrEmpty(p->Vs->StateFile)) return;

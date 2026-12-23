@@ -1,5 +1,5 @@
 // =============================================================================
-//  GdbDebugger.h - RIDE's debugger core (src/debugger.cpp) for GRIDEd
+//  GdbDebugger.h - White's debugger core (src/debugger.cpp) for GRIDEd
 //
 //    DebuggerKind     lldb, gdb, cdb, and the C6x kind: vm6747 --debug and sim6747
 //                     --run --debug, which speak gdb's words and answer in gdb's shapes
@@ -13,13 +13,13 @@
 //                     with a marker after it; the moves on a worker thread
 //
 //  The spellings of the commands come from the tool's session in toolchain.json;
-//  the shapes read are the dialect's (gdb / lldb / cdb). The sentences are RIDE's.
+//  the shapes read are the dialect's (gdb / lldb / cdb). The sentences are White's.
 // =============================================================================
 #pragma once
 #include "Debugger.h"
 #include "DebugProcess.h"
 #include "SessionText.h"
-#include "RideToolchain.h"
+#include "ToolchainRules.h"
 #include "../Settings/GrideSettings.h"
 #include "../Model/GrideProject.h"
 
@@ -33,7 +33,7 @@ namespace Gride { namespace Services {
     // the engines; Shalimar is no debugger but the program itself, which stops itself (ShalimarSession)
     public enum class DebuggerKind { None, Lldb, Gdb, Cdb, C6x, Shalimar };
 
-    // RIDE's Stop: what a move ended in
+    // White's Stop: what a move ended in
     public ref class DebugStop
     {
     public:
@@ -232,7 +232,7 @@ namespace Gride { namespace Services {
         // ---- why it stopped, when it was not a breakpoint or a step ----
         // WinDbg's event line, as gride-dbg 1.4 says it at an exception: "(pid.tid): <name> - code <8 hex> (first chance)"
         // or "(!!! second chance !!!)", and for a C++ exception " - thrown: <type>[, what(): "<text>"]" after it. The
-        // reason in RIDE's words: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access violation (code
+        // reason in White's words: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access violation (code
         // c0000005)"; unhandled: a second chance, which nothing in the program catches. "" for any other line, and for
         // the breakpoint and single-step events (80000003, 80000004), which are stops of the debugger's own
         static String^ CdbFault(String^ line, bool% unhandled)
@@ -342,7 +342,7 @@ namespace Gride { namespace Services {
             return "the program was ended by its " + endedBy + " - exit code " + StatusText(status);
         }
 
-        // "... in main () at file.c:11[:col]" -> file, line (never the column), function (RIDE's placeIn)
+        // "... in main () at file.c:11[:col]" -> file, line (never the column), function (White's placeIn)
         static bool PlaceIn(String^ line, String^% file, int% ln, String^% function)
         {
             file = String::Empty; ln = 0; function = String::Empty;
@@ -587,7 +587,7 @@ namespace Gride { namespace Services {
             return name->Length > 0 && expression->Substring(i, j - i) == name ? "not in scope here" : complaint;
         }
 
-        // the complaint in an answer, or "" (RIDE's complaintIn)
+        // the complaint in an answer, or "" (White's complaintIn)
         static String^ ComplaintIn(String^ answer)
         {
             array<String^>^ words = gcnew array<String^>{ "error", "No symbol", "not an lvalue", "Couldn't", "cannot be", "Syntax error", "Type conflict", "Bad register error",
@@ -737,7 +737,7 @@ namespace Gride { namespace Services {
             return bytes->ToArray();
         }
 
-        // ---- RIDE's lines ----
+        // ---- the lines shown ----
         static String^ StopLine(String^ file, int line, String^ function)
         {
             return "stopped at " + Path::GetFileName(file == nullptr ? String::Empty : file) + ":" + line + (String::IsNullOrEmpty(function) ? String::Empty : " in " + function);
@@ -981,7 +981,7 @@ namespace Gride { namespace Services {
         }
     };
 
-    // RIDE's sentences about a Shalimar program (src/shalimar/session.cpp)
+    // White's sentences about a Shalimar program (src/shalimar/session.cpp)
     public ref class ShalimarWords abstract sealed
     {
     public:
@@ -1010,7 +1010,7 @@ namespace Gride { namespace Services {
         property List<String^>^ Environment;    // NAME=value the child starts with (the session's)
         property String^ Backend;               // vm6747 / sim6747 / cdb / gdb / lldb
         property String^ BackendWhy;            // why vm6747 when sim6747 was not chosen
-        property String^ WhyNot;                // RIDE's sentence when nothing can debug the build
+        property String^ WhyNot;                // the sentence when nothing can debug the build
         property String^ Program;               // what the debugger is given
         property List<String^>^ Blind;          // the parts (folders) carrying no debug information
         property bool Possible { bool get() { return Kind != DebuggerKind::None && Session != nullptr && Command->Length > 0; } }
@@ -1020,16 +1020,16 @@ namespace Gride { namespace Services {
     {
     public:
         // program: the build's program (the .out on tms6747); assembly: what the emulator runs (a .s or a .vm
-        // directory); shalimar: a Shalimar program, which stops itself where no debugger reads it (RIDE's
+        // directory); shalimar: a Shalimar program, which stops itself where no debugger reads it (White's
         // dbg_planFor: the session only where the engine would be none - cdb and the emulator read a Debug build)
         static DebugLaunch^ For(GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc, GrideSettings^ s, String^ program, String^ assembly, bool shalimar, String^ shalimarRuntimeDir)
         {
             DebugLaunch^ l = gcnew DebugLaunch();
             Target t = cfg->TargetKind;
-            String^ arch = RideToolchain::Arch(t);
+            String^ arch = ToolchainRules::Arch(t);
             ToolchainDefinitions^ defs = ToolchainDefinitions::Current;
             TargetDefinition^ td = defs->TargetOf(t);
-            RideTool tool = shalimar ? RideTool::Shalimar : RideToolchain::Resolve(RideToolchain::FromWord(p->Toolchain), p->Lang);
+            CompilerKind tool = shalimar ? CompilerKind::Shalimar : ToolchainRules::Resolve(ToolchainRules::FromWord(p->Toolchain), p->Lang);
             ToolDefinition^ shc = shalimar ? defs->ToolFor(t, "shalimarCompiler") : nullptr;
             SessionDefinition^ own = shc == nullptr ? nullptr : shc->Session;
             l->WorkDir = p->ProjectDir;
@@ -1037,17 +1037,17 @@ namespace Gride { namespace Services {
             // a part (a folder with its own compiler) that writes no line table: the debugger cannot stop in it
             for each (KeyValuePair<String^, String^> kv in p->FolderToolchains)
             {
-                RideTool part = RideToolchain::Resolve(RideToolchain::FromWord(kv.Value), p->Lang);
-                if (!RideToolchain::EmitsDebugInfo(part, t)) l->Blind->Add(kv.Key + " (" + RideToolchain::Name(part) + ")");
+                CompilerKind part = ToolchainRules::Resolve(ToolchainRules::FromWord(kv.Value), p->Lang);
+                if (!ToolchainRules::EmitsDebugInfo(part, t)) l->Blind->Add(kv.Key + " (" + ToolchainRules::Name(part) + ")");
             }
             if (!cfg->IsDebug)
             {
                 l->WhyNot = (shalimar ? ShalimarWords::ReleaseHasNoSession : "release is built without -g") + " - choose Build > Configuration > Debug, then F5";
                 return l;
             }
-            if (!RideToolchain::EmitsDebugInfo(tool, t) && own == nullptr)
+            if (!ToolchainRules::EmitsDebugInfo(tool, t) && own == nullptr)
             {
-                l->WhyNot = RideToolchain::Name(tool) + " generates MASM for " + arch + ", which carries no line table";
+                l->WhyNot = ToolchainRules::Name(tool) + " generates MASM for " + arch + ", which carries no line table";
                 return l;
             }
             if (td != nullptr && td->Emulated)
@@ -1059,13 +1059,13 @@ namespace Gride { namespace Services {
                 if (vmDef == nullptr || String::IsNullOrEmpty(vm) || !File::Exists(vm))
                 {
                     String^ vmName = vmDef == nullptr ? "vm6747" : vmDef->Name;
-                    if (own != nullptr) return OwnSession(l, shc, own, arch, "no " + vmName + " beside GRIDE", true, simDef, sim, RideToolchain::TiProgramOf(program));
+                    if (own != nullptr) return OwnSession(l, shc, own, arch, "no " + vmName + " beside GRIDE", true, simDef, sim, ToolchainRules::TiProgramOf(program));
                     l->WhyNot = vmName + " is not beside GRIDE and not on the PATH - the VM6747 emulator is the debugger for " + arch +
                                 " (" + vmName + " --debug); name one with $" + (vmDef == nullptr ? "VM6747" : vmDef->Lookup->Env);
                     return l;
                 }
                 l->Kind = DebuggerKind::C6x;
-                String^ out = RideToolchain::TiProgramOf(program);
+                String^ out = ToolchainRules::TiProgramOf(program);
                 String^ why;
                 String^ backend = C6xBackend(assembly, out, sim, simDef == nullptr ? "sim6747" : simDef->Name, vmDef->Name, s->Env->EffectiveC6747Debugger(), why);
                 l->BackendWhy = why;
@@ -1073,13 +1073,13 @@ namespace Gride { namespace Services {
                 if (backend == (simDef == nullptr ? "sim6747" : simDef->Name) && simDef != nullptr)
                 {
                     l->Tool = simDef; l->Session = simDef->Session; l->Program = out;
-                    l->Command = RideToolchain::Quote(sim) + " " + simDef->OperationArgs("debug")->Replace("$(Program)", out)->Replace("$(ShalimarRuntimeDir)", String::Empty)->Trim();
+                    l->Command = ToolchainRules::Quote(sim) + " " + simDef->OperationArgs("debug")->Replace("$(Program)", out)->Replace("$(ShalimarRuntimeDir)", String::Empty)->Trim();
                 }
                 else
                 {
                     l->Tool = vmDef; l->Session = vmDef->Session; l->Program = assembly;
-                    String^ rt = shalimar && !String::IsNullOrEmpty(shalimarRuntimeDir) ? RideToolchain::Quote(shalimarRuntimeDir) : String::Empty;
-                    l->Command = RideToolchain::Quote(vm) + " " + vmDef->OperationArgs("debug")->Replace("$(Program)", assembly)->Replace("$(ShalimarRuntimeDir)", rt)->Trim();
+                    String^ rt = shalimar && !String::IsNullOrEmpty(shalimarRuntimeDir) ? ToolchainRules::Quote(shalimarRuntimeDir) : String::Empty;
+                    l->Command = ToolchainRules::Quote(vm) + " " + vmDef->OperationArgs("debug")->Replace("$(Program)", assembly)->Replace("$(ShalimarRuntimeDir)", rt)->Trim();
                 }
                 if (l->Session == nullptr) l->WhyNot = l->Tool->Name + " has no session in toolchain.json - nothing knows how to drive it";
                 return l;
@@ -1101,7 +1101,7 @@ namespace Gride { namespace Services {
                 {
                     String^ cdbName = cdb == nullptr ? "cdb" : cdb->Name;
                     if (ownHere) return OwnDebugger(l, ownDbg, ownExe, program, "the setting asks for " + cdbName + ", which is not installed - " + ownDbg->Name + " stands in");
-                    // the debugger named for the role fallbackDebugger stands in where it is found (not RIDE's: cdb alone there)
+                    // the debugger named for the role fallbackDebugger stands in where it is found (not White's: cdb alone there)
                     ToolDefinition^ fb = defs->ToolFor(t, "fallbackDebugger");
                     String^ fbExe = fb == nullptr ? nullptr : tc->ResolveFor("fallbackDebugger", fb->Exe);
                     if (fb != nullptr && fb->Session != nullptr && fb->Operation("debug") != nullptr && !String::IsNullOrEmpty(fbExe) && File::Exists(fbExe))
@@ -1110,18 +1110,18 @@ namespace Gride { namespace Services {
                         if (l->Kind == DebuggerKind::None) l->Kind = DebuggerKind::Lldb;
                         l->Tool = fb; l->Session = fb->Session; l->Backend = fb->Name;
                         l->BackendWhy = cdbName + " is not installed - " + fb->Name + " stands in";
-                        l->Command = RideToolchain::Quote(fbExe) + " " + fb->OperationArgs("debug")->Replace("$(Program)", program)->Replace("$(OutDir)", Path::GetDirectoryName(program))->Trim();
+                        l->Command = ToolchainRules::Quote(fbExe) + " " + fb->OperationArgs("debug")->Replace("$(Program)", program)->Replace("$(OutDir)", Path::GetDirectoryName(program))->Trim();
                         return l;
                     }
                     if (own != nullptr) return OwnSession(l, shc, own, arch, cdbName + " is not installed", false, nullptr, nullptr, program);
-                    l->WhyNot = RideToolchain::Name(tool) + " writes a .pdb and cdb reads one, but cdb is not installed - add Debugging Tools for Windows";
+                    l->WhyNot = ToolchainRules::Name(tool) + " writes a .pdb and cdb reads one, but cdb is not installed - add Debugging Tools for Windows";
                     return l;
                 }
                 l->Kind = DebuggerKind::Cdb;
                 l->Tool = cdb; l->Session = cdb->Session; l->Backend = cdb->Name;
                 if (choice == "gride-dbg") l->BackendWhy = "the setting asks for " + (ownDbg == nullptr ? "gride-dbg" : ownDbg->Name) + ", which is not beside GRIDE - " + cdb->Name + " stands in";
                 else if (choice == "cdb" && ownHere) l->BackendWhy = "the setting asks for " + cdb->Name;
-                l->Command = RideToolchain::Quote(exe) + " " + cdb->OperationArgs("debug")->Replace("$(Program)", program)->Replace("$(OutDir)", Path::GetDirectoryName(program))->Trim();
+                l->Command = ToolchainRules::Quote(exe) + " " + cdb->OperationArgs("debug")->Replace("$(Program)", program)->Replace("$(OutDir)", Path::GetDirectoryName(program))->Trim();
                 if (l->Session == nullptr) l->WhyNot = cdb->Name + " has no session in toolchain.json - nothing knows how to drive it";
                 return l;
             }
@@ -1138,7 +1138,7 @@ namespace Gride { namespace Services {
             l->Kind = DebugTranscript::DialectOf(ownDbg->Session->Dialect);
             if (l->Kind == DebuggerKind::None) l->Kind = DebuggerKind::Cdb;
             l->Tool = ownDbg; l->Session = ownDbg->Session; l->Backend = ownDbg->Name; l->BackendWhy = why;
-            l->Command = RideToolchain::Quote(ownExe) + " " + ownDbg->OperationArgs("debug")->Replace("$(Program)", program)->Replace("$(OutDir)", Path::GetDirectoryName(program))->Trim();
+            l->Command = ToolchainRules::Quote(ownExe) + " " + ownDbg->OperationArgs("debug")->Replace("$(Program)", program)->Replace("$(OutDir)", Path::GetDirectoryName(program))->Trim();
             return l;
         }
 
@@ -1161,9 +1161,9 @@ namespace Gride { namespace Services {
             return false;
         }
 
-        // RIDE's session for a Shalimar program where no engine reads it: the program itself, started with
+        // the session for a Shalimar program where no engine reads it: the program itself, started with
         // the session's environment - or, on tms6747, its .out under the simulator's session operation
-        // (RIDE's sessionCommand); why says which engine was not there
+        // (White's sessionCommand); why says which engine was not there
         static DebugLaunch^ OwnSession(DebugLaunch^ l, ToolDefinition^ shc, SessionDefinition^ own, String^ arch, String^ why,
                                        bool underSimulator, ToolDefinition^ simDef, String^ simulator, String^ program)
         {
@@ -1173,7 +1173,7 @@ namespace Gride { namespace Services {
             if (!underSimulator)
             {
                 l->BackendWhy = why + " - the program's own session";
-                l->Command = RideToolchain::Quote(program);
+                l->Command = ToolchainRules::Quote(program);
                 return l;
             }
             String^ simName = simDef == nullptr ? "sim6747" : simDef->Name;
@@ -1182,11 +1182,11 @@ namespace Gride { namespace Services {
             if (!File::Exists(program)) { l->WhyNot = head + "the build left no " + Path::GetFileName(program); return l; }
             if (simDef->Operation("session") == nullptr) { l->WhyNot = head + simName + " has no 'session' operation in toolchain.json"; return l; }
             l->BackendWhy = why + " - the program's own session under " + simName;
-            l->Command = RideToolchain::Quote(simulator) + " " + simDef->OperationArgs("session")->Replace("$(Program)", program)->Trim();
+            l->Command = ToolchainRules::Quote(simulator) + " " + simDef->OperationArgs("session")->Replace("$(Program)", program)->Trim();
             return l;
         }
 
-        // RIDE's dbg_c6xBackend with GRIDEd's setting over it: auto (the simulator on the .out when it is this
+        // White's dbg_c6xBackend with GRIDEd's setting over it: auto (the simulator on the .out when it is this
         // build's and carries the program's lines), sim6747, vm6747; why says what decided it when the fallback was taken
         static String^ C6xBackend(String^ assembly, String^ out, String^ simulator, String^ simName, String^ vmName, String^ setting, String^% why)
         {
@@ -1238,7 +1238,7 @@ namespace Gride { namespace Services {
     public ref class ProcessDebugger : public DebugEngine
     {
     public:
-        literal int AskTimeoutMs = 30000;        // RIDE's readUntil
+        literal int AskTimeoutMs = 30000;        // White's readUntil
         literal int MoveTimeoutMs = 600000;      // a move waits for the program; Stop ends the wait
 
         ProcessDebugger(DebugLaunch^ launch)
@@ -1279,7 +1279,7 @@ namespace Gride { namespace Services {
             return ".step_filter \"" + String::Join(";", kept) + "\"";
         }
 
-        // RIDE's start: the command, the preamble, the marker and the wait for it; then every breakpoint, then
+        // White's start: the command, the preamble, the marker and the wait for it; then every breakpoint, then
         // run - to main's first line when F10 / F11 started it (StopAtEntry)
         virtual bool Start(String^ program, Target target, String^ entryFile, int entryLine) override
         {
@@ -1494,7 +1494,7 @@ namespace Gride { namespace Services {
             return p->Say(session->Command("input")->Replace("$(Text)", line == nullptr ? String::Empty : line));
         }
 
-        // one command, then the marker, then what came before it (RIDE's ask)
+        // one command, then the marker, then what came before it (White's ask)
         String^ Ask(String^ command)
         {
             DebugProcess^ p = proc;
@@ -1538,7 +1538,7 @@ namespace Gride { namespace Services {
             return templ->Replace("$(Path)", file)->Replace("$(File)", Path::GetFileName(file))->Replace("$(Line)", line.ToString());
         }
 
-        // every stored breakpoint: clear, then break each (RIDE's SetEveryBreakpoint)
+        // every stored breakpoint: clear, then break each (White's SetEveryBreakpoint)
         void SetEveryBreakpoint()
         {
             if (session->Has("clearBreakpoints")) Ask(session->Command("clearBreakpoints"));
@@ -1580,7 +1580,7 @@ namespace Gride { namespace Services {
             ThreadPool::QueueUserWorkItem(gcnew WaitCallback(gcnew Move(this, command, stepping), &Move::Run));
         }
 
-        // RIDE's afterMoving / afterStepping: the command, cdb's .lastevent and ln, the stop read, a
+        // White's afterMoving / afterStepping: the command, cdb's .lastevent and ln, the stop read, a
         // step that went nowhere repeated; then the state, the program's output and the watches
         DebugStop^ MoveNow(String^ commandId, bool stepping)
         {
@@ -1831,7 +1831,7 @@ namespace Gride { namespace Services {
             return 0;
         }
 
-        // the stop or the end, as RIDE's window says them; frame: the frame looked at (a fault's, PlaceFault's)
+        // the stop or the end, as White's window says them; frame: the frame looked at (a fault's, PlaceFault's)
         void Announce(DebugStop^ stop, int frame)
         {
             // a fault is a stop, with its reason - where there is no source too: never silence, never "the debugger

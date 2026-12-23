@@ -8,8 +8,9 @@ gate-compiler.ps1 - the one gate every release of cpp11 or c90 must pass (phase 
 It copies the tools of -Bin into a folder of its own, puts the candidate among them, and in order:
   contract   --version names the tool and a number; a refused file gives file:line:col: error: and exit 1 and writes
              nothing; -S -o writes the named file and no other, for the C6747 and for Windows. It stops here on a failure.
-  compatible the candidate and the tools beside it go together by toolchain.json's "interfaces" (gride-plan -compat,
-             compile 1.19): what it needs of the assembler, the runtime and the debugger they have. It stops here too.
+  compatible the candidate and the tools beside it go together by compatibility.json's "interfaces" (gride-plan -compat,
+             compile 1.19): what it needs of the assembler, the runtime and the debugger they have. It stops here too,
+             and where that could not be checked (compile 1.20: a file of -Bin that does not read, no tool's version).
   runtimes   grt and RTS6x built anew by the candidate, in the copy: the tree's own libraries are not touched
   the suites side by side, -Parallel at a time, each with a TEMP of its own:
              own (cpp11: conformance on Windows; c90: run-c90), own-c6747 (cpp11), examples, rts6x, grt-complete,
@@ -109,12 +110,14 @@ Note 'contract' ($wrong.Count -eq 0) ([int]((Get-Date) - $begun).TotalSeconds) $
 if ($wrong) { Finish }
 
 # ---- the parts together (compile 1.19): the candidate among the tools of -Bin, held to each other by the
-# "interfaces" of their toolchain.json - what the candidate needs of the assembler, the runtime and the debugger
+# "interfaces" of their compatibility.json - what the candidate needs of the assembler, the runtime and the debugger.
+# The copy above takes every .json of -Bin, compatibility.json with toolchain.json. A NOT CHECKED: line (compile 1.20)
+# is a failure as a NOT COMPATIBLE: one is - one of the two files does not read, or no tool said its version
 $plan = Join-Path $tools 'gride-plan.exe'
 if ((Wanted 'compatible') -and (Test-Path $plan)) {
     $since = Get-Date
     $said = @(& { $ErrorActionPreference = 'Continue'; & $plan -compat -tools $tools 2>&1 } | ForEach-Object { "$_" })
-    $apart = @($said | Where-Object { $_ -like 'NOT COMPATIBLE:*' })
+    $apart = @($said | Where-Object { $_ -like 'NOT COMPATIBLE:*' -or $_ -like 'NOT CHECKED:*' })
     $asked = @($said | Where-Object { $_ -match '^\s+(needs|has) level' }).Count -gt 0
     # a block before 1.19 has no -compat and prints its usage: not a failure of the compiler
     if ($asked -or $apart) { Note 'compatible' ($LASTEXITCODE -eq 0 -and -not $apart) ([int]((Get-Date) - $since).TotalSeconds) $(if ($apart) { $apart -join '; ' } else { "$($said[-1])" }) }

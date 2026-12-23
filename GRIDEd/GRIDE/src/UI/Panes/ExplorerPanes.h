@@ -239,11 +239,11 @@ namespace Gride { namespace UI {
                     under->Nodes->Add(pn);
                     for each (ProjectFolder^ f in p->Folders)
                     {
-                        // a folder that names its compiler says so, as RIDE's pane names a group's toolchain
+                        // a folder that names its compiler says so, as White's pane names a group's toolchain
                         String^ folderText = f->Name;
                         String^ own;
                         if (p->FolderToolchains->TryGetValue(f->Name, own) && !String::IsNullOrWhiteSpace(own))
-                            folderText = f->Name + "  (" + Gride::Services::RideToolchain::Name(Gride::Services::RideToolchain::FromWord(own)) + ")";
+                            folderText = f->Name + "  (" + Gride::Services::ToolchainRules::Name(Gride::Services::ToolchainRules::FromWord(own)) + ")";
                         TreeNode^ fn = MakeNode(folderText, "folder", gcnew NodeInfo(NodeKind::Folder, p, nullptr, f->Name));
                         pn->Nodes->Add(fn);
                         List<String^>^ files = gcnew List<String^>(f->Files);

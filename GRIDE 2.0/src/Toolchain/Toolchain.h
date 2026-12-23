@@ -30,7 +30,7 @@ namespace Gride
         property String^ RunnerId;          // nullptr = run natively on Windows
         property String^ EmulatorId;        // runs the assembly (vm6747), or nullptr
         property String^ RuntimeId;         // runtime library tool id (or nullptr)
-        property String^ Arch;              // RIDE's arch word, the value of {arch}
+        property String^ Arch;              // the arch word, the value of {arch}
         property String^ Run;               // the file's run: program / simulator / none
         property String^ DebugAssemblerId;  // a Debug build's CodeView path: clang, then Microsoft's link.exe /DEBUG (nullptr where the target has none)
         property String^ DebugLinkerId;
@@ -42,7 +42,7 @@ namespace Gride
         property bool RunsHere { bool get() { return RunsNatively || (String::Equals(Run, "simulator") && RunnerId != nullptr); } }
         property bool Host { bool get() { return Entry != nullptr && Entry->Host; } }
         property bool Emulated { bool get() { return Entry != nullptr && Entry->Emulated; } }
-        // RIDE's whyNotRun case: another machine's target, which only reaches assembly here
+        // White's whyNotRun case: another machine's target, which only reaches assembly here
         property bool CrossOnly { bool get() { return !Host && !Emulated; } }
         // the target's debug information is CodeView (debugsWithCodeView: a Debug build goes through clang and link.exe /DEBUG)
         property bool CodeView { bool get() { return Entry != nullptr && String::Equals(Entry->DebugInfo, "codeview", StringComparison::OrdinalIgnoreCase); } }
@@ -96,7 +96,7 @@ namespace Gride
             return t;
         }
 
-        // RIDE's whyNotRun: "" where the program runs here, else the sentence (the host is the file's host target)
+        // White's whyNotRun: "" where the program runs here, else the sentence (the host is the file's host target)
         static String^ WhyNotRun(TargetKind k)
         {
             TargetInfo^ t = Get(k);
@@ -117,9 +117,9 @@ namespace Gride
             return nullptr;
         }
 
-        // RIDE's resolve: the project's toolchain word over the file's language. auto takes the
+        // White's resolve: the project's toolchain word over the file's language. auto takes the
         // file's own compiler; a word naming a compiler that does not take the file is refused
-        // (refusal, RIDE's sentence) - nullptr then, with the sentence in `why`
+        // (refusal, White's sentence) - nullptr then, with the sentence in `why`
         static String^ CompilerFor(String^ ext, IdeSettings^ s, String^ toolchainWord, String^% why)
         {
             why = String::Empty;

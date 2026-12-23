@@ -5,7 +5,7 @@
 //    Toolchains   > Windows | Linux | macOS | TMS320C6747
 //    Languages    > C90 | C++11 | Shalimar | Assembly
 //    Converters   > C <-> Shalimar
-//    Projects     > Defaults and Locations | RIDE Paths | Compiler Options
+//    Projects     > Defaults and Locations | GRIDE Paths | Compiler Options
 //
 //  The dialog edits a CLONE of the settings; Result holds it after OK.
 // =============================================================================
@@ -326,12 +326,12 @@ namespace Gride { namespace UI {
         {
             settings = s; registry = reg;
             bindings = gcnew Dictionary<String^, String^>(s->KeyBindings);
-            // the key set the bindings go over: Visual Studio's, or RIDE's
+            // the key set the bindings go over: Visual Studio's, or White's
             set = gcnew ComboBox();
             set->DropDownStyle = ComboBoxStyle::DropDownList;
             set->Items->Add(KeySets::Describe(KeySets::VisualStudio));
-            set->Items->Add(KeySets::Describe(KeySets::Ride));
-            set->SelectedIndex = KeySets::IsRide(s->KeySet) ? 1 : 0;
+            set->Items->Add(KeySets::Describe(KeySets::GrideSet));
+            set->SelectedIndex = KeySets::IsGrideSet(s->KeySet) ? 1 : 0;
             set->SelectedIndexChanged += gcnew EventHandler(this, &KeyboardPage::OnSet);
             Row("Key set", set);
             list = gcnew ListView();
@@ -360,7 +360,7 @@ namespace Gride { namespace UI {
         virtual void Commit() override
         {
             settings->KeyBindings = bindings;
-            settings->KeySet = set->SelectedIndex == 1 ? KeySets::Ride : KeySets::VisualStudio;
+            settings->KeySet = set->SelectedIndex == 1 ? KeySets::GrideSet : KeySets::VisualStudio;
         }
 
     private:
@@ -376,7 +376,7 @@ namespace Gride { namespace UI {
         {
             String^ v;
             if (bindings->TryGetValue(c->Id, v)) return v;
-            if (KeySets::For(set->SelectedIndex == 1 ? KeySets::Ride : KeySets::VisualStudio)->TryGetValue(c->Id, v)) return v;
+            if (KeySets::For(set->SelectedIndex == 1 ? KeySets::GrideSet : KeySets::VisualStudio)->TryGetValue(c->Id, v)) return v;
             return c->DefaultShortcut;
         }
         void OnSet(Object^ sender, EventArgs^ e) { Fill(); }
@@ -692,12 +692,12 @@ namespace Gride { namespace UI {
             env = e;
             loc = gcnew PathField(true, true); loc->Value = e->DefaultProjectLocation; Row("Default project location", loc);
             Section("The toolchain's installation");
-            ride = gcnew PathField(true, true); ride->Value = e->RideRoot; Row("Installation root or bin", ride);
-            Label^ rideNote = gcnew Label();
-            rideNote->Text = "Where c90, cpp11, shalimar, masm, link, asm6x, lnk6x, vm6747, sim6747 and lib\\tms6747 are looked for when a "
-                             "toolchain names a tool without a folder. Empty: a RIDE installation under %ProgramFiles%\\RIDE\\bin, else beside GRIDE.exe, then PATH.";
-            rideNote->AutoSize = true; rideNote->Tag = "muted"; rideNote->MaximumSize = SD::Size(520, 0);
-            Row(String::Empty, rideNote);
+            toolsRoot = gcnew PathField(true, true); toolsRoot->Value = e->InstallationRoot; Row("Installation root or bin", toolsRoot);
+            Label^ installNote = gcnew Label();
+            installNote->Text = "Where c90, cpp11, shalimar, masm, link, asm6x, lnk6x, vm6747, sim6747 and lib\\tms6747 are looked for when a "
+                                "toolchain names a tool without a folder. Empty: the installation's default folder (toolchain.json's installation.defaultRoots), else beside GRIDE.exe, then PATH.";
+            installNote->AutoSize = true; installNote->Tag = "muted"; installNote->MaximumSize = SD::Size(520, 0);
+            Row(String::Empty, installNote);
             Section("Code Composer Studio 7.4 / 5.5 projects");
             ccsEnabled = Check("Open Code Composer Studio projects (File > Open > CCS Project)", e->CcsEnabled); Row(String::Empty, ccsEnabled);
             ccsRoot = gcnew PathField(true, true); ccsRoot->Value = e->CcsRoot; Row("CCS installation", ccsRoot);
@@ -713,13 +713,13 @@ namespace Gride { namespace UI {
             Row(String::Empty, n);
             Section("Help");
             help = gcnew PathField(true, true); help->Value = e->HelpDirectory; Row("Help / reference folder", help);
-            loc->UpdateStatus(); ride->UpdateStatus(); ccsRoot->UpdateStatus(); cg->UpdateStatus(); help->UpdateStatus();
+            loc->UpdateStatus(); toolsRoot->UpdateStatus(); ccsRoot->UpdateStatus(); cg->UpdateStatus(); help->UpdateStatus();
         }
         virtual void Commit() override
         {
             env->DefaultProjectLocation = loc->Value;
-            env->RideRoot = ride->Value;
-            ToolchainSettings::RideRoot = env->RideRoot;
+            env->InstallationRoot = toolsRoot->Value;
+            ToolchainSettings::InstallationRoot = env->InstallationRoot;
             env->CcsEnabled = ccsEnabled->Checked;
             env->CcsRoot = ccsRoot->Value;
             env->CcsToolRoot = cg->Value;
@@ -727,21 +727,21 @@ namespace Gride { namespace UI {
         }
     private:
         EnvironmentSettings^ env;
-        PathField^ loc; PathField^ ride; PathField^ ccsRoot; PathField^ cg; PathField^ help;
+        PathField^ loc; PathField^ toolsRoot; PathField^ ccsRoot; PathField^ cg; PathField^ help;
         CheckBox^ ccsEnabled;
     };
 
-    // ---- Projects > RIDE Paths: RIDE's settings.json, the keys that are paths and choices ----------------
-    public ref class RidePathsPage : public OptionsPage
+    // ---- Projects > GRIDE Paths: settings.json, the keys that are paths and choices ----------------------
+    public ref class GridePathsPage : public OptionsPage
     {
     public:
-        RidePathsPage(GrideSettings^ s)
+        GridePathsPage(GrideSettings^ s)
         {
             env = s->Env;
-            String^ root = RideToolchain::InstallRoot(ToolchainSettings::RideRoot);
+            String^ root = ToolchainRules::InstallRoot(ToolchainSettings::InstallationRoot);
             Section("The installation's headers (settings.json include / lib)");
-            include = gcnew PathField(true, true); include->Value = env->RideIncludeDir; include->BaseDir = root; Row("cpp11's headers (include)", include);
-            lib = gcnew PathField(true, true); lib->Value = env->RideLibDir; lib->BaseDir = root; Row("c90's headers (lib)", lib);
+            include = gcnew PathField(true, true); include->Value = env->InstallationIncludeDir; include->BaseDir = root; Row("cpp11's headers (include)", include);
+            lib = gcnew PathField(true, true); lib->Value = env->InstallationLibDir; lib->BaseDir = root; Row("c90's headers (lib)", lib);
             Label^ hdrNote = gcnew Label();
             hdrNote->Text = "Every cpp11 compile is given the include directory and every c90 compile the lib directory, after the project's own. "
                             "Relative to the toolchain's installation" + (root == nullptr ? " (none found)" : " (" + root + ")") + "; empty: the directory of that name there.";
@@ -759,7 +759,7 @@ namespace Gride { namespace UI {
             Label^ tiNote = gcnew Label();
             tiNote->Text = "The directory with bin\\lnk6x (ti-cgt-c6000_x.y.z). Named, a TMS320C6747 build links against TI's runtime (rts6740_elf_eh.lib where it is, in lib or in the "
                            "library directory) instead of RTS6x, and TI's lnk6x stands in for a linker that is not there. Empty: RTS6x beside GRIDE; the newest CCS compiler found under " +
-                           String::Join(", ", ToolchainDefinitions::Current->Ccs->TiRoots) + " when RTS6x is not there" + (RideToolchain::DetectedTiDir() == nullptr ? " (none found now)" : " (found: " + RideToolchain::DetectedTiDir() + ")") + ".";
+                           String::Join(", ", ToolchainDefinitions::Current->Ccs->TiRoots) + " when RTS6x is not there" + (ToolchainRules::DetectedTiDir() == nullptr ? " (none found now)" : " (found: " + ToolchainRules::DetectedTiDir() + ")") + ".";
             tiNote->AutoSize = true; tiNote->Tag = "muted"; tiNote->MaximumSize = SD::Size(520, 0);
             Row(String::Empty, tiNote);
             Section("Shared (settings.json includes / libraries)");
@@ -769,7 +769,7 @@ namespace Gride { namespace UI {
             compiler = gcnew ComboBox();
             compiler->DropDownStyle = ComboBoxStyle::DropDownList;
             compiler->Items->Add("auto");
-            for each (RideTool t in RideToolchain::Compilers()) compiler->Items->Add(RideToolchain::Word(t));
+            for each (CompilerKind t in ToolchainRules::Compilers()) compiler->Items->Add(ToolchainRules::Word(t));
             compiler->SelectedItem = env->DefaultCompiler;
             if (compiler->SelectedIndex < 0) compiler->SelectedIndex = 0;
             Row("Compiler a new project starts with", compiler);
@@ -817,8 +817,8 @@ namespace Gride { namespace UI {
         }
         virtual void Commit() override
         {
-            env->RideIncludeDir = include->Value;
-            env->RideLibDir = lib->Value;
+            env->InstallationIncludeDir = include->Value;
+            env->InstallationLibDir = lib->Value;
             env->Vcvars = vcvars->Value;
             env->TiCompilerDir = ti->Value;
             env->TiLibDir = tilib->Value;
@@ -838,7 +838,7 @@ namespace Gride { namespace UI {
         CheckBox^ stepIntoRuntime;
     };
 
-    // ---- Projects > Compiler Options: RIDE's installation-level store (settings.json options) -----------
+    // ---- Projects > Compiler Options: the installation-level store (settings.json options) --------------
     public ref class CompilerOptionsPage : public OptionsPage
     {
     public:
@@ -1023,7 +1023,7 @@ namespace Gride { namespace UI {
         {
             Section("toolchain.json");
             Label^ files = gcnew Label();
-            files->Text = "Shipped: " + (defs->ShippedFound ? defs->ShippedFile : "not found (" + defs->ShippedFile + ")") + "\r\nYour overrides: " + defs->UserFile +
+            files->Text = "Shipped: " + (defs->ShippedFound ? defs->ShippedFile : defs->ShippedBuiltIn ? "not read (" + defs->ShippedFile + ") - the built-in definitions are in use" : "not found (" + defs->ShippedFile + ")") + "\r\nYour overrides: " + defs->UserFile +
                           (defs->UserJson != nullptr ? "" : " (none yet)") +
                           (defs->Problems->Count > 0 ? "\r\n" + String::Join("\r\n", defs->Problems) : "\r\nThe file reads clean.");
             files->Tag = "muted"; files->AutoSize = true; files->MaximumSize = SD::Size(560, 0);
@@ -1283,7 +1283,7 @@ namespace Gride { namespace UI {
             tree->Nodes->Add("Converters")->Nodes->Add("C <-> Shalimar")->Name = "Converters";
             TreeNode^ prNode = tree->Nodes->Add("Projects");
             prNode->Nodes->Add("Defaults and Locations")->Name = "Projects";
-            prNode->Nodes->Add("GRIDE Paths")->Name = "RidePaths";
+            prNode->Nodes->Add("GRIDE Paths")->Name = "GridePaths";
             prNode->Nodes->Add("Compiler Options")->Name = "CompilerOptions";
             tree->ExpandAll();
             tree->AfterSelect += gcnew TreeViewEventHandler(this, &OptionsDialog::OnSelect);
@@ -1340,7 +1340,7 @@ namespace Gride { namespace UI {
             if (key == "Keyboard") return gcnew KeyboardPage(work, registry);
             if (key == "Converters") return gcnew ConvertersPage(work->Converter);
             if (key == "Projects") return gcnew ProjectsPage(work->Env);
-            if (key == "RidePaths") return gcnew RidePathsPage(work);
+            if (key == "GridePaths") return gcnew GridePathsPage(work);
             if (key == "CompilerOptions") return gcnew CompilerOptionsPage(work);
             if (key == "TCDEF") return gcnew ToolchainDefinitionsPage(work);
             if (key->StartsWith("TC:")) return gcnew ToolchainPage(work->Toolchain(TargetInfo::Parse(key->Substring(3))));

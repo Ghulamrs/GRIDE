@@ -289,7 +289,7 @@ namespace Gride
     //  Grey's own: the place an Output line names, and Find in Files' pattern
     // -------------------------------------------------------------------------
 
-    // The place a line of Grey's Output names, for a double-click or Enter on it (RIDE's whereIs_): "file:line[:col]:" or
+    // The place a line of Grey's Output names, for a double-click or Enter on it (White's whereIs_): "file:line[:col]:" or
     // "file(line[,col]):", a diagnostic's or a Find in Files line's. The file runs to the last "(line[,col])" before the
     // colon, so a folder with a bracket of its own - "D:\work (old)\a.c(12,5):", "C:\Program Files (x86)\...\stdio.h(12):"
     // - is part of it, where the pattern stopped at the first "(" (I12). A relative file is taken from baseDir.

@@ -21,6 +21,8 @@ if errorlevel 1 ( echo ccs-edits: does not build - see %T%\build.log & exit /b 2
 copy /y "%BLOCK%\compile.dll" "%T%" >nul
 rem the Compiler Options' table (compile 1.18)
 copy /y "%ROOT%\common\toolchain.json" "%T%" >nul
+rem and the compatibility rules the block reads from beside it, as an installation has them (compile 1.20)
+copy /y "%ROOT%\common\compatibility.json" "%T%" >nul
 set APPDATA=%T%\home\AppData\Roaming
 set USERPROFILE=%T%\home
 set HOME=%T%\home

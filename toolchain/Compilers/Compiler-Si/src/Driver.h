@@ -38,7 +38,7 @@ private:
     bool objectOnly_ = false;
 
     bool debug_ = false;
-    // -g: debug information for the debuggers RIDE drives. It adds sections and changes no code.
+    // -g: debug information for the debuggers the IDE drives. It adds sections and changes no code.
     bool debugInfo_ = false;
     // -masm=masm: on x86_64-windows, -g in the MASM spelling for GRIDE's masm, not the GNU one for clang
     bool masmDebug_ = false;

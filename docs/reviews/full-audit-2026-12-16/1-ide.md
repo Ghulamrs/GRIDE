@@ -135,7 +135,7 @@ Opening a project in Grey rewrote the shared file at once: `LastProject`, the re
 
 ### 20. Wording
 - Black's configuration grid says Libraries "(e.g. rts6747.lib)" and Grey's Target description says "TMS6747 DSP (ASM6x/LNK6x/RTS6747)"; the build says and links `RTS6x` / `rts6x.lib` (live build text).
-- `GRIDEd\GRIDE\src\UI\Dialogs\OptionsDialog.h`: the page is "GRIDE Paths", the file's header comment still says "RIDE Paths".
+- `GRIDEd\GRIDE\src\UI\Dialogs\OptionsDialog.h`: the page is "GRIDE Paths", the file's header comment still has the old product's name before "Paths".
 - Black's Shalimar word list is a C-like placeholder; the Options page says so itself (OptionsDialog.h:633). The Shalimar extension list is `.shl` only, and the C++11 list lacks `.c++` and `.hxx` (`GrideSettings.h`, LanguageSettings defaults).
 
 ### 21. What worked

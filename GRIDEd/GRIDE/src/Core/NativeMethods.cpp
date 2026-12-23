@@ -60,7 +60,7 @@ struct FullTextRequest
 #include "NativeMethods.h"
 
 // The pseudo-console half is native code (no metadata for Win32's opaque types): the calls go
-// through GetProcAddress, as RIDE reaches them, since a Windows before 10 1809 has none.
+// through GetProcAddress, as White reaches them, since a Windows before 10 1809 has none.
 #pragma managed(push, off)
 namespace {
     typedef HRESULT (WINAPI *MakeConsoleFn)(COORD, HANDLE, HANDLE, DWORD, void**);
@@ -77,7 +77,7 @@ namespace {
         return kernel ? (DropConsoleFn)::GetProcAddress(kernel, "ClosePseudoConsole") : NULL;
     }
 
-    // RIDE's startOnPseudoConsole: the console over two pipes, the child suspended on it with the window's
+    // White's startOnPseudoConsole: the console over two pipes, the child suspended on it with the window's
     // own standard handles kept from it; 0 on success, else a code the caller turns into words
     int StartChildOnConsole(wchar_t* commandLine, const wchar_t* workDir, wchar_t* environment, int columns, int rows,
                             HANDLE& process, HANDLE& thread, void*& console, HANDLE& input, HANDLE& output, DWORD& error)

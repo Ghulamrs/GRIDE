@@ -40,6 +40,7 @@ public:
     void set(const std::string& key, const Json& value);    // a key already there keeps its place
     void remove(const std::string& key);
 
+    // `error` is "" or what is wrong and where: "expected a comma or a closing brace at line 234, column 61" (1.20)
     static Json parse(const std::string& text, std::string& error);
 
     // **One layout for the three outlooks** (2026-10-21): Black and Grey write JSON this way, so a .pro or

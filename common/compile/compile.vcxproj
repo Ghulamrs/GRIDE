@@ -65,6 +65,9 @@
     <ClCompile Include="src\log.cpp" />
     <ClCompile Include="src\stamps.cpp" />
     <ResourceCompile Include="compile.rc" />
+    <!-- the two files compile.rc puts into the DLL (1.20) -->
+    <None Include="..\toolchain.json" />
+    <None Include="..\compatibility.json" />
     <ClCompile Include="src\workspace.cpp" />
     <ClCompile Include="src\host.cpp" />
   </ItemGroup>

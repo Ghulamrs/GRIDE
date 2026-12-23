@@ -104,7 +104,7 @@ namespace Gride { namespace UI {
     };
 
     // -------------------------------------------------------------------------
-    //  the two key sets: Visual Studio's (the commands' own defaults) and RIDE's (its help, 10-keys.md:
+    //  the two key sets: Visual Studio's (the commands' own defaults) and White's (its keys:
     //  F8 debugs or carries on, F7 / F6 step over / into, F9 sets a breakpoint, Ctrl-Up / Ctrl-Down walk
     //  the stack, F4 builds, F5 runs, Ctrl-B compiles this file). A set goes under the user's own
     //  bindings; a key it takes from another command is given back as nothing.
@@ -112,15 +112,15 @@ namespace Gride { namespace UI {
     {
     public:
         literal String^ VisualStudio = "visualstudio";
-        // settings.json names RIDE's set "gride" since GRIDEx3 (no RIDE in the file); "ride" is still read
-        literal String^ Ride = "gride";
+        // settings.json names White's set "gride"
+        literal String^ GrideSet = "gride";
 
-        static bool IsRide(String^ name) { return String::Compare(name, Ride, true) == 0 || String::Compare(name, "ride", true) == 0; }
+        static bool IsGrideSet(String^ name) { return String::Compare(name, GrideSet, true) == 0; }
 
         static Dictionary<String^, String^>^ For(String^ name)
         {
             Dictionary<String^, String^>^ d = gcnew Dictionary<String^, String^>();
-            if (!IsRide(name)) return d;
+            if (!IsGrideSet(name)) return d;
             d["Debug.Start"] = "F8";
             d["Debug.StepOver"] = "F7";
             d["Debug.StepInto"] = "F6";
@@ -138,8 +138,8 @@ namespace Gride { namespace UI {
         // what the Options page shows for each set
         static String^ Describe(String^ name)
         {
-            return IsRide(name) ? "White's (F8 debugs or carries on, F7 / F6 step over / into, F9 breakpoint, Ctrl+Up / Ctrl+Down the stack, F4 builds, F5 runs, Ctrl+B compiles)"
-                                : "Visual Studio (F5 debugs, F10 / F11 step over / into, Shift+F11 steps out, F9 breakpoint, F7 builds, Ctrl+F5 runs)";
+            return IsGrideSet(name) ? "White's (F8 debugs or carries on, F7 / F6 step over / into, F9 breakpoint, Ctrl+Up / Ctrl+Down the stack, F4 builds, F5 runs, Ctrl+B compiles)"
+                                    : "Visual Studio (F5 debugs, F10 / F11 step over / into, Shift+F11 steps out, F9 breakpoint, F7 builds, Ctrl+F5 runs)";
         }
     };
 

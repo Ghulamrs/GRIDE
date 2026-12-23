@@ -24,8 +24,12 @@ struct OperationDef {
 // loads, what a link asks of the runtime library. Each has levels, 1 and up, and a level adds something to the one
 // before. A part says, by its own version, the level it **needs** (what it writes or calls) and the level it **has**
 // (what it reads or provides): "needs": { "c6x-image": { "1.0": 1, "1.16": 2 } } - from 1.16 on, level 2. Two parts
-// go together when the one that has an interface has at least the level the other needs. toolchain.json is the one
-// table; a program's number may move freely, and only a level says what goes with what.
+// go together when the one that has an interface has at least the level the other needs. A program's number may move
+// freely, and only a level says what goes with what.
+// **The rules are a file of their own, compatibility.json, beside toolchain.json** (1.20): the "interfaces" table,
+// and under "tools" and "libraries" what each part needs and has - a page to read, where they were lines among the
+// 1,300 of toolchain.json. It is laid over toolchain.json (withCompatibility below), so a toolchain.json that says
+// a part's "interfaces" itself - the user's own, for a tool of the user's - is still read.
 struct InterfaceDef {
     std::string id, what;
     Named levels;                                 // "2" -> what level 2 added
@@ -116,7 +120,7 @@ struct VisualStudioDef {
 };
 
 struct Definitions {
-    // the installation (an earlier RIDE, or GRIDE installed with a bin folder)
+    // the installation: GRIDE installed with a bin folder, where the tools are not beside the program
     Words installRoots, installMarkers;
     std::string installBin, installInclude, installLib;
 
@@ -169,8 +173,13 @@ Json merged(const Json &shipped, const Json &user);
 // the user's file with the options it names by a former name (compilerOptions.aliases) under the names they have now
 Json withOptionNames(const Json &user, const Json &shipped);
 
-// reads the definitions; what is wrong with the file is said in `problems`
-Definitions readDefinitions(const Json &root, Words &problems);
+// compatibility.json laid over toolchain.json (1.20): its "interfaces" are the table's, and what it says a tool or a
+// library needs and has is that part's "interfaces"; a part toolchain.json does not have is passed over
+Json withCompatibility(const Json &toolchain, const Json &compatibility);
+
+// reads the definitions; what is wrong with the file is said in `problems`. What is wrong with the compatibility
+// rules alone is said in `rules` where one is given: it stops no build (1.20)
+Definitions readDefinitions(const Json &root, Words &problems, Words *rules = 0);
 
 }}
 

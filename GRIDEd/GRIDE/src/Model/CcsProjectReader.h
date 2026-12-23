@@ -5,7 +5,7 @@
 //     .project      Eclipse: project name, linked resources
 //     .cproject     CDT: build configurations, include paths, defines, libs
 //     .ccsproject   TI: device variant, code-generation tools version
-//  CcsReading reads them as RIDE does (every option mapped, named as RIDE's own
+//  CcsReading reads them as White does (every option mapped, named as GRIDE's own
 //  instead, or unsupported; TI's definitions for what CCS left unstored); this
 //  turns the reading into an in-memory GrideProject (Kind = "ccs7", IsReadOnly =
 //  true: its own files are never written). GRIDE's own changes to it - include
@@ -125,7 +125,7 @@ namespace Gride { namespace Model {
             for each (CcsConfig^ c in r->Configs) if (c->CppDefault) p->CAsCpp = true;
             p->Lang = anyCpp || p->CAsCpp ? Language::Cpp11 : Language::C90;
 
-            // the configurations as GRIDEd builds them: RIDE's mapping, into the fields the engine reads
+            // the configurations as GRIDEd builds them: the mapping, into the fields the engine reads
             for each (CcsConfig^ c in r->Configs)
             {
                 BuildConfiguration^ b = gcnew BuildConfiguration(c->IsDebug ? "Debug" : "Release", Target::C6747);
@@ -199,7 +199,7 @@ namespace Gride { namespace Model {
                 for each (BuildConfiguration^ c in p->Configurations)
                     if (String::IsNullOrEmpty(c->LinkerCmd)) c->LinkerCmd = p->Ccs->LinkerCommandFile;
 
-            // the lines the Output pane shows (RIDE's Messages and the sources line)
+            // the lines the Output pane shows (the Messages lines and the sources line)
             for each (CcsConfig^ c in r->Configs) p->Ccs->ReportLines->Add(r->Report(c->IsDebug));
             String^ sources = r->SourceReport();
             if (sources->Length > 0) p->Ccs->ReportLines->Add(sources);

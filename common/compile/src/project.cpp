@@ -260,7 +260,7 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
     // **A key nothing reads is said, not dropped in silence** (the user trial of Setup 1.10.5, G3: a "linkOptions"
     // a user wrote did nothing and nothing said so). The outlooks' own keys - "open", the file an outlook shows
     // first - are known too, and (1.16, the audit's I5) Grey's "activeConfiguration" and the project's own "indent" and
-    // "tabs", which the outlooks write and docs\Settings_Files.html lists: no build reads them, and none should warn.
+    // "tabs", which the outlooks write and docs\GRIDE_Reference.html (Settings) lists: no build reads them, and none should warn.
     static const char *const known[] = { "name", "toolchain", "arch", "language", "template", "targets", "emulateOnly",
                                          "include", "libraries", "exclude", "excludeFromBuild", "dependsOn", "paths",
                                          "options", "configurations", "buildConfigurations", "groups", "build", "open",

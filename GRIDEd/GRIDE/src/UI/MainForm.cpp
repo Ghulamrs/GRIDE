@@ -72,7 +72,7 @@ namespace Gride { namespace UI {
 
         // the toolchain file in force, and whatever was wrong in it
         ToolchainDefinitions^ defs = ToolchainDefinitions::Current;
-        output->Append("Tools", "toolchain: " + (defs->ShippedFound ? defs->ShippedFile : "no " + ToolchainDefinitions::FileName + " found") +
+        output->Append("Tools", "toolchain: " + (defs->ShippedFound ? defs->ShippedFile : defs->ShippedBuiltIn ? "the definitions built into compile.dll" : "no " + ToolchainDefinitions::FileName + " found") +
                                 (defs->UserJson != nullptr ? " + " + defs->UserFile : String::Empty));
         for each (String^ p in defs->Problems) output->Append("Tools", "toolchain: " + p);
 
@@ -401,7 +401,7 @@ namespace Gride { namespace UI {
         UpdateStatus();
     }
 
-    // the key set (Tools > Options > Environment > Keyboard) under the user's own bindings, then RIDE's keys line under the variables
+    // the key set (Tools > Options > Environment > Keyboard) under the user's own bindings, then White's keys line under the variables
     void MainForm::ApplyKeySet()
     {
         Dictionary<String^, String^>^ merged = KeySets::For(settings->KeySet);
@@ -410,7 +410,7 @@ namespace Gride { namespace UI {
         if (locals != nullptr) locals->KeysLine = KeysLine();
     }
 
-    // RIDE's "F8 carries on   F7 steps over   F6 steps into   F9 sets a breakpoint", with this key set's keys
+    // White's "F8 carries on   F7 steps over   F6 steps into   F9 sets a breakpoint", with this key set's keys
     String^ MainForm::KeysLine()
     {
         array<String^>^ ids = gcnew array<String^>{ "Debug.Start", "Debug.StepOver", "Debug.StepInto", "Debug.ToggleBreakpoint", "Debug.UpStack", "Debug.DownStack" };

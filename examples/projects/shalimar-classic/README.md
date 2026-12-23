@@ -1,6 +1,6 @@
 # Shalimar examples - the classic set
 
-Six of the single-file programs of RIDE's own `programs` folder (`*.shm`), as `.shl`, each a project of its own (open its `.pro` in GRIDE). Only the header comment changed, to name the new file. Primes, a times table and rotation matrices are among the single files of `examples\programs`.
+Six classic single-file Shalimar programs, as `.shl`, each a project of its own (open its `.pro` in GRIDE). Only the header comment changed, to name the new file. Primes, a times table and rotation matrices are among the single files of `examples\programs`.
 
 Each file ends with `// expected:` lines: what it prints.
 

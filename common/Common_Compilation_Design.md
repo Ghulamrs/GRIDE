@@ -30,8 +30,7 @@ way and write the command lines in their own way: about 22,000 lines in three co
 What stays each outlook's own: its window, editor, keys, menus' arrangement, Output pane, process runner, debugger
 session, and Black's workspaces.
 
-Not in scope: the compilers and tools themselves; the debugger sessions' dialogue; macOS (its copy is a fourth
-code base and is not built here); Black's and Grey's Visual Studio import beyond what section 9 says.
+Not in scope: the compilers and tools themselves; the debugger sessions' dialogue; Black's and Grey's Visual Studio import beyond what section 9 says.
 
 ## 2. Where the three stand today
 
@@ -401,7 +400,7 @@ other target its objects are kept, as before.
 
 **A relative include or library folder in the settings names nothing without an installation** (compile 1.11):
 `Context::installDir` joined a relative `lib` or `include` of `settings.json` to the installation's folder, and with
-none found (no RIDE installation, no `root`) it was left relative - so it was read against the outlook's working
+none found (no installation, no `root`) it was left relative - so it was read against the outlook's working
 folder. White, which stays in its own folder, passed `-Ilib`, and Black and Grey, which move into the project's, did
 not: the same settings planned two builds. A relative name with no installation to stand on is now no folder at all;
 an absolute one is taken as it is. Found by the three-outlook gate of 2026-12-09.

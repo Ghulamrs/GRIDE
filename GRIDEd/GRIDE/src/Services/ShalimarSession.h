@@ -1,11 +1,11 @@
 // =============================================================================
-//  ShalimarSession.h - RIDE's shalimar::Session for GRIDEd. A Shalimar program stops itself: the
+//  ShalimarSession.h - White's shalimar::Session for GRIDEd. A Shalimar program stops itself: the
 //  compiler calls shm_line before every statement, and a Debug build's runtime, started with the
 //  session's environment (SHM_DEBUG=1), talks on its standard error while the program prints on its
 //  standard output - a line for every source (#file <unit> <leaf>), one when it is ready, one at
 //  each stop (#stop <unit> <line> <depth>) and one at the end (#exit <status>). What it is told is
 //  the session's commands in toolchain.json (b / d unit line, c, n, s, o, w, q). On tms6747 the
-//  .out runs under the simulator. No variables, and one frame that says how deep it is: RIDE's
+//  .out runs under the simulator. No variables, and one frame that says how deep it is: White's
 //  sentences say so.
 // =============================================================================
 #pragma once
@@ -16,7 +16,7 @@ namespace Gride { namespace Services {
     public ref class ShalimarSession : public DebugEngine
     {
     public:
-        literal int ReadyTimeoutMs = 5000;       // RIDE's wait for each line before the ready line
+        literal int ReadyTimeoutMs = 5000;       // White's wait for each line before the ready line
         literal int SettleMs = 150;              // the shipped runtime can say ready before a file line: a moment for the rest
         literal int MoveTimeoutMs = 600000;      // a move waits for the program; Stop ends the wait
 
@@ -50,7 +50,7 @@ namespace Gride { namespace Services {
             return true;
         }
 
-        // RIDE's Session::start: the program with the session's environment, every file line until the
+        // White's Session::start: the program with the session's environment, every file line until the
         // ready line; then the first command (the shipped runtime reads and discards one line) and the breakpoints
         bool StartSession()
         {
@@ -224,7 +224,7 @@ namespace Gride { namespace Services {
             return units->TryGetValue(u, v) ? v : String::Empty;
         }
 
-        // every stored breakpoint whose file the program named (RIDE's sendWanted); the others said
+        // every stored breakpoint whose file the program named (White's sendWanted); the others said
         int SendWanted()
         {
             int set = 0;
@@ -301,7 +301,7 @@ namespace Gride { namespace Services {
             finally { moving = false; }
         }
 
-        // RIDE's Session::listen: the next stop or exit line, the program's own lines shown as they
+        // White's Session::listen: the next stop or exit line, the program's own lines shown as they
         // come; the end of the program with neither is an exit with its exit code
         DebugStop^ Listen(int timeoutMs)
         {
@@ -362,7 +362,7 @@ namespace Gride { namespace Services {
             return text;
         }
 
-        // the stop or the end, as RIDE's window says them
+        // the stop or the end, as White's window says them
         void Announce(DebugStop^ stop, bool ran)
         {
             if (stop->Stopped)

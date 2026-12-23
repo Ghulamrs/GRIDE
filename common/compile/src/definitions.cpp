@@ -275,12 +275,12 @@ std::vector<InterfaceLevels> levels(const Json &j, const Definitions &d, const s
     for (size_t i = 0; i < j.size(); ++i) {
         InterfaceLevels l;
         l.id = j.keyAt(i);
-        if (!d.interfaceOf(l.id)) { problems.push_back("toolchain.json: " + whose + " names the interface \"" + l.id + "\", which \"interfaces\" does not have"); continue; }
+        if (!d.interfaceOf(l.id)) { problems.push_back("compatibility.json: " + whose + " names the interface \"" + l.id + "\", which \"interfaces\" does not have"); continue; }
         const Json &v = j.valueAt(i);
         for (size_t k = 0; k < v.size(); ++k) {
             int level = static_cast<int>(v.valueAt(k).integer());
             if (level < 1 || ToolDef::versionIn(v.keyAt(k)).empty()) {
-                problems.push_back("toolchain.json: " + whose + ", interface \"" + l.id + "\": \"" + v.keyAt(k) + "\" - a version (1.16) and a level from 1 up are wanted");
+                problems.push_back("compatibility.json: " + whose + ", interface \"" + l.id + "\": \"" + v.keyAt(k) + "\" - a version (1.16) and a level from 1 up are wanted");
                 continue;
             }
             l.since.push_back(std::make_pair(v.keyAt(k), level));
@@ -292,7 +292,29 @@ std::vector<InterfaceLevels> levels(const Json &j, const Definitions &d, const s
 
 }
 
-Definitions readDefinitions(const Json &root, Words &problems) {
+Json withCompatibility(const Json &toolchain, const Json &compatibility) {
+    if (!toolchain.is(Json::Object) || !compatibility.is(Json::Object)) return toolchain;
+    Json r = toolchain;
+    if (compatibility.get("interfaces").is(Json::Object)) r.set("interfaces", merged(toolchain.get("interfaces"), compatibility.get("interfaces")));
+    static const char *const kinds[] = { "tools", "libraries" };
+    for (size_t k = 0; k < sizeof kinds / sizeof *kinds; ++k) {
+        const Json &said = compatibility.get(kinds[k]), &have = toolchain.get(kinds[k]);
+        if (!said.is(Json::Object) || !have.is(Json::Object)) continue;
+        Json all = have;
+        for (size_t i = 0; i < said.size(); ++i) {
+            const std::string &id = said.keyAt(i);
+            if (!have.has(id) || !said.valueAt(i).is(Json::Object)) continue;
+            Json part = have.get(id);
+            part.set("interfaces", merged(part.get("interfaces"), said.valueAt(i)));
+            all.set(id, part);
+        }
+        r.set(kinds[k], all);
+    }
+    return r;
+}
+
+Definitions readDefinitions(const Json &root, Words &problems, Words *rules) {
+    Words &unruly = rules ? *rules : problems;
     Definitions d;
     if (!root.is(Json::Object)) { problems.push_back("toolchain.json is not an object"); return d; }
 
@@ -406,8 +428,8 @@ Definitions readDefinitions(const Json &root, Words &problems) {
     }
     for (size_t i = 0; i < d.tools.size(); ++i) {
         const Json &j = tools.get(d.tools[i].id).get("interfaces");
-        d.tools[i].needs = levels(j.get("needs"), d, "tool \"" + d.tools[i].id + "\"", problems);
-        d.tools[i].has = levels(j.get("has"), d, "tool \"" + d.tools[i].id + "\"", problems);
+        d.tools[i].needs = levels(j.get("needs"), d, "tool \"" + d.tools[i].id + "\"", unruly);
+        d.tools[i].has = levels(j.get("has"), d, "tool \"" + d.tools[i].id + "\"", unruly);
     }
 
     const Json &libs = root.get("libraries");
@@ -428,8 +450,8 @@ Definitions readDefinitions(const Json &root, Words &problems) {
         l.refuses = list(j.get("refuses"));
         l.versionName = j.get("version").get("name").text(l.name);
         l.versionFile = j.get("version").get("file").text(l.marker);
-        l.needs = levels(j.get("interfaces").get("needs"), d, "library \"" + l.id + "\"", problems);
-        l.has = levels(j.get("interfaces").get("has"), d, "library \"" + l.id + "\"", problems);
+        l.needs = levels(j.get("interfaces").get("needs"), d, "library \"" + l.id + "\"", unruly);
+        l.has = levels(j.get("interfaces").get("has"), d, "library \"" + l.id + "\"", unruly);
         d.libraries.push_back(l);
     }
 

@@ -24,7 +24,7 @@ writes only what differs from the shipped file; "Restore shipped defaults" remov
 
 The reader accepts `//` line comments. The shipped file holds settings only (since 2026-10-21): no header, and a
 `description` only where the Options pages show one - on a tool, an operation and a library, one line each. What
-every entry is, in words, is in the Help: `docs\Settings_Files.html`, keyed by each entry's path. Black and Grey
+every entry is, in words, is in the Reference: `docs\GRIDE_Reference.html#settings`, keyed by each entry's path. Black and Grey
 ship the one file, `common\toolchain.json`. (Until 2026-11-12 each kept a copy, said here to be identical; they
 had drifted apart in four places - Grey's linked the Release runtime into a Debug build - which is why there is
 one file now.)
@@ -59,7 +59,7 @@ GRIDE.exe (...), the installation's ..., PATH`).
   "installation": { ... },     // where the toolchain is installed
   "visualStudio": { ... },     // where Visual Studio's tools and the Windows SDK are, found without cmd.exe
   "ccs": { ... },              // reading CCS projects: TI's option definitions, which projects are built, TI's runtime names, TI's compiler directories
-  "compilerOptions": { ... },  // RIDE's Compiler Options table: the dialog's rows and what each becomes on a command line
+  "compilerOptions": { ... },  // the Compiler Options table: the dialog's rows and what each becomes on a command line
   "placeholders": { ... },     // the names an argument template may use, each described
   "targets": { "<arch>": { ... } },
   "tools": { "<id>": { ... } },
@@ -75,14 +75,14 @@ an operation and a library, where the Options pages show it.
 
 | field | kind | meaning |
 |---|---|---|
-| `defaultRoots` | list | the roots tried when Tools > Options > Projects names none: `%ProgramFiles%\RIDE` ... (environment variables expanded) |
+| `defaultRoots` | list | the roots tried when Tools > Options > Projects names none, folders under `%ProgramFiles%` (environment variables expanded) |
 | `binDir` | string | the sub-folder of a root holding the programs (`bin`) |
 | `markers` | list | files that prove a folder is the installation's bin (`c90.exe`, `cpp11.exe`); a root counts when a marker is in it or in its `binDir` |
 | `includeDir`, `libDir` | string | the installation's header directories the compilers are given (see a tool's `installIncludeDirs`) |
 
 ### visualStudio
 
-RIDE imports `vcvars64.bat`'s `set` output through cmd.exe, which a policy may block; the IDE takes the
+Importing `vcvars64.bat`'s `set` output needs cmd.exe, which a policy may block; the IDE takes the
 same directories from the installation's layout, as this section describes it, and sets `INCLUDE`,
 `LIB` and `PATH` for every tool run on the host target (a setup script named under Tools > Options
 still wins; a tool whose lookup says `vcvars` is looked for in these folders).
@@ -104,7 +104,7 @@ still wins; a tool whose lookup says `vcvars` is looked for in these folders).
 
 ### ccs
 
-Reading Code Composer Studio 7.4 / 5.5 projects for the C6747, as RIDE's `src/ccs` reads them. CCS
+Reading Code Composer Studio 7.4 / 5.5 projects for the C6747, as White's `src/ccs` reads them. CCS
 stores in `.cproject` only what differs from TI's definition of an option, so an unstored option's
 meaning and an enumerated value's command-line spelling come from TI's own definitions, shipped as
 one TSV per compiler major version (`share\ccs\options-ccs74-C6000_8.2.tsv`, `options-ccs55-C6000_7.4.tsv`,
@@ -114,17 +114,17 @@ made from the XML CCS ships).
 |---|---|---|
 | `definitionsDir` | string | the folder of the definition files, looked for beside GRIDE.exe (`share\ccs`), above it and under the installation's roots |
 | `definitions` | object | compiler major version -> file name (`"8"`: the 8.2 file, `"7"`: the 7.4 file); another version takes the nearest |
-| `deviceFamily`, `deviceVariant`, `siliconVersion` | string | the projects the toolchain builds: family `C6000`, a variant containing `C674`, the core `6740`; a project for anything else, a COFF one or a big-endian one is read all the same, with RIDE's refusal as a note (GRIDEd opens it; RIDE would refuse it) |
+| `deviceFamily`, `deviceVariant`, `siliconVersion` | string | the projects the toolchain builds: family `C6000`, a variant containing `C674`, the core `6740`; a project for anything else, a COFF one or a big-endian one is read all the same, with White's refusal as a note (GRIDEd opens it; White would refuse it) |
 | `compilerDirs` | object | major version -> the compiler directory's name prefix under `<CCS root>\tools\compiler` (`ti-cgt-c6000_`, `c6000_`), for `${CG_TOOL_ROOT}` when the version is not installed |
 | `tiRuntime.index` | string | TI's library index (`libc.a`), which lnk6x does not read |
 | `tiRuntime.library`, `.fallback` | string | the runtime it stands for (`rts6740_elf_eh.lib`, else `rts6740_elf.lib`); with RTS6x the build links the configuration's RTS6x library for it (the `rts6x` library's aliases); with TI's compiler directory named (the GRIDE Paths page of Tools > Options), TI's `library` where it is in the directory's `lib` or the named library directory, else the `fallback` |
-| `tiCompiler.roots` | list | where TI's compiler directories are looked for when none is named (RIDE's `detectedTi`): `%SystemDrive%\ti` (environment variables expanded) |
+| `tiCompiler.roots` | list | where TI's compiler directories are looked for when none is named (White's `detectedTi`): `%SystemDrive%\ti` (environment variables expanded) |
 | `tiCompiler.under` | list | the layouts under each root: `""` (the root itself), `ccs*\tools\compiler`, `ccs*\ccs\tools\compiler` (a trailing `*` names any folder starting so); a folder named as `compilerDirs` says and holding the native linker in `bin` counts, the newest version wins (`8.10` is newer than `8.2`) |
 | `tiCompiler.bin`, `.lib` | string | under a compiler directory: the linker's folder, the runtime's |
 
 ### compilerOptions
 
-RIDE's Compiler Options (`options.cpp`): the table the Compiler Options page of Tools > Options and
+White's Compiler Options (`options.cpp`): the table the Compiler Options page of Tools > Options and
 Project > Compiler Options draw, and what each row becomes on a compiler's command line. A compiler's
 configuration flags (`$(ConfigFlags)`) are made from the options it lists (its `options` field, see
 tools), in that order, from the project's store (`.pro`: `"options": { "debug": {...}, "release":
@@ -175,26 +175,26 @@ tools), in that order, from the project's store (`.pro`: `"options": { "debug": 
 | `role` | string, required | `cCompiler`, `cppCompiler`, `shalimarCompiler`, `hostCompiler`, `hostCxx`, `assembler`, `linker`, `debugAssembler`, `debugLinker`, `nativeAssembler`, `nativeLinker`, `simulator`, `emulator`, `ownDebugger`, `debugger`, `fallbackDebugger` (stands in for the `debugger` when that one is not installed: lldb on Windows), `converter` |
 | `languages` | list | what it compiles: `C`, `C++`, `Shalimar` |
 | `targets` | list | the arch words it serves (empty: all) |
-| `exe` | string, required | the program's file name (RIDE's actual name) |
+| `exe` | string, required | the program's file name (its actual name) |
 | `aliases` | list | the other names tried, in order (the brief's `cc1.exe`, `shc.exe`, `ASM6x.exe` ...) |
 | `words` | list | what a project file may call it (`c90`, `cc1`; `msvc`, `cl`, `c++`, `g++`, `clang++`) |
 | `lookup.env` | string | the environment variable that names it outright (`C90`, `VM6747`, `GRIDE_CDB`) |
 | `lookup.installDir` | string | the installation sub-folder it lives in (`bin`), empty for a tool that is not the installation's |
 | `lookup.dirs` | list | folders of its own, looked in after the ones above and before PATH; `%VAR%` is expanded (`cdb`: the Windows SDK's `Debuggers\x64`) (GRIDEd reads it; GRIDE 2.0 not yet) |
-| `lookup.path` | bool | also looked for on PATH (false for RIDE's `link` and `lnk6x`, which Microsoft's and TI's would be taken for) |
+| `lookup.path` | bool | also looked for on PATH (false for GRIDE's `link` and `lnk6x`, which Microsoft's and TI's would be taken for) |
 | `lookup.vcvars` | bool | Visual Studio's, reached through `vcvars64.bat` |
 | `version.args` | string | the arguments that print its version (`--version`); no `version` object: no query |
 | `version.min`, `version.tested` | string, optional | the oldest version these command lines are for, and the newest this GRIDE was tested with. A tool outside them still builds: the build log says so, and Black's Tools > Toolchain Check marks it. The version is the first number with a dot in the first line the tool prints, compared number by number (1.10 is after 1.9). A tool that names neither is never asked (compile 1.18) |
 | `writes` | string, optional | what `compileToAssembly` makes: `assembly`, which the target's assembler then takes, or `object`, which goes straight to the link. Absent: an object where the command names `$(ObjFile)`, else assembly. A compiler that names its own object needs it said (compile 1.18) |
 | `contract` | number, optional | the command-line contract the tool keeps; 1, the only one there is, when absent: it compiles the source it is given, writes the file it is told to, exits 0 only when it did, and prints its messages in its `diagnostics` form. Another number is refused (compile 1.18) |
-| `outputEncoding` | string | how its output is read: `utf-8` (RIDE's tools) or `oem` (the console's code page: cl, link.exe, cdb) |
+| `outputEncoding` | string | how its output is read: `utf-8` (GRIDE's tools) or `oem` (the console's code page: cl, link.exe, cdb) |
 | `diagnostics` | string | the shape of its error lines: `gnu` (`file:line:col: error: msg`), `msvc` (`file(line,col): error Cnnnn: msg`), `shalimar` (`Error: line N: msg`), `masm` (`file: line N: msg`), `ti`, `none` |
 | `environment` | object | the variables the tool itself reads, each described (`C90_AS`, `C90_LD`, `SHM_DEBUG`, `GGRIDE_DEBUG_SIM6747`) |
 | `archFlag` | string | the target as the tool spells it, `$(Arch)` filled in (`-arch $(Arch)`, `--target=$(Arch)`); empty for a tool that builds for the machine it is on |
 | `includeFlag`, `defineFlag` | string | its `-I` / `-D` spellings (`/I`, `/D`); empty: the tool takes none (shalimar) |
 | `installIncludeDirs` | list | the installation directories it is given as includes, in order: `include\c++` (cpp11), `include\c`, `include\win` (docs\Runtime_Design.md 5.3), then `include` and `lib` - an earlier installation's, or the folders `includeDir` and `libDir` (or settings.json's `include` and `lib`) name |
 | `languageFlags` | object | the switch per language (`C`: `/TC`, `C++`: `/TP /EHsc /std:c++14`) |
-| `configFlags` | object | the flags per configuration: `Debug`, `Release` - RIDE's flags before the Compiler Options existed; what a tool that lists no `options` takes (cl, the host's C++) |
+| `configFlags` | object | the flags per configuration: `Debug`, `Release` - the flags before the Compiler Options existed; what a tool that lists no `options` takes (cl, the host's C++) |
 | `configFlagsByTarget` | object | arch -> { `Debug`, `Release` }: the exceptions (shalimar on tms6747: `-g` without `--debug`) |
 | `options` | list | the `compilerOptions` ids the tool takes - a compiler's into `$(ConfigFlags)`, an assembler's in front of its arguments (asm6x: `asm.compress`; 1.18) - in the order their flags are written (c90: `c.opt`, `c.g`, `c.defines`, `c.undefines`, `general.nologo`, `general.jobs`, `general.time`); the project's Compiler Options then make `$(ConfigFlags)` |
 | `projectSettings` | object, optional | a Visual Studio project's own compiler settings and the switch the tool takes for each (`cl` carries it): MSBuild's ClCompile name -> { value -> switch }, e.g. `"WarningLevel": { "Level4": "/W4" }`, `"RuntimeLibrary": { "MultiThreaded": "/MT", "MultiThreadedDebug": "/MTd" }`; `"*"` stands for any other value (`$(Value)` filled in), a switch of `""` reads the setting and gives nothing (`"MultiProcessorCompilation": { "*": "" }`); names and values in any case; a `description` key is allowed. When the tool compiles a project read from Visual Studio, the switches its configuration's settings map to go into `$(CompileFlags)` after the configuration's own flags, in this object's order, followed by the project's `AdditionalOptions`; the Output pane names them once (`[the project's own settings give cl: /W4 /WX /permissive- /EHsc /MT]`) and lists a setting the object does not name (`[not given to cl - ...]`) |
@@ -202,7 +202,7 @@ tools), in that order, from the project's store (`.pro`: `"options": { "debug": 
 
 #### session - how a debugger is driven
 
-RIDE asks a debugger one command at a time and then for a marker, reading everything up to the
+The IDE asks a debugger one command at a time and then for a marker, reading everything up to the
 marker as the answer. The session says how, per debugger; what the answers mean is read by the
 `dialect`'s rules in the code (gdb's `Breakpoint 1, main () at f.c:11`, lldb's `frame #0: ...`,
 cdb's `f.c(11)` and `module!function`). The `shalimar` dialect is the other way round: the
@@ -210,9 +210,9 @@ program itself talks, on its standard error, in lines that start with the `proto
 
 | field | kind | meaning |
 |---|---|---|
-| `dialect` | string | `gdb`, `lldb` or `cdb`: the shapes the answers are read in. The C6747 emulator and simulator answer in gdb's shapes. `shalimar`: the program's own session (RIDE's `shalimar::Session`) |
+| `dialect` | string | `gdb`, `lldb` or `cdb`: the shapes the answers are read in. The C6747 emulator and simulator answer in gdb's shapes. `shalimar`: the program's own session (White's `shalimar::Session`) |
 | `like` | string | the tool whose session this one starts from (`vm6747` and `sim6747` start from `gdb`'s, `lldbWindows` from `lldb`'s); its own fields are laid over it |
-| `console` | bool | the child is started on a pseudo-console (RIDE's `startOnConsole`): cdb flushes its prompt only to a console. The console's escape sequences and its echo of what was typed are taken out as it is read; Enter is `\r` |
+| `console` | bool | the child is started on a pseudo-console (White's `startOnConsole`): cdb flushes its prompt only to a console. The console's escape sequences and its echo of what was typed are taken out as it is read; Enter is `\r` |
 | `environment` | object | NAME -> value the child starts with (`SHM_DEBUG`: `1` for the Shalimar session) |
 | `preamble` | list | the commands sent once at start (`set confirm off` ...; cdb's `.lines -e`, `l+t`, `l+s`, `n 10`, `.step_filter`) |
 | `marker` | string | the text that ends every answer (`<<gride-done>>`); none for the `shalimar` dialect, whose lines are whole |
@@ -222,9 +222,9 @@ program itself talks, on its standard error, in lines that start with the `proto
 | `afterReady` | string | the command id sent once after the ready line (`where`): the shipped Shalimar runtime reads and discards the first line after `#ready`, and a `where` costs nothing either way |
 
 Where the Shalimar session runs: the program itself on a host, with the session's environment;
-on tms6747 its `.out` under the simulator's `session` operation (`sim6747 --run "<out>"`, RIDE's
+on tms6747 its `.out` under the simulator's `session` operation (`sim6747 --run "<out>"`, White's
 `sessionCommand`), which carries `SHM_DEBUG` to the program. It is chosen only where no debugger
-reads the program (RIDE's `dbg_planFor`): cdb reads a Windows Debug build's CodeView, the emulator
+reads the program (White's `dbg_planFor`): cdb reads a Windows Debug build's CodeView, the emulator
 and simulator read a tms6747 build's `.dwpsn` lines, so the session is for a Windows without cdb
 and a tms6747 without `vm6747`.
 | `asmSyntaxFlags.codeview` | string | added to a Debug build whose target carries CodeView (`-masm=gnu`) |
@@ -270,7 +270,7 @@ Optimisation is the one control.
 | field | kind | meaning |
 |---|---|---|
 | `name`, `description` | string | shown in the Options pages (the description one line) |
-| `kind` | string | `runtime` (the C runtime), `printf`, `shalimarRuntime` (the C6747's `shmrt6x`, linked before the C runtime and taken as assembly by the emulator; the Windows one, `lib\shmrt-x86_64-windows[-debug].lib`, which RIDE's `shalimar` links itself and GRIDE links first in a Shalimar program's host link - the Debug file is the runtime with the session in it), `hostCrt` |
+| `kind` | string | `runtime` (the C runtime), `printf`, `shalimarRuntime` (the C6747's `shmrt6x`, linked before the C runtime and taken as assembly by the emulator; the Windows one, `lib\shmrt-x86_64-windows[-debug].lib`, which `shalimar` links itself and GRIDE links first in a Shalimar program's host link - the Debug file is the runtime with the session in it), `hostCrt` |
 | `target` | string | the arch it belongs to |
 | `directory` | string | the installation-relative directory holding the files (`lib\tms6747`, `lib\x86_64-windows`), looked for under the tool folder, beside GRIDE.exe and the installation, in that order |
 | `directoryEnv` | string | the environment variable naming the directory outright (`RTS6X`) |
@@ -350,7 +350,7 @@ target's `ideTarget`, arch word, extensions, `run`, `runtime` and `linkerCommand
 takes a tool's `configFlags` / `configFlagsByTarget`, the host CRT from the `hostCrt` library, the Debug
 runtime from the runtime library's `files`, and writes the target's linker command file into `obj` when the
 project brings none. The `installation` section gives the default roots, the `bin` folder and the markers
-the installation (a RIDE installation too) is known by. A tool whose `lookup` has no `installDir` (ml64, clang, link.exe, TI's
+the installation (an earlier installation too) is known by. A tool whose `lookup` has no `installDir` (ml64, clang, link.exe, TI's
 lnk6x, as, cc) is not looked for beside `GRIDE.exe` or in the installation, so GRIDE's own `link` and
 `lnk6x` are never taken for Microsoft's or TI's.
 
@@ -380,20 +380,20 @@ tool was found or looked for, and the problems are printed there at start-up.
 The CCS reader (`src\Import\CcsReading.h`, a port of GRIDEd's) takes the `ccs` section whole:
 `definitionsDir` and `definitions` (TI's option definitions per compiler major, `share\ccs` beside
 `GRIDE.exe` - the project copies them - or up to four folders above it), `deviceFamily`, `deviceVariant`,
-`siliconVersion` (what a project must be built for, else RIDE's refusal as a note), `compilerDirs` and
+`siliconVersion` (what a project must be built for, else White's refusal as a note), `compilerDirs` and
 `tiCompiler` (TI's compiler directory: `${CG_TOOL_ROOT}`), `tiRuntime` (`libc.a` as the runtime a linker
 reads, which the C6747 target's runtime library then takes as an alias).
 
 Compiler Options (`src\Settings\CompilerOptions.h`, a port of GRIDEd's) take the `compilerOptions`
 section whole: c90, cpp11 and shalimar, which list `options`, take `$(ConfigFlags)` from the project's
 store (`"options"` in the `.pro`, written only when something differs from the defaults, whose flags are
-RIDE's `-g -D_DEBUG=1` / `-O2 -DNDEBUG=1`, `--debug -g` ...), an `environment` row (`CPP11_DECLINES`) set
+`-g -D_DEBUG=1` / `-O2 -DNDEBUG=1`, `--debug -g` ...), an `environment` row (`CPP11_DECLINES`) set
 for that compiler's runs only; a tool that lists none keeps its `configFlags`, and a CCS configuration's
 own flags win over both. The GRIDE Paths page names what White's `settings.json` names: the installation's
 `include` / `lib` (relative to it or absolute; one named but not there gives nothing), `vcvars` (whose
 folder is taken as Visual Studio's before vswhere's), TI's compiler directory (`ti`: a C6747 build then
 links against TI's runtime, `tiRuntime.library` where it is in its `lib` or the second directory `tilib`,
-else `.fallback`; it does so too when RTS6x is not there and `tiCompiler` finds one, refusing with RIDE's
+else `.fallback`; it does so too when RTS6x is not there and `tiCompiler` finds one, refusing with White's
 sentence when that one holds only the fallback; TI's lnk6x stands in for a missing lnk6x and is given
 `--rom_model` where the project gives no model and no command file), the shared include directories
 (after the project's, on every compile) and libraries (on every host link), the compiler word and
@@ -408,7 +408,7 @@ source with cl, its `languageFlags` and `configFlags`, then the switches its con
 settings map to, then its `AdditionalOptions`, without the installation's header directories (they
 would stand in front of Visual Studio's headers), and links cl's objects with the target's `debugLinker`
 (else `nativeLinker`) - Microsoft's `link.exe` - with no `hostCrt` list, since the objects name their C
-runtime. A project read from Visual Studio without that word builds with RIDE's compilers, its
+runtime. A project read from Visual Studio without that word builds with GRIDE's compilers, its
 ClCompile settings shown in its mapping. The debugger (`src\Debug\`, GRIDEd's
 engines ported) takes every tool's `session` (`dialect`, `like`, `marker` / `markerCommand`, `console`,
 `preamble`, `commands`, `environment`, `protocol`, `afterReady`), each target's `debugger` /

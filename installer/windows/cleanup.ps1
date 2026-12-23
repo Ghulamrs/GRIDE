@@ -14,7 +14,7 @@
 #   - %USERPROFILE%\.gride\state.json, the White outlook's own state - the recent projects and files, the project and
 #     configuration opened last - and the folder with it when nothing else is in it (1.6.2);
 #   - GRIDE's own files in %TEMP%, by their exact names: GRIDE.log and GRIDE-fault.log (and their .old),
-#     gride-parts-<pid>, gride-ccs-<project> and ride-ccs-<project> - no other log there, whatever its name;
+#     gride-parts-<pid> and gride-ccs-<project> - no other log there, whatever its name;
 #   - the install folder itself, when nothing else is left in it (a folder the user chose that holds other things stays);
 #   - in the examples, Documents\GRIDE\Examples (Setup 1.10.0), what building them left: each obj\ and out\ folder and
 #     the .gride\ of an outlook's state. The examples' own files are the package's and go with it; a file the
@@ -47,7 +47,7 @@ if ($AppData) {
 if ($Temp) {
     Get-ChildItem -LiteralPath $Temp -Force | Where-Object {
         $_.Name -in "GRIDE.log", "GRIDE.log.old", "GRIDE-fault.log", "GRIDE-fault.log.old" -or
-        $_.Name -like "gride-parts-*" -or $_.Name -like "gride-ccs-*" -or $_.Name -like "ride-ccs-*"
+        $_.Name -like "gride-parts-*" -or $_.Name -like "gride-ccs-*"
     } | Remove-Item -Recurse -Force
 }
 # the install folder: Windows Installer removes it after its own files when it is empty; this script is one of them

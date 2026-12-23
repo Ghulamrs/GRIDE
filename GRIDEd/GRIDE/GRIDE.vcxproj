@@ -186,7 +186,7 @@
     <ClInclude Include="src\Services\MacroExpander.h" />
     <ClInclude Include="src\Services\ProgramRunner.h" />
     <ClInclude Include="src\Services\ProjectTemplates.h" />
-    <ClInclude Include="src\Services\RideToolchain.h" />
+    <ClInclude Include="src\Services\ToolchainRules.h" />
     <ClInclude Include="src\Services\ToolRunner.h" />
     <ClInclude Include="src\Services\VisualStudio.h" />
     <ClInclude Include="src\Settings\CompilerOptions.h" />
@@ -220,8 +220,10 @@
     <ClInclude Include="src\pch.h" />
   </ItemGroup>
   <ItemGroup>
-    <!-- the one toolchain.json of the three outlooks, common\toolchain.json (2026-11-12): this project keeps no copy -->
+    <!-- the one toolchain.json of the three outlooks, common\toolchain.json (2026-11-12): this project keeps no copy;
+         and the compatibility rules the block reads from beside it, common\compatibility.json (compile 1.20) -->
     <None Include="..\..\common\toolchain.json" />
+    <None Include="..\..\common\compatibility.json" />
     <None Include="lib\ccs\options-ccs74-C6000_8.2.tsv" />
     <None Include="lib\ccs\options-ccs55-C6000_7.4.tsv" />
   </ItemGroup>
@@ -255,14 +257,17 @@
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <Target Name="CopyToolchainFile" AfterTargets="Build">
-    <Copy SourceFiles="$(ProjectDir)..\..\common\toolchain.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\common\toolchain.json;$(ProjectDir)..\..\common\compatibility.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)..\..\common\compile\$(Platform)\$(Configuration)\compile.dll;$(ProjectDir)..\..\common\compile\$(Platform)\$(Configuration)\gride-plan.exe" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    <!-- the Help beside the exe (Help > View Help looks in docs beside it): GRIDEx3's docs\, which the three outlooks
-         share - GRIDE_Help.html and the reference pages; GRIDEd's own docs\ holds only notes for its developers -->
+    <!-- the Help beside the exe (Help > View Help looks in docs beside it): the four files of GRIDEx3's docs\ that
+         are installed, which the three outlooks share - the Help, the one reference page, the toolchain file's format
+         and the README. The folder is made anew on every build, so that it holds these four and nothing an earlier
+         build left: the Setup packs it whole. The rest of docs\ are developers' records; so is GRIDEd's own docs\ -->
     <ItemGroup>
-      <GrideDocs Include="$(ProjectDir)..\..\docs\*.html;$(ProjectDir)..\..\docs\*.md" Exclude="$(ProjectDir)..\..\docs\Build_Policy.md;$(ProjectDir)..\..\docs\Fault_Database_Design.md" />
+      <GrideDocs Include="$(ProjectDir)..\..\docs\GRIDE_Help.html;$(ProjectDir)..\..\docs\GRIDE_Reference.html;$(ProjectDir)..\..\docs\TOOLCHAIN-FORMAT.md;$(ProjectDir)..\..\docs\README.md" />
     </ItemGroup>
-    <Copy SourceFiles="@(GrideDocs)" DestinationFolder="$(OutDir)docs" SkipUnchangedFiles="true" />
+    <RemoveDir Directories="$(OutDir)docs" />
+    <Copy SourceFiles="@(GrideDocs)" DestinationFolder="$(OutDir)docs" />
     <Copy SourceFiles="$(ProjectDir)lib\ccs\options-ccs74-C6000_8.2.tsv;$(ProjectDir)lib\ccs\options-ccs55-C6000_7.4.tsv" DestinationFolder="$(OutDir)share\ccs" SkipUnchangedFiles="true" />
     <RemoveDir Directories="$(OutDir)lib\ccs" />
   </Target>

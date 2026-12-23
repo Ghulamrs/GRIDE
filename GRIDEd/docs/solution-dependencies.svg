@@ -132,6 +132,6 @@
 <text class="s note" x="438" y="782">depends on: the solution builds what the arrow points at before it</text>
 <text class="s note" x="30" y="808">ar6x makes RTS6x's libraries and packs a C6747 library project; installed since Setup 1.10.24 · rts6x and grt build their libraries with the solution's own compilers, assemblers and librarians</text>
 <text class="s note" x="30" y="828">GRIDEd\GRIDE.sln, GRIDE 2.0\GRIDE.sln and GRIDE 1.0\GRIDE.sln hold one outlook each with the same block and tool projects, without Setup</text>
-<text class="s note" x="30" y="848">not in the solution: compile-tests (the block's 267 checks), the examples (cppparse opens from its own .pro or .sln) and the macOS editor in macos\</text>
+<text class="s note" x="30" y="848">not in the solution: compile-tests (the block's 267 checks), the examples (cppparse opens from its own .pro or .sln)</text>
 <text class="s note" x="30" y="868">the numbers are what each program answers to --version at Setup 1.10.44, 2026-12-22 · 21 projects: 3 outlooks, 2 of the block, 14 of the toolchain, 2 for Setup</text>
 </svg>

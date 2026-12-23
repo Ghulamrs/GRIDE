@@ -143,7 +143,7 @@ namespace Gride { namespace UI {
     {
         GrideProject^ p = BuildContextProject();
         if (p == nullptr) return;
-        if (!RideToolchain::IsEmulated(CurrentTarget()))
+        if (!ToolchainRules::IsEmulated(CurrentTarget()))
         { MessageBox::Show(this, "A map file is written for a TMS320C6747 program, by its linker lnk6x - choose that target.", "Map File", MessageBoxButtons::OK, MessageBoxIcon::Information); return; }
         String^ map = Path::ChangeExtension(BuildEngine::ProgramPath(p, p->ConfigurationFor(CurrentConfig(), CurrentTarget())), ".map");
         if (!File::Exists(map))
@@ -250,7 +250,7 @@ namespace Gride { namespace UI {
 
     void MainForm::CancelBuild()
     {
-        // RIDE's Build > Stop ends a running program the same way, and everything it started
+        // White's Build > Stop ends a running program the same way, and everything it started
         if (runner->IsRunning || ProgramRunner::IsVerifying) { StopProgram(); return; }
         engine->Cancel();
         afterBuild = AfterBuild::Nothing;
@@ -310,7 +310,7 @@ namespace Gride { namespace UI {
             else output->Append("Build", "no preprocessed file was written: " + pp + " - the compiler of this file does not write one (c90 and cpp11 do)");
         }
         for each (EditorDocument^ d in docs->Documents) d->ChangedOnDisk();   // swallow timestamp changes made by tools
-        // RIDE puts the caret on the first error, opening the file when nothing has - never the assembly a
+        // the caret goes to the first error, opening the file when nothing has - never the assembly a
         // compiler generated (a .s or .asm no project lists): the Error List still names it
         if (!s->Ok && !s->Cancelled && settings->Env->JumpToFirstError)
         {
@@ -366,12 +366,12 @@ namespace Gride { namespace UI {
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
         if (RefusedAsLibrary(w->StartupProject)) return;
-        // a Run of a cross target is turned away before anything is built (RIDE's buildAndRun)
-        if (!RideToolchain::RunsHere(RideTool::C90, CurrentTarget()))
+        // a Run of a cross target is turned away before anything is built
+        if (!ToolchainRules::RunsHere(CompilerKind::C90, CurrentTarget()))
         {
             output->Clear("Build"); output->ShowSource("Build"); bottomArea->ShowPane(output);
-            output->Append("Build", RideToolchain::WhyNotRun(RideTool::C90, CurrentTarget()));
-            SetStatus(RideToolchain::WhyNotRun(RideTool::C90, CurrentTarget()));
+            output->Append("Build", ToolchainRules::WhyNotRun(CompilerKind::C90, CurrentTarget()));
+            SetStatus(ToolchainRules::WhyNotRun(CompilerKind::C90, CurrentTarget()));
             return;
         }
         afterBuild = AfterBuild::Run;
@@ -379,13 +379,13 @@ namespace Gride { namespace UI {
             afterBuild = AfterBuild::Nothing;
     }
 
-    // RIDE's Build > Emulate on vm6747 and Build > Verify: the same build a Run makes, with what runs the program changed
+    // White's Build > Emulate on vm6747 and Build > Verify: the same build a Run makes, with what runs the program changed
     void MainForm::DebugEmulate()
     {
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
         if (RefusedAsLibrary(w->StartupProject)) return;
-        if (!RideToolchain::IsEmulated(CurrentTarget())) { SetStatus("Emulate on vm6747 is for tms6747 - choose it under Target"); return; }
+        if (!ToolchainRules::IsEmulated(CurrentTarget())) { SetStatus("Emulate on vm6747 is for tms6747 - choose it under Target"); return; }
         afterBuild = AfterBuild::Emulate;
         if (!StartBuild(BuildAction::Build, w->BuildOrderFor(w->StartupProject), nullptr))
             afterBuild = AfterBuild::Nothing;
@@ -396,7 +396,7 @@ namespace Gride { namespace UI {
         Workspace^ w = BuildSpace();
         if (w == nullptr || w->StartupProject == nullptr) return;
         if (RefusedAsLibrary(w->StartupProject)) return;
-        if (!RideToolchain::IsEmulated(CurrentTarget())) { SetStatus("Verify is for tms6747 - choose it under Target"); return; }
+        if (!ToolchainRules::IsEmulated(CurrentTarget())) { SetStatus("Verify is for tms6747 - choose it under Target"); return; }
         afterBuild = AfterBuild::Verify;
         if (!StartBuild(BuildAction::Build, w->BuildOrderFor(w->StartupProject), nullptr))
             afterBuild = AfterBuild::Nothing;
@@ -488,7 +488,7 @@ namespace Gride { namespace UI {
         if (ed != nullptr) ed->ToggleBreakpoint(0);
     }
 
-    // RIDE's Ctrl-Up / Ctrl-Down: the frame looked at - its variables in Locals, the editor on its line,
+    // White's Ctrl-Up / Ctrl-Down: the frame looked at - its variables in Locals, the editor on its line,
     // "the variables are main's, at f.c:11" in the status bar; the top frame is the stop again
     void MainForm::DebugUpStack() { if (IsInBreak()) LookAtFrame(debugger->CurrentFrame + 1); }
     void MainForm::DebugDownStack() { if (IsInBreak()) LookAtFrame(debugger->CurrentFrame - 1); }
@@ -517,7 +517,7 @@ namespace Gride { namespace UI {
         SetStatus(index == 0 ? "back at the stop" : DebugTranscript::LookingAt(f));
     }
 
-    // RIDE's Watch expression... and the setting of a variable: the panes' own input lines
+    // White's Watch expression... and the setting of a variable: the panes' own input lines
     void MainForm::DebugAddWatch()
     {
         bottomArea->ShowPane(watch);
@@ -664,7 +664,7 @@ namespace Gride { namespace UI {
 
     void MainForm::LaunchDebugger(String^ program) { LaunchDebugger(program, false); }
 
-    // RIDE's F8: the engine for the build (dbg_planFor), or the reason when there is none - and no session;
+    // White's F8: the engine for the build (dbg_planFor), or the reason when there is none - and no session;
     // atEntry: F10 / F11 started it, so it stops at main's first line
     void MainForm::LaunchDebugger(String^ program, bool atEntry)
     {
@@ -697,7 +697,7 @@ namespace Gride { namespace UI {
         ToolchainSettings^ tc = settings->Toolchain(t);
         bool shalimar = false;
         for each (String^ f in p->AllFiles()) if (settings->DetectLanguage(f, p->Lang, p->CAsCpp) == Language::Shalimar) shalimar = true;
-        String^ shmrt = shalimar ? RideToolchain::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::RideRoot, cfg->IsDebug) : nullptr;
+        String^ shmrt = shalimar ? ToolchainRules::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::InstallationRoot, cfg->IsDebug) : nullptr;
         DebugLaunch^ launch = DebuggerChoice::For(p, cfg, tc, settings, program, AssemblyProgramFor(p, cfg, tc), shalimar, shmrt);
         if (!launch->Possible)
         {
@@ -729,7 +729,7 @@ namespace Gride { namespace UI {
         debugger->Start(program, CurrentTarget(), file, line);
     }
 
-    // the program's own lines, as heard through the debugger (RIDE's console): the rest of a line it had not
+    // the program's own lines, as heard through the debugger (White's console): the rest of a line it had not
     // finished goes on that line while nothing else was written after it
     void MainForm::OnDebugProgramOutput(String^ line)
     {
@@ -763,7 +763,7 @@ namespace Gride { namespace UI {
         void Say(String^ line) { form->OnRunOutput(line); }
     };
 
-    // the program of the startup project, run as RIDE runs one: inside the Output pane with an input
+    // the program of the startup project, run as White runs one: inside the Output pane with an input
     // line, "[program returned N]" at the end; on tms6747 the simulator on the .out (the emulator on
     // the assembly when the project says emulateOnly), Emulate always the emulator, Verify both
     void MainForm::RunChosen(AfterBuild how)
@@ -775,7 +775,7 @@ namespace Gride { namespace UI {
         BuildConfiguration^ cfg = p->ConfigurationFor(CurrentConfig(), t);
         String^ program = BuildEngine::ProgramPath(p, cfg);
         ToolchainSettings^ tc = settings->Toolchain(t);
-        bool emulated = RideToolchain::IsEmulated(t);
+        bool emulated = ToolchainRules::IsEmulated(t);
         if (!settings->Env->RunInIde && how == AfterBuild::Run && !emulated) { RunExternal(p, tc, program); return; }
 
         output->ShowSource("Build");
@@ -790,15 +790,15 @@ namespace Gride { namespace UI {
             if (how == AfterBuild::Run && p->EmulateOnly) how = AfterBuild::Emulate;
             String^ sim = tc->ResolveFor("simulator", tc->Simulator);
             String^ vm = tc->ResolveFor("emulator", tc->Emulator);
-            String^ out = RideToolchain::TiProgramOf(program);
+            String^ out = ToolchainRules::TiProgramOf(program);
             String^ asmDir = p->ToAbsolute(cfg->ObjDir);     // the assembly the build wrote, which vm6747 runs
-            String^ shmrt = shalimar ? RideToolchain::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::RideRoot, cfg->IsDebug) : nullptr;
-            String^ missing = RideToolchain::SimulationMissing(sim, out);
-            if (codePage == 0) codePage = 65001;             // RIDE's runners write UTF-8
+            String^ shmrt = shalimar ? ToolchainRules::FindShalimarRuntimeDir(tc->ToolDir, ToolchainSettings::InstallationRoot, cfg->IsDebug) : nullptr;
+            String^ missing = ToolchainRules::SimulationMissing(sim, out);
+            if (codePage == 0) codePage = 65001;             // GRIDE's runners write UTF-8
             if (how == AfterBuild::Verify)
             {
-                VerifyJob^ job = gcnew VerifyJob(this, RideToolchain::EmulateCommand(vm, asmDir, shalimar, args, shmrt),
-                                                 RideToolchain::SimulateCommand(sim, out, args), p->ProjectDir, Path::GetFileName(out), missing);
+                VerifyJob^ job = gcnew VerifyJob(this, ToolchainRules::EmulateCommand(vm, asmDir, shalimar, args, shmrt),
+                                                 ToolchainRules::SimulateCommand(sim, out, args), p->ProjectDir, Path::GetFileName(out), missing);
                 SetStatus("Verifying " + Path::GetFileName(out) + " on vm6747 and sim6747...");
                 System::Threading::Thread^ th = gcnew System::Threading::Thread(gcnew System::Threading::ThreadStart(job, &VerifyJob::Run));
                 th->IsBackground = true;
@@ -812,26 +812,26 @@ namespace Gride { namespace UI {
                     output->Append("Build", "no " + tc->Emulator + " - the emulator runs the assembly (looked in " + tc->LookedIn(tc->Emulator) + ")");
                     SetStatus("no emulator"); return;
                 }
-                cmd = RideToolchain::EmulateCommand(vm, asmDir, shalimar, args, shmrt);
+                cmd = ToolchainRules::EmulateCommand(vm, asmDir, shalimar, args, shmrt);
                 shown = "$ " + Path::GetFileNameWithoutExtension(vm) + " " + PathUtil::MakeRelative(p->ProjectDir, asmDir);
             }
             else
             {
                 if (missing->Length > 0) { output->Append("Build", missing); SetStatus(missing); return; }
-                cmd = RideToolchain::SimulateCommand(sim, out, args);
-                shown = RideToolchain::RunnerLine(true, program);
+                cmd = ToolchainRules::SimulateCommand(sim, out, args);
+                shown = ToolchainRules::RunnerLine(true, program);
             }
         }
         else
         {
             if (String::IsNullOrEmpty(tc->RunCmd))
             {
-                String^ why = RideToolchain::WhyNotRun(RideTool::C90, t);
+                String^ why = ToolchainRules::WhyNotRun(CompilerKind::C90, t);
                 if (why->Length == 0) why = TargetInfo::Name(t) + " programs cannot run on this Windows PC - copy " + program + " to the target";
                 output->Append("Build", why); SetStatus(why); return;
             }
             if (!File::Exists(program)) { output->Append("Build", "no " + program + " - build it first"); SetStatus("nothing to run"); return; }
-            cmd = RideToolchain::LaunchCommand(program, false, args, String::Empty, nullptr);
+            cmd = ToolchainRules::LaunchCommand(program, false, args, String::Empty, nullptr);
             shown = "$ " + PathUtil::MakeRelative(p->ProjectDir, program) + (args->Count > 0 ? " " + String::Join(" ", args) : String::Empty);
         }
         output->Append("Build", shown);
@@ -912,7 +912,7 @@ namespace Gride { namespace UI {
         bool placed = !String::IsNullOrEmpty(info->File) && info->Line > 0 && File::Exists(info->File);
         EditorDocument^ d = placed ? OpenDocument(info->File, 0) : nullptr;
         if (d != nullptr) d->Editor->SetExecutionLine(info->Line, info->IsFault);
-        // a new stop: what the panes saw at the last one is what a value is compared with (RIDE's NewStop)
+        // a new stop: what the panes saw at the last one is what a value is compared with (White's NewStop)
         watch->NewStop();
         locals->NewStop();
         // the session's first stop brings Locals forward; later stops leave the pane the user chose (WP3.2, D19)
@@ -956,7 +956,7 @@ namespace Gride { namespace UI {
         }
         if (workspace != nullptr) workspace->IsDirty = true;
         RefreshBreakpointsPane();
-        if (IsDebugging()) debugger->BreakpointsChanged();     // toggling while stopped resends them (RIDE)
+        if (IsDebugging()) debugger->BreakpointsChanged();     // toggling while stopped resends them
         if (IsDebugging() && debugger->State == DebugState::Running) SetStatus("The program is running: the breakpoint takes effect from its next stop");
     }
 

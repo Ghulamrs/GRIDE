@@ -72,8 +72,8 @@ namespace Gride { namespace UI {
         }
         for each (String^ d in settings->Env->SharedIncludes)
             if (!String::IsNullOrWhiteSpace(d) && d->IndexOf("$(") < 0) places->Add(d->Trim());
-        for each (RideTool t in gcnew array<RideTool>{ RideTool::Cpp11, RideTool::C90 })
-            for each (String^ d in RideToolchain::InstallIncludeDirs(t, ToolchainSettings::RideRoot, settings->Env->RideIncludeDir, settings->Env->RideLibDir))
+        for each (CompilerKind t in gcnew array<CompilerKind>{ CompilerKind::Cpp11, CompilerKind::C90 })
+            for each (String^ d in ToolchainRules::InstallIncludeDirs(t, ToolchainSettings::InstallationRoot, settings->Env->InstallationIncludeDir, settings->Env->InstallationLibDir))
                 places->Add(d);
         // GRIDE's own headers beside GRIDE.exe, whether or not the settings name an installation: a C file's first
         String^ home = Application::StartupPath;
@@ -580,6 +580,8 @@ namespace Gride { namespace UI {
     void MainForm::HelpView() { HelpUserGuide(); }
 
     void MainForm::HelpUserGuide() { OpenHelpFile("GRIDE_Help"); }   // the Help the three outlooks share
+
+    void MainForm::HelpReference() { OpenHelpFile("GRIDE_Reference"); }   // the one reference page, shared as well
 
     // where the help and the docs are looked for, in order: the folder named under Tools > Options >
     // Projects, then beside the exe and its docs folder (the development layout, where the post-build

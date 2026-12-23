@@ -1,11 +1,11 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - a built program run inside the IDE, as RIDE's window runs one
+//  GRIDE 2.0 - a built program run inside the IDE, as White's window runs one
 //  ProgramRunner  : the program on a job object, both streams line by line, a
 //                   line of input to it, Stop ends it and everything it started
 //                   (the end is "[program returned N]" or "[stopped]"); Verify
 //                   runs the emulator and the simulator captured and compares
-//  ProgramLauncher: what a Run, an Emulate or a Verify runs (RIDE's runnerFor,
+//  ProgramLauncher: what a Run, an Emulate or a Verify runs (White's runnerFor,
 //                   launchCommand, simulateCommand, runnerLine,
 //                   simulationMissing) - every tool and name from the settings'
 //                   entries, which come from toolchain.json
@@ -30,7 +30,7 @@ namespace Gride
             OutName = String::Empty; Missing = String::Empty; EmulatorName = String::Empty; SimulatorName = String::Empty;
         }
         property RunHow How;
-        property String^ Error;                 // RIDE's sentence when nothing runs
+        property String^ Error;                 // the sentence when nothing runs
         property List<String^>^ Notes;          // said before the run starts
         property String^ Exe;
         property String^ Args;
@@ -170,7 +170,7 @@ namespace Gride
             return !running;
         }
 
-        // RIDE's verifyBuilt: the emulator on the assembly and the simulator on the .out, both captured,
+        // White's verifyBuilt: the emulator on the assembly and the simulator on the .out, both captured,
         // compared line for line with the simulator's "CYCLES " line aside; 0 when they agree, 1 when they
         // differ, 2 when the simulation is missing
         static int Verify(RunPlan^ plan, Action<String^>^ say, CancellationToken token)
@@ -205,7 +205,7 @@ namespace Gride
             return 1;
         }
 
-        // a program run to the end with its output kept, its input closed at once (RIDE's runCaptured)
+        // a program run to the end with its output kept, its input closed at once (White's runCaptured)
         static int Capture(String^ exe, String^ args, String^ workDir, ToolDefinition^ tool, List<String^>^ lines, CancellationToken token)
         {
             CapturedLines^ c = gcnew CapturedLines(lines);
@@ -250,7 +250,7 @@ namespace Gride
         }
     };
 
-    // what runs a built program (RIDE's runnerFor and the commands behind it)
+    // what runs a built program (White's runnerFor and the commands behind it)
     public ref class ProgramLauncher abstract sealed
     {
     public:
@@ -296,7 +296,7 @@ namespace Gride
             String^ program = BuildEngine::OutputFileOf(p);
             if (!t->Emulated)
             {
-                // the program itself (RIDE's launchCommand): "<prog>" "<arg>"...
+                // the program itself (White's launchCommand): "<prog>" "<arg>"...
                 if (!File::Exists(program)) { plan->Error = String::Format("no {0} - build it first", program); return plan; }
                 plan->Exe = program;
                 plan->Args = PathUtil::QuoteArguments(args);
@@ -304,7 +304,7 @@ namespace Gride
                 return plan;
             }
 
-            // the C6747 (RIDE's runnerFor): Run is the simulator on the .out unless the project says emulateOnly
+            // the C6747 (White's runnerFor): Run is the simulator on the .out unless the project says emulateOnly
             if (how == RunHow::Run && p->EmulateOnly) plan->How = how = RunHow::Emulate;
             bool debug = BuildEngine::IsDebugConfig(p->ActiveConfig()->Name);
             ToolDefinition^ sim = t->RunnerId == nullptr ? nullptr : s->GetTool(t->RunnerId);
@@ -360,12 +360,12 @@ namespace Gride
                 plan->Exe = simPath; plan->Args = plan->SimulateArgs; plan->Tool = sim;
                 plan->Shown = RunnerLine(sim, plan->SimulatorName, Path::GetFileName(program));
             }
-            // RIDE's runners write UTF-8
+            // GRIDE's runners write UTF-8
             plan->CodePage = plan->Tool->OutputCodePage == 0 ? 65001 : plan->Tool->OutputCodePage;
             return plan;
         }
 
-        // RIDE's simulationMissing: why the simulator cannot run the program, or "" - the names from the file
+        // White's simulationMissing: why the simulator cannot run the program, or "" - the names from the file
         static String^ SimulationMissing(TargetInfo^ t, String^ simulator, String^ out)
         {
             String^ sim = ToolNameOf(t->Entry, "simulator");
@@ -449,7 +449,7 @@ namespace Gride
 
     private:
 
-        // "$ sim6747 --run prog.out" (RIDE's runnerLine): the operation's shown form with the program's name
+        // "$ sim6747 --run prog.out" (White's runnerLine): the operation's shown form with the program's name
         static String^ RunnerLine(ToolDefinition^ tool, String^ name, String^ programName)
         {
             ToolEntry^ e = ToolchainFile::Current->Tool(tool->Definition);

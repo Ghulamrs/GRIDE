@@ -1711,7 +1711,7 @@ private:
                          gcnew EventHandler(this, &MainForm::OnTogglePane));
         paneItem_->Checked = true;
         view->DropDownItems->Add(paneItem_);
-        // F4 stays Build project, RIDE's key; Black and Grey give it to this pane.
+        // F4 stays Build project here; Black and Grey give it to this pane.
         propsItem_ = Item("Show properties", Keys::None, gcnew EventHandler(this, &MainForm::OnToggleProps));
         view->DropDownItems->Add(propsItem_);
 
@@ -1857,20 +1857,11 @@ private:
 
         ToolStripMenuItem^ help = gcnew ToolStripMenuItem("&Help");
         // The Help the three outlooks share, docs\GRIDE_Help.html beside GRIDE.exe, on F1 as in the other two,
-        // and the same reference pages; Keys lists this window's own keys.
+        // and the same reference page; Keys lists this window's own keys.
         help->DropDownItems->Add(Item("View Help", Keys::F1,
                                       gcnew EventHandler(this, &MainForm::OnHelpContents)));
-        ToolStripMenuItem^ languageRef = gcnew ToolStripMenuItem("Language Reference");
-        HelpPage(languageRef, "C90", "C90_Reference.html");
-        HelpPage(languageRef, "C++11", "Cpp11_Reference.html");
-        HelpPage(languageRef, "Shalimar", "Shalimar_Reference.html");
-        help->DropDownItems->Add(languageRef);
-        ToolStripMenuItem^ toolchainRef = gcnew ToolStripMenuItem("Toolchain Reference");
-        HelpPage(toolchainRef, "MASM / LINK (Windows)", "MASM_LINK_Reference.html");
-        HelpPage(toolchainRef, "ASM6x / LNK6x", "ASM6x_LNK6x_Reference.html");
-        HelpPage(toolchainRef, "RTS6747 Runtime", "RTS6747_Reference.html");
-        HelpPage(toolchainRef, "VM6747 / SIM6747", "VM6747_Reference.html");
-        help->DropDownItems->Add(toolchainRef);
+        help->DropDownItems->Add("Reference", nullptr,
+                                 gcnew EventHandler(this, &MainForm::OnHelpReference));
         help->DropDownItems->Add("Keys", nullptr, gcnew EventHandler(this, &MainForm::OnKeys));
         help->DropDownItems->Add("Environment", nullptr,
                                  gcnew EventHandler(this, &MainForm::OnEnvironment));
@@ -2205,7 +2196,7 @@ private:
         return d;
     }
     // Missing or empty, Documents\GRIDE\<leaf> is filled from {app}\examples\<leaf> (or {app}\<leaf>, as
-    // RIDE laid it out): the sample projects and programs the installer carries reach the user there.
+    // it was laid out before): the sample projects and programs the installer carries reach the user there.
     static void CopyTree(String^ from, String^ to) {
         System::IO::Directory::CreateDirectory(to);
         for each (String^ f in System::IO::Directory::GetFiles(from))
@@ -7416,7 +7407,7 @@ private:
         what_->Text = "release";
     }
     // The target and the compiler are the project's while one is open - written to its .pro, as
-    // the manual promised - and the installation's default otherwise. Until 2026-09-19 the Target
+    // it should be - and the installation's default otherwise. Until 2026-09-19 the Target
     // menu wrote nothing and the Tools menu wrote settings.json whatever was open.
     String^ WrittenToProject(int outcome) {
         if (outcome != 0) return " - written to " + System::IO::Path::GetFileName(OutcomePath());
@@ -7557,16 +7548,9 @@ private:
                   " - written with unconverted parts marked; search for BEYOND";
     }
 
-    // The shared Help, in the browser: docs\GRIDE_Help.html beside GRIDE.exe; a reference page the same way.
+    // The shared Help, in the browser: docs\GRIDE_Help.html beside GRIDE.exe; the reference page the same way.
     void OnHelpContents(Object^, EventArgs^) { OpenHelpPage("GRIDE_Help.html", "the Help"); }
-    void HelpPage(ToolStripMenuItem^ under, String^ text, String^ leaf) {
-        ToolStripItem^ item = under->DropDownItems->Add(text, nullptr, gcnew EventHandler(this, &MainForm::OnHelpPageItem));
-        item->Tag = leaf;
-    }
-    void OnHelpPageItem(Object^ sender, EventArgs^) {
-        ToolStripItem^ item = dynamic_cast<ToolStripItem^>(sender);
-        if (item != nullptr) OpenHelpPage(safe_cast<String^>(item->Tag), item->Text + " reference");
-    }
+    void OnHelpReference(Object^, EventArgs^) { OpenHelpPage("GRIDE_Reference.html", "the Reference"); }
 
     void OpenHelpPage(String^ leaf, String^ said) {
         array<String^>^ places = gcnew array<String^>{

@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
 //  GRIDE 2.0 - Tools > Options (General, Editor, Toolchains, Definitions, Languages,
-//  RIDE Paths, Compiler Options)
+//  GRIDE Paths, Compiler Options)
 //  Edits a copy of the settings; the caller takes Result on OK.
 // ============================================================================
 #include "CompilerOptionsEditor.h"
@@ -28,7 +28,7 @@ namespace Gride
             BuildToolsPage();
             BuildDefinitionsPage();
             BuildLanguagesPage();
-            BuildRidePathsPage();
+            BuildGridePathsPage();
             BuildCompilerOptionsPage();
 
             Button^ ok = Ui::AddButton(this, "OK", 610, 524, 78);
@@ -46,7 +46,7 @@ namespace Gride
 
         void SelectToolsPage() { tabs->SelectedIndex = 2; }
         void SelectDefinitionsPage() { tabs->SelectedIndex = 3; }
-        void SelectRidePathsPage() { tabs->SelectedIndex = 5; }
+        void SelectGridePathsPage() { tabs->SelectedIndex = 5; }
         void SelectCompilerOptionsPage() { tabs->SelectedIndex = 6; }
 
     private:
@@ -60,7 +60,7 @@ namespace Gride
         CheckBox^ chkCAsCpp;
         CheckBox^ chkRunInIde;
         NumericUpDown^ numBuildJobs;
-        TextBox^ txtRideRoot;
+        TextBox^ txtInstallRoot;
         // editor
         Label^ lblFont;
         NumericUpDown^ numTab;
@@ -96,9 +96,9 @@ namespace Gride
         // languages
         TextBox^ txtShalExt;
         TextBox^ txtShalKeywords;
-        // RIDE paths (RIDE's settings.json: include, lib, vcvars, ti, tilib, includes, libraries, compiler, ccs)
-        TextBox^ txtRideInclude;
-        TextBox^ txtRideLib;
+        // GRIDE paths (White's settings.json: include, lib, vcvars, ti, tilib, includes, libraries, compiler, ccs)
+        TextBox^ txtInstallInclude;
+        TextBox^ txtInstallLib;
         TextBox^ txtVcvars;
         TextBox^ txtTiDir;
         TextBox^ txtTiLib;
@@ -143,11 +143,11 @@ namespace Gride
                                                          System::Environment::ProcessorCount), 230, 96);
             jobs->ForeColor = Color::DimGray;
             Ui::AddLabel(p, "Toolchain installation (its root, or its bin):", 16, 140);
-            txtRideRoot = Ui::AddText(p, 16, 164, 560);
+            txtInstallRoot = Ui::AddText(p, 16, 164, 560);
             Button^ br = Ui::AddButton(p, "Browse...", 584, 162, 90);
-            br->Click += gcnew EventHandler(this, &OptionsDialog::OnBrowseRideRoot);
+            br->Click += gcnew EventHandler(this, &OptionsDialog::OnBrowseInstallRoot);
             Label^ h = Ui::AddLabel(p, "A tool named without a path is looked for in this order: its environment variable ($C90, $VM6747 ...), beside GRIDE.exe,\n"
-                                       "the toolchain's installation (this folder, else the default roots toolchain.json names - a RIDE installation among them - with one of its markers in their bin), then PATH.", 16, 196);
+                                       "the toolchain's installation (this folder, else the default roots toolchain.json names, with one of its markers in their bin), then PATH.", 16, 196);
             h->ForeColor = Color::DimGray;
             Label^ l = Ui::AddLabel(p, String::Format("Settings file: {0}", IdeSettings::SettingsPath()), 16, 246);
             l->ForeColor = Color::DimGray;
@@ -394,17 +394,17 @@ namespace Gride
             return r;
         }
 
-        // RIDE's settings.json, merged: the installation's header directories, Visual Studio, TI's compiler,
+        // White's settings.json, merged: the installation's header directories, Visual Studio, TI's compiler,
         // what every compile and link takes, the defaults, CCS
-        void BuildRidePathsPage()
+        void BuildGridePathsPage()
         {
             TabPage^ p = AddPage("GRIDE Paths");
             p->AutoScroll = true;
             int y = 8;
-            String^ root = IdeSettingsPaths::RideRootDir();
+            String^ root = IdeSettingsPaths::InstallRootDir();
             Section(p, "The installation's headers (settings.json include / lib)", y); y += 24;
-            txtRideInclude = PathRow(p, ToolchainFile::Current->ToolByRole("cppCompiler") == nullptr ? Str("C++ headers (include):") : ToolchainFile::Current->ToolByRole("cppCompiler")->Name + "'s headers (include):", y, nullptr); y += 28;
-            txtRideLib = PathRow(p, ToolchainFile::Current->ToolByRole("cCompiler") == nullptr ? Str("C headers (lib):") : ToolchainFile::Current->ToolByRole("cCompiler")->Name + "'s headers (lib):", y, nullptr); y += 28;
+            txtInstallInclude = PathRow(p, ToolchainFile::Current->ToolByRole("cppCompiler") == nullptr ? Str("C++ headers (include):") : ToolchainFile::Current->ToolByRole("cppCompiler")->Name + "'s headers (include):", y, nullptr); y += 28;
+            txtInstallLib = PathRow(p, ToolchainFile::Current->ToolByRole("cCompiler") == nullptr ? Str("C headers (lib):") : ToolchainFile::Current->ToolByRole("cCompiler")->Name + "'s headers (lib):", y, nullptr); y += 28;
             Note(p, String::Format("Every cpp11 compile is given the include directory and every c90 compile the lib directory, after the project's own. "
                                    "Relative to the toolchain's installation ({0}); empty: the directory of that name there.", root == nullptr ? Str("none found") : root), y, 30); y += 38;
 
@@ -475,7 +475,7 @@ namespace Gride
                     "Empty: TI's compiler directory above, named or found.", y, 30);
         }
 
-        // the C6747 debugger choices: RIDE's own, the simulator, the emulator (stored as the tool's id; "" for auto)
+        // the C6747 debugger choices: White's own, the simulator, the emulator (stored as the tool's id; "" for auto)
         static array<String^>^ DebuggerIds() { return gcnew array<String^>{ String::Empty, ToolIds::TmsSim, ToolIds::TmsSimulator }; }
         static String^ DebuggerName(String^ id)
         {
@@ -484,7 +484,7 @@ namespace Gride
             return e == nullptr ? id : e->Name;
         }
 
-        // RIDE's Compiler Options dialog on the settings' store: what a new project starts with
+        // the Compiler Options dialog on the settings' store: what a new project starts with
         void BuildCompilerOptionsPage()
         {
             TabPage^ p = AddPage("Compiler Options");
@@ -533,7 +533,7 @@ namespace Gride
             chkCAsCpp->Checked = work->TreatCAsCpp;
             chkRunInIde->Checked = work->RunInIde;
             numBuildJobs->Value = Decimal(Math::Min(64, Math::Max(0, work->BuildJobs)));
-            txtRideRoot->Text = work->RideRoot;
+            txtInstallRoot->Text = work->InstallationRoot;
             fontName = work->EditorFontName;
             fontSize = work->EditorFontSize;
             lblFont->Text = String::Format("{0}, {1} pt", fontName, fontSize);
@@ -549,8 +549,8 @@ namespace Gride
             txtShalExt->Text = work->ShalimarExtensions;
             txtShalKeywords->Text = String::Join("\r\n", work->ShalimarKeywords->ToArray());
 
-            txtRideInclude->Text = work->RideIncludeDir;
-            txtRideLib->Text = work->RideLibDir;
+            txtInstallInclude->Text = work->InstallationIncludeDir;
+            txtInstallLib->Text = work->InstallationLibDir;
             txtVcvars->Text = work->Vcvars;
             txtTiDir->Text = work->TiCompilerDir;
             txtTiLib->Text = work->TiLibDir;
@@ -593,7 +593,8 @@ namespace Gride
         void FillDefinitions()
         {
             ToolchainFile^ f = ToolchainFile::Current;
-            lblShipped->Text = f->ShippedFound ? f->ShippedFile : String::Format("{0} - not found", f->ShippedFile);
+            lblShipped->Text = f->ShippedFound ? f->ShippedFile
+                             : String::Format(f->ShippedBuiltIn ? "{0} - not read, the built-in definitions are in use" : "{0} - not found", f->ShippedFile);
             lblShipped->ForeColor = f->ShippedFound ? SystemColors::ControlText : Color::Firebrick;
             lblUser->Text = f->UserFileExists ? f->UserFile : String::Format("{0} - none, the shipped values apply", f->UserFile);
             txtProblems->Text = f->Problems->Count == 0 ? Str("no problems in toolchain.json") : String::Join("\r\n", f->Problems->ToArray());
@@ -607,11 +608,11 @@ namespace Gride
             lvDefs->EndUpdate();
         }
 
-        void OnBrowseRideRoot(Object^ sender, EventArgs^ e)
+        void OnBrowseInstallRoot(Object^ sender, EventArgs^ e)
         {
             FolderBrowserDialog^ d = gcnew FolderBrowserDialog();
-            d->Description = "The toolchain's installation: its root (with bin, lib and include under it), or its bin - a RIDE installation too";
-            if (d->ShowDialog(this) == System::Windows::Forms::DialogResult::OK) txtRideRoot->Text = d->SelectedPath;
+            d->Description = "The toolchain's installation: its root (with bin, lib and include under it), or its bin";
+            if (d->ShowDialog(this) == System::Windows::Forms::DialogResult::OK) txtInstallRoot->Text = d->SelectedPath;
             delete d;
         }
 
@@ -624,7 +625,7 @@ namespace Gride
             work->TreatCAsCpp = chkCAsCpp->Checked;
             work->RunInIde = chkRunInIde->Checked;
             work->BuildJobs = Decimal::ToInt32(numBuildJobs->Value);
-            work->RideRoot = txtRideRoot->Text->Trim();
+            work->InstallationRoot = txtInstallRoot->Text->Trim();
             work->EditorFontName = fontName;
             work->EditorFontSize = fontSize;
             work->TabSize = Decimal::ToInt32(numTab->Value);
@@ -636,8 +637,8 @@ namespace Gride
             for each (String^ k in txtShalKeywords->Text->Split(gcnew array<wchar_t>{ L' ', L'\t', L'\r', L'\n', L',' }, StringSplitOptions::RemoveEmptyEntries))
                 if (!kw->Contains(k)) kw->Add(k);
             work->ShalimarKeywords = kw;
-            work->RideIncludeDir = txtRideInclude->Text->Trim();
-            work->RideLibDir = txtRideLib->Text->Trim();
+            work->InstallationIncludeDir = txtInstallInclude->Text->Trim();
+            work->InstallationLibDir = txtInstallLib->Text->Trim();
             work->Vcvars = txtVcvars->Text->Trim();
             work->TiCompilerDir = txtTiDir->Text->Trim();
             work->TiLibDir = txtTiLib->Text->Trim();

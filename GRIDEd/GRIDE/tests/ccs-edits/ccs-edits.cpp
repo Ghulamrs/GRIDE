@@ -147,6 +147,24 @@ int main(array<String^>^ args)
     ToolchainDefinitions^ user = ToolchainDefinitions::Load(ToolchainDefinitions::Current->ShippedFile, mine);
     check(user->CompilerOption("cxx.opt")->Label == "Mine" && user->CompilerOption("cxx.opt")->Choices->Count == 3 && user->ToolByRole("cppCompiler")->TakesOption("cxx.g") &&
               !user->ToolByRole("cppCompiler")->TakesOption("cxx.defines"), "the user's toolchain.json with the former names is laid over the present ones");
+    // a shipped toolchain.json that is damaged, or not there (compile 1.20): the copy compile.dll carries stands for it -
+    // every tool is still defined, and one warning says what is wrong with the file, its line and its column
+    String^ damaged = Path::Combine(work7, "toolchain.damaged.json");
+    String^ good = File::ReadAllText(ToolchainDefinitions::Current->ShippedFile);
+    int cut = good->IndexOf("\"tools\"");
+    File::WriteAllText(damaged, good->Substring(0, cut) + "oops " + good->Substring(cut));
+    ToolchainDefinitions^ hurt = ToolchainDefinitions::Load(damaged, nullptr);
+    String^ hurtSaid = hurt->Problems->Count > 0 ? hurt->Problems[0] : "(nothing said)";
+    check(hurt->Tools->Count > 0 && hurt->Tools->Count == ToolchainDefinitions::Current->Tools->Count && hurt->ToolByRole("cppCompiler") != nullptr &&
+              hurt->ShippedBuiltIn && !hurt->ShippedFound && hurt->Problems->Count == ToolchainDefinitions::Current->Problems->Count + 1 &&
+              hurtSaid->StartsWith("toolchain.json is not read - " + damaged + ": JSON error at line ") && hurtSaid->Contains(", column ") &&
+              hurtSaid->EndsWith(" - the built-in definitions of compile " + Block::Number + " are in use"),
+          "a damaged toolchain.json: the tools are still defined (" + hurt->Tools->Count + "), one warning - " + hurtSaid);
+    ToolchainDefinitions^ gone = ToolchainDefinitions::Load(Path::Combine(work7, "no-such-toolchain.json"), nullptr);
+    String^ goneSaid = gone->Problems->Count > 0 ? gone->Problems[0] : "(nothing said)";
+    check(gone->Tools->Count == hurt->Tools->Count && gone->ShippedBuiltIn && gone->Problems->Count == hurt->Problems->Count &&
+              goneSaid->StartsWith("toolchain.json is not read - there is no ") && goneSaid->EndsWith(" are in use"),
+          "...and one that is not there: " + goneSaid);
     String^ blockSays;
     check(Block::ReadCcsEdits(work7, "MathLib", "ccs7", blockSays) != nullptr && blockSays == nullptr, "the block reads Black's file");
     Console::WriteLine("{0} checks, {1} failed", checks, failed);

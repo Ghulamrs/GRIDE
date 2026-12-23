@@ -17,4 +17,4 @@
 /* what each is, in four words, as Help > About lists it after the name and the number */
 #define GRIDE_BLACK_WHAT "workspaces, Visual Studio's keys"
 #define GRIDE_GREY_WHAT  "one project, White's keys"
-#define GRIDE_WHITE_WHAT "The Simple, RIDE's window"
+#define GRIDE_WHITE_WHAT "The Simple, its own window"

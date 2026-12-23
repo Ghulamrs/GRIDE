@@ -36,12 +36,7 @@
       "cppparse/frontend/*.hpp",
       "cppparse/middle/*.hpp"
     ],
-    "Input": ["sample.cpp"],
-    "include": ["include/*"],
-    "platform": ["platform/*.h", "platform/sys/*.h"],
-    "libcpp": ["libcpp/*.cpp"],
-    "runtime": ["runtime/*.cpp"],
-    "docs": ["README.md"]
+    "Input": ["sample.cpp"]
   },
   "build": {
     "target": "cppparse",

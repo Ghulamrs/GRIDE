@@ -1,10 +1,10 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - RIDE's Compiler Options dialog as a panel (ported from GRIDEd's
+//  GRIDE 2.0 - the Compiler Options dialog as a panel (ported from GRIDEd's
 //  CompilerOptionsEditor): one tab per toolchain.json compilerOptions tab, a
 //  control per option (check box, choice, text; a list's box one entry per
 //  line), the configuration edited chosen above, an option that means nothing
-//  for the target greyed with RIDE's reason as its tip, the command line the tab's compiler would get shown below, and
+//  for the target greyed with the reason as its tip, the command line the tab's compiler would get shown below, and
 //  "Restore defaults" per configuration. It edits a draft of a store; Commit
 //  copies the draft back. Tools > Options > Compiler Options edits the settings'
 //  store (what a new project starts with), Project > Compiler Options the
@@ -201,7 +201,7 @@ namespace Gride
             if (value != nullptr) draft->Set(Config, id, value);
         }
 
-        // the tab's compiler and the flags it would be given (RIDE's preview line)
+        // the tab's compiler and the flags it would be given (White's preview line)
         void ShowPreview()
         {
             if (tabs->SelectedTab == nullptr) { preview->Text = String::Empty; return; }
@@ -210,7 +210,7 @@ namespace Gride
             for each (CompilerOptionEntry^ o in defs->CompilerOptionsOf(tabs->SelectedTab->Text))
             {
                 tool = defs->ToolOfOption(o->Id);
-                if (tool != nullptr && tool->Role != "cCompiler" && o->ToolWord()->Length == 0) continue;   // general.*: cpp11 shows them, as in RIDE
+                if (tool != nullptr && tool->Role != "cCompiler" && o->ToolWord()->Length == 0) continue;   // general.*: cpp11 shows them, as in White
                 if (tool != nullptr) break;
             }
             if (tool == nullptr) tool = defs->ToolByRole("cppCompiler");

@@ -95,7 +95,7 @@ namespace Gride { namespace Services {
         }
 
         // shalimar's one diagnostic: "Error: line N: message", on stdout, naming no file - the file is
-        // the source being compiled (RIDE compile.cpp parseShalimar)
+        // the source being compiled (White's compile.cpp parseShalimar)
         static BuildMessage^ TryParseShalimar(String^ line, String^ source)
         {
             if (String::IsNullOrEmpty(line)) return nullptr;
@@ -124,7 +124,7 @@ namespace Gride { namespace Services {
         }
         // c90's preprocessor writes two lines: "file:line: <the directive>" and a caret line
         // "        ^ message"; the column is where the caret points past the "file:line: " prefix
-        // (RIDE compile.cpp parseCc1Preprocessor). A caret with nothing after it is somebody underlining.
+        // (White's compile.cpp parseCc1Preprocessor). A caret with nothing after it is somebody underlining.
         static BuildMessage^ TryParseCaret(String^ previous, String^ line, String^ workDir)
         {
             if (String::IsNullOrEmpty(previous) || String::IsNullOrEmpty(line)) return nullptr;
@@ -157,7 +157,7 @@ namespace Gride { namespace Services {
 
         // a line naming a place with no severity word - "file:line[:col]:" as the compilers write it,
         // "file(line[,col]):" as cl and link do - for Enter or a double-click on the Output pane
-        // (RIDE's whereIs_ in winforms/MainForm.h); null when the line names none
+        // (White's whereIs_ in its MainForm.h); null when the line names none
         static BuildMessage^ TryParseLocation(String^ line, String^ workDir)
         {
             if (String::IsNullOrEmpty(line)) return nullptr;
@@ -235,7 +235,7 @@ namespace Gride { namespace Services {
             // LINK : fatal error LNK1104: cannot open file 'x.lib'
             gcnew Regex("^\\s*(?<file>(?:[A-Za-z]:)?[^:]*?)\\s*:\\s*(?<sev>fatal error|error|warning)\\s+(?<code>[A-Za-z]+\\d+)\\s*:\\s*(?<msg>.*)$",
                         RegexOptions::IgnoreCase | RegexOptions::Compiled),
-            // RIDE's masm:  bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's  a.s: line 4: warning: the constant ...
+            // GRIDE's masm:  bad.s: line 3: unknown instruction 'BOGUS'   and asm6x's  a.s: line 4: warning: the constant ...
             gcnew Regex("^\\s*(?<file>(?:[A-Za-z]:)?[^:]+\\.(?:s|asm)):\\s+line\\s+(?<line>\\d+):\\s*(?:(?<sev>warning|error):\\s*)?(?<code>)(?<msg>.*)$",
                         RegexOptions::Compiled | RegexOptions::IgnoreCase),
             // TI's linker and compiler with no place:  error #10234-D: unresolved symbols remain - and with no number, as TI's
@@ -245,12 +245,12 @@ namespace Gride { namespace Services {
         };
     };
 
-    // Reads one tool's output line by line, as RIDE's parseDiagnostic reads a build's output: the
+    // Reads one tool's output line by line, as White's parseDiagnostic reads a build's output: the
     // toolchain's own pattern first, then the built-in shapes, shalimar's "Error: line N:" (filed under
     // the source being compiled), and c90's two-line preprocessor diagnostic, for which the previous
-    // line is kept. First keeps the first error, which is where RIDE puts the caret: c90 stops at
+    // line is kept. First keeps the first error, which is where the caret goes: c90 stops at
     // its first error anyway. One reader per tool run; the lines come from the tool's two streams.
-    // Beyond RIDE, for the Error List: a line the tool writes about itself ("c90.exe: -g asks where
+    // Also, for the Error List: a line the tool writes about itself ("c90.exe: -g asks where
     // each line of C went...", "link: libcmt.lib: cannot open") is an error without a place.
     public ref class DiagnosticReader
     {

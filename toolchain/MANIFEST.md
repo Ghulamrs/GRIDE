@@ -63,8 +63,8 @@ they are answered, so the words are written once, in the tool.
 
 | component | number | where the number is written | the line |
 |---|---|---|---|
-| cpp11 | 2.11 | Compilers\C++Optimize\src\Version.h | `cpp11 2.11 - C++03 with C++11 extensions` |
-| c90 | 1.31 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.31 - ISO C 90 compiler` |
+| cpp11 | 2.12 | Compilers\C++Optimize\src\Version.h | `cpp11 2.12 - C++03 with C++11 extensions` |
+| c90 | 1.32 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.32 - ISO C 90 compiler` |
 | shalimar, shmrt | 1.4 | Compilers\Compiler-Si\runtime\ShalimarVersion.h | `shalimar 1.4 - the Shalimar language compiler`, `shmrt 1.4 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.3 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.3 - C and Shalimar converter` |
 | masm | 1.2 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.2 - x64 assembler, MASM syntax` |
@@ -72,12 +72,12 @@ they are answered, so the words are written once, in the tool.
 | gride-dbg | 1.8 | Windows\DBG\src\main.cpp, `GRIDE_DBG_VERSION` | `gride-dbg 1.8 - GRIDE's Windows x64 debugger` |
 | grt | 1.3 | Windows\RT\c\version.cpp, `__grt_version` (in grtc.lib, grtcd.lib) | `grt 1.3 - GRIDE's Windows x64 run-time` |
 | asm6x | 1.10 | TI\ASM6x\src\main.cpp | `asm6x 1.10 - TMS320C6000 assembler, TI ELF` |
-| lnk6x | 1.16 | TI\LNK6x\src\main.cpp, and the map's banner in src\map.cpp | `lnk6x 1.16 - TMS320C6000 linker, TI ELF` |
+| lnk6x | 1.17 | TI\LNK6x\src\main.cpp, and the map's banner in src\map.cpp | `lnk6x 1.17 - TMS320C6000 linker, TI ELF` |
 | sim6747 | 1.18 | TI\SIM6747\src\main.cpp | `sim6747 1.18 - TMS320C6747 simulator, runs .out` |
 | vm6747 | 1.13 | TI\VM6747\src\main.cpp | `vm6747 1.13 - TMS320C6000 emulator, runs assembly` |
 | RTS6x, printf6x | 1.13 | TI\RTS6x\src\boot\version.s, `__rts6x_version` and `__printf6x_version` (a member of both libraries) | `RTS6x 1.13 - TMS320C6747 run-time support library`, `printf6x 1.13 - RTS6x's formatted output library` |
 | ar6x (installed since compile 1.10) | 1.0 | TI\RTS6x\tools\ar6x\ar6x.cpp | `ar6x 1.0 - TMS320C6000 archiver, TI libraries` |
-| compile (the build block, compile.dll and gride-plan) | 1.18 | ..\common\compile\gride_compile.h, `GRIDE_COMPILE_NUMBER` | `compile 1.18 - plans GRIDE's build commands` |
+| compile (the build block, compile.dll and gride-plan) | 1.20 | ..\common\compile\gride_compile.h, `GRIDE_COMPILE_NUMBER` | `compile 1.20 - plans GRIDE's build commands` |
 
 How a number is given: a part built from another's sources is numbered with it and moves with it - shmrt with
 shalimar, printf6x with RTS6x - and a part with a source tree of its own has a number of its own. masm, link and grt

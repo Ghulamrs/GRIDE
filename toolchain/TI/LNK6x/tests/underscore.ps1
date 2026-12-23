@@ -6,7 +6,8 @@
   Assembly of COFF's days (CCS 3.x, cl6x before 8.0) names C's `counter` `_counter`. Under EABI, which
   lnk6x links, C's name has no underscore, and lnk6x 1.12 stopped on "unresolved symbols: counter"; so do
   TI's cl6x 8.2.2, 8.3.13 and 8.5.0 (COFF ABI support ended with 8.0). lnk6x 1.13 gives a name that nothing
-  defines its twin's definition, and says so in a note (the user, 2026-12-18):
+  defines its twin's definition, and says so (the user, 2026-12-18) - since 1.17 in one short note for all the
+  names of a link, which shows each as its underscored one, and name by name in the map (notes.ps1 has the rest):
     c-asm      C asks for counter and get_count, a .asm defines _counter and _get_count  -> runs, prints "count 5"
     c-s        the same from a .s
     asm-rts    a .asm calls _puts (the runtime's puts, pulled from rts6x.lib) and reads _hello, C++'s
@@ -73,9 +74,24 @@ try {
         $b = Invoke-Exe (Join-Path $Bin $c.cc) (@('-nologo', '-arch', 'tms6747') + $c.src + @('-o', "$($c.name).out"))
         if ($b.code -ne 0) { $why += "build: exit $($b.code)`n$($b.text)" }
         else {
-            $said = @($b.text -split "`r?`n" | Where-Object { $_ -match '^lnk6x: note: .* TI COFF' })
-            foreach ($n in $c.notes) { if (-not ($said | Where-Object { $_ -like "lnk6x: note: $n (*" })) { $why += "no note '$n'" } }
-            if ($said.Count -ne $c.notes.Count) { $why += "$($said.Count) underscore notes, $($c.notes.Count) wanted:`n$($said -join "`n")" }
+            # 1.17: one note for all the names, each shown with its underscore, and the map's list of them - asked for, taken, defined in
+            $said = @($b.text -split "`r?`n" | Where-Object { $_ -match '^lnk6x: note: .*leading underscore' })
+            $map = if (Test-Path "$($c.name).map") { [IO.File]::ReadAllText((Join-Path $work "$($c.name).map")) } else { '' }
+            if ($c.notes.Count -eq 0) {
+                if ($said.Count) { $why += "a note on names, where none is matched:`n$($said -join "`n")" }
+                if ($map -match 'NAMES MATCHED') { $why += 'the map lists matched names, where none is matched' }
+            } elseif ($said.Count -ne 1) { $why += "$($said.Count) notes on the names, 1 wanted:`n$($said -join "`n")" }
+            else {
+                $one = if ($c.notes.Count -eq 1) { '1 name matched without its leading underscore' } else { "$($c.notes.Count) names matched without their leading underscore" }
+                if ($said[0] -notlike "lnk6x: note: $one (*) - listed in $($c.name).map") { $why += "the note is not '$one (...) - listed in $($c.name).map':`n$($said[0])" }
+                foreach ($n in $c.notes) {
+                    $asked, $taken = $n -split ' = '
+                    $shown = if ($asked.StartsWith('_')) { $asked } else { $taken }
+                    if ($said[0] -notmatch "[(] ?(\S+, )*$([regex]::Escape($shown))[,)]") { $why += "the note does not name $shown`:`n$($said[0])" }
+                    if ($map -notmatch "(?m)^$([regex]::Escape($asked)) +$([regex]::Escape($taken)) +\S") { $why += "the map does not list '$n'" }
+                }
+                if ($map -notmatch "(?m)^\[$($c.notes.Count) names?\]") { $why += "the map does not count $($c.notes.Count) names" }
+            }
             $r = Invoke-Exe (Join-Path $Bin 'sim6747.exe') @('--run', "$($c.name).out")
             if ($r.text -ne $c.out) { $why += "printed '$($r.text)', wanted '$($c.out)'" }
             if ($r.code -ne $c.code) { $why += "exit code $($r.code), wanted $($c.code)" }

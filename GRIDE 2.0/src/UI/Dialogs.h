@@ -582,7 +582,7 @@ namespace Gride
         }
     };
 
-    // a project read from Visual Studio: only its run is GRIDE's - the program's arguments, RIDE's emulateOnly and the
+    // a project read from Visual Studio: only its run is GRIDE's - the program's arguments, emulateOnly and the
     // compiler, kept in GRIDE's settings (by its project file) or the .pro standing for it, never in Visual Studio's
     // files. A CCS project's properties are CcsProjectPropertiesView's.
     [DefaultProperty("ProgramArguments")]

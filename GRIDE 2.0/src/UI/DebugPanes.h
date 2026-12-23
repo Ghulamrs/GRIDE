@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
 //  GRIDE 2.0 - the debug panes (R10: GRIDEd's UI\Panes\DebugPanes.h ported as
-//  plain panels on the bottom tabs, RIDE's DebugView in them)
+//  plain panels on the bottom tabs, White's DebugView in them)
 //    LocalsPane     the stop line on top ("stopped at f.c:11 in main", and "the
 //                   variables are main's, at ..." when a frame above is looked
 //                   at), Name | Value | Type | Address, the engine's reason in
@@ -17,7 +17,7 @@
 //    FindResultsPane  Edit > Find in Files' rows, a tab of their own (WP2.10,
 //                   I12): File | Line | Text, a row opened by Enter or a
 //                   double-click
-//  A value changed since the stop before is drawn red and bold (RIDE's NewStop /
+//  A value changed since the stop before is drawn red and bold (White's NewStop /
 //  Mark), compared only at the frame stopped in. The Registers and Memory panes'
 //  text work is Debug\DebugFormat.h's (WP2.8), tested by Black's
 //  tests\debug-format. Grey has no pane of the generated assembly.
@@ -81,7 +81,7 @@ namespace Gride
         virtual void ClearView() abstract;
     };
 
-    // RIDE's DebugView rows: a value changed since the stop before is drawn red and bold; what was seen at
+    // White's DebugView rows: a value changed since the stop before is drawn red and bold; what was seen at
     // the frame stopped in becomes what the next stop is compared with (NewStop), so a look up the stack
     // never counts as a change
     public ref class ValueMarks
@@ -104,7 +104,7 @@ namespace Gride
             if (atStop) seen[key] = value;
             return changed;
         }
-        // RIDE: a value with no place is "-", a missing value nothing
+        // as in White: a value with no place is "-", a missing value nothing
         static String^ Address(String^ address, String^ value)
         {
             if (!String::IsNullOrEmpty(address)) return address;

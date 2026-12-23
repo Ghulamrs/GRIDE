@@ -41,9 +41,9 @@ namespace Gride { namespace Settings {
             DefaultProjectLocation = Path::Combine(Environment::GetFolderPath(Environment::SpecialFolder::MyDocuments), "GRIDE Projects");
             CcsToolRoot = "C:\\ti\\ccsv7\\tools\\compiler\\c6000_7.4.24";
             HelpDirectory = Path::Combine(PathUtil::AppDirectory(), "docs");
-            RideRoot = String::Empty;
-            RideIncludeDir = String::Empty;
-            RideLibDir = String::Empty;
+            InstallationRoot = String::Empty;
+            InstallationIncludeDir = String::Empty;
+            InstallationLibDir = String::Empty;
             Vcvars = String::Empty;
             TiCompilerDir = String::Empty;
             TiLibDir = String::Empty;
@@ -67,20 +67,20 @@ namespace Gride { namespace Settings {
         property bool    ShowWhitespace;
         property bool    ReopenLastWorkspace;
         property bool    SaveBeforeBuild;
-        property bool    JumpToFirstError;        // a failed build puts the caret on its first error (RIDE)
+        property bool    JumpToFirstError;        // a failed build puts the caret on its first error
         property bool    ShowCommandLines;        // each tool's whole command line in the Output pane (the build's log has them always)
-        property bool    AskNativeTools;          // RIDE's askNative: offer the vendor's assembler/linker when the project's own fail
+        property bool    AskNativeTools;          // settings.json's askNative: offer the vendor's assembler/linker when the project's own fail
         property bool    TreatCAsCpp;             // in a C++ project a .c file is a C++ source: cpp11 compiles it (the user, 2026-12-02)
-        property bool    RunInIde;                // Start Without Debugging runs in the Output pane (RIDE); off: an external console window
+        property bool    RunInIde;                // Start Without Debugging runs in the Output pane; off: an external console window
         property int     BuildJobs;               // how many of a project's files compile and assemble at once: 0 one per processor, 1 one at a time
         property String^ DefaultProjectLocation;
         property String^ CcsToolRoot;            // value of ${CG_TOOL_ROOT} for CCS imports
         property String^ HelpDirectory;
-        // RIDE's installation (its bin folder, or the folder above it); empty = found under Program Files
-        property String^ RideRoot;
-        // RIDE's settings.json, merged (section 11 of RIDE-conventions.md); each empty value means what RIDE's does
-        property String^ RideIncludeDir;         // "include": cpp11's headers, relative to the installation; empty: its include folder
-        property String^ RideLibDir;             // "lib": c90's headers; empty: its lib folder
+        // the toolchain's installation (its bin folder, or the folder above it); empty = found under Program Files
+        property String^ InstallationRoot;
+        // White's settings.json keys, merged; each empty value means what White's does
+        property String^ InstallationIncludeDir; // "include": cpp11's headers, relative to the installation; empty: its include folder
+        property String^ InstallationLibDir;     // "lib": c90's headers; empty: its lib folder
         property String^ Vcvars;                 // "vcvars": Visual Studio's vcvars64.bat, whose installation is taken before vswhere's
         property String^ TiCompilerDir;          // "ti": TI's C6000 compiler directory (bin\lnk6x); named, a tms6747 build links against TI's runtime
         property String^ TiLibDir;               // "tilib": a second directory with rts6740_elf_eh.lib
@@ -99,7 +99,7 @@ namespace Gride { namespace Settings {
         property bool    StepIntoRuntime;        // a step into may stop in GRIDE's runtime's sources; off: stepped over, as Microsoft's CRT is
         property Dictionary<String^, String^>^ SyntaxColors;   // token -> "#RRGGBB" override
 
-        // what ${CG_TOOL_ROOT} is resolved from, in RIDE's order: the CCS root when one is named (the
+        // what ${CG_TOOL_ROOT} is resolved from, in White's order: the CCS root when one is named (the
         // compiler directory is found under it by version), else TI's compiler directory named outright,
         // else the compiler directory GRIDEd named before the port (its own setting)
         String^ CcsCompilerRoot()
@@ -110,7 +110,7 @@ namespace Gride { namespace Settings {
         }
 
         // the C6747 debugger choice in force: GRIDE_DEBUG_VM6747 / GRIDE_DEBUG_SIM6747 in the environment
-        // at start win over the setting, as in RIDE
+        // at start win over the setting, as in White
         String^ EffectiveC6747Debugger()
         {
             String^ vm = Environment::GetEnvironmentVariable("GRIDE_DEBUG_VM6747");
@@ -158,10 +158,9 @@ namespace Gride { namespace Settings {
             // only a folder the user named: this copy's own docs folder is no setting, and written down it
             // would send every other copy (installed, or built in Visual Studio) to this one's Help
             if (!PathUtil::SamePath(HelpDirectory, Path::Combine(PathUtil::AppDirectory(), "docs"))) o->SetString("helpDirectory", HelpDirectory);
-            // GRIDE's names since GRIDEx3: no RIDE in settings.json (FromJson still reads rideRoot ...)
-            o->SetString("grideRoot", RideRoot);
-            o->SetString("grideIncludeDir", RideIncludeDir);
-            o->SetString("grideLibDir", RideLibDir);
+            o->SetString("grideRoot", InstallationRoot);
+            o->SetString("grideIncludeDir", InstallationIncludeDir);
+            o->SetString("grideLibDir", InstallationLibDir);
             o->SetString("vcvars", Vcvars);
             o->SetString("tiCompilerDir", TiCompilerDir);
             o->SetString("tiLibDir", TiLibDir);
@@ -202,9 +201,9 @@ namespace Gride { namespace Settings {
             // a named folder that is gone (another copy's, written by an older GRIDE) leaves this copy's own
             String^ help = o->GetString("helpDirectory", HelpDirectory);
             if (!String::IsNullOrWhiteSpace(help) && Directory::Exists(Environment::ExpandEnvironmentVariables(help))) HelpDirectory = help;
-            RideRoot = o->GetString("grideRoot", o->GetString("rideRoot", RideRoot));
-            RideIncludeDir = o->GetString("grideIncludeDir", o->GetString("rideIncludeDir", RideIncludeDir));
-            RideLibDir = o->GetString("grideLibDir", o->GetString("rideLibDir", RideLibDir));
+            InstallationRoot = o->GetString("grideRoot", InstallationRoot);
+            InstallationIncludeDir = o->GetString("grideIncludeDir", InstallationIncludeDir);
+            InstallationLibDir = o->GetString("grideLibDir", InstallationLibDir);
             Vcvars = o->GetString("vcvars", Vcvars);
             TiCompilerDir = o->GetString("tiCompilerDir", TiCompilerDir);
             TiLibDir = o->GetString("tiLibDir", TiLibDir);
@@ -529,11 +528,11 @@ namespace Gride { namespace Settings {
         property RecentList^ Recent;
         property List<ExternalTool^>^ ExternalTools;
         property Dictionary<String^, String^>^ KeyBindings;
-        property String^ KeySet;                             // "visualstudio" or "gride" (RIDE's keys): the key set under the bindings
+        property String^ KeySet;                             // "visualstudio" or "gride" (White's keys): the key set under the bindings
         property Dictionary<String^, String^>^ Snippets;     // name -> text (Tools > Code Snippets)
-        // RIDE's installation-level Compiler Options (settings.json "options"): what a new project starts with
+        // the installation-level Compiler Options (settings.json "options"): what a new project starts with
         property CompilerOptionStore^ CompilerOptions;
-        // RIDE's own state for a CCS project, never written into CCS's files (settings.json "ccs.projects"):
+        // GRIDE's own state for a CCS project, never written into CCS's files (settings.json "ccs.projects"):
         // absolute directory with forward slashes -> { args, emulateOnly, toolchain, folderToolchains }
         property JsonValue^ CcsProjects;
         property String^ LastWorkspace;
@@ -563,13 +562,13 @@ namespace Gride { namespace Settings {
             else CcsProjects->SetValue(key, state);
         }
 
-        // the statics the toolchain code reads (where it has no settings object): RIDE's root, TI's
+        // the statics the toolchain code reads (where it has no settings object): the installation's root, TI's
         // directories, the named vcvars64.bat
         void PublishPaths()
         {
-            ToolchainSettings::RideRoot = Env->RideRoot;
-            RideToolchain::TiCompilerDir = Env->TiCompilerDir;
-            RideToolchain::TiLibDir = Env->TiLibDir;
+            ToolchainSettings::InstallationRoot = Env->InstallationRoot;
+            ToolchainRules::TiCompilerDir = Env->TiCompilerDir;
+            ToolchainRules::TiLibDir = Env->TiLibDir;
             VisualStudio::NamedVcvars = Env->Vcvars;
         }
 
@@ -657,7 +656,7 @@ namespace Gride { namespace Settings {
             GrideSettings^ s = gcnew GrideSettings();
             if (o == nullptr || !o->IsObject) return s;
             s->Env->FromJson(o->GetObject("environment"));
-            // the toolchains' defaults and tool search read RIDE's root (and the other paths) as soon as they are known
+            // the toolchains' defaults and tool search read the installation's root (and the other paths) as soon as they are known
             s->PublishPaths();
 
             JsonValue^ tc = o->GetObject("toolchains");
@@ -696,7 +695,6 @@ namespace Gride { namespace Settings {
             if (keys != nullptr)
                 for each (String^ k in keys->KeyNames) s->KeyBindings[k] = keys->GetString(k, String::Empty);
             s->KeySet = o->GetString("keySet", s->KeySet);
-            if (String::Compare(s->KeySet, "ride", true) == 0) s->KeySet = "gride";   // the name before GRIDEx3
 
             JsonValue^ snip = o->GetObject("snippets");
             if (snip != nullptr)

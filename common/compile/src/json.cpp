@@ -14,12 +14,30 @@ const Json& nothing() {
 
 bool space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
+// Where a character of a text is, as an editor counts it (1.20: it was a count of characters from the start, which
+// finds nothing in a file of a thousand lines): the line, from 1, and in it the column, from 1 - a tab is one
+// column, and a UTF-8 continuation byte is part of the character before it.
+std::string place(const std::string& in, size_t at) {
+    unsigned long line = 1, column = 1;
+    for (size_t i = 0; i < at && i < in.size(); ++i) {
+        if (in[i] == '\n') { ++line; column = 1; }
+        else if (in[i] != '\r' && (static_cast<unsigned char>(in[i]) & 0xC0) != 0x80) ++column;
+    }
+    char where[64];
+    std::snprintf(where, sizeof where, " at line %lu, column %lu", line, column);
+    return where;
+}
+
 struct Reader {
     const std::string& in;
     size_t at;
     std::string error;
+    // The string read last, where it ran over the end of a line: a closing quote left out makes a string of
+    // everything up to the next line's first quote, and what is then wrong is found a line late. Such a string is
+    // still read, as it always was; where the text fails just after one, the message names it too.
+    size_t overran;
 
-    Reader(const std::string& text) : in(text), at(0) {}
+    Reader(const std::string& text) : in(text), at(0), overran(std::string::npos) {}
 
     void skip() {
         for (;;) {
@@ -33,12 +51,13 @@ struct Reader {
         }
     }
 
-    bool fail(const std::string& what) {
+    bool fail(const std::string& what) { return failAt(at, what); }
+
+    bool failAt(size_t where, const std::string& what) {
         if (error.empty()) {
-            char where[32];
-            std::snprintf(where, sizeof where, " at character %lu",
-                          static_cast<unsigned long>(at + 1));
-            error = what + where;
+            error = what + place(in, where);
+            if (overran != std::string::npos)
+                error += " - the string that begins" + place(in, overran) + " runs over the end of its line: its closing quote may be missing";
         }
         return false;
     }
@@ -66,12 +85,16 @@ struct Reader {
 
     bool string(std::string& out) {
         if (at >= in.size() || in[at] != '"') return fail("expected a string");
+        const size_t opened = at;
+        bool lines = false;
+        overran = std::string::npos;
         ++at;
         out.clear();
         while (at < in.size()) {
             char c = in[at++];
-            if (c == '"') return true;
+            if (c == '"') { if (lines) overran = opened; return true; }
             if (c != '\\') {
+                if (c == '\n') lines = true;
                 out += c;
                 continue;
             }
@@ -104,10 +127,10 @@ struct Reader {
                     else { out += static_cast<char>(0xF0 | (code >> 18)); out += static_cast<char>(0x80 | ((code >> 12) & 0x3F)); out += static_cast<char>(0x80 | ((code >> 6) & 0x3F)); out += static_cast<char>(0x80 | (code & 0x3F)); }
                     break;
                 }
-                default:   return fail("unknown escape in a string");
+                default:   return failAt(at - 2, "unknown escape in a string");
             }
         }
-        return fail("a string was never closed");
+        return failAt(opened, "a string was never closed: it begins");
     }
 
     bool value(Json& out) {
@@ -152,10 +175,12 @@ struct Reader {
             if (!value(item)) return false;
             out.push(item);
 
+            // a comma left out is said where it belongs, after the value - not at the next line's first word
+            const size_t after = at;
             skip();
             if (at < in.size() && in[at] == ',') { ++at; continue; }
             if (at < in.size() && in[at] == ']') { ++at; return true; }
-            return fail("expected a comma or a closing bracket");
+            return failAt(after, "expected a comma or a closing bracket");
         }
     }
 
@@ -178,10 +203,11 @@ struct Reader {
             if (!value(item)) return false;
             out.set(key, item);
 
+            const size_t after = at;
             skip();
             if (at < in.size() && in[at] == ',') { ++at; continue; }
             if (at < in.size() && in[at] == '}') { ++at; return true; }
-            return fail("expected a comma or a closing brace");
+            return failAt(after, "expected a comma or a closing brace");
         }
     }
 };
@@ -337,7 +363,7 @@ Json Json::parse(const std::string& text, std::string& error) {
 
     reader.skip();
     if (reader.at != text.size()) {
-        error = "there is more text after the end of the value";
+        error = "there is more text after the end of the value" + place(text, reader.at);
         return Json();
     }
 

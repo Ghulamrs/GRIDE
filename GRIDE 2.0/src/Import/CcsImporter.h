@@ -1,12 +1,12 @@
 #pragma once
 // ============================================================================
-//  GRIDE 2.0 - Code Composer Studio 7.4 / 5.5 projects (Phase 11, RIDE's
-//  reading since the RIDE port's R06)
+//  GRIDE 2.0 - Code Composer Studio 7.4 / 5.5 projects (Phase 11, White's
+//  reading since R06)
 //  A CCS project folder holds three XML files - .project (Eclipse: the name,
 //  linked resources), .ccsproject (TI: the device, the compiler version, ELF or
 //  COFF), .cproject (CDT: the configurations and their options). CcsReading
-//  (CcsReading.h) reads them as RIDE does; this turns the reading into a
-//  GrideProject that builds as RIDE builds one: the C6747, each
+//  (CcsReading.h) reads them as White does; this turns the reading into a
+//  GrideProject that builds as White builds one: the C6747, each
 //  configuration's mapped options, its exclusions, its linker command file and
 //  libraries, the program in the temporary directory - nothing is ever written
 //  into the CCS folder. The project is read afresh at every open and build, and
@@ -443,11 +443,11 @@ namespace Gride
     public ref class CcsImporter abstract sealed
     {
     public:
-        // .project, .ccsproject or .cproject: each opens its folder (RIDE)
+        // .project, .ccsproject or .cproject: each opens its folder (as in White)
         static bool IsProjectFile(String^ path) { return CcsReading::IsProjectFile(path); }
 
-        // path = the project folder or one of its three files. A workspace folder is refused with RIDE's
-        // sentence naming its projects; RIDE's refusals of a project are notes, and the reading goes on.
+        // path = the project folder or one of its three files. A workspace folder is refused with a
+        // sentence naming its projects; White's refusals of a project are notes, and the reading goes on.
         static GrideProject^ Import(String^ path)
         {
             String^ full = Path::GetFullPath(path);
@@ -471,7 +471,7 @@ namespace Gride
             return FromReading(r);
         }
 
-        // what ${CG_TOOL_ROOT} is found from, in RIDE's order: the CCS installation named under Tools > Options
+        // what ${CG_TOOL_ROOT} is found from, in White's order: the CCS installation named under Tools > Options
         // (ccs.root: the project's compiler version under its tools\compiler), else TI's compiler directory -
         // named there (ti), else the newest one found under the ccs section's roots
         static String^ CompilerRoot()
@@ -493,7 +493,7 @@ namespace Gride
             p->FilePath = Path::Combine(dir, ".project");
             p->Configurations = gcnew List<BuildConfiguration^>();
 
-            // the files: every configuration's sources and command files, the folder's headers, the kinds RIDE
+            // the files: every configuration's sources and command files, the folder's headers, the kinds GRIDE
             // does not build, and an excluded file all the same (shown, not built)
             List<String^>^ all = gcnew List<String^>();
             for each (CcsConfig^ c in r->Configs)
@@ -515,13 +515,13 @@ namespace Gride
             for each (CcsConfig^ c in r->Configs) if (c->CppDefault) p->CAsCpp = true;
             p->Language = Names::LanguageName(cpp || p->CAsCpp ? LanguageKind::Cpp11 : LanguageKind::C90);
 
-            // the configurations as GRIDE builds them: RIDE's mapping into the fields the engine reads
+            // the configurations as GRIDE builds them: White's mapping into the fields the engine reads
             for each (CcsConfig^ c in r->Configs)
             {
                 BuildConfiguration^ b = gcnew BuildConfiguration(c->IsDebug ? "Debug" : "Release");
                 b->Defines->AddRange(c->Defines);
-                // the compilers' configuration flags: CCS's optimisation (RIDE's default where it stored none:
-                // -O2 for Release, nothing for Debug; -O0 is never written) and -g as CCS says (RIDE's default
+                // the compilers' configuration flags: CCS's optimisation (GRIDE's default where it stored none:
+                // -O2 for Release, nothing for Debug; -O0 is never written) and -g as CCS says (GRIDE's default
                 // where it did not); --no_compress is cpp11's (the option asm.compress)
                 List<String^>^ flags = gcnew List<String^>();
                 String^ opt = c->Opt->Length > 0 ? c->Opt : (c->IsDebug ? String::Empty : Str("-O2"));
@@ -565,7 +565,7 @@ namespace Gride
                 for each (String^ cmd in c->Link->CmdFiles) b->LinkerCommandFiles->Add(Native(cmd));
                 p->Configurations->Add(b);
 
-                // what the tree shows under the project: RIDE's mapping of this configuration
+                // what the tree shows under the project: the mapping of this configuration
                 CcsConfiguration^ shown = gcnew CcsConfiguration();
                 shown->Name = c->Name;
                 shown->Options->AddRange(c->Mapped);
@@ -577,7 +577,7 @@ namespace Gride
                 if (c->IsLibrary) shown->Options->Add("a library: archived with ar6x into " + Path::Combine(b->OutputDir, c->LibraryName));
                 p->CcsConfigurations->Add(shown);
             }
-            // no Debug or Release configuration read (RIDE refuses that, noted): GRIDE's two, still built in the temporary directory
+            // no Debug or Release configuration read (White refuses that, noted): GRIDE's two, still built in the temporary directory
             if (p->Configurations->Count == 0)
                 for each (String^ name in gcnew array<String^>{ "Debug", "Release" })
                 {
@@ -590,7 +590,7 @@ namespace Gride
             p->IsReadOnly = true;
             p->Ccs = r;
 
-            // the lines the Output pane shows at open (RIDE's Messages and the sources line)
+            // the lines the Output pane shows at open (White's Messages and the sources line)
             for each (CcsConfig^ c in r->Configs) p->CcsReportLines->Add(r->Report(c->IsDebug));
             // a library says so at open, and where its .lib goes: nothing is linked, nothing runs
             for each (BuildConfiguration^ b in p->Configurations)

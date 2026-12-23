@@ -278,7 +278,7 @@ namespace Gride
         property String^ UseDebugLibraries;  // "true" / "false" / null when not said
         // the rest of the ClCompile settings, MSBuild's names and values (WarningLevel -> Level4, RuntimeLibrary ->
         // MultiThreaded ...), the last group's winning: GRIDEd's cl takes them through toolchain.json's
-        // projectSettings; GRIDE 2.0 builds with RIDE's compilers and only shows them
+        // projectSettings; GRIDE 2.0 builds with its own compilers and only shows them
         property Dictionary<String^, String^>^ ClSettings;
         property List<String^>^ Notes;       // what was seen and not mapped, for this configuration
 

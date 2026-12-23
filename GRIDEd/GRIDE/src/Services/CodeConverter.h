@@ -47,7 +47,7 @@ namespace Gride { namespace Services {
             if (named->Length > 0) return Environment::ExpandEnvironmentVariables(named);
             ToolDefinition^ t = Definition();
             if (t == nullptr) return String::Empty;
-            String^ found = RideToolchain::FindTool(t, String::Empty, ToolchainSettings::RideRoot);
+            String^ found = ToolchainRules::FindTool(t, String::Empty, ToolchainSettings::InstallationRoot);
             return found != nullptr ? found : t->Exe;
         }
 
@@ -56,7 +56,7 @@ namespace Gride { namespace Services {
         {
             if (Named(d)->Length > 0) return String::Empty;
             ToolDefinition^ t = Definition();
-            return t == nullptr ? "toolchain.json names no converter" : RideToolchain::SearchPlaces(t, String::Empty, ToolchainSettings::RideRoot);
+            return t == nullptr ? "toolchain.json names no converter" : ToolchainRules::SearchPlaces(t, String::Empty, ToolchainSettings::InstallationRoot);
         }
 
         // the command line: Options' template when one is set, else the converter's operation from

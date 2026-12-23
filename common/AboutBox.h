@@ -232,6 +232,7 @@ namespace GrideAbout {
         System::String^ Product;     // "GRIDE"
         System::String^ Outlook;     // "Black outlook, Setup 1.6.3" where a Setup installed it, else "Black outlook, built for Setup 1.6.3"
         System::String^ Owner;
+        System::String^ Released;    // "December 23, 2026": the day its Setup was made; nullptr when that is not known
         System::Collections::Generic::List<AboutPart^>^ Parts;   // Compilers; Other tools; Runtime, library, debug; Editors
         System::Collections::Generic::List<AboutSlot^>^ Slots;   // the lines still to be asked, "name ..." until then
 
@@ -253,6 +254,34 @@ namespace GrideAbout {
             catch (System::Exception^) { return nullptr; }
         }
 
+        // **The day the Setup was made**, "December 23, 2026", on the line the OK button stands on, with no word before
+        // or after it (the user, 2026-12-23: "mention December 23, 2026 as release date on the About box in the line
+        // where OK lives", "the same that day's date on any subsequent release - installer creation date", "No tag").
+        // It is setup.txt's "packed 23-12-2026" line, which Setup writes as it packs; an outlook run from its build
+        // folder has no setup.txt and says the day it was compiled.
+        static System::String^ SetupDate()
+        {
+            System::Globalization::CultureInfo^ plain = System::Globalization::CultureInfo::InvariantCulture;
+            try
+            {
+                System::String^ file = System::IO::Path::Combine(Here(), "setup.txt");
+                if (System::IO::File::Exists(file))
+                {
+                    for each (System::String^ line in System::IO::File::ReadAllLines(file))
+                    {
+                        System::Text::RegularExpressions::Match^ m = System::Text::RegularExpressions::Regex::Match(line, "^packed (\\d\\d-\\d\\d-\\d\\d\\d\\d)\\s*$");
+                        if (m->Success) return System::DateTime::ParseExact(m->Groups[1]->Value, "dd-MM-yyyy", plain).ToString("MMMM d, yyyy", plain);
+                    }
+                    return nullptr;
+                }
+                // __DATE__ is "Dec 23 2026", with two spaces before a day below 10
+                array<System::String^>^ parts = (gcnew System::String(__DATE__))->Split(gcnew array<wchar_t>{ L' ' }, System::StringSplitOptions::RemoveEmptyEntries);
+                if (parts->Length != 3) return nullptr;
+                return System::DateTime::ParseExact(parts[0] + " " + parts[1] + " " + parts[2], "MMM d yyyy", plain).ToString("MMMM d, yyyy", plain);
+            }
+            catch (System::Exception^) { return nullptr; }
+        }
+
         // What the box says, as it opens: everything it knows without asking, and "name ..." for each line it is still
         // to ask (Slots). Finding a program is quick - the outlook's settings, a file looked for - and is done here;
         // running it is not, and is left to the slots.
@@ -266,6 +295,7 @@ namespace GrideAbout {
             t->Outlook = info->Outlook + " outlook" + (setup == nullptr ? System::String::Empty : ", " + setup);
             // the copyright sign by its number, 169: this file is read in whatever code page each outlook compiles in
             t->Owner = System::Char::ToString(static_cast<wchar_t>(169)) + "2026 G. R. Akhtar, Islamabad, Pakistan";
+            t->Released = SetupDate();
             t->Parts = gcnew System::Collections::Generic::List<AboutPart^>();
             t->Slots = gcnew System::Collections::Generic::List<AboutSlot^>();
 
@@ -359,6 +389,7 @@ namespace GrideAbout {
         {
             System::Text::StringBuilder^ sb = gcnew System::Text::StringBuilder();
             sb->Append(Product)->Append(" - ")->Append(Outlook)->Append("\r\n")->Append(Owner)->Append("\r\n");
+            if (!System::String::IsNullOrEmpty(Released)) sb->Append(Released)->Append("\r\n");
             for each (AboutPart^ part in Parts)
             {
                 sb->Append("\r\n")->Append(part->Title)->Append("\r\n");
@@ -469,17 +500,29 @@ namespace GrideAbout {
             buttons->FlowDirection = System::Windows::Forms::FlowDirection::RightToLeft;
             buttons->AutoSize = true;
             buttons->AutoSizeMode = System::Windows::Forms::AutoSizeMode::GrowAndShrink;
-            buttons->Dock = System::Windows::Forms::DockStyle::Fill;
-            buttons->Padding = System::Windows::Forms::Padding(12, 8, 12, 10);
+            buttons->Anchor = System::Windows::Forms::AnchorStyles::Right;
+            buttons->Padding = System::Windows::Forms::Padding(0);
             buttons->Margin = System::Windows::Forms::Padding(0);
-            buttons->BackColor = Mix(back, fore, 6);   // the strip the buttons stand on, a shade off the background
+            // the strip the buttons stand on, a shade off the background: the Setup's day at its left, the buttons at its right
+            System::Windows::Forms::TableLayoutPanel^ strip = Grid(2);
+            strip->Dock = System::Windows::Forms::DockStyle::Fill;
+            strip->Padding = System::Windows::Forms::Padding(12, 8, 12, 10);
+            strip->BackColor = Mix(back, fore, 6);
+            strip->ColumnStyles->Add(gcnew System::Windows::Forms::ColumnStyle(System::Windows::Forms::SizeType::Percent, 100.0f));
+            strip->ColumnStyles->Add(gcnew System::Windows::Forms::ColumnStyle(System::Windows::Forms::SizeType::AutoSize));
+            System::Windows::Forms::Label^ released = Line(said->Released == nullptr ? System::String::Empty : said->Released);
+            released->Anchor = System::Windows::Forms::AnchorStyles::Left;
+            released->Margin = System::Windows::Forms::Padding(4, 0, 12, 0);
+            released->ForeColor = Mix(fore, back, 30);
+            strip->Controls->Add(released, 0, 0);
             System::Windows::Forms::Button^ ok = Push("OK", true);
             ok->DialogResult = System::Windows::Forms::DialogResult::OK;
             System::Windows::Forms::Button^ copy = Push("Copy", false);
             copy->Click += gcnew System::EventHandler(this, &AboutBox::OnCopy);
             buttons->Controls->Add(ok);
             buttons->Controls->Add(copy);
-            root->Controls->Add(buttons, 0, 2);
+            strip->Controls->Add(buttons, 1, 0);
+            root->Controls->Add(strip, 0, 2);
 
             Controls->Add(root);
             AcceptButton = ok;

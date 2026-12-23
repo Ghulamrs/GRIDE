@@ -196,7 +196,7 @@ bool lldbOwn(const std::string& line) {
 
 // WinDbg's event line, as gride-dbg 1.4 says it at an exception: "(pid.tid): <name> - code <8 hex> (first chance)" or
 // "(!!! second chance !!!)", a C++ exception's with " - thrown: <type>[, what(): "<text>"]" after it. The reason in
-// RIDE's words, as Black's and Grey's: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access
+// these words, as Black's and Grey's: "unhandled C++ exception std::runtime_error, what(): "too big"", "Access
 // violation (code c0000005)"; unhandled: a second chance. Empty for any other line, and for the breakpoint and
 // single-step events (80000003, 80000004), the debugger's own stops.
 std::string cdbFault(const std::string& line, bool* unhandled) {

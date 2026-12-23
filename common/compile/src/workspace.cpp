@@ -1,17 +1,41 @@
 // workspace.cpp - the exported class: toolchain.json and the settings read once, a project read by every plan.
 #include "context.h"
 
+#include <sstream>
+
 namespace gride { namespace compile {
 
 namespace {
 
-bool readJson(FileSystem &fs, const std::string &file, Json &into, std::string &problem) {
-    std::string text;
-    if (!fs.read(file, text)) { problem = "cannot read " + file; return false; }
+bool parsed(std::string text, Json &into, std::string &error) {
     if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
-    std::string error;
     into = Json::parse(text, error);
-    if (!error.empty()) { problem = file + ": " + error; return false; }
+    return error.empty();
+}
+
+bool readJson(FileSystem &fs, const std::string &file, Json &into, std::string &problem) {
+    std::string text, error;
+    if (!fs.read(file, text)) { problem = (fs.isFile(file) ? "cannot read " : "there is no ") + file; return false; }
+    if (!parsed(text, into, error)) { problem = file + ": " + error; return false; }
+    return true;
+}
+
+// **A definition file that is not there or does not read does not stop the builds** (1.20; the user: "Such a huge file -
+// any few character changed, whole file got scratched"): the block carries the file as it was when it was built
+// (builtIn), and that copy stands for it. What is wrong is said with its line and column, as a warning of every build
+// until the file is mended, and kept for the one that must know the file itself was read (Workspace::compatibility).
+// False: the block holds no copy that reads - `why` then says both.
+bool readDefinitionFile(WorkspaceData &d, const std::string &file, const std::string &name, const std::string &what, Json &into, std::string &why) {
+    if (readJson(*d.fs, file, into, why)) return true;
+    std::string inner;
+    if (!parsed(builtIn(name), into, inner)) { why += "; and the copy built into compile " GRIDE_COMPILE_NUMBER " does not read"; return false; }
+    const std::string said = name + " is not read - " + why + " - the built-in " + what + " of compile " GRIDE_COMPILE_NUMBER " are in use";
+    Problem p;
+    p.severity = "warning";
+    p.file = file;
+    p.text = said;
+    d.problems.push_back(p);
+    d.notRead.push_back(said);
     return true;
 }
 
@@ -40,22 +64,31 @@ Workspace Workspace::load(const Paths &paths, FileSystem &fs, Environment &env) 
     d.fs = &fs;
     d.env = &env;
 
-    Json shipped, user, settings;
+    Json shipped, rules, user, settings;
     std::string why;
-    if (!readJson(fs, paths.shippedToolchain, shipped, why)) {
+    if (!readDefinitionFile(d, paths.shippedToolchain, "toolchain.json", "definitions", shipped, why)) {
         d.problems.push_back(problem("error", paths.shippedToolchain, "toolchain.json: " + why + " - nothing can be planned without it"));
         return w;
+    }
+    d.builtInToolchain = !d.notRead.empty();
+    // the compatibility rules, beside toolchain.json and laid over it; without them the parts are held to nothing
+    const std::string rulesFile = combine(parent(paths.shippedToolchain), "compatibility.json");
+    if (readDefinitionFile(d, rulesFile, "compatibility.json", "compatibility rules", rules, why)) shipped = withCompatibility(shipped, rules);
+    else {
+        d.notRead.push_back("compatibility.json: " + why + " - the parts of the toolchain are not held to each other");
+        d.problems.push_back(problem("warning", rulesFile, d.notRead.back()));
     }
     Json all = shipped;
     if (!paths.userToolchain.empty() && fs.isFile(paths.userToolchain)) {
         if (readJson(fs, paths.userToolchain, user, why)) { all = merged(shipped, withOptionNames(user, shipped)); d.defs.userChanges = user.size() > 0; }
         else d.problems.push_back(problem("warning", paths.userToolchain, "the user's toolchain.json is not read: " + why));
     }
-    Words wrong;
+    Words wrong, unruly;
     bool changed = d.defs.userChanges;
-    d.defs = readDefinitions(all, wrong);
+    d.defs = readDefinitions(all, wrong, &unruly);
     d.defs.userChanges = changed;
     for (size_t i = 0; i < wrong.size(); ++i) d.problems.push_back(problem("error", paths.shippedToolchain, wrong[i]));
+    for (size_t i = 0; i < unruly.size(); ++i) d.problems.push_back(problem("warning", rulesFile, unruly[i]));
 
     if (!paths.settings.empty() && fs.isFile(paths.settings)) {
         if (readJson(fs, paths.settings, settings, why)) d.settings = readBuildSettings(settings, paths.outlook);
@@ -255,17 +288,44 @@ std::string Workspace::toolVersion(const std::string &program, std::string &said
 }
 
 std::vector<std::string> Workspace::compatibility(const std::string &folder, std::vector<std::string> &table) const {
+    std::vector<std::string> unchecked;
+    return compatibility(folder, table, unchecked);
+}
+
+std::vector<std::string> Workspace::compatibility(const std::string &folder, std::vector<std::string> &table, std::vector<std::string> &unchecked) const {
     Context cx(*data_);
+    const Definitions &d = data_->defs;
+    const std::string where = tidy(folder.empty() ? cx.programFolder : folder);
     table.clear();
-    return incompatible(data_->defs, partsBeside(cx, folder.empty() ? cx.programFolder : folder, std::string()), &table);
+    // a file that was not read: the parts were held to the block's own copy, not to what the folder says of itself
+    unchecked = data_->notRead;
+    size_t tools = 0;
+    const std::vector<Part> parts = partsBeside(cx, where, std::string(), &tools);
+    if (tools == 0) {
+        size_t there = 0;
+        for (size_t i = 0; i < d.tools.size(); ++i) {
+            Words names = d.tools[i].names();
+            for (size_t n = 0; n < names.size(); ++n) if (cx.fs.isFile(combine(where, names[n]))) { ++there; break; }
+        }
+        std::ostringstream count;
+        count << there;
+        unchecked.push_back(there == 0 ? "there is no tool in " + where + " - nothing was held to anything" :
+                            there == 1 ? "the one tool in " + where + " said no version to hold it by - nothing was held to anything" :
+                            "none of the " + count.str() + " tools in " + where + " said a version to hold it by - nothing was held to anything");
+    }
+    return incompatible(d, parts, &table);
 }
 
 std::string Workspace::describe() const {
-    return std::string("compile ") + GRIDE_COMPILE_NUMBER + ", toolchain.json " +
-           (data_->defs.userChanges ? "with the user's changes" : "as shipped") + "; from " + tidy(data_->paths.programFolder);
+    // "as built in": the file beside the program was not read, and the block's own copy stands for it (1.20)
+    const std::string which = data_->builtInToolchain ? (data_->defs.userChanges ? "as built in, with the user's changes" : "as built in")
+                                                      : (data_->defs.userChanges ? "with the user's changes" : "as shipped");
+    return std::string("compile ") + GRIDE_COMPILE_NUMBER + ", toolchain.json " + which + "; from " + tidy(data_->paths.programFolder);
 }
 
 const char *version() { return GRIDE_COMPILE_VERSION; }
+
+std::string builtInDefinitions(const std::string &name) { return builtIn(name); }
 
 std::string windowsCommandLine(const std::string &program, const std::vector<std::string> &argv) { return commandLine(program, argv); }
 

@@ -252,6 +252,18 @@ namespace GrideBlock {
         return found.empty() ? nullptr : Wide(found);
     }
 
+    // the bytes are the file's, UTF-8; a byte-order mark is no part of the text
+    String^ Block::BuiltInDefinitions(String^ name)
+    {
+        if (Problem != nullptr || String::IsNullOrEmpty(name)) return nullptr;
+        String^ text = Wide(bc::builtInDefinitions(Narrow(name)));
+        if (text->Length > 0 && text[0] == L'\xFEFF') text = text->Substring(1);
+        return text->Length == 0 ? nullptr : text;
+    }
+
+    // from the header, as Expected is: nothing of the DLL is touched
+    String^ Block::Number::get() { return GRIDE_COMPILE_NUMBER; }
+
     String^ Block::ToolVersion(String^ program, String^% said)
     {
         said = String::Empty;

@@ -1,11 +1,11 @@
 // =============================================================================
 //  DebugProcess.h - a debugger, or a program that debugs itself, as a child: lines are said to its
 //  standard input (no byte-order mark) and what it prints is read until a marker turns up or a time
-//  runs out, as RIDE's Process does it. Three ways to start it:
+//  runs out, as White's Process does it. Three ways to start it:
 //    Start           both streams joined, on pipes (gdb, lldb, the emulator and simulator)
-//    StartOnConsole  on a pseudo-console, where cdb flushes its prompt (RIDE's startOnPseudoConsole):
+//    StartOnConsole  on a pseudo-console, where cdb flushes its prompt (White's startOnPseudoConsole):
 //                    the console's escape sequences are taken out as it is read, Enter is "\r"
-//    StartApart      the streams kept apart (RIDE's shalimar::Channel): the lines on standard error
+//    StartApart      the streams kept apart (White's shalimar::Channel): the lines on standard error
 //                    are heard one at a time, standard output is the program's own and Printed answers it
 //  The child lives in a job object, so Stop ends it and whatever it started.
 // =============================================================================
@@ -177,7 +177,7 @@ namespace Gride { namespace Services {
         }
 
         // the next line said on standard error (StartApart), null when none came in the time; alive is
-        // false once the child has ended with nothing left to hear (RIDE's Channel::hear)
+        // false once the child has ended with nothing left to hear (White's Channel::hear)
         String^ Hear(int timeoutMs, bool% alive)
         {
             alive = true;
@@ -194,7 +194,7 @@ namespace Gride { namespace Services {
             }
         }
 
-        // what the program printed since the last call (standard output under StartApart; RIDE's Channel::printed)
+        // what the program printed since the last call (standard output under StartApart; White's Channel::printed)
         String^ Printed()
         {
             Monitor::Enter(pending);
@@ -237,7 +237,7 @@ namespace Gride { namespace Services {
         int exitCode;
         bool onConsole;
         bool apart;
-        // where the reading of the console's escape sequences has got to (RIDE's plainText state)
+        // where the reading of the console's escape sequences has got to (White's plainText state)
         int vtState;
         StringBuilder^ vtParams;
         int row, column;
@@ -368,7 +368,7 @@ namespace Gride { namespace Services {
             if (job != IntPtr::Zero) { NativeMethods::CloseHandle(job); job = IntPtr::Zero; }
         }
 
-        // what a pseudo-console writes, as text (RIDE's plainText): its escape sequences out - CSI, OSC
+        // what a pseudo-console writes, as text (White's plainText): its escape sequences out - CSI, OSC
         // such as the title, the short ones - "\r" dropped, the cursor sent to a lower row as that many
         // newlines and sent right as that many spaces (the console writes a trailing space as a move).
         // One state across reads; the bytes are UTF-8, decoded with a state of their own.

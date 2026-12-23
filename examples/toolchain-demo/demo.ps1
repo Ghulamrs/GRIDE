@@ -1,5 +1,5 @@
 <#
-  demo.ps1 - three examples that between them run all 11 programs of GRIDE's toolchain. One copy, in the one
+  demo.ps1 - three examples that between them run ten of the twelve programs of GRIDE's toolchain. One copy, in the one
   examples folder the three outlooks share; the programs it runs are an installation's, beside GRIDE.exe, or in
   the source tree those a solution builds (Build > Build Solution) beside GRIDE.exe in <outlook>\x64\<Configuration>\:
 

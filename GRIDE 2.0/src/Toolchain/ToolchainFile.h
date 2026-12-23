@@ -9,6 +9,7 @@
 //  reader; the two IDEs share it.
 // ============================================================================
 #include "../Common/Json.h"
+#include "../../../common/compile/clr/Block.h"      // the bridge to compile.dll: the copy of toolchain.json it carries
 
 namespace Gride
 {
@@ -371,7 +372,7 @@ namespace Gride
         bool Defined() { return !String::IsNullOrEmpty(MsvcTools); }
     };
 
-    // one row of RIDE's Compiler Options table (options.cpp): what the dialog shows, what the value
+    // one row of the Compiler Options table (White's options.cpp): what the dialog shows, what the value
     // becomes on the command line, and when it applies (the settings revision draws it)
     public ref class CompilerOptionEntry
     {
@@ -575,6 +576,7 @@ namespace Gride
         property Dictionary<String^, String^>^ Placeholders;
         property List<String^>^ PlaceholderOrder;
         property bool ShippedFound;
+        property bool ShippedBuiltIn;          // the shipped file was not read: compile.dll's own copy stands for it (compile 1.20)
         property String^ CompilerOptionsDescription;
         property List<String^>^ CompilerOptionTabs;
         property Dictionary<String^, String^>^ CompilerOptionAliases;   // former name -> the name now
@@ -759,7 +761,7 @@ namespace Gride
                 }
                 else
                 {
-                    // Settings only: what the file is and how it overrides is the Help's to say (Settings_Files.html).
+                    // Settings only: what the file is and how it overrides is the Help's to say (GRIDE_Reference.html, Settings).
                     if (!UserJson->Has("format")) UserJson->SetNumber("format", Format > 0 ? Format : 1);
                     JsonWriter::WriteFile(UserFile, UserJson);
                 }
@@ -850,7 +852,7 @@ namespace Gride
             LinkerCommandFiles = gcnew List<LinkerCommandFileEntry^>();
             Placeholders = gcnew Dictionary<String^, String^>();
             PlaceholderOrder = gcnew List<String^>();
-            ShippedFound = false;
+            ShippedFound = false; ShippedBuiltIn = false;
             ShippedFile = String::Empty; UserFile = String::Empty;
             CompilerOptionsDescription = String::Empty;
             CompilerOptionTabs = gcnew List<String^>();
@@ -864,34 +866,58 @@ namespace Gride
             return true;
         }
 
-        String^ ShippedLabel() { return FileName + " (shipped, " + ShippedFile + ")"; }
+        String^ ShippedLabel() { return ShippedBuiltIn ? FileName + " (built into compile.dll)" : FileName + " (shipped, " + ShippedFile + ")"; }
         String^ UserLabel() { return FileName + " (user, " + UserFile + ")"; }
 
         JsonValue^ ReadFile(String^ path, String^ what, bool shipped)
         {
             if (String::IsNullOrEmpty(path) || !File::Exists(path))
             {
-                if (shipped)
-                    Problems->Add(what + " was not found - looked for " + (String::IsNullOrEmpty(path) ? FileName : path) +
-                                  " (beside GRIDE.exe, or named by " + EnvironmentOverride + "); no tool is defined until it is there");
-                return nullptr;
+                if (!shipped) return nullptr;
+                String^ looked = (String::IsNullOrEmpty(path) ? FileName : path) + " (beside GRIDE.exe, or named by " + EnvironmentOverride + ")";
+                JsonValue^ ours = BuiltIn("there is no " + looked);
+                if (ours == nullptr) Problems->Add(what + " was not found - looked for " + looked + "; no tool is defined until it is there");
+                return ours;
             }
             try
             {
                 JsonValue^ v = JsonParser::ParseFile(path);
                 if (v == nullptr || !v->IsObject)
                 {
-                    Problems->Add(what + " (" + path + ") does not hold a JSON object - " + (shipped ? "no tool is defined" : "the shipped file is used alone"));
-                    return nullptr;
+                    JsonValue^ ours = shipped ? BuiltIn(path + ": it does not hold a JSON object") : nullptr;
+                    if (ours == nullptr)
+                        Problems->Add(what + " (" + path + ") does not hold a JSON object - " + (shipped ? "no tool is defined" : "the shipped file is used alone"));
+                    return ours;
                 }
                 if (shipped) ShippedFound = true;
                 return v;
             }
             catch (Exception^ ex)
             {
-                Problems->Add(what + " (" + path + ") cannot be read: " + ex->Message + " - " + (shipped ? "no tool is defined until it is fixed" : "the shipped file is used alone"));
-                return nullptr;
+                JsonValue^ ours = shipped ? BuiltIn(path + ": " + ex->Message) : nullptr;
+                if (ours == nullptr)
+                    Problems->Add(what + " (" + path + ") cannot be read: " + ex->Message + " - " + (shipped ? "no tool is defined until it is fixed" : "the shipped file is used alone"));
+                return ours;
             }
+        }
+
+        // **A toolchain.json that is not there or does not read does not leave GRIDE without its tools** (compile 1.20;
+        // the user: "Such a huge file - any few character changed, whole file got scratched!!!"): the copy compile.dll
+        // carries stands for the shipped file, as it does in the block's builds, and one warning says what is wrong with
+        // the file - `why`, with its line and column - in the block's own words. Null where compile.dll cannot be used
+        // or its copy does not read either: the caller then says what it always said, and no tool is defined.
+        JsonValue^ BuiltIn(String^ why)
+        {
+            try
+            {
+                String^ text = GrideBlock::Block::BuiltInDefinitions(FileName);
+                JsonValue^ v = text == nullptr ? nullptr : JsonParser::Parse(text);
+                if (v == nullptr || !v->IsObject) return nullptr;
+                ShippedBuiltIn = true;
+                Problems->Add(FileName + " is not read - " + why + " - the built-in definitions of compile " + GrideBlock::Block::Number + " are in use");
+                return v;
+            }
+            catch (Exception^) { return nullptr; }
         }
 
         // ---- validation: a field of the wrong kind is dropped with a message, and the other file's

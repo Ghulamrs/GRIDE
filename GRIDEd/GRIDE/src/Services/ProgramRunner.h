@@ -1,5 +1,5 @@
 // =============================================================================
-//  ProgramRunner.h - runs a built program inside the IDE, as RIDE's window runs
+//  ProgramRunner.h - runs a built program inside the IDE, as White's window runs
 //  one: its output comes line by line into the Output pane, an input line feeds
 //  its standard input, Stop kills it and everything it started (a job object),
 //  and the end is "[program returned N]" or "[stopped]". Verify runs the
@@ -7,7 +7,7 @@
 // =============================================================================
 #pragma once
 #include "ToolRunner.h"
-#include "RideToolchain.h"
+#include "ToolchainRules.h"
 
 namespace Gride { namespace Services {
 
@@ -123,7 +123,7 @@ namespace Gride { namespace Services {
             return !running;
         }
 
-        // RIDE's verifyBuilt: the emulator on the assembly and the simulator on the .out, both captured,
+        // White's verifyBuilt: the emulator on the assembly and the simulator on the .out, both captured,
         // compared line for line with the simulator's "CYCLES " line aside; the lines go to `say`;
         // 0 when they agree, 1 when they differ, 2 when the simulation is missing
         static int Verify(String^ emulateCommand, String^ simulateCommand, String^ workDir, int codePage, String^ outName, String^ missing,
@@ -167,7 +167,7 @@ namespace Gride { namespace Services {
             return 1;
         }
 
-        // a program run to the end with its output kept (the null device as its input, as RIDE's runCaptured)
+        // a program run to the end with its output kept (the null device as its input, as White's runCaptured)
         static int Capture(String^ command, String^ workDir, int codePage, List<String^>^ lines)
         {
             ToolRunner^ r = gcnew ToolRunner();

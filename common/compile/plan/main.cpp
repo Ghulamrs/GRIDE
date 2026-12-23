@@ -135,10 +135,14 @@ int usage() {
     out("  -dry       the dry run: every command of a full build, each written whole, and nothing run");
     out("  -patterns  rewrites the .pro: a list of file names becomes a pattern (*.cpp, backend/*.cpp) where the");
     out("             names are every file of their kind in their folder, so the same files are given; else it stays");
-    out("  -compat    no project: the tools in -tools and their libraries, held to each other by toolchain.json's");
+    out("  -compat    no project: the tools in -tools and their libraries, held to each other by compatibility.json's");
     out("             \"interfaces\" - every interface with the level each part needs and has, then the parts that do");
-    out("             not go together. Exit code 1 when a pair does not (compile 1.19)");
-    out("  -tools     where toolchain.json and the tools are; default: the folder of this program");
+    out("             not go together, each a line NOT COMPATIBLE:. Exit code 1 when a pair does not (compile 1.19),");
+    out("             and when it could not be checked, each reason a line NOT CHECKED: - toolchain.json or");
+    out("             compatibility.json there is not read, or the folder has no tool that says its version (1.20)");
+    out("  -tools     where toolchain.json, compatibility.json and the tools are; default: the folder of this program.");
+    out("             A file of the two that is not there or does not read is said, with its line and column, and the");
+    out("             copy built into compile.dll is used in its place (1.20)");
     out("  -settings  another settings.json in place of yours: its folders, shared includes and libraries, its");
     out("             compiler and runtime choices. Its \"compilerOptions\" are what an outlook gives a project it");
     out("             makes; a build takes the .pro's own options. A file that is not there is said, and GRIDE's");
@@ -198,14 +202,16 @@ int wmain(int argc, wchar_t **argv) {
         installed.settings.clear();
         installed.userToolchain.clear();
         Workspace beside = Workspace::load(installed, systemFileSystem(), systemEnvironment());
-        std::vector<std::string> table, apart = beside.compatibility(tools, table);
+        std::vector<std::string> table, unchecked, apart = beside.compatibility(tools, table, unchecked);
         out(beside.describe());
-        if (table.empty()) out("no part here names an interface: nothing to hold to anything");
+        if (table.empty() && unchecked.empty()) out("no part here names an interface: nothing to hold to anything");
         for (size_t i = 0; i < table.size(); ++i) out(table[i]);
         out("");
         for (size_t i = 0; i < apart.size(); ++i) out("NOT COMPATIBLE: " + apart[i]);
-        if (apart.empty()) out("compatible: every part has the level of each interface that the others need");
-        return apart.empty() ? 0 : 1;
+        // 1.20: "compatible" is said only of what was checked - by the folder's own files, of tools that are there
+        for (size_t i = 0; i < unchecked.size(); ++i) out("NOT CHECKED: " + unchecked[i]);
+        if (apart.empty() && unchecked.empty()) out("compatible: every part has the level of each interface that the others need");
+        return apart.empty() && unchecked.empty() ? 0 : 1;
     }
     if (request.project.empty()) return usage();
 

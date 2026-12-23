@@ -154,7 +154,8 @@
        and never mixed from two releases. Its import library is linked; the DLL is delay-loaded, so that White
        starts without it and says what is missing instead of failing to start (src\block.cpp). gride-plan.exe, the
        block's command-line front end, is built with it. Both are copied beside GRIDE.exe below, with the one
-       toolchain.json of the three outlooks, which the block reads. -->
+       toolchain.json of the three outlooks, which the block reads, and the compatibility rules it reads from beside
+       that file, common\compatibility.json (compile 1.20). -->
   <ItemGroup>
     <ProjectReference Include="..\..\common\compile\compile.vcxproj">
       <Project>{7A3F2C10-52B4-4E0E-9A61-0C0DE0C0DE01}</Project>
@@ -167,6 +168,7 @@
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
     <None Include="..\..\common\toolchain.json" />
+    <None Include="..\..\common\compatibility.json" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <Link>
@@ -178,8 +180,10 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 
   <!-- The installation beside GRIDE.exe (x64\<config>), where the editor reads it: its settings.json (the defaults
-       %APPDATA%\GRIDE\settings.json starts from), TI's CCS option tables in share\ccs, and docs\ - the Help
-       the three outlooks share, GRIDEx3's docs\. The programs, include\ and lib\ come from the toolchain's own
+       %APPDATA%\GRIDE\settings.json starts from), TI's CCS option tables in share\ccs, and docs\ - the four files
+       of GRIDEx3's docs\ that are installed, which the three outlooks share: the Help, the one reference page, the
+       toolchain file's format and the README; the folder is made anew on every build, so that it holds these four and
+       nothing an earlier build left (the Setup packs it whole). The programs, include\ and lib\ come from the toolchain's own
        projects. The check is off so that Visual Studio copies a changed page even when GRIDE.exe is up to date. -->
   <PropertyGroup>
     <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
@@ -187,13 +191,14 @@
   <Target Name="GrideInstallation" AfterTargets="Build">
     <ItemGroup>
       <GrideCcs Include="$(ProjectDir)..\lib\ccs\*.tsv" />
-      <GrideDocs Include="$(ProjectDir)..\..\docs\*.html;$(ProjectDir)..\..\docs\*.md" Exclude="$(ProjectDir)..\..\docs\Build_Policy.md;$(ProjectDir)..\..\docs\Fault_Database_Design.md" />
+      <GrideDocs Include="$(ProjectDir)..\..\docs\GRIDE_Help.html;$(ProjectDir)..\..\docs\GRIDE_Reference.html;$(ProjectDir)..\..\docs\TOOLCHAIN-FORMAT.md;$(ProjectDir)..\..\docs\README.md" />
     </ItemGroup>
     <Copy SourceFiles="$(ProjectDir)..\settings.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(ProjectDir)..\..\common\toolchain.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\common\toolchain.json;$(ProjectDir)..\..\common\compatibility.json" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)..\..\common\compile\$(Platform)\$(Configuration)\compile.dll;$(ProjectDir)..\..\common\compile\$(Platform)\$(Configuration)\gride-plan.exe" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(GrideCcs)" DestinationFolder="$(OutDir)share\ccs" SkipUnchangedFiles="true" />
     <RemoveDir Directories="$(OutDir)lib\ccs" />
-    <Copy SourceFiles="@(GrideDocs)" DestinationFolder="$(OutDir)docs" SkipUnchangedFiles="true" />
+    <RemoveDir Directories="$(OutDir)docs" />
+    <Copy SourceFiles="@(GrideDocs)" DestinationFolder="$(OutDir)docs" />
   </Target>
 </Project>

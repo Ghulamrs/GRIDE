@@ -137,7 +137,7 @@
     <ClInclude Include="src\Services\ProjectTemplates.h">
       <Filter>Source\Services</Filter>
     </ClInclude>
-    <ClInclude Include="src\Services\RideToolchain.h">
+    <ClInclude Include="src\Services\ToolchainRules.h">
       <Filter>Source\Services</Filter>
     </ClInclude>
     <ClInclude Include="src\Services\VisualStudio.h">
@@ -236,6 +236,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\common\toolchain.json" />
+    <None Include="..\..\common\compatibility.json" />
     <None Include="lib\ccs\options-ccs74-C6000_8.2.tsv" />
     <None Include="lib\ccs\options-ccs55-C6000_7.4.tsv" />
   </ItemGroup>

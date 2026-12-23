@@ -1,7 +1,7 @@
 // compat.cpp - the parts of the toolchain held to each other by their versions (1.19).
 //
-// toolchain.json's "interfaces" names what passes between two parts and the levels it has had; each tool and library
-// says, by its own version, the level it needs and the level it has (definitions.h). Here the parts of an installation
+// compatibility.json's "interfaces" names what passes between two parts and the levels it has had; each tool and library
+// says there, by its own version, the level it needs and the level it has (definitions.h). Here the parts of an installation
 // or of a build are found with their versions, and every pair is held to the rule: the part that has an interface has
 // at least the level the other needs. A part whose version cannot be told is left out - nothing is said of it.
 #include "context.h"
@@ -46,7 +46,7 @@ std::string libraryVersion(FileSystem &fs, const std::string &file, const std::s
     return std::string();
 }
 
-std::vector<Part> partsBeside(const Context &cx, const std::string &folder, const std::string &arch) {
+std::vector<Part> partsBeside(const Context &cx, const std::string &folder, const std::string &arch, size_t *tools) {
     std::vector<Part> parts;
     const Definitions &d = cx.defs;
     for (size_t i = 0; i < d.tools.size(); ++i) {
@@ -64,6 +64,7 @@ std::vector<Part> partsBeside(const Context &cx, const std::string &folder, cons
         p.has = &t.has;
         if (!p.version.empty()) parts.push_back(p);
     }
+    if (tools) *tools = parts.size();
     addLibraryParts(cx, folder, arch, parts);
     return parts;
 }
@@ -108,7 +109,7 @@ Words incompatible(const Definitions &d, const std::vector<Part> &parts, Words *
                     (added == face.levels.end() ? std::string() : " (" + added->second + ")") + ", and " +
                     parts[h].name + " " + parts[h].version + " has level " + number(level) + " - " +
                     (from.empty() ? "no " + parts[h].name + " this GRIDE knows has it" : parts[h].name + " " + from + " or later has it") +
-                    " (toolchain.json, \"interfaces\")");
+                    " (compatibility.json)");
             }
         }
         for (size_t h = 0; h < parts.size(); ++h) {

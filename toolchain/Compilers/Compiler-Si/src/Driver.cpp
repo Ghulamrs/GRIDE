@@ -658,7 +658,7 @@ int Driver::run(const std::vector<std::string> &arguments) {
         objectOnly_ ? (named ? output_ : output_ + ".obj") : output_ + ".obj";
 
     // The assembler is ml64 unless SHALIMAR_AS names another that takes its
-    // command line - the project's own does, and RIDE names it this way, as
+    // command line - the project's own does, and the IDE names it this way, as
     // it names c90's and cpp11's through C90_AS and CPP11_AS.
     const char *as = std::getenv(program::env("AS").c_str());
     std::string assembler = (as != nullptr && as[0] != '\0') ? shellQuote(as) : "ml64";
@@ -782,7 +782,7 @@ std::string Driver::workingDirectory() {
 
 // The linker command file lnk6x needs: one flat memory for the C6747 and
 // every section the compilers and TI's runtime write placed in it - the same
-// file RIDE, cpp11 and VM6747's tests link with.
+// file cpp11 and VM6747's tests link with.
 static const char *const kTiLinkCommands =
     "--rom_model\n"
     "--stack_size=0x4000\n"

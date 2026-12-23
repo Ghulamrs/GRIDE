@@ -4,7 +4,7 @@
 //    WatchPane, LocalsPane, CallStackPane, RegistersPane, MemoryPane,
 //    DisassemblyPane (titled "Generated assembly")
 //  Debug panes derive from DebugPaneBase and refresh from any DebugEngine.
-//  Locals and Watch show RIDE's Name | Value | Type | Address, a value changed
+//  Locals and Watch show White's Name | Value | Type | Address, a value changed
 //  since the last stop in colour; the Call Stack shows the frame looked at.
 //  The Registers, Memory and Generated assembly panes' text work is
 //  Services\DebugFormat.h's (WP2.8), tested by tests\debug-format.
@@ -135,7 +135,7 @@ namespace Gride { namespace UI {
         virtual void ClearView() abstract;
     };
 
-    // RIDE's DebugView rows: a value changed since the stop before is drawn in colour and bold; what
+    // White's DebugView rows: a value changed since the stop before is drawn in colour and bold; what
     // was seen at the frame stopped in becomes what the next stop is compared with (NewStop), so a
     // look up the stack never counts as a change
     private ref class ValueMarks
@@ -155,7 +155,7 @@ namespace Gride { namespace UI {
             }
             if (atStop) seen[key] = value;
         }
-        // RIDE: a value with no place is "-", a missing value nothing
+        // as in White: a value with no place is "-", a missing value nothing
         static String^ Address(String^ address, String^ value)
         {
             if (!String::IsNullOrEmpty(address)) return address;
@@ -168,7 +168,7 @@ namespace Gride { namespace UI {
     };
 
     // -------------------------------------------------------------------------
-    //  WatchPane - RIDE's watches: the expressions live in the engine and are read at every stop and
+    //  WatchPane - the watches: the expressions live in the engine and are read at every stop and
     //  frame change; the pane keeps them so a new session gets them again. The line under the list
     //  adds one (Enter); Enter on a watch brings it there to be changed, and an empty answer takes
     //  it away; Delete takes one away.
@@ -295,7 +295,7 @@ namespace Gride { namespace UI {
     };
 
     // -------------------------------------------------------------------------
-    //  LocalsPane - RIDE's Debug tab: the stop line on top ("stopped at f.c:11 in main", and "the
+    //  LocalsPane - White's Debug tab: the stop line on top ("stopped at f.c:11 in main", and "the
     //  variables are main's, at ..." when a frame above is looked at), the variables as Name | Value
     //  | Type | Address, the engine's reason in brackets when there are none, the keys along the
     //  bottom; the line above them sets a variable ("name = value", Enter; Enter on a row fills it)

@@ -11,8 +11,8 @@
 //  class (Kind = "ccs7", IsReadOnly = true: its files are never written) - see
 //  CcsProjectReader.h; GRIDE's own changes to it are kept beside it (CcsEdits.h).
 //
-//  **One .pro format for the three outlooks** (2026-10-20): White's, which is
-//  RIDE's - "groups" (a folder each, a list of files or { files, toolchain }),
+//  **One .pro format for the three outlooks** (2026-10-20): White's -
+//  "groups" (a folder each, a list of files or { files, toolchain }),
 //  "include", "libraries", "arch", "build" { target, groups, args } - and the
 //  keys only GRIDEd has beside them (configurations, excludeFromBuild,
 //  dependsOn, language, template, targets), which White leaves alone. A .pro
@@ -64,7 +64,7 @@ namespace Gride { namespace Model {
         property String^ OutputFormat;
         property String^ LinkerCommandFile;
         property String^ Workspace;              // the CCS workspace the project is registered in, or ""
-        property List<String^>^ ReportLines;     // RIDE's Messages lines for the Output pane
+        property List<String^>^ ReportLines;     // the Messages lines for the Output pane
         property CcsReading^ Reading;            // the reading behind it, for the mapping dialog
     };
 
@@ -207,16 +207,16 @@ namespace Gride { namespace Model {
         property List<String^>^ ExcludedFiles;
         // a CCS project's exclusions are per configuration (CDT's sourceEntries): configuration name -> relative files
         property Dictionary<String^, List<String^>^>^ ExcludedByConfig;
-        // the compiler the project's C and C++ go to, as RIDE's .pro spells it: auto (the language
+        // the compiler the project's C and C++ go to, as the .pro spells it: auto (the language
         // chooses: C to c90, C++ to cpp11, Shalimar to shalimar), c90, cpp11, shalimar, cl (msvc), c++
         property String^ Toolchain;
-        // a folder (RIDE's group) naming its own compiler, which takes every file in it
+        // a folder (the .pro's group) naming its own compiler, which takes every file in it
         property Dictionary<String^, String^>^ FolderToolchains;
-        // RIDE's emulateOnly: a tms6747 build stops at the assembly, which Run hands to vm6747; no .out is linked
+        // the .pro's emulateOnly: a tms6747 build stops at the assembly, which Run hands to vm6747; no .out is linked
         property bool EmulateOnly;
-        // RIDE's build.args: what the program is given when it is run, one argument per entry, already split
+        // the .pro's build.args: what the program is given when it is run, one argument per entry, already split
         property List<String^>^ ProgramArgs;
-        // RIDE's Compiler Options, per configuration (the .pro's "options"); a CCS project's stay at the defaults
+        // the Compiler Options, per configuration (the .pro's "options"); a CCS project's stay at the defaults
         property CompilerOptionStore^ Options;
         // the one format's own: header folders and libraries for every configuration ("include", "libraries",
         // relative to the project), the folders the program is built from ("build" "groups"; nullptr: every

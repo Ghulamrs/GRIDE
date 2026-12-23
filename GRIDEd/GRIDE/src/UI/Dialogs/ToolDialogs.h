@@ -133,7 +133,8 @@ namespace Gride { namespace UI {
             ToolchainDefinitions^ defs = ToolchainDefinitions::Current;
             ListViewGroup^ dg = gcnew ListViewGroup("toolchain.json");
             list->Groups->Add(dg);
-            AddLine(list, dg, "Shipped file", defs->ShippedFound ? defs->ShippedFile : "not found: " + defs->ShippedFile, defs->ShippedFound ? "info" : "warning", defs->ShippedFound ? "Found" : "Missing", String::Empty);
+            AddLine(list, dg, "Shipped file", defs->ShippedFound ? defs->ShippedFile : (defs->ShippedBuiltIn ? "not read: " : "not found: ") + defs->ShippedFile, defs->ShippedFound ? "info" : "warning",
+                    defs->ShippedFound ? "Found" : defs->ShippedBuiltIn ? "Built in" : "Missing", String::Empty);
             AddLine(list, dg, "Your overrides", defs->UserJson != nullptr ? defs->UserFile : "(none) " + defs->UserFile, "info", defs->UserJson != nullptr ? "In use" : "None", String::Empty);
             for each (String^ p in defs->Problems) AddLine(list, dg, "Problem", p, "warning", "Check", String::Empty);
             for each (ToolchainSettings^ tc in s->Toolchains)

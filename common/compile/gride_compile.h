@@ -111,8 +111,20 @@
 // level the other needs. A build says a pair that does not (it goes on, as with a tool outside its tested version);
 // Workspace::toolVersion says it of a tool, for Black's Toolchain Check; Workspace::compatibility gives the whole
 // installation's findings and table, which gride-plan -compat prints, and the Setup build refuses a set that fails it.
-#define GRIDE_COMPILE_MINOR 19
-#define GRIDE_COMPILE_NUMBER "1.19"
+//
+// 1.20 (2026-12-23; the user: "Such a huge file - any few character changed, whole file got scratched!!!"): a
+// toolchain.json that is not there or does not read no longer stops every build. The block carries the file as it was
+// when it was built, in compile.dll itself (compile.rc names common\toolchain.json, so it is that build's file and no
+// copy kept by hand); it stands for the file beside the program, and every build says so in a warning that names the
+// file, what is wrong and its line and column - the JSON reader says a line and a column where it said a count of
+// characters. The compatibility rules of 1.19 are a file of their own, common\compatibility.json, beside
+// toolchain.json: the "interfaces" table and what each tool and library needs and has, a page to read in place of
+// lines among 1,300; it is laid over toolchain.json, the block carries it in the same way, and nothing wrong with it
+// stops a build. And gride-plan -compat fails where it could not check: a file of the two that was not read (the
+// built-in copy is what the parts were then held to) and a folder with no tool whose version can be told are each a
+// NOT CHECKED: line and exit code 1 - a missing comma had it say "compatible".
+#define GRIDE_COMPILE_MINOR 20
+#define GRIDE_COMPILE_NUMBER "1.20"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -154,7 +166,7 @@ GRIDE_COMPILE_API Environment &systemEnvironment();
 // The files a workspace is read from, and where GRIDE.exe is. defaultPaths() gives the installed layout:
 // toolchain.json beside the program, the user's toolchain.json and settings.json in %APPDATA%\GRIDE.
 struct Paths {
-    std::string shippedToolchain;     // <program folder>\toolchain.json
+    std::string shippedToolchain;     // <program folder>\toolchain.json; compatibility.json is read from beside it (1.20)
     std::string userToolchain;        // %APPDATA%\GRIDE\toolchain.json - may be absent
     std::string settings;             // the settings file the outlook loaded (portable: beside GRIDE.exe); defaultPaths()
                                       // gives %APPDATA%\GRIDE\settings.json - may be absent
@@ -270,7 +282,9 @@ struct BuildLogData;
 class GRIDE_COMPILE_API Workspace {
 public:
     static Workspace load(const Paths &, FileSystem &, Environment &);    // the two must outlive the workspace
-    std::vector<Problem> problems() const;                 // what load() found wrong (an unreadable file ...)
+    // what load() found wrong. 1.20: a toolchain.json or compatibility.json that is not there or does not read is a
+    // "warning" - the copy built into the block stands for it - with the reason, its line and its column
+    std::vector<Problem> problems() const;
     Plan plan(const Request &) const;
     std::vector<Listed> files(const std::string &project) const;         // every group, entry by entry
     // The same from the entries an outlook holds; `project` is still the .pro's path - the folder patterns are
@@ -288,7 +302,8 @@ public:
     // The same done to the .pro itself (gride-plan -patterns): its "groups" rewritten, every other key as it was
     // read. `changed` says whether the file was written; `note` what to say, or why it could not be done.
     EntriesChange writeAsPatterns(const std::string &project) const;
-    std::string describe() const;                          // "compile 1.1, toolchain.json as shipped; from <folder>"
+    std::string describe() const;                          // "compile 1.1, toolchain.json as shipped; from <folder>";
+                                                           // "as built in" where the file was not read (1.20)
     // settings.json's "paths" (or "build"."paths"), each value with the others' $(NAME)s and %NAME%s filled in (1.13)
     std::map<std::string, std::string> userNames() const;
     // the first of `files` that makes a project C++ - a C++ source by toolchain.json, or a .hpp .hh .hxx .h++ header -
@@ -298,10 +313,15 @@ public:
     // that it is outside the versions toolchain.json takes, or "" (1.18: Black's Toolchain Check)
     std::string toolVersion(const std::string &program, std::string &said) const;
     // 1.19: the parts of an installation - the tools in `folder` ("": beside this program) and the libraries found for
-    // them - that do not go together by toolchain.json's "interfaces", each pair in a sentence; none: they all do.
+    // them - that do not go together by compatibility.json's "interfaces", each pair in a sentence; none: they all do.
     // `table`: every interface with the level each part needs and has, a line each. toolVersion's `said` names such a
     // pair too, for the tool asked of.
     std::vector<std::string> compatibility(const std::string &folder, std::vector<std::string> &table) const;
+    // 1.20: the same, and in `unchecked` why "none" does not say that the folder's parts go together - toolchain.json
+    // or compatibility.json beside the program was not read (the parts were held to the built-in copy), or the folder
+    // has no tool whose version could be told. Empty: it was checked. A caller that must know (gride-plan -compat,
+    // and through it the Setup build and the compilers' gate) takes one line in it as a failure.
+    std::vector<std::string> compatibility(const std::string &folder, std::vector<std::string> &table, std::vector<std::string> &unchecked) const;
     // toolchain.json's Compiler Options in order, its tabs, and the former names of options -> the names they have (1.18)
     std::vector<CompilerOption> compilerOptions(std::vector<std::string> &tabs, std::map<std::string, std::string> &aliases) const;
     // steps 6 to 8 of the design add here: settings(), compilerOptions(), tools(), change()
@@ -366,6 +386,12 @@ private:
 };
 
 GRIDE_COMPILE_API const char *version();          // GRIDE_COMPILE_VERSION, as the DLL was built
+
+// 1.20: "toolchain.json" or "compatibility.json" as the block carries it - the file of the build this DLL is of, its
+// bytes as they were; "" for any other name. Workspace::load takes it itself where the file beside the program is not
+// there or does not read; this is for a caller with a reader of its own (Black's and Grey's of toolchain.json), which
+// may do the same.
+GRIDE_COMPILE_API std::string builtInDefinitions(const std::string &name);
 
 // One command line from a program and its arguments, by Windows' own quoting rules: the one place a plan's
 // argv becomes text. splitCommandLine is its inverse.

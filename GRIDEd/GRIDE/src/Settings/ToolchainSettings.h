@@ -12,7 +12,7 @@
 #include "../Core/Json.h"
 #include "../Core/LanguageTarget.h"
 #include "../Core/PathUtil.h"
-#include "../Services/RideToolchain.h"
+#include "../Services/ToolchainRules.h"
 #include "../Services/VisualStudio.h"
 #include "ToolchainDefinitions.h"
 
@@ -33,8 +33,8 @@ namespace Gride { namespace Settings {
             ApplyDefaults();
         }
 
-        // RIDE's installation root or bin folder, when the settings name one (GrideSettings sets it)
-        static property String^ RideRoot;
+        // the toolchain's installation root or bin folder, when the settings name one (GrideSettings sets it)
+        static property String^ InstallationRoot;
 
         property Target  TargetKind;
         property String^ ToolDir;           // folder used for tool names that are not absolute
@@ -78,7 +78,7 @@ namespace Gride { namespace Settings {
         property String^ ErrorPattern;      // extra regex with groups file, line, col, sev, code, msg
 
         property String^ Name { String^ get() { return TargetInfo::Name(TargetKind); } }
-        property String^ Arch { String^ get() { return RideToolchain::Arch(TargetKind); } }
+        property String^ Arch { String^ get() { return ToolchainRules::Arch(TargetKind); } }
 
         String^ CompilerFor(Language l)
         {
@@ -90,14 +90,14 @@ namespace Gride { namespace Settings {
             }
         }
 
-        String^ CompilerFor(RideTool t)
+        String^ CompilerFor(CompilerKind t)
         {
             switch (t)
             {
-            case RideTool::Cpp11:    return CompilerCpp11;
-            case RideTool::Shalimar: return CompilerShalimar;
-            case RideTool::Cl:
-            case RideTool::HostCxx:  return CompilerCl;
+            case CompilerKind::Cpp11:    return CompilerCpp11;
+            case CompilerKind::Shalimar: return CompilerShalimar;
+            case CompilerKind::Cl:
+            case CompilerKind::HostCxx:  return CompilerCl;
             default:                 return CompilerC90;
             }
         }
@@ -110,7 +110,7 @@ namespace Gride { namespace Settings {
         String^ Resolve(String^ tool) { return ResolveFor(nullptr, tool); }
 
         // the same for a role: the role's own tool definition is asked first, so the Debug linker's
-        // link.exe is Microsoft's (through Visual Studio) and the linker's link.exe is RIDE's (in its bin)
+        // link.exe is Microsoft's (through Visual Studio) and the linker's link.exe is GRIDE's (in the installation's bin)
         String^ ResolveFor(String^ role, String^ tool)
         {
             if (String::IsNullOrEmpty(tool)) return String::Empty;
@@ -122,11 +122,11 @@ namespace Gride { namespace Settings {
             ToolDefinition^ d = role == nullptr ? nullptr : defs->ToolFor(TargetKind, role);
             if (d == nullptr || !d->HasName(t)) d = defs->ToolByName(t);
             String^ found = nullptr;
-            if (d != nullptr) found = RideToolchain::FindTool(d, dir, RideRoot);
+            if (d != nullptr) found = ToolchainRules::FindTool(d, dir, InstallationRoot);
             else
             {
                 if (File::Exists(under) || Directory::Exists(under)) return under;
-                found = RideToolchain::Find(gcnew array<String^>{ t }, String::Empty, dir, RideRoot);
+                found = ToolchainRules::Find(gcnew array<String^>{ t }, String::Empty, dir, InstallationRoot);
             }
             return found != nullptr ? found : under;
         }
@@ -150,10 +150,10 @@ namespace Gride { namespace Settings {
         {
             ToolDefinition^ d = ToolchainDefinitions::Current->ToolByName(tool);
             String^ dir = String::IsNullOrEmpty(ToolDir) ? String::Empty : Environment::ExpandEnvironmentVariables(ToolDir);
-            return RideToolchain::SearchPlaces(d, dir, RideRoot);
+            return ToolchainRules::SearchPlaces(d, dir, InstallationRoot);
         }
 
-        // the RTS6x directory in force: the one named, else found as RIDE finds it
+        // the RTS6x directory in force: the one named, else found as White finds it
         String^ ResolveRuntimeDir()
         {
             if (!String::IsNullOrWhiteSpace(RuntimeDir))
@@ -161,7 +161,7 @@ namespace Gride { namespace Settings {
                 String^ r = Resolve(RuntimeDir);
                 if (Directory::Exists(r)) return r;
             }
-            String^ found = RideToolchain::FindRuntimeDir(ToolDir, RideRoot);
+            String^ found = ToolchainRules::FindRuntimeDir(ToolDir, InstallationRoot);
             return found == nullptr ? (String::IsNullOrWhiteSpace(RuntimeDir) ? String::Empty : Resolve(RuntimeDir)) : found;
         }
 
@@ -224,8 +224,8 @@ namespace Gride { namespace Settings {
             if (debug == "simulator") DebugCmd = Template("Simulator", sim, "debug");
             else if (debug == "debugger") DebugCmd = Template("Debugger", dbg, "debug");
             else DebugCmd = String::Empty;
-            String^ rideBin = RideToolchain::RideBin(RideRoot);
-            ToolDir = rideBin != nullptr ? rideBin : RideToolchain::DefaultRideBin();
+            String^ foundBin = ToolchainRules::InstallBin(InstallationRoot);
+            ToolDir = foundBin != nullptr ? foundBin : ToolchainRules::DefaultInstallBin();
         }
 
         // the values the definitions give this target now
@@ -321,7 +321,7 @@ namespace Gride { namespace Settings {
 
         // starts from defaults, so keys missing in an old settings file stay valid; a value that is
         // still one of the first release's defaults (grc90.exe, the --target=win templates ...) is
-        // taken as unchanged and becomes RIDE's default
+        // taken as unchanged and becomes toolchain.json's default
         static ToolchainSettings^ FromJson(Target t, JsonValue^ o)
         {
             ToolchainSettings^ s = gcnew ToolchainSettings(t);
@@ -424,7 +424,7 @@ namespace Gride { namespace Settings {
             return gcnew List<String^>(newDefault);
         }
 
-        // the defaults of the release before the RIDE port, so an untouched settings file follows the port
+        // the defaults of the first release, so an untouched settings file follows the new ones
         static ToolchainSettings^ OldDefaults(Target t)
         {
             ToolchainSettings^ o = gcnew ToolchainSettings(t);

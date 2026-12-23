@@ -42,7 +42,7 @@ namespace Gride { namespace Native {
         static void TerminateJob(System::IntPtr job);
         static void CloseHandle(System::IntPtr handle);
 
-        // a child on a pseudo-console (RIDE's startOnPseudoConsole), for a debugger that flushes its
+        // a child on a pseudo-console (White's startOnPseudoConsole), for a debugger that flushes its
         // prompt only to a console: what it writes comes through `output`, what is typed at it goes in
         // through `input`, and it lives in a job of its own. environment is the child's whole block,
         // NAME=value a line. False, with the reason, where this Windows has no CreatePseudoConsole

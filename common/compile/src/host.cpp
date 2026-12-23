@@ -4,9 +4,11 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <cctype>
 #include <cstdio>
 
 #include "../gride_compile.h"
+#include "context.h"
 #include "text.h"
 
 namespace gride { namespace compile {
@@ -149,6 +151,23 @@ struct SystemEnvironment : Environment {
     }
 };
 
+}
+
+// **The definitions the block carries** (1.20): toolchain.json and compatibility.json as they were when this program
+// was built, in the program itself - its resource script names the two files of common\ (compile.rc), so they are
+// always the files of that build and no second copy is kept by hand. The module asked is the one this code is in:
+// compile.dll, or the tests' own program. "toolchain.json" is the resource TOOLCHAIN_JSON.
+std::string builtIn(const std::string &name) {
+    static const char here = 0;
+    HMODULE module = 0;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&here), &module)) return std::string();
+    std::string id = name;
+    for (size_t i = 0; i < id.size(); ++i) id[i] = id[i] == '.' ? '_' : static_cast<char>(toupper(static_cast<unsigned char>(id[i])));
+    HRSRC found = FindResourceW(module, wide(id).c_str(), MAKEINTRESOURCEW(10));     // 10: RT_RCDATA
+    HGLOBAL held = found ? LoadResource(module, found) : 0;
+    const char *bytes = held ? static_cast<const char *>(LockResource(held)) : 0;
+    return bytes ? std::string(bytes, SizeofResource(module, found)) : std::string();
 }
 
 // made once and never destroyed: there is nothing to run when the DLL is unloaded

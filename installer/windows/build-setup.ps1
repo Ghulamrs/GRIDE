@@ -1,6 +1,6 @@
 # build-setup.ps1 - GRIDE-Setup-<ver>.msi: one Windows Installer package that installs one of the three
-# outlooks of GRIDEx3 - Black (GRIDEd), Grey (GRIDE 2.0) or White, The Simple (GRIDE 1.0, RIDE's
-# window) - each with the toolchain beside it, chosen on the second screen, White last. What the user
+# outlooks of GRIDEx3 - Black (GRIDEd), Grey (GRIDE 2.0) or White, The Simple (GRIDE 1.0) - each
+# with the toolchain beside it, chosen on the second screen, White last. What the user
 # sees names only GRIDE and the outlooks (the user's rules of 2026-10-16 and 2026-10-19): the screens,
 # the folders GRIDE\Black, GRIDE\Grey and GRIDE\White, the Start menu, Programs and Features. Written
 # through Windows Installer's own automation API (msi.dll) and makecab: no WiX, no Inno Setup, no NuGet,
@@ -12,7 +12,7 @@
 #                   [-TimestampUrl <url>] [-SignTool <signtool.exe>]
 #
 # Signing is optional. With -CertThumbprint (a code-signing certificate in the current user's or the
-# machine's store) or -PfxFile, signtool signs GRIDE.exe and the ten programs of each IDE before they
+# machine's store) or -PfxFile, signtool signs GRIDE.exe and the twelve programs of each IDE before they
 # are packed, then the .msi, SHA-256 with an RFC 3161 timestamp from -TimestampUrl. The certificate is
 # the publisher's - G. R. Akhtar's, from a certification authority Windows trusts, so that Windows names
 # him on the Setup's prompt; this script never makes, imports or trusts one. Without either, nothing is
@@ -20,9 +20,9 @@
 # G. R. Akhtar, from the Manufacturer property).
 #
 # Input: GRIDE3.sln's Release build, as Visual Studio's Build Solution leaves it - GRIDEd\x64\Release,
-# GRIDE 2.0\x64\Release and GRIDE 1.0\x64\Release (GRIDE.exe, the ten programs, docs\, include\, lib\, and
-# toolchain.json for Black and Grey, settings.json for White) - and GRIDEx3\examples, the one examples folder
-# of the three: projects\ (cppparse, the whole of that project, built with cpp11; the C, C++ and Shalimar projects; the CCS samples) and
+# GRIDE 2.0\x64\Release and GRIDE 1.0\x64\Release (GRIDE.exe, the twelve programs, docs\, include\, lib\, and
+# toolchain.json and compatibility.json, settings.json for White) - and GRIDEx3\examples, the one examples folder
+# of the three: projects\ (cppparse, that program's sources alone, built with cpp11; the C, C++ and Shalimar projects; the CCS samples) and
 # programs\ (single files).
 # **The examples go to the user's Documents\GRIDE\Examples** (Setup 1.10.0, the user's rule of 2026-11-19: a folder
 # under Program Files "is normally not a user path"). Until then each outlook had them as <outlook>\examples beside
@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.44",
+    [string]$Version = "1.10.45",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -125,7 +125,7 @@ $product = "GRIDE"            # the name shown everywhere
 $codeName = "GRIDEx2"         # the name the fixed codes are made from (ProductCode, UpgradeCode, components) - kept, so 1.1.0 is upgraded
 $productName = "$product $Version"
 $manufacturer = "G. R. Akhtar"
-$description = "GRIDE - an IDE for RIDE's toolchain, for Windows and the TMS320C6747, in a Black, a Grey or a White outlook"
+$description = "GRIDE - an IDE with its own toolchain, for Windows and the TMS320C6747, in a Black, a Grey or a White outlook"
 $productCode = Get-HashGuid "product|$codeName|$Version"
 $packageCode = "{" + [guid]::NewGuid().ToString().ToUpperInvariant() + "}"
 $upgradeCode = Get-HashGuid "upgrade|$codeName"
@@ -135,7 +135,7 @@ $ides = @(
     [pscustomobject]@{ Feature = "Grey";  Folder = "Grey";  Source = "GRIDE 2.0"; Title = "GRIDE - Grey outlook";  Shortcut = "GRIDE";  Level = 3
                        Description = "GRIDE in the Grey outlook, with the twelve tools beside it" }
     [pscustomobject]@{ Feature = "White"; Folder = "White"; Source = "GRIDE 1.0"; Title = "GRIDE - White outlook, The Simple"; Shortcut = "GRIDE"; Level = 3
-                       Description = "GRIDE in the White outlook, The Simple - RIDE's window - with the twelve tools beside it" })
+                       Description = "GRIDE in the White outlook, The Simple, with the twelve tools beside it" })
 
 # ---- the stage: <stage>\Black, <stage>\Grey and <stage>\White, each the solution's x64\Release --------
 $stage = Join-Path $OutDir "stage\$product-$Version"
@@ -155,8 +155,9 @@ foreach ($ide in $ides) {
         if (-not (Test-Path "$rel\$t.exe")) { throw "$rel has no $t.exe - GRIDE3.sln builds all eleven tools, ar6x among them, and gride-dbg" }
     }
     # Black (Setup 1.7.0), Grey (1.8.0) and White (1.9.0) build through the block: compile.dll and its front end are
-    # built with each and lie beside it, with the one toolchain.json the block reads
-    foreach ($b in "compile.dll", "gride-plan.exe", "toolchain.json") {
+    # built with each and lie beside it, with the one toolchain.json the block reads and, since compile 1.20, the
+    # compatibility rules it reads from beside that file (common\compatibility.json)
+    foreach ($b in "compile.dll", "gride-plan.exe", "toolchain.json", "compatibility.json") {
         if (-not (Test-Path "$rel\$b")) { throw "$rel has no $b - GRIDE3.sln builds the block (common\compile) with each outlook" }
     }
     # the three link Windows programs with GRIDE's own runtime (toolchain\Windows\RT, the grt project): packed with
@@ -165,9 +166,16 @@ foreach ($ide in $ides) {
         if (-not (Test-Path "$rel\lib\x86_64-windows\$l")) { throw "$rel has no lib\x86_64-windows\$l - the grt project of GRIDE3.sln writes it" }
     }
     # the parts go together (compile 1.19): each tool and library has the level of every interface that the others
-    # need of it, by toolchain.json's "interfaces" - a set that does not is not packed
+    # need of it, by compatibility.json's "interfaces" - a set that does not is not packed. Nor is one that could not
+    # be checked (compile 1.20, NOT CHECKED:): toolchain.json or compatibility.json there does not read - the block
+    # then builds from its own copy, but the Setup would install the damaged file - or no tool said its version
     $compat = @(& "$rel\gride-plan.exe" -compat -tools $rel 2>&1 | ForEach-Object { "$_" })
-    if ($LASTEXITCODE -ne 0) { $compat | Where-Object { $_ -like 'NOT COMPATIBLE:*' } | ForEach-Object { Say "  $_" }; throw "${rel}: its tools do not go together (gride-plan -compat) - the Setup is not built" }
+    if ($LASTEXITCODE -ne 0) {
+        $said = @($compat | Where-Object { $_ -like 'NOT COMPATIBLE:*' -or $_ -like 'NOT CHECKED:*' })
+        if (-not $said) { $said = $compat }      # whatever it printed: a gride-plan that could not start, another exit code
+        $said | ForEach-Object { Say "  $_" }
+        throw "${rel}: its tools do not go together, or that could not be checked (gride-plan -compat, exit $LASTEXITCODE) - the Setup is not built"
+    }
     $dest = Join-Path $stage $ide.Folder
     New-Item -ItemType Directory -Force $dest | Out-Null
     Get-ChildItem -LiteralPath $rel -Recurse -File | Where-Object { -not $skip.IsMatch($_.Name) } | ForEach-Object {
@@ -370,7 +378,7 @@ foreach ($ide in $ides) {
     Row "RemoveFile" @("RF_MenuDir_$f", "C_Shortcut_$f", $null, "MENUDIR", 2)
     $exe = "$($ide.Folder)/GRIDE.exe"
     if (-not $fileKeyOf.ContainsKey($exe)) { throw "the stage has no $exe" }
-    Row "Shortcut" @("S_$f", "MENUDIR", (Get-ShortName "MENUDIR" $ide.Shortcut), "C_Shortcut_$f", "[#$($fileKeyOf[$exe])]", $null, "GRIDE, the IDE for RIDE's toolchain", $null, $null, $null, 1, (Get-DirKey $ide.Folder))
+    Row "Shortcut" @("S_$f", "MENUDIR", (Get-ShortName "MENUDIR" $ide.Shortcut), "C_Shortcut_$f", "[#$($fileKeyOf[$exe])]", $null, "GRIDE, the IDE with its own toolchain", $null, $null, $null, 1, (Get-DirKey $ide.Folder))
 }
 
 # The examples' folders, Documents\GRIDE\Examples and below. Each one with files has its component's key path: a value

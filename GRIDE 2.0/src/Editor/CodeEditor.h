@@ -1266,7 +1266,7 @@ namespace Gride
             gutter->Width = MarkWidth + w;
         }
 
-        // a breakpoint's red dot, the stop's yellow arrow over it (RIDE's markers)
+        // a breakpoint's red dot, the stop's yellow arrow over it (White's markers)
         void DrawMarks(Graphics^ g, int line1, int y, int lineHeight)
         {
             int size = Math::Min(MarkWidth - 4, lineHeight - 2);

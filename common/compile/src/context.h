@@ -17,7 +17,9 @@ struct WorkspaceData {
     Definitions defs;
     BuildSettings settings;
     std::vector<Problem> problems;
-    WorkspaceData() : fs(0), env(0) {}
+    Words notRead;                    // the definition files beside the program that were not read, each in a sentence (1.20)
+    bool builtInToolchain;            // toolchain.json is the block's own copy
+    WorkspaceData() : fs(0), env(0), builtInToolchain(false) {}
 };
 
 struct VisualStudio {
@@ -68,8 +70,13 @@ private:
 
 Plan makePlan(const WorkspaceData &w, const Request &r);
 
+// **The definitions the block carries** (1.20; the user: "any few character changed, whole file got scratched"):
+// toolchain.json or compatibility.json as it was when the block was built, in the program itself; "" where the
+// program holds none. It stands for a file beside the program that is not there or does not read (host.cpp).
+std::string builtIn(const std::string &name);
+
 // **Compatibility by version** (1.19): a part of the toolchain as it is found - a program that answered --version, a
-// library whose version line was read - with the interfaces toolchain.json says it needs and has.
+// library whose version line was read - with the interfaces compatibility.json says it needs and has.
 struct Part {
     std::string name, version;
     const std::vector<InterfaceLevels> *needs, *has;
@@ -78,8 +85,9 @@ struct Part {
 // the version in a library: the line `name x.y - what it is` among its bytes; "" where there is none
 std::string libraryVersion(FileSystem &fs, const std::string &file, const std::string &name);
 // the tools of `folder` and the libraries found for it, of `arch` alone or of every target (""); those that name an
-// interface and whose version can be told
-std::vector<Part> partsBeside(const Context &cx, const std::string &folder, const std::string &arch);
+// interface and whose version can be told. `tools`: how many of the parts are tools - a library may be found
+// elsewhere on the machine, a tool only in the folder (1.20)
+std::vector<Part> partsBeside(const Context &cx, const std::string &folder, const std::string &arch, size_t *tools = 0);
 void addLibraryParts(const Context &cx, const std::string &folder, const std::string &arch, std::vector<Part> &parts);
 // the parts that do not go together, each in a sentence; `table`: every interface with each part's level, for a report
 Words incompatible(const Definitions &d, const std::vector<Part> &parts, Words *table = 0);
