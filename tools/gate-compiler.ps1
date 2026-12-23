@@ -184,6 +184,7 @@ $jobs += @{ name = 'grt-conformance'; run = (Script 'toolchain\Windows\RT\tests\
         ($sum -and $new.Count -eq 0), $(if ($new) { "$($new.Count) verdicts differ from Microsoft's CRT - $($new[0].Trim())" } else { "$sum, none new" }) } }
 $jobs += @{ name = 'grt-complete'; run = (Script 'toolchain\Windows\RT\tests\completeness.ps1' "-Bin $(Q $tools)") }
 if ($Compiler -eq 'cpp11') { $jobs += @{ name = 'volatile'; run = (Script "$suite\volatile\run-volatile-c6747.ps1" "-Cpp11 $(Q $cc)"); judge = $last } }
+if ($Compiler -eq 'cpp11') { $jobs += @{ name = 'code-section'; run = (Script "$suite\code-section\run-code-section-c6747.ps1" "-Cpp11 $(Q $cc)"); judge = $last } }
 $bash = @("$env:ProgramFiles\Git\bin\bash.exe") + @(Get-Command git.exe -ErrorAction SilentlyContinue | ForEach-Object { Join-Path (Split-Path (Split-Path $_.Source)) 'bin\bash.exe' }) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($bash -and (Get-Command node.exe -ErrorAction SilentlyContinue)) {
     $builds = $(if ($Compiler -eq 'cpp11') { 'cpp11:w:O0 cpp11:w:O1 cpp11:w:O2 cpp11:6:O0 cpp11:6:O1 cpp11:6:O2' } else { 'c90:w:O0 c90:w:O2 c90:6:O0 c90:6:O2' })
