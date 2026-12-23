@@ -241,9 +241,23 @@ std::string Workspace::toolVersion(const std::string &program, std::string &said
         std::string version = Context(*data_).versionOf(d.tools[i], program);
         if (version.empty()) continue;              // Microsoft's link.exe has GRIDE's link's name, and no version here
         said = d.tools[i].versionSaid(version);
+        // or it does not go with a part beside it, by the interfaces the two share (1.19)
+        if (said.empty() && !(d.tools[i].needs.empty() && d.tools[i].has.empty())) {
+            Context cx(*data_);
+            Words apart = incompatible(d, partsBeside(cx, parent(program), std::string()));
+            const std::string me = d.tools[i].name + " " + version;
+            for (size_t a = 0; a < apart.size() && said.empty(); ++a)
+                if (apart[a].compare(0, me.size() + 5, me + " and ") == 0 || apart[a].find(" and " + me + " do not go together") != std::string::npos) said = apart[a];
+        }
         return version;
     }
     return std::string();
+}
+
+std::vector<std::string> Workspace::compatibility(const std::string &folder, std::vector<std::string> &table) const {
+    Context cx(*data_);
+    table.clear();
+    return incompatible(data_->defs, partsBeside(cx, folder.empty() ? cx.programFolder : folder, std::string()), &table);
 }
 
 std::string Workspace::describe() const {

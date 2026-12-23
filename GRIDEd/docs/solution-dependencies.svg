@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1076" height="900" viewBox="0 0 1076 900" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
-<title>GRIDE3.sln: the whole of GRIDE at Setup 1.10.43</title>
+<title>GRIDE3.sln: the whole of GRIDE at Setup 1.10.44</title>
 <desc>Setup depends on ToolchainBeside, which depends on the three outlooks Black, Grey and White. Each outlook depends on the block (compile.dll and gride-plan) and on all thirteen tool projects, grouped as Compilers, TI and Windows. gride-plan depends on compile; shalimar on cpp11; rts6x on cpp11, shalimar, asm6x and ar6x; grt on c90, cpp11, masm and link. Everything builds into x64\config beside each outlook.</desc>
 <defs>
   <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -25,12 +25,12 @@
   </style>
 </defs>
 <rect width="1076" height="900" fill="#FFFFFF"/>
-<text x="538" y="24" text-anchor="middle" class="h" fill="#2C2C2A">GRIDE3.sln - one Visual Studio 2022 solution, the whole of GRIDE (Setup 1.10.43)</text>
+<text x="538" y="24" text-anchor="middle" class="h" fill="#2C2C2A">GRIDE3.sln - one Visual Studio 2022 solution, the whole of GRIDE (Setup 1.10.44)</text>
 
 <!-- what is shipped -->
 <g class="ship"><rect x="378" y="40" width="320" height="48" rx="8"/>
 <text class="h" x="538" y="61" text-anchor="middle">Setup</text>
-<text class="s" x="538" y="79" text-anchor="middle">installer\windows · GRIDE-Setup-1.10.43.msi, validated</text></g>
+<text class="s" x="538" y="79" text-anchor="middle">installer\windows · GRIDE-Setup-1.10.44.msi, validated</text></g>
 <line class="wire" x1="538" y1="88" x2="538" y2="109" marker-end="url(#a)"/>
 <g class="ship"><rect x="288" y="112" width="500" height="48" rx="8"/>
 <text class="h" x="538" y="133" text-anchor="middle">ToolchainBeside</text>
@@ -80,7 +80,7 @@
 <g class="file"><rect x="36" y="566" width="196" height="32" rx="4"/><text class="h" x="48" y="587">toolchain.json</text><text class="s" x="220" y="587" text-anchor="end">tools, targets</text></g>
 
 <!-- compilers -->
-<g class="tool"><rect x="280" y="356" width="186" height="32" rx="4"/><text class="h" x="292" y="377">c90</text><text class="s" x="454" y="377" text-anchor="end">c90.exe 1.29</text></g>
+<g class="tool"><rect x="280" y="356" width="186" height="32" rx="4"/><text class="h" x="292" y="377">c90</text><text class="s" x="454" y="377" text-anchor="end">c90.exe 1.30</text></g>
 <g class="tool"><rect x="280" y="398" width="186" height="32" rx="4"/><text class="h" x="292" y="419">cpp11</text><text class="s" x="454" y="419" text-anchor="end">cpp11.exe 2.10</text></g>
 <g class="tool"><rect x="280" y="440" width="186" height="32" rx="4"/><text class="h" x="292" y="461">shalimar</text><text class="s" x="454" y="461" text-anchor="end">shalimar.exe 1.4</text></g>
 <g class="tool"><rect x="280" y="482" width="186" height="32" rx="4"/><text class="h" x="292" y="503">c2s</text><text class="s" x="454" y="503" text-anchor="end">c2s.exe 1.3</text></g>
@@ -133,5 +133,5 @@
 <text class="s note" x="30" y="808">ar6x makes RTS6x's libraries and packs a C6747 library project; installed since Setup 1.10.24 · rts6x and grt build their libraries with the solution's own compilers, assemblers and librarians</text>
 <text class="s note" x="30" y="828">GRIDEd\GRIDE.sln, GRIDE 2.0\GRIDE.sln and GRIDE 1.0\GRIDE.sln hold one outlook each with the same block and tool projects, without Setup</text>
 <text class="s note" x="30" y="848">not in the solution: compile-tests (the block's 267 checks), the examples (cppparse opens from its own .pro or .sln) and the macOS editor in macos\</text>
-<text class="s note" x="30" y="868">the numbers are what each program answers to --version at Setup 1.10.43, 2026-12-22 · 21 projects: 3 outlooks, 2 of the block, 14 of the toolchain, 2 for Setup</text>
+<text class="s note" x="30" y="868">the numbers are what each program answers to --version at Setup 1.10.44, 2026-12-22 · 21 projects: 3 outlooks, 2 of the block, 14 of the toolchain, 2 for Setup</text>
 </svg>

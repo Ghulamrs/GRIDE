@@ -56,6 +56,7 @@
     <ClCompile Include="..\src\ccs3.cpp" />
     <ClCompile Include="..\src\context.cpp" />
     <ClCompile Include="..\src\plan.cpp" />
+    <ClCompile Include="..\src\compat.cpp" />
     <ClCompile Include="..\src\log.cpp" />
     <ClCompile Include="..\src\stamps.cpp" />
     <ClCompile Include="..\src\workspace.cpp" />

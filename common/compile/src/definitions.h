@@ -18,6 +18,26 @@ struct OperationDef {
     std::string id, args, output;
 };
 
+// **The parts' interfaces, held to each other by version** (1.19; the user, 2026-12-22: "module compatibility
+// management through version numbering"). An interface is something one part writes or calls and another reads or
+// provides - the assembly a compiler writes and the assembler reads, the image the linker writes and the simulator
+// loads, what a link asks of the runtime library. Each has levels, 1 and up, and a level adds something to the one
+// before. A part says, by its own version, the level it **needs** (what it writes or calls) and the level it **has**
+// (what it reads or provides): "needs": { "c6x-image": { "1.0": 1, "1.16": 2 } } - from 1.16 on, level 2. Two parts
+// go together when the one that has an interface has at least the level the other needs. toolchain.json is the one
+// table; a program's number may move freely, and only a level says what goes with what.
+struct InterfaceDef {
+    std::string id, what;
+    Named levels;                                 // "2" -> what level 2 added
+};
+
+struct InterfaceLevels {
+    std::string id;                               // the interface
+    std::vector<std::pair<std::string, int> > since;      // a version of the part -> its level from then on
+    int at(const std::string &version) const;     // the level of the newest "since" not after `version`; 0: none yet
+    std::string first(int level) const;           // the oldest version with that level or more; "": none listed
+};
+
 struct ToolDef {
     std::string id, name, role, exe;
     Words languages, targets, aliases, words, installIncludeDirs, options;
@@ -35,6 +55,7 @@ struct ToolDef {
     // the oldest it may be and the newest tested ("": not said)
     std::string writes, versionArgs, versionMin, versionTested;
     int contract;
+    std::vector<InterfaceLevels> needs, has;      // the interfaces it needs and has, by its version (1.19)
     ToolDef() : lookupPath(false), lookupVcvars(false), contract(1) {}
 
     bool writesObject() const;
@@ -63,6 +84,10 @@ struct LibraryDef {
     std::string id, name, kind, crt, target, directory, directoryEnv, marker, when;
     Named files;                                  // "Debug" / "Release" -> the file names, blanks between them
     Words aliases, refuses;                       // refuses: libraries a link with this one must not take
+    // 1.19: the name its version line starts with ("RTS6x 1.13 - ...") and the file of it that holds the line (else
+    // the marker); the interfaces it needs and has, by that version
+    std::string versionName, versionFile;
+    std::vector<InterfaceLevels> needs, has;
     bool alias(const std::string &name) const;    // an alias may end in *
     Words filesFor(const std::string &configuration) const;
 };
@@ -98,6 +123,7 @@ struct Definitions {
     std::vector<TargetDef> targets;
     std::vector<ToolDef> tools;
     std::vector<LibraryDef> libraries;
+    std::vector<InterfaceDef> interfaces;         // 1.19
     std::vector<OptionDef> options;
     Words optionTabs;
     Named optionAliases;                      // a former name of an option -> the name it has now
@@ -120,6 +146,7 @@ struct Definitions {
     const ToolDef *toolFor(const TargetDef &target, const std::string &role) const;
     const ToolDef *toolOfWord(const std::string &word) const;      // a .pro's "toolchain" word
     const LibraryDef *library(const std::string &id) const;
+    const InterfaceDef *interfaceOf(const std::string &id) const;
     const LibraryDef *libraryOfKind(const std::string &arch, const std::string &kind, const std::string &crt = std::string()) const;
     const OptionDef *option(const std::string &id) const;
     const LanguageDef *languageOf(const std::string &path) const;  // by extension; null for a header or the unknown

@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.43",
+    [string]$Version = "1.10.44",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -164,6 +164,10 @@ foreach ($ide in $ides) {
     foreach ($l in "grtstart.lib", "grtcompat.lib", "grtcxx.lib", "grtc.lib", "grtwin.lib", "kernel32.lib", "shmrt.lib", "shmrtd.lib") {
         if (-not (Test-Path "$rel\lib\x86_64-windows\$l")) { throw "$rel has no lib\x86_64-windows\$l - the grt project of GRIDE3.sln writes it" }
     }
+    # the parts go together (compile 1.19): each tool and library has the level of every interface that the others
+    # need of it, by toolchain.json's "interfaces" - a set that does not is not packed
+    $compat = @(& "$rel\gride-plan.exe" -compat -tools $rel 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { $compat | Where-Object { $_ -like 'NOT COMPATIBLE:*' } | ForEach-Object { Say "  $_" }; throw "${rel}: its tools do not go together (gride-plan -compat) - the Setup is not built" }
     $dest = Join-Path $stage $ide.Folder
     New-Item -ItemType Directory -Force $dest | Out-Null
     Get-ChildItem -LiteralPath $rel -Recurse -File | Where-Object { -not $skip.IsMatch($_.Name) } | ForEach-Object {

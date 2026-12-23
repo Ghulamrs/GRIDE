@@ -34,8 +34,10 @@ static void job(Assembler *a, bool *ok)
 }
 
 /* 1.0 is the first number this assembler has had (2026-11-12). It came into GRIDE on 2026-10-16 with no number
-   and no --version, taking ml64's switches; its own tree and its own history, so its own number from here. */
-#define MASM_VERSION "1.1"
+   and no --version, taking ml64's switches; its own tree and its own history, so its own number from here.
+   1.2 (2026-12-22): the packed SSE2 operations c90 1.31 writes for its loops at -O2 - PADDD, PSUBD, PCMPGTD,
+   PMULUDQ, PMADDWD, the packed shifts by a constant, ADDPS and its kin (x64_encode.cpp). */
+#define MASM_VERSION "1.2"
 
 static int usage()
 {

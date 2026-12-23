@@ -298,7 +298,8 @@ std::string Context::findLibraryDir(const LibraryDef &lib) const {
 }
 
 std::string Context::versionOf(const ToolDef &tool, const std::string &program) const {
-    if (tool.versionArgs.empty() || (tool.versionMin.empty() && tool.versionTested.empty()) || !fs.isFile(program)) return std::string();
+    // asked where toolchain.json holds the tool to something: a version, or an interface another part shares (1.19)
+    if (tool.versionArgs.empty() || (tool.versionMin.empty() && tool.versionTested.empty() && tool.needs.empty() && tool.has.empty()) || !fs.isFile(program)) return std::string();
     return ToolDef::versionIn(env.versionLine(program, tool.versionArgs));
 }
 

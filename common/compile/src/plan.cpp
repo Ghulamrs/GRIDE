@@ -1148,6 +1148,27 @@ Plan makePlan(const WorkspaceData &w, const Request &r) {
         std::string said = tool->versionSaid(cx.versionOf(*tool, plan.steps[i].program));
         if (!said.empty()) plan.notes.push_back(said);
     }
+    // and parts that do not go together by their interfaces are said, each pair once (1.19): the tools this build
+    // runs, and the libraries of its target
+    std::vector<Part> parts;
+    asked.clear();
+    for (size_t i = 0; i < plan.steps.size(); ++i) {
+        const ToolDef *tool = w.defs.tool(plan.steps[i].tool);
+        if (!tool || (tool->needs.empty() && tool->has.empty()) || tool->versionArgs.empty()) continue;
+        if (!asked.insert(lower(plan.steps[i].program)).second || !cx.fs.isFile(plan.steps[i].program)) continue;
+        Part p;
+        p.name = tool->name;
+        p.version = ToolDef::versionIn(cx.env.versionLine(plan.steps[i].program, tool->versionArgs));
+        p.needs = &tool->needs;
+        p.has = &tool->has;
+        if (!p.version.empty()) parts.push_back(p);
+    }
+    if (!parts.empty()) {
+        const TargetDef *target = w.defs.target(r.target);
+        addLibraryParts(cx, cx.programFolder, target ? target->arch : r.target, parts);
+        Words apart = incompatible(w.defs, parts);
+        for (size_t i = 0; i < apart.size(); ++i) plan.notes.push_back(apart[i]);
+    }
     return plan;
 }
 

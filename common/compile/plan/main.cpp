@@ -126,6 +126,7 @@ int usage() {
     out("             [-tools <folder>] [-settings <file> | -no-settings] [-outlook <name>] [-native]");
     out("             [-edits <file.json>]");
     out("             [-steps | -files | -build | -dry | -patterns]");
+    out("  gride-plan -compat [-tools <folder>]");
     out("");
     out("  (nothing)  the build log as it is planned before anything runs");
     out("  -steps     every step for a script: kind, tool, folder, command line, environment, files to write");
@@ -134,6 +135,9 @@ int usage() {
     out("  -dry       the dry run: every command of a full build, each written whole, and nothing run");
     out("  -patterns  rewrites the .pro: a list of file names becomes a pattern (*.cpp, backend/*.cpp) where the");
     out("             names are every file of their kind in their folder, so the same files are given; else it stays");
+    out("  -compat    no project: the tools in -tools and their libraries, held to each other by toolchain.json's");
+    out("             \"interfaces\" - every interface with the level each part needs and has, then the parts that do");
+    out("             not go together. Exit code 1 when a pair does not (compile 1.19)");
     out("  -tools     where toolchain.json and the tools are; default: the folder of this program");
     out("  -settings  another settings.json in place of yours: its folders, shared includes and libraries, its");
     out("             compiler and runtime choices. Its \"compilerOptions\" are what an outlook gives a project it");
@@ -184,9 +188,24 @@ int wmain(int argc, wchar_t **argv) {
             if (!systemFileSystem().read(file, request.edits)) { out("gride-plan: cannot read " + file); return 2; }
             if (request.edits.find_first_not_of(" \t\r\n") == std::string::npos) request.edits = "{}";   // none, not the file's
         }
-        else if (a == "-steps" || a == "-files" || a == "-build" || a == "-dry" || a == "-patterns") mode = a;
+        else if (a == "-steps" || a == "-files" || a == "-build" || a == "-dry" || a == "-patterns" || a == "-compat") mode = a;
         else if (!a.empty() && a[0] != '-' && request.project.empty()) request.project = fullPath(a);
         else return usage();
+    }
+    if (mode == "-compat") {
+        // the installation alone: no project, no settings of the user's
+        Paths installed = defaultPaths(tools, outlook);
+        installed.settings.clear();
+        installed.userToolchain.clear();
+        Workspace beside = Workspace::load(installed, systemFileSystem(), systemEnvironment());
+        std::vector<std::string> table, apart = beside.compatibility(tools, table);
+        out(beside.describe());
+        if (table.empty()) out("no part here names an interface: nothing to hold to anything");
+        for (size_t i = 0; i < table.size(); ++i) out(table[i]);
+        out("");
+        for (size_t i = 0; i < apart.size(); ++i) out("NOT COMPATIBLE: " + apart[i]);
+        if (apart.empty()) out("compatible: every part has the level of each interface that the others need");
+        return apart.empty() ? 0 : 1;
     }
     if (request.project.empty()) return usage();
 

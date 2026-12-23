@@ -260,6 +260,19 @@ static const SseOp sse_ops[] = {
     {"PUNPCKLBW", 0x66, 0x60, S_LOAD, 16, 1}, {"PUNPCKLWD", 0x66, 0x61, S_LOAD, 16, 2},
     {"PUNPCKLDQ", 0x66, 0x62, S_LOAD, 16, 4}, {"PUNPCKLQDQ", 0x66, 0x6C, S_LOAD, 16, 8},
     {"PSHUFD", 0x66, 0x70, S_LOAD, 16, 4, 0, true},
+    /* the packed ops c90 writes for a loop that takes several elements a turn (after its 1.30) */
+    {"PADDD", 0x66, 0xFE, S_LOAD, 16, 4}, {"PSUBD", 0x66, 0xFA, S_LOAD, 16, 4}, {"PCMPGTD", 0x66, 0x66, S_LOAD, 16, 4},
+    {"PMULUDQ", 0x66, 0xF4, S_LOAD, 16, 4}, {"PMADDWD", 0x66, 0xF5, S_LOAD, 16, 2},
+    {"PADDW", 0x66, 0xFD, S_LOAD, 16, 2}, {"PSUBW", 0x66, 0xF9, S_LOAD, 16, 2}, {"PADDB", 0x66, 0xFC, S_LOAD, 16, 1},
+    {"PMULLW", 0x66, 0xD5, S_LOAD, 16, 2}, {"PMULHW", 0x66, 0xE5, S_LOAD, 16, 2},
+    {"PUNPCKHBW", 0x66, 0x68, S_LOAD, 16, 1}, {"PUNPCKHWD", 0x66, 0x69, S_LOAD, 16, 2},
+    {"PUNPCKHDQ", 0x66, 0x6A, S_LOAD, 16, 4}, {"PUNPCKHQDQ", 0x66, 0x6D, S_LOAD, 16, 8},
+    {"PACKSSDW", 0x66, 0x6B, S_LOAD, 16, 4}, {"PACKSSWB", 0x66, 0x63, S_LOAD, 16, 2}, {"PACKUSWB", 0x66, 0x67, S_LOAD, 16, 2},
+    {"ADDPS", 0x00, 0x58, S_LOAD, 16, 4}, {"SUBPS", 0x00, 0x5C, S_LOAD, 16, 4}, {"MULPS", 0x00, 0x59, S_LOAD, 16, 4},
+    {"DIVPS", 0x00, 0x5E, S_LOAD, 16, 4}, {"SQRTPS", 0x00, 0x51, S_LOAD, 16, 4},
+    {"ADDPD", 0x66, 0x58, S_LOAD, 16, 8}, {"SUBPD", 0x66, 0x5C, S_LOAD, 16, 8}, {"MULPD", 0x66, 0x59, S_LOAD, 16, 8},
+    {"DIVPD", 0x66, 0x5E, S_LOAD, 16, 8}, {"SQRTPD", 0x66, 0x51, S_LOAD, 16, 8},
+    {"CVTDQ2PS", 0x00, 0x5B, S_LOAD, 16, 4}, {"CVTTPS2DQ", 0xF3, 0x5B, S_LOAD, 16, 4},
     /* SSE4.1's rounding: 66 0F 3A 0B (sd) and 0A (ss), the mode in the constant */
     {"ROUNDSD", 0x66, 0x0B, S_LOAD, 16, 8, 0x3A, true}, {"ROUNDSS", 0x66, 0x0A, S_LOAD, 16, 4, 0x3A, true},
 };
@@ -909,6 +922,26 @@ void X64Target::instruction(Unit &u, const std::string &name, std::vector<Operan
         rm2(c, ops[0].size == 64, ops[0].reg, ops[1], 0x0F, 0xD7);
         emit(u, c);
         return;
+    }
+
+    {
+        /* a packed shift by a constant: 66 0F 71 (words), 72 (doublewords) or 73 (quadwords), /6 left, /2 right,
+           /4 right keeping the sign, ib. The form with an XMM or memory count is not here */
+        static const struct { const char *name; unsigned char op; unsigned ext; } shifts[] = {
+            {"PSLLW", 0x71, 6}, {"PSRLW", 0x71, 2}, {"PSRAW", 0x71, 4},
+            {"PSLLD", 0x72, 6}, {"PSRLD", 0x72, 2}, {"PSRAD", 0x72, 4},
+            {"PSLLQ", 0x73, 6}, {"PSRLQ", 0x73, 2},
+        };
+        for (size_t sh = 0; sh < sizeof shifts / sizeof shifts[0]; sh++) {
+            if (name != shifts[sh].name) continue;
+            if (n != 2 || !is_xmm(ops[0])) { u.error(name + " needs an XMM register and a constant"); return; }
+            if (!imm8(u, name, ops[1])) return;
+            put(c, 0x66);
+            rm2(c, false, shifts[sh].ext, ops[0], 0x0F, shifts[sh].op);
+            put(c, (unsigned)ops[1].value & 0xFF);
+            emit(u, c);
+            return;
+        }
     }
 
     if (name == "PSLLDQ" || name == "PSRLDQ") {

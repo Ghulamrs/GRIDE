@@ -926,6 +926,54 @@ void testToolContract() {
     check(w.toolVersion("C:\\gride\\as.exe", said).empty() && said.empty(), "toolVersion: nothing where none is asked");
 }
 
+// 1.19: the parts held to each other by their versions - toolchain.json's "interfaces", what each part needs and has
+void testInterfaces() {
+    const std::string two = "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\",\"y.cpp\"]}}";
+    std::string json = toolchainForTests;
+    json = "{\"interfaces\":{\"asm\":{\"what\":\"the assembly cxx writes and as reads\",\"levels\":{\"2\":\"wide moves\"}},\"rt\":{\"what\":\"what a program asks of urt\"}}," + json.substr(1);
+    json = replaceAll(json, "\"cxx\":{", "\"cxx\":{\"version\":{\"args\":\"--version\"},\"interfaces\":{\"needs\":{\"asm\":{\"1.0\":1,\"2.0\":2},\"rt\":{\"1.0\":1,\"2.4\":3}}},");
+    json = replaceAll(json, "\"as\":{", "\"as\":{\"version\":{\"args\":\"--version\"},\"interfaces\":{\"has\":{\"asm\":{\"1.0\":1,\"1.5\":2}}},");
+    json = replaceAll(json, "\"urt\":{", "\"urt\":{\"version\":{\"name\":\"urt\",\"file\":\"urt.lib\"},\"interfaces\":{\"has\":{\"rt\":{\"1.0\":1,\"1.2\":2}}},");
+    Bench b;
+    b.fs.put("C:\\p\\x.cpp"); b.fs.put("C:\\p\\y.cpp");
+    b.fs.put(b.paths.shippedToolchain, json);
+    // the library's line among its bytes, and not a longer name's
+    b.fs.put("C:\\gride\\lib\\urt.lib", std::string("\x01\x02" "burt 9.9 - another\0", 20) + "xx" + std::string("\0urt 1.2 - a runtime\0", 21));
+    struct { const char *cxx, *as, *said; } cases[] = {
+        { "cxx 2.3 - a compiler", "as 1.5 - an assembler", "" },
+        { "cxx 2.3 - a compiler", "as 1.4 - an assembler", "cxx 2.3 and as 1.4 do not go together: cxx 2.3 needs level 2 of the assembly cxx writes and as reads (wide moves), and as 1.4 has level 1 - as 1.5 or later has it" },
+        { "cxx 1.9 - a compiler", "as 1.4 - an assembler", "" },
+        { "cxx 2.5 - a compiler", "as 1.10 - an assembler", "cxx 2.5 and urt 1.2 do not go together: cxx 2.5 needs level 3 of what a program asks of urt, and urt 1.2 has level 2 - no urt this GRIDE knows has it" },
+        { "no number here", "as 1.0 - an assembler", "" }, { "cxx 2.3 - a compiler", "", "" } };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        b.fs.answers[Fake::key("C:\\gride\\cxx.exe")] = cases[i].cxx;
+        b.fs.answers[Fake::key("C:\\gride\\as.exe")] = cases[i].as;
+        Plan p = b.plan(two);
+        std::string notes = join(p.notes, " | ");
+        check(p.runnable() && (*cases[i].said ? notes.find(cases[i].said) != std::string::npos : notes.find("do not go together") == std::string::npos),
+              std::string("interfaces: \"") + cases[i].cxx + "\" with \"" + cases[i].as + "\" - " + notes);
+        if (*cases[i].said) check(notes.find("do not go together") == notes.rfind("do not go together"), "interfaces: a pair is said once for two files - " + notes);
+    }
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    b.fs.answers[Fake::key("C:\\gride\\cxx.exe")] = "cxx 2.3 - a compiler";
+    b.fs.answers[Fake::key("C:\\gride\\as.exe")] = "as 1.4 - an assembler";
+    std::string said;
+    check(w.toolVersion("C:\\gride\\as.exe", said) == "1.4" && said.find("cxx 2.3 and as 1.4 do not go together") == 0, "toolVersion: the assembler's row names the pair: " + said);
+    check(w.toolVersion("C:\\gride\\cxx.exe", said) == "2.3" && said.find("cxx 2.3 and as 1.4 do not go together") == 0, "toolVersion: and the compiler's: " + said);
+    check(w.toolVersion("C:\\gride\\ld.exe", said).empty() && said.empty(), "toolVersion: a tool that names no interface is not held to any");
+    std::vector<std::string> table, apart = w.compatibility("", table);
+    std::string rows = join(table, " | ");
+    check(apart.size() == 1 && rows.find("asm - the assembly cxx writes and as reads |   needs level 2   cxx 2.3 |   has level 1     as 1.4") != std::string::npos &&
+          rows.find("rt - what a program asks of urt |   needs level 1   cxx 2.3 |   has level 2     urt 1.2") != std::string::npos, "compatibility: the table and the one pair - " + rows);
+    b.fs.answers[Fake::key("C:\\gride\\as.exe")] = "as 1.5 - an assembler";
+    check(w.compatibility("C:\\gride", table).empty() && table.size() == 6, "compatibility: none when every level is had");
+    // what is wrong with the table is said
+    b.fs.put(b.paths.shippedToolchain, replaceAll(replaceAll(json, "\"needs\":{\"asm\":", "\"needs\":{\"asn\":"), "\"1.5\":2", "\"x\":0"));
+    std::string wrong = problemsOf(b.plan(two));
+    check(wrong.find("names the interface \"asn\", which \"interfaces\" does not have") != std::string::npos &&
+          wrong.find("interface \"asm\": \"x\" - a version (1.16) and a level from 1 up are wanted") != std::string::npos, "interfaces: an unknown one and a bad level are said - " + wrong);
+}
+
 // the Compiler Options' neutral names (1.18): a file with the former ones - a project, the user's toolchain.json - plans the
 // same, and an assembler takes the options its entry lists
 void testOptionNames() {
@@ -1564,6 +1612,7 @@ int main(int argc, char **argv) {
     testLog();
     testToolContract();
     testOptionNames();
+    testInterfaces();
     testProjectKeys();
     testSettingsFile();
     testCcsEdits();

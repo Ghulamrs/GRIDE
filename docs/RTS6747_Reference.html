@@ -23,7 +23,7 @@
 <body>
 <header>
   <h1>RTS6747 - programming the C6747</h1>
-  <p>Building, timing and placing a program for the TMS320C6747 with GRIDE: optimisation levels, cycles, <code>clock()</code>, the memory map and TI's extensions. Written at cpp11 1.90, c90 1.7, RTS6x 1.9 and sim6747 1.7; its rows say since when each is taken (at Setup 1.10.43: cpp11 2.10, c90 1.29, RTS6x 1.13, sim6747 1.18).</p>
+  <p>Building, timing and placing a program for the TMS320C6747 with GRIDE: optimisation levels, cycles, <code>clock()</code>, the memory map and TI's extensions. Written at cpp11 1.90, c90 1.7, RTS6x 1.9 and sim6747 1.7; its rows say since when each is taken (at Setup 1.10.44: cpp11 2.10, c90 1.30, RTS6x 1.13, sim6747 1.18).</p>
 </header>
 <main>
 
@@ -56,19 +56,20 @@ control loops, fixed-point kernels, a benchmark - or were measured for this page
 <table>
   <tr><th>Level</th><th>cpp11</th><th>c90</th></tr>
   <tr><td><code>-O0</code></td><td>every statement as written, locals in memory; the only level <code>-g</code> is taken with (the scheduler carries no source position through its packets, and the compiler says so)</td><td>the same</td></tr>
-  <tr><td><code>-O1</code></td><td>locals in registers, instructions scheduled into packets of up to eight</td><td>instructions scheduled into packets</td></tr>
-  <tr><td><code>-O2</code></td><td><code>-O1</code> and the loop passes: an array walked by a pointer stepped by its accesses or once a turn, a loop of a few turns known from constants written out, the short-lived values each in a register of its own, the loads of a local no pointer reaches kept out of loops; and software pipelining - a loop's turns overlapped, as TI's <code>-O2</code> does, the body spread over both sides' units and load paths (since 1.87); a <code>?:</code> of plain values a select, with no branch (since 1.88); a pointer stepped once a turn kept under its own name, and a loop reading and writing through pointers it was given overlapped behind a test that their ranges are apart (since 1.89)</td><td>the loop passes, not the pipelining</td></tr>
+  <tr><td><code>-O1</code></td><td>locals in registers, instructions scheduled into packets of up to eight</td><td>locals of a word or less whose address is not taken in registers (since c90 1.30), instructions scheduled into packets</td></tr>
+  <tr><td><code>-O2</code></td><td><code>-O1</code> and the loop passes: an array walked by a pointer stepped by its accesses or once a turn, a loop of a few turns known from constants written out, the short-lived values each in a register of its own, the loads of a local no pointer reaches kept out of loops; and software pipelining - a loop's turns overlapped, as TI's <code>-O2</code> does, the body spread over both sides' units and load paths (since 1.87); a <code>?:</code> of plain values a select, with no branch (since 1.88); a pointer stepped once a turn kept under its own name, and a loop reading and writing through pointers it was given overlapped behind a test that their ranges are apart (since 1.89)</td><td>the loop passes and, since c90 1.30, the pipelining - cpp11's scheduler and pipeliner; float and double locals still stay in memory</td></tr>
 </table>
 <p>One kernel - a 32-tap float FIR over 256 samples and an integer dot product, four times - in cycles from
-<code>main</code> on sim6747:</p>
+<code>main</code> on sim6747, at cpp11 1.90 and c90 1.7 (c90 1.30 beside cpp11 2.10 on thirteen programs is in the Help's appendix on speed: together 1.56 and 2.53 times cl6x's cycles at <code>-O1</code> and <code>-O2</code>, cpp11 1.62 and 2.37):</p>
 <table>
   <tr><th></th><th class="n"><code>-O0</code></th><th class="n"><code>-O1</code></th><th class="n"><code>-O2</code></th></tr>
   <tr><td>cpp11</td><td class="n">4,644,259</td><td class="n">960,350</td><td class="n">268,471</td></tr>
   <tr><td>c90</td><td class="n">7,279,528</td><td class="n">2,187,457</td><td class="n">1,647,277</td></tr>
 </table>
 <p>So <b>never time real-time code from a Debug image</b>: the trial's kernels ran 3 to 35 times slower at
-<code>-O0</code> than at <code>-O2</code>, whole programs 3 to 7 times. And a loop whose speed matters is better compiled by
-cpp11 - C that is also valid C++ goes into a <code>.cpp</code> file unchanged, and only cpp11 pipelines.</p>
+<code>-O0</code> than at <code>-O2</code>, whole programs 3 to 7 times. Since c90 1.30 both compilers pipeline at <code>-O2</code>, and on integer loops
+they are within a few per cent of each other; a loop of <code>float</code> or <code>double</code> values is still faster from
+cpp11 - C that is also valid C++ goes into a <code>.cpp</code> file unchanged.</p>
 <p>A level is set per project and per configuration in the <code>.pro</code>, or on the C++ and C tabs of Project &gt; Properties:</p>
 <pre>"options": { "release": { "cxx.opt": "-O1", "c.opt": "-O1" } }</pre>
 <div class="note"><b>-O2 since cpp11 1.84.</b> The trial found 1.83's pipeliner reading an array element before the

@@ -70,6 +70,23 @@ int versionOrder(const std::string &a, const std::string &b) {
 
 }
 
+int InterfaceLevels::at(const std::string &version) const {
+    int level = 0;
+    std::string from;
+    for (size_t i = 0; i < since.size(); ++i) {
+        if (versionOrder(since[i].first, version) > 0) continue;
+        if (from.empty() || versionOrder(since[i].first, from) >= 0) { from = since[i].first; level = since[i].second; }
+    }
+    return level;
+}
+
+std::string InterfaceLevels::first(int level) const {
+    std::string from;
+    for (size_t i = 0; i < since.size(); ++i)
+        if (since[i].second >= level && (from.empty() || versionOrder(since[i].first, from) < 0)) from = since[i].first;
+    return from;
+}
+
 std::string ToolDef::versionSaid(const std::string &version) const {
     if (version.empty()) return std::string();
     if (!versionMin.empty() && versionOrder(version, versionMin) < 0)
@@ -134,6 +151,11 @@ const ToolDef *Definitions::toolOfWord(const std::string &word) const {
 
 const LibraryDef *Definitions::library(const std::string &id) const {
     for (size_t i = 0; i < libraries.size(); ++i) if (libraries[i].id == id) return &libraries[i];
+    return 0;
+}
+
+const InterfaceDef *Definitions::interfaceOf(const std::string &id) const {
+    for (size_t i = 0; i < interfaces.size(); ++i) if (interfaces[i].id == id) return &interfaces[i];
     return 0;
 }
 
@@ -244,6 +266,32 @@ Json withOptionNames(const Json &user, const Json &shipped) {
     return r;
 }
 
+namespace {
+
+// "c6x-image": { "1.0": 1, "1.16": 2 } - an interface, and the part's level of it from each of its versions on
+std::vector<InterfaceLevels> levels(const Json &j, const Definitions &d, const std::string &whose, Words &problems) {
+    std::vector<InterfaceLevels> r;
+    if (!j.is(Json::Object)) return r;
+    for (size_t i = 0; i < j.size(); ++i) {
+        InterfaceLevels l;
+        l.id = j.keyAt(i);
+        if (!d.interfaceOf(l.id)) { problems.push_back("toolchain.json: " + whose + " names the interface \"" + l.id + "\", which \"interfaces\" does not have"); continue; }
+        const Json &v = j.valueAt(i);
+        for (size_t k = 0; k < v.size(); ++k) {
+            int level = static_cast<int>(v.valueAt(k).integer());
+            if (level < 1 || ToolDef::versionIn(v.keyAt(k)).empty()) {
+                problems.push_back("toolchain.json: " + whose + ", interface \"" + l.id + "\": \"" + v.keyAt(k) + "\" - a version (1.16) and a level from 1 up are wanted");
+                continue;
+            }
+            l.since.push_back(std::make_pair(v.keyAt(k), level));
+        }
+        if (!l.since.empty()) r.push_back(l);
+    }
+    return r;
+}
+
+}
+
 Definitions readDefinitions(const Json &root, Words &problems) {
     Definitions d;
     if (!root.is(Json::Object)) { problems.push_back("toolchain.json is not an object"); return d; }
@@ -347,6 +395,21 @@ Definitions readDefinitions(const Json &root, Words &problems) {
         d.tools.push_back(t);
     }
 
+    // the interfaces, and below each tool's and library's levels of them (1.19)
+    const Json &faces = root.get("interfaces");
+    for (size_t i = 0; i < faces.size(); ++i) {
+        InterfaceDef f;
+        f.id = faces.keyAt(i);
+        f.what = faces.valueAt(i).get("what").text(f.id);
+        f.levels = named(faces.valueAt(i).get("levels"));
+        d.interfaces.push_back(f);
+    }
+    for (size_t i = 0; i < d.tools.size(); ++i) {
+        const Json &j = tools.get(d.tools[i].id).get("interfaces");
+        d.tools[i].needs = levels(j.get("needs"), d, "tool \"" + d.tools[i].id + "\"", problems);
+        d.tools[i].has = levels(j.get("has"), d, "tool \"" + d.tools[i].id + "\"", problems);
+    }
+
     const Json &libs = root.get("libraries");
     for (size_t i = 0; i < libs.size(); ++i) {
         const Json &j = libs.valueAt(i);
@@ -363,6 +426,10 @@ Definitions readDefinitions(const Json &root, Words &problems) {
         l.files = named(j.get("files"));
         l.aliases = list(j.get("aliases"));
         l.refuses = list(j.get("refuses"));
+        l.versionName = j.get("version").get("name").text(l.name);
+        l.versionFile = j.get("version").get("file").text(l.marker);
+        l.needs = levels(j.get("interfaces").get("needs"), d, "library \"" + l.id + "\"", problems);
+        l.has = levels(j.get("interfaces").get("has"), d, "library \"" + l.id + "\"", problems);
         d.libraries.push_back(l);
     }
 

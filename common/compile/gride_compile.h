@@ -102,8 +102,17 @@
 // go by neutral names (S3): "c.opt" and "cxx.opt" where they were "c90.opt" and "cpp11.opt", so that the name does not say
 // which compiler reads it; "asm.compress" is the assembler's, which toolchain.json now says. A project, settings file or
 // toolchain.json of the user's with the former names is read as before (compilerOptions.aliases).
-#define GRIDE_COMPILE_MINOR 18
-#define GRIDE_COMPILE_NUMBER "1.18"
+//
+// 1.19 (2026-12-22; the user: "module compatibility management through version numbering"): the parts of the toolchain
+// are held to each other by their versions. toolchain.json's "interfaces" names what passes between two parts - the
+// assembly a compiler writes and the assembler reads, the image the linker writes and the simulator loads, what a
+// program asks of its runtime library - and the levels each has had; every tool and library says, by its own version,
+// the level it needs and the level it has. Two parts go together when the one that has an interface has at least the
+// level the other needs. A build says a pair that does not (it goes on, as with a tool outside its tested version);
+// Workspace::toolVersion says it of a tool, for Black's Toolchain Check; Workspace::compatibility gives the whole
+// installation's findings and table, which gride-plan -compat prints, and the Setup build refuses a set that fails it.
+#define GRIDE_COMPILE_MINOR 19
+#define GRIDE_COMPILE_NUMBER "1.19"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -288,6 +297,11 @@ public:
     // the version of a tool toolchain.json defines, by its program's path; "" where it says none or none is asked. `said`:
     // that it is outside the versions toolchain.json takes, or "" (1.18: Black's Toolchain Check)
     std::string toolVersion(const std::string &program, std::string &said) const;
+    // 1.19: the parts of an installation - the tools in `folder` ("": beside this program) and the libraries found for
+    // them - that do not go together by toolchain.json's "interfaces", each pair in a sentence; none: they all do.
+    // `table`: every interface with the level each part needs and has, a line each. toolVersion's `said` names such a
+    // pair too, for the tool asked of.
+    std::vector<std::string> compatibility(const std::string &folder, std::vector<std::string> &table) const;
     // toolchain.json's Compiler Options in order, its tabs, and the former names of options -> the names they have (1.18)
     std::vector<CompilerOption> compilerOptions(std::vector<std::string> &tabs, std::map<std::string, std::string> &aliases) const;
     // steps 6 to 8 of the design add here: settings(), compilerOptions(), tools(), change()
