@@ -4,6 +4,8 @@
 // changed; with the .gride folder made unwritable the change is still in effect, said NOT kept with the path tried,
 // carried over the reload before a build, and written by the next change once the folder can be written; a file
 // there that cannot be taken is said at open, CCS's own values stand, and the next write keeps it as edits.json.bad.
+// Which devices are read (2026-12-23): copies of Hello named for an OMAP-L137 and an OMAP-L138, whose DSP is a C674x,
+// load where each configuration stores the core 6740 and are refused where one stores another or none.
 // run.cmd builds this against White's sources and runs it on a copy of examples\projects\ccs\Hello with APPDATA and
 // USERPROFILE in a folder under %TEMP%, so the user's own settings.json is neither read nor written.
 //   ccs-edits.exe <the copy of Hello> <that folder's settings.json>
@@ -30,6 +32,37 @@ static void lock(const std::string& dir, bool on) {
     const std::string command = on ? "icacls \"" + dir + "\" /deny \"%USERNAME%:(OI)(CI)(WD,AD,DC)\" >nul"
                                    : "icacls \"" + dir + "\" /remove:d \"%USERNAME%\" /t >nul";
     std::system(command.c_str());
+}
+// A copy of the project beside it, named for another device: .ccsproject's deviceVariant is `device`, and the core
+// each configuration stores (compilerID.SILICON_VERSION, Debug's first in the file) is `debug` and `release` - ""
+// takes the option out, as a configuration left at CCS's default has none.
+static std::string copyFor(const std::string& folder, const std::string& name, const std::string& device, const std::string& debug, const std::string& release) {
+    const std::string to = folder + "\\..\\" + name, was = "TMS320C67XX.TMS320C6747";
+    CreateDirectoryA(to.c_str(), 0);
+    WIN32_FIND_DATAA found;
+    HANDLE all = FindFirstFileA((folder + "\\*").c_str(), &found);
+    if (all != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) CopyFileA((folder + "\\" + found.cFileName).c_str(), (to + "\\" + found.cFileName).c_str(), FALSE);
+        } while (FindNextFileA(all, &found));
+        FindClose(all);
+    }
+    std::string text = slurp(to + "\\.ccsproject");
+    if (has(text, was)) text.replace(text.find(was), was.size(), device);
+    spill(to + "\\.ccsproject", text);
+    text = slurp(to + "\\.cproject");
+    const std::string cores[2] = { debug, release };
+    size_t from = 0;
+    for (int i = 0; i < 2; ++i) {
+        const size_t id = text.find("compilerID.SILICON_VERSION.", from);
+        const size_t open = id == std::string::npos ? id : text.rfind("<option", id), close = id == std::string::npos ? id : text.find("/>", id);
+        if (open == std::string::npos || close == std::string::npos) break;
+        const size_t value = text.find("value=\"6740\"", id);
+        if (cores[i].empty()) { text.erase(open, close + 2 - open); from = open; }
+        else { if (value < close) text.replace(value + 7, 4, cores[i]); from = close; }
+    }
+    spill(to + "\\.cproject", text);
+    return to;
 }
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
@@ -126,6 +159,45 @@ int main(int argc, char** argv) {
               "another project's file: not taken, said: " + r.ccsEditsProblem());
     }
     DeleteFileA(file.c_str());
+    // the devices: a C6000 project is GRIDE's by its name (C674) or by the core every configuration read stores (6740)
+    {
+        const std::string other = "is for TMS320C67XX.OMAPL137 (C6000), and GRIDE builds only C6000 C674x/C6747 projects";
+        Project l137, l138, mv, none, c66, c6748, unstored, arm;
+        check(l137.load(copyFor(folder, "L137", "TMS320C67XX.OMAPL137", "6740", "6740"), error) && l137.isCcs(), "an OMAP-L137 project storing 6740 in Debug and Release loads: " + error);
+        check(l138.load(copyFor(folder, "L138", "TMS320C67XX.OMAPL138", "6740", "6740"), error) && l138.isCcs(), "an OMAP-L138 one too: " + error);
+        error.clear();
+        check(!mv.load(copyFor(folder, "L137-mv", "TMS320C67XX.OMAPL137", "6740", "6700"), error) && has(error, "(Release) is built for -mv6700"), "OMAP-L137 with Release at -mv6700: refused for the core: " + error);
+        error.clear();
+        check(!none.load(copyFor(folder, "L137-none", "TMS320C67XX.OMAPL137", "", "6740"), error) && has(error, other), "OMAP-L137 with no core stored in Debug: refused for the device: " + error);
+        error.clear();
+        check(!c66.load(copyFor(folder, "C6678", "TMS320C66XX.TMS320C6678", "6600", "6600"), error) && !error.empty(), "a C6678 project at -mv6600 is refused: " + error);
+        check(c6748.load(copyFor(folder, "C6748", "TMS320C67XX.TMS320C6748", "6740", "6740"), error) && c6748.isCcs(), "a C6748 project loads, as it did: " + error);
+        check(unstored.load(copyFor(folder, "C6747-none", "TMS320C67XX.TMS320C6747", "", ""), error) && unstored.isCcs(), "a C6747 project storing no core loads, as it did: " + error);
+        const std::string tms470 = copyFor(folder, "TMS470", "Cortex R.TMS570LS3137", "6740", "6740"), family = "<deviceFamily value=\"C6000\"/>";
+        std::string text = slurp(tms470 + "\\.ccsproject");
+        if (has(text, family)) text.replace(text.find(family), family.size(), "<deviceFamily value=\"TMS470\"/>");
+        spill(tms470 + "\\.ccsproject", text);
+        error.clear();
+        check(!arm.load(tms470, error) && has(error, "(TMS470), and GRIDE builds only C6000 C674x/C6747 projects"), "another family is refused whatever core is stored: " + error);
+    }
+    // the linker's --define=: CCS gives an OMAP-L137 project --define=DSP_CORE=1, and its OMAPL137.cmd keeps the DSP's
+    // own memory under #ifdef DSP_CORE - the name is lnk6x's too, so it is the link's and not an option left out
+    {
+        const std::string l137 = copyFor(folder, "L137-define", "TMS320C67XX.OMAPL137", "6740", "6740"), id = "linkerID.STACK_SIZE.";
+        const std::string option = "<option id=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.linkerID.DEFINE.1\" superClass=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.linkerID.DEFINE\" valueType=\"definedSymbols\"><listOptionValue builtIn=\"false\" value=\"DSP_CORE=1\"/></option>";
+        std::string text = slurp(l137 + "\\.cproject");
+        for (size_t at = text.find(id); at != std::string::npos; at = text.find(id, at + option.size() + id.size()))
+            text.insert(text.rfind("<option", at), option);
+        spill(l137 + "\\.cproject", text);
+        Project d;
+        const bool loaded = d.load(l137, error) && d.isCcs();
+        const ccs::Config* debug = loaded ? d.ccsReading().config(ConfigDebug) : 0;
+        const ccs::Config* release = loaded ? d.ccsReading().config(ConfigRelease) : 0;
+        check(debug && release && !has(joined(debug->unsupported), "DSP_CORE") && !has(joined(release->unsupported), "DSP_CORE"),
+              "the linker's --define=DSP_CORE=1 is not among the options left out: " + (debug ? joined(debug->unsupported) : error));
+        check(loaded && joined(d.tiLink(ConfigDebug).defines) == "DSP_CORE=1" && joined(d.tiLink(ConfigRelease).defines) == "DSP_CORE=1",
+              "and is among what the link is handed, in Debug and Release: " + (loaded ? joined(d.tiLink(ConfigDebug).defines) : error));
+    }
     check(!has(slurp(settingsFile), "\"edits\""), "settings.json never held \"edits\"");
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;

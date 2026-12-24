@@ -733,11 +733,27 @@ bool removeFile(Project &p, FileSystem &fs, const std::string &file, std::string
     return changed;
 }
 
-bool renameFile(Project &p, FileSystem &, const std::string &from, const std::string &to) {
+// A file renamed: its named entry follows. One a pattern gave stays given where a pattern takes the new name too
+// (util.cpp to tools.cpp under *.cpp). Where none does, the group whose pattern gave the old name takes the new one, as
+// Add to Project would (1.21): b.c renamed b.cpp under *.c left the project without a word - the user's report of
+// 2026-12-23, whose build then held .c files alone and refused the cpp11 selected for it, "the first file I
+// encountering is .c".
+bool renameFile(Project &p, FileSystem &fs, const Definitions &d, const std::string &from, const std::string &to, std::string &note) {
     size_t g = 0, e = 0;
-    if (!namedAt(p, tidy(from), g, e)) return false;
-    p.groups[g].entries[e] = entryFor(p, to);
-    return true;
+    if (namedAt(p, tidy(from), g, e)) {
+        p.groups[g].entries[e] = entryFor(p, to);
+        return true;
+    }
+    const std::string was = forward(entryFor(p, tidy(from))), now = forward(entryFor(p, tidy(to)));
+    std::string group;
+    for (size_t k = 0; k < p.groups.size(); ++k) {
+        Words patterns;
+        for (size_t i = 0; i < p.groups[k].entries.size(); ++i) if (wildcard(p.groups[k].entries[i])) patterns.push_back(p.groups[k].entries[i]);
+        if (excluded(patterns, now)) return false;
+        if (group.empty() && excluded(patterns, was)) group = p.groups[k].name;
+    }
+    if (group.empty() || excluded(p.exclude, was)) return false;
+    return addFile(p, fs, d, group, to, note);
 }
 
 bool namesAsPatterns(Project &p, FileSystem &fs, const Definitions &d, std::string &note) {

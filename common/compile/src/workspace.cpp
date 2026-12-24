@@ -175,8 +175,9 @@ EntriesChange Workspace::withoutFile(const std::string &project, const ProjectEn
 
 EntriesChange Workspace::renamed(const std::string &project, const ProjectEntries &held, const std::string &from, const std::string &to) const {
     Project p = heldProject(*data_, project, held);
-    bool changed = renameFile(p, *data_->fs, from, to);
-    return answer(p, held, changed, std::string());
+    std::string note;
+    bool changed = renameFile(p, *data_->fs, data_->defs, from, to, note);
+    return answer(p, held, changed, note);
 }
 
 EntriesChange Workspace::asPatterns(const std::string &project, const ProjectEntries &held) const {

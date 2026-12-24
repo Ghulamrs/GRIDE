@@ -79,6 +79,7 @@ struct TiLink {
     bool given;
     std::vector<std::string> cmdFiles;      // absolute, in the order CCS lists them
     std::string heap, stack;                // --heap_size=, --stack_size=; "" leaves the command file's
+    std::vector<std::string> defines;       // --define=, NAME or NAME=VALUE: the names the command files' #ifdef reads
     std::vector<std::string> searchPaths;   // -i, absolute; the compiler's own two are left out
     std::vector<std::string> libraries;     // -l, libc.a already mapped to rts6740_elf_eh.lib
     int romModel;                           // 1 --rom_model, 0 --ram_model, -1 unsaid
@@ -113,8 +114,14 @@ struct Toolchain {
     // when one names what nothing knows; a CCS project's $(...) are its own, and stay.
     path::Names names;
     std::string namesRefused;
-    // A CCS project's link, for tms6747; given nowhere else.
+    // A CCS project's link, for tms6747; given nowhere else - but for a .pro's own linker command file (compile 1.21),
+    // put into its cmdFiles with "given" left false.
     TiLink tiLink;
+    // A .pro's own assembly files (.asm, .s) of the groups it builds, absolute (compile 1.21, the user: ".cmd and .asm
+    // inside a .c project or .cpp project, would be acceptable to all of the options other than shalimar"): the
+    // target's assembler makes each an object for the link, whatever compiler is selected - asm6x on the C6747,
+    // masm on Windows. White's own planner left them out of a .pro's build.
+    std::vector<std::string> ownAssembly;
     // A single file's tms6747 build links its .out as well, for a Run or a Verify (R5); a project's always does.
     bool linkSingleFile = false;
     // No .out, and the build still succeeds: the project's "emulateOnly", or an Emulate on vm6747 (D2, R5).

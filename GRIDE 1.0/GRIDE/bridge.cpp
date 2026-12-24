@@ -1,8 +1,10 @@
 
 #include "bridge.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +35,7 @@
 #include "shalimar/session.h"
 #include "find.h"
 #include "indent.h"
+#include "json.h"
 #include "product.h"
 #include "path.h"
 #include "project.h"
@@ -295,10 +298,170 @@ editor::path::Names namesFor(GRIDEProject* project, const char* arch, int config
     return names;
 }
 
+// **A .pro's assembly, linker command file and libraries, for White's own planner** (compile 1.21, the user, 2026-12-23:
+// ".cmd and .asm inside a .c project or .cpp project, would be acceptable to all of the options other than shalimar",
+// "along with a .lib file going directly to linker"): of the groups the build takes, whatever compiler is selected, as
+// the block plans them - each .asm and .s to the target's assembler, the first .cmd that speaks of MEMORY or SECTIONS to
+// the C6747's link, each .lib (and .a off Windows) to the linker after the project's "libraries". White's own planner
+// left them out of a .pro's build. A Shalimar build as it was: no library of its files.
+void ownFiles(const editor::Project& p, const std::string& arch, editor::Toolchain& tool) {
+    const bool emulated = editor::isEmulated(arch), windows = arch == "x86_64-windows";
+    std::vector<std::string> libs;
+    bool shalimar = p.toolchain() == editor::ToolShc;
+    const std::vector<editor::Group>& groups = p.groups();
+    for (size_t t = 0; t < p.target().groups.size(); ++t)
+        for (size_t g = 0; g < groups.size(); ++g) {
+            if (groups[g].name != p.target().groups[t]) continue;
+            for (size_t f = 0; f < groups[g].files.size(); ++f) {
+                const std::string file = p.absolute(groups[g].files[f]);
+                const std::string low = editor::path::lower(file);
+                const auto ends = [&](const char* e) { const size_t n = std::strlen(e); return low.size() > n && low.compare(low.size() - n, n, e) == 0; };
+                if (editor::sourceLanguageFor(file) == editor::LangShalimar) shalimar = true;
+                if (!editor::path::exists(file)) continue;
+                if (ends(".asm") || ends(".s")) tool.ownAssembly.push_back(file);
+                else if (ends(".lib") || (ends(".a") && !windows)) { if (groups[g].toolchain != editor::ToolShc) libs.push_back(file); }
+                else if (ends(".cmd") && emulated && tool.tiLink.cmdFiles.empty()) {
+                    std::string text;
+                    if (std::FILE* in = std::fopen(file.c_str(), "rb")) {
+                        char buffer[4096];
+                        size_t n;
+                        while ((n = std::fread(buffer, 1, sizeof buffer, in)) > 0) text.append(buffer, n);
+                        std::fclose(in);
+                    }
+                    if (text.find("MEMORY") != std::string::npos || text.find("SECTIONS") != std::string::npos) tool.tiLink.cmdFiles.push_back(file);
+                }
+            }
+        }
+    if (shalimar) return;
+    for (size_t i = 0; i < libs.size(); ++i)
+        if (std::find(tool.libraries.begin(), tool.libraries.end(), libs[i]) == tool.libraries.end()) tool.libraries.push_back(libs[i]);
+}
+
+// **A library the .pro's "libraries" names by its file name alone is found in GRIDE's own library folders** (compile
+// 1.21, the user's report of 2026-12-23: "In 1.10.45, I'd to give the project the complete/absolute library path of
+// GRIDE/lib"). absoluteLibraries made a bare name the project folder's, so printf6x.lib was looked for there and lnk6x
+// failed unless the whole path to GRIDE's lib\tms6747 was typed. Now: the project's folder first (its own copy wins,
+// as before), then GRIDE's folders of the target beside the editor - lib\tms6747 (rts6xRuntimeDir) for the C6747, on
+// Windows the folder of the C runtime the settings choose (grtDirectory; its msvc\ for Microsoft's) - by the full
+// path; found nowhere, as before, and said with where it was looked for. A name with a folder in it, absolute or
+// relative, or a $(NAME), is as written. `libraries` are absoluteLibraries' entries, one for each of the .pro's; what
+// is found is said, a line each, in what this returns.
+std::string bareLibraries(const editor::Project& p, const std::string& arch, std::vector<std::string>& libraries) {
+    std::string said;
+    const std::vector<std::string>& named = p.libraries();
+    if (named.size() != libraries.size()) return said;
+    std::vector<std::string> own;
+    if (editor::isEmulated(arch)) own.push_back(editor::rts6xRuntimeDir());
+    else if (arch == "x86_64-windows")
+        own.push_back(editor::settings::windowsRuntime() == "msvc" ? editor::path::join(editor::grtDirectory(), "msvc") : editor::grtDirectory());
+    std::string looked;
+    for (size_t i = 0; i < own.size(); ++i) if (!own[i].empty() && editor::path::isDirectory(own[i])) looked += (looked.empty() ? "" : "; ") + own[i];
+    for (size_t i = 0; i < named.size(); ++i) {
+        const std::string name = named[i];
+        if (name.empty() || name.find_first_of("\\/:") != std::string::npos || name.find("$(") != std::string::npos ||
+            editor::path::exists(libraries[i]))
+            continue;
+        std::string there;
+        for (size_t d = 0; d < own.size() && there.empty(); ++d)
+            if (!own[d].empty() && editor::path::exists(editor::path::join(own[d], name))) there = editor::path::join(own[d], name);
+        if (!there.empty()) {
+            said += "[" + name + " is " + editor::product::kName + "'s, from " + editor::path::parent(there) + " - it is not in the project's folder]\n";
+            libraries[i] = there;
+        } else {
+            said += "warning: the project's library " + name + " is not in its folder (" + p.root() + ")" +
+                    (looked.empty() ? " and " + std::string(editor::product::kName) + " has no library folder for " + arch
+                                    : " or in " + std::string(editor::product::kName) + "'s library folders for " + arch + " (" + looked + ")") +
+                    " - the link is given " + libraries[i] + "\n";
+        }
+    }
+    return said;
+}
+
+// * and ? of a pattern's last part, without regard to case
+bool wildMatch(const char* p, const char* s) {
+    for (; *p; ++p, ++s) {
+        if (*p == '*') { for (const char* t = s;; ++t) { if (wildMatch(p + 1, t)) return true; if (!*t) return false; } }
+        if (!*s || (*p != '?' && std::tolower(static_cast<unsigned char>(*p)) != std::tolower(static_cast<unsigned char>(*s)))) return false;
+    }
+    return !*s;
+}
+
+// **A source in the project's folders that no group takes** (compile 1.21, the user's case of 2026-12-23: b.c renamed
+// b.cpp outside GRIDE - White has no rename - under "Sources": ["*.c"], left out of the build without a word, and the
+// link missed its functions): a C, C++ or assembly file - on the C6747 a .cmd of MEMORY or SECTIONS - in a folder the
+// project's own entries reach, that no group takes and the .pro's "exclude" does not name; said once, in the block's
+// words, by White's own planner (compile.dll says it of the builds it plans). Not a header, a library, or the folder the
+// program is written to. White's project itself is read, never changed.
+std::string unlistedSources(const editor::Project& p, const std::string& arch, const std::string& program) {
+    if (p.isCcs() || p.file().empty()) return std::string();
+    const std::vector<editor::Group>& groups = p.groups();
+    std::vector<std::string> taken, folders, exclude;
+    for (size_t g = 0; g < groups.size(); ++g)
+        for (size_t f = 0; f < groups[g].files.size(); ++f) taken.push_back(editor::path::lower(editor::path::absolute(p.absolute(groups[g].files[f]))));
+    std::string text, error;
+    if (std::FILE* in = std::fopen(p.file().c_str(), "rb")) {
+        char buffer[4096];
+        size_t n;
+        while ((n = std::fread(buffer, 1, sizeof buffer, in)) > 0) text.append(buffer, n);
+        std::fclose(in);
+    }
+    const editor::Json pro = editor::Json::parse(text, error);
+    for (size_t i = 0; i < pro.get("exclude").size(); ++i) exclude.push_back(editor::path::withSlashes(pro.get("exclude").at(i).text()));
+    const std::string out = editor::path::lower(editor::path::absolute(editor::path::parent(program)));
+    const std::string root = editor::path::lower(editor::path::absolute(p.root()));
+    for (size_t g = 0; g < groups.size(); ++g)
+        for (size_t e = 0; e < groups[g].entries.size(); ++e) {
+            const std::string entry = editor::path::withSlashes(groups[g].entries[e]);
+            const size_t slash = entry.find_last_of('/');
+            const std::string sub = slash == std::string::npos ? std::string() : entry.substr(0, slash);
+            if (sub.find_first_of("*?") != std::string::npos) continue;
+            const std::string folder = editor::path::absolute(sub.empty() ? p.root() : p.absolute(sub));
+            const std::string low = editor::path::lower(folder);
+            if (!program.empty() && low == out && out != root) continue;            // the program's folder
+            if (std::find(folders.begin(), folders.end(), folder) == folders.end()) folders.push_back(folder);
+        }
+    std::vector<std::string> found;
+    for (size_t d = 0; d < folders.size(); ++d) {
+        std::vector<editor::path::Entry> all = editor::path::entries(folders[d]);
+        std::vector<std::string> names;
+        for (size_t i = 0; i < all.size(); ++i) if (!all[i].directory) names.push_back(all[i].name);
+        std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) { return editor::path::lower(a) < editor::path::lower(b); });
+        for (size_t i = 0; i < names.size(); ++i) {
+            const std::string file = editor::path::join(folders[d], names[i]);
+            const std::string low = editor::path::lower(file);
+            if (std::find(taken.begin(), taken.end(), editor::path::lower(editor::path::absolute(file))) != taken.end()) continue;
+            const auto ends = [&](const char* x) { const size_t n = std::strlen(x); return low.size() > n && low.compare(low.size() - n, n, x) == 0; };
+            bool source = ends(".c") || ends(".cpp") || ends(".cc") || ends(".cxx") || ends(".c++") || ends(".s") || ends(".asm");
+            if (!source && ends(".cmd") && editor::isEmulated(arch)) {
+                std::string cmd;
+                if (std::FILE* in = std::fopen(file.c_str(), "rb")) {
+                    char buffer[4096];
+                    size_t n;
+                    while ((n = std::fread(buffer, 1, sizeof buffer, in)) > 0) cmd.append(buffer, n);
+                    std::fclose(in);
+                }
+                source = cmd.find("MEMORY") != std::string::npos || cmd.find("SECTIONS") != std::string::npos;
+            }
+            if (!source) continue;
+            const std::string rel = editor::path::withSlashes(editor::path::relativeTo(file, p.root()));
+            bool dropped = false;
+            for (size_t x = 0; x < exclude.size(); ++x) if (wildMatch(exclude[x].c_str(), rel.c_str())) dropped = true;
+            if (!dropped) found.push_back(rel);
+        }
+    }
+    if (found.empty()) return std::string();
+    const size_t shown = found.size() > 4 ? 3 : found.size();
+    std::string names;
+    for (size_t i = 0; i < shown; ++i) names += std::string(i == 0 ? "" : i + 1 == found.size() ? " and " : ", ") + found[i];
+    if (shown < found.size()) names += " and " + std::to_string(found.size() - shown) + " more";
+    return found.size() == 1 ? names + " is in the project's folder and no group takes it, so it is not built - add it to a group (Add to Project)"
+                             : names + " are in the project's folders and no group takes them, so they are not built - add them to a group (Add to Project)";
+}
+
 // The toolchain every build is given: the compilers as named, the
 // installation's header directories, and the project's own paths when a
 // project is open. The window has one project and passes it, loaded or not.
-// ccsLink: a CCS project's link is wanted too, for the configuration being built.
+// ccsLink: a CCS project's link is wanted too, for the configuration being built - and a .pro's own files of the link (ownFiles).
 editor::Toolchain toolFrom(GRIDEProject* project, const char* cc1, const char* cl, const char* shc,
                            const char* cxx1, const char* arch, int config, bool ccsLink = false) {
     editor::Toolchain tool;
@@ -317,8 +480,10 @@ editor::Toolchain toolFrom(GRIDEProject* project, const char* cc1, const char* c
     if (project && project->project.loaded()) {
         tool.includes = project->project.absoluteIncludes(&tool.names);
         tool.libraries = project->project.absoluteLibraries(&tool.names);
+        if (arch) bareLibraries(project->project, arch, tool.libraries);      // GRIDE's, for a bare name (compile 1.21)
         // A CCS project's link, for the configuration being built (ccs/ccsproject.h).
         if (ccsLink && config >= 0) tool.tiLink = project->project.tiLink(static_cast<editor::Configuration>(config));
+        if (ccsLink && config >= 0 && !project->project.isCcs()) ownFiles(project->project, arch ? arch : "", tool);
         tool.emulateOnly = project->project.emulateOnly();
     }
     std::vector<std::string> shared = tool.names.expandAll(editor::settings::includes());
@@ -2135,6 +2300,12 @@ GRIDEBuild* gride_build_target(GRIDEProject* project, const char* cc1, const cha
         tool, project->parts, arch ? arch : "",
         static_cast<editor::Configuration>(config), project->program);
     out->stopped = editor::buildCancelled();
+    // compile 1.21: a source in the project's folders that no group takes, said once before what the build said
+    const std::string unlisted = unlistedSources(project->project, arch ? arch : "", project->program);
+    if (!unlisted.empty()) made.output = "warning: " + unlisted + "\n" + made.output;
+    // and where a bare name of its "libraries" was found, or looked for (compile 1.21)
+    std::vector<std::string> libraries = project->project.absoluteLibraries(&tool.names);
+    made.output = bareLibraries(project->project, arch ? arch : "", libraries) + made.output;
 
     out->built.ok = made.ok;
     out->built.diag = made.diag;

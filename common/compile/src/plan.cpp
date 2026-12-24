@@ -2,6 +2,8 @@
 // The rules are the design's section 4, in its order; every name, flag and folder comes from toolchain.json.
 #include "context.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <map>
 #include <set>
 
@@ -128,7 +130,8 @@ private:
     bool debug_;
     Words linkReads_;                  // what the link reads beside the objects: the project's own linker command file
     Words projectCmds_;                // linker command files among the project's own files (1.5)
-    Words fileDirs_;                   // the folders of the project's sources and headers, in its order (1.8)
+    Words projectLibs_;                // libraries among the project's own files, which go to the linker (1.21)
+    Words fileDirs_;                  // the folders of the project's sources and headers, in its order (1.8)
     std::string cppFile_;              // the project's first C++ file, which makes it a C++ project; empty in a C one (1.12)
     std::string outDir_, objDir_;
     Named names_;                      // what a project's lists may use as $(NAME)
@@ -143,8 +146,34 @@ private:
     std::string filled(const std::string &entry);
     Words filled(const Words &entries);
     std::string inProject(const std::string &entry) { return combine(p_.folder, filled(entry)); }
+    // **A library the project's "libraries" names by its file name alone is found in GRIDE's own library folders**
+    // (1.21, the user's report of 2026-12-23: "In 1.10.45, I'd to give the project the complete/absolute library path
+    // of GRIDE/lib"). A bare name was joined to the project's folder, so printf6x.lib was looked for there and the
+    // link failed unless the whole path to GRIDE's lib\tms6747 was typed. Now: the project's folder first (a copy of
+    // its own wins, as before), then the folders toolchain.json names for the target's libraries, found beside GRIDE
+    // (of the Windows C runtime in force, `crt`; "" every one), by its full path; found nowhere, as before, and said
+    // with where it was looked for. A name with a folder in it, absolute or relative, or a $(NAME), is as written.
+    Words ownLibraryDirs(const std::string &crt) const;
+    std::string projectLibrary(const std::string &entry, const Words &gride, bool say);
     // a file the project leaves out of every build, or the configuration out of its own (1.17)
     bool leftOut(const std::string &relative) const { return excluded(p_.excludeFromBuild, relative) || excluded(c_.excludeFromBuild, relative); }
+    // a library the link takes as it is: .lib on every target, .a beside it where the target is not Windows (1.21)
+    bool linkable(const std::string &path) const {
+        return endsWith(path, ".lib") || (endsWith(path, ".a") && t_->arch.find("windows") == std::string::npos);
+    }
+    // the group's or the project's word names Shalimar's compiler - one whose language is compiled as one program: a
+    // Shalimar build, which takes no library of the project's files (as before 1.21)
+    bool namesShalimar(const std::string &group) const {
+        const Group *g = p_.group(group);
+        std::string word = g && !g->toolchain.empty() && !same(g->toolchain, "auto") ? g->toolchain : same(p_.toolchain, "auto") ? std::string() : p_.toolchain;
+        const ToolDef *named = word.empty() ? 0 : d_.toolOfWord(word);
+        for (size_t i = 0; named && i < named->languages.size(); ++i) {
+            const LanguageDef *l = d_.language(named->languages[i]);
+            if (l && d_.compiledAsOne(*l)) return true;
+        }
+        return false;
+    }
+    void unlisted(const ProjectFiles &all, const Words &never);
     void makeNames();
 
     bool usesArch(const ToolDef &tool) const { return !tool.archFlag.empty(); }
@@ -164,15 +193,47 @@ private:
         const ToolDef *cpp = d_.toolFor(*t_, "cppCompiler");
         return cpp && !get(cpp->asLanguageFlags, "C++").empty();
     }
-    bool asCpp(const std::string &path, const std::string &group) const {
-        if ((p_.cAsCpp.empty() && !cppProject()) || !same(extension(path), ".c") || d_.language("C++") == 0) return false;
+    // a C++ compiler that takes no C and can be told a .c is C++: cpp11, by -xc++
+    static bool readsCAsCpp(const ToolDef &tool) { return tool.takes("C++") && !tool.takes("C") && !get(tool.asLanguageFlags, "C++").empty(); }
+    // the compiler word a file of the group is given: the group's, else the project's, else the settings'; "" is auto
+    std::string wordFor(const std::string &group, std::string *from = 0, bool *settingsWord = 0) const {
         const Group *g = p_.group(group);
-        std::string word;
-        if (g && !g->toolchain.empty() && !same(g->toolchain, "auto")) word = g->toolchain;
-        else if (!p_.toolchain.empty() && !same(p_.toolchain, "auto")) word = p_.toolchain;
-        else if (!cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto")) word = cx_.settings.compiler;
+        if (settingsWord) *settingsWord = false;
+        if (g && !g->toolchain.empty() && !same(g->toolchain, "auto")) { if (from) *from = "the group " + g->name + " names " + g->toolchain; return g->toolchain; }
+        if (!p_.toolchain.empty() && !same(p_.toolchain, "auto")) { if (from) *from = "the project names " + p_.toolchain; return p_.toolchain; }
+        if (!cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto")) {
+            if (from) *from = "the settings name " + cx_.settings.compiler;
+            if (settingsWord) *settingsWord = true;
+            return cx_.settings.compiler;
+        }
+        return std::string();
+    }
+    // **The compiler the user selects wins** (1.21, the user's decision of 2026-12-23: "When I selected cpp11 as
+    // compiler ... IT fails to run cpp11, instead telling me the first file I encountering is .c and c90 would be
+    // required"). cpp11 named by a group, the project or the settings compiles every .c given to it as C++ (-xc++), in
+    // a project of .c files alone too, where it was refused, "cpp11 does not compile C: a.c (the project names cpp11)".
+    // And one C++ file binds the whole project to cpp11 whatever is selected ("if only one .cpp file exist in a
+    // project, you find yourself bound to use cpp11"): a group or project naming c90 no longer keeps its .c files C,
+    // and its C++ files are not refused - said once, in a note (choose). A CCS 3.x project is compiled as CCS
+    // compiled it (1.14). Automatic is the rule of 1.12 as it was; Shalimar and cl are as they were.
+    bool asCpp(const std::string &path, const std::string &group) const {
+        if (!same(extension(path), ".c") || d_.language("C++") == 0) return false;
+        std::string word = wordFor(group);
         const ToolDef *named = word.empty() ? 0 : d_.toolOfWord(word);
+        if (named && readsCAsCpp(*named) && t_ && named->serves(t_->arch) && !same(extension(p_.file), ".pjt")) return true;
+        if (cppProject()) return true;
+        if (p_.cAsCpp.empty()) return false;
         return !(named && named->takes("C") && !named->takes("C++"));
+    }
+    // a compiler of C alone named for a file of a project that has a C++ file: the project is bound to its C++
+    // compiler, and the selection gives way to it with a note (1.21)
+    bool boundToCpp(const ToolDef &named, const LanguageDef &lang) const {
+        return !cppFile_.empty() && lang.name == "C++" && named.takes("C") && !named.takes("C++");
+    }
+    void saidBound(const ToolDef &named, const std::string &from, const ToolDef *own) {
+        if (!own) return;
+        note(named.name + " is selected (" + from + "), but " + cppFile_ + " is C++, so " +
+             (cppProject() ? "the whole project is compiled by " + own->name + ", its .c files as C++" : "its C++ files are compiled by " + own->name));
     }
     void optionEnvironment(const ToolDef &tool, Step &step);
     std::string optionValue(const OptionDef &o);
@@ -404,25 +465,25 @@ Words Planner::includeFlags(const ToolDef &tool) {
 // ---- rule 3: the compiler of a source ----
 // The group's word; else the project's; else the settings'; else auto - the compiler whose role is the
 // language's on the target. A named compiler that does not take the language is refused, except one that takes
-// several languages (cl): a file of another language then goes to its own compiler.
+// several languages (cl): a file of another language then goes to its own compiler. And (1.21) a compiler of C alone
+// named in a project that has a C++ file: the project is bound to its C++ compiler, and a note says so.
 const ToolDef *Planner::choose(Source &s) {
     const LanguageDef &lang = *s.language;
-    const Group *g = p_.group(s.file.group);
-    std::string word, from;
+    std::string from;
     bool settingsWord = false;
-    if (g && !g->toolchain.empty() && !same(g->toolchain, "auto")) { word = g->toolchain; from = "the group " + g->name + " names " + word; }
-    else if (!p_.toolchain.empty() && !same(p_.toolchain, "auto")) { word = p_.toolchain; from = "the project names " + word; }
-    else if (!cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto")) { word = cx_.settings.compiler; from = "the settings name " + word; settingsWord = true; }
+    std::string word = wordFor(s.file.group, &from, &settingsWord);
     std::string ext = extension(s.file.path);
     const ToolDef *own = d_.toolFor(*t_, lang.role);
     // The settings' word is the compiler a project that names none is given where it can be - not a rule over every
-    // project: "cl" there refused every tms6747 build ("cl does not build for tms6747"), and "cpp11" every C file. Where
-    // its compiler does not take the file or the target, the file's own does (the review of 2026-12-02).
+    // project: "cl" there refused every tms6747 build ("cl does not build for tms6747"). Where its compiler does not take
+    // the file or the target, the file's own does (the review of 2026-12-02). "cpp11" there takes every C file as C++
+    // since 1.21 (asCpp), where it gave them to c90 with a note.
     if (settingsWord) {
         const ToolDef *named = d_.toolOfWord(word);
         if (!named || !named->takes(lang.name) || !named->serves(t_->arch)) {
-            note("the settings name " + word + ", which " + (!named ? "is no compiler toolchain.json knows" : !named->serves(t_->arch) ? "does not build for " + t_->arch : "does not compile " + lang.name) +
-                 ": a file's own compiler is used there");
+            if (named && named->serves(t_->arch) && boundToCpp(*named, lang)) saidBound(*named, from, own);
+            else note("the settings name " + word + ", which " + (!named ? "is no compiler toolchain.json knows" : !named->serves(t_->arch) ? "does not build for " + t_->arch : "does not compile " + lang.name) +
+                      ": a file's own compiler is used there");
             word.clear();
         }
     }
@@ -432,13 +493,17 @@ const ToolDef *Planner::choose(Source &s) {
         if (named->takes(lang.name)) {
             if (!named->serves(t_->arch)) { error(named->name + " does not build for " + t_->arch + " (" + from + ")", s.file.path); return 0; }
             s.why = from;
+            if (s.asCpp && !get(named->asLanguageFlags, lang.name).empty()) s.why += ", which reads " + ext + " files as " + lang.name;
             return named;
         }
-        if (named->languages.size() < 2) {
+        if (named->languages.size() < 2 && boundToCpp(*named, lang)) {
+            saidBound(*named, from, own);
+            s.why = "a C++ project (" + cppFile_ + " is C++), bound to its C++ compiler: " + named->name + ", which " + from.substr(0, from.find(" names ")) +
+                    " names, compiles C alone";
+        } else if (named->languages.size() < 2) {
             error(named->name + " does not compile " + lang.name + ": " + s.file.relative + " (" + from + ")", s.file.path);
             return 0;
-        }
-        s.why = "by extension (" + ext + " is " + lang.name + "; " + named->name + ", which " + from.substr(0, from.find(" names ")) + " names, does not take it)";
+        } else s.why = "by extension (" + ext + " is " + lang.name + "; " + named->name + ", which " + from.substr(0, from.find(" names ")) + " names, does not take it)";
     } else {
         s.why = s.asCpp && p_.cAsCpp.empty() ? "a C++ project (" + cppFile_ + " is C++), so its " + ext + " files are C++ too"
               : s.asCpp ? "Treat .c as .cpp is set, and this is a C++ project: " + ext + " is " + lang.name
@@ -492,6 +557,67 @@ Step Planner::make(const std::string &kind, const ToolDef &tool, const std::stri
         error("toolchain.json: $(" + unknown[i] + ") in " + tool.id + "'s " + operation + " is not a placeholder", forFile);
     ok = true;
     return step;
+}
+
+// **A source in the project's folders that no group takes** (1.21, the user's case of 2026-12-23): a group of
+// "Sources": ["*.c"], and b.c renamed b.cpp outside GRIDE (or in White, which has no rename) - the pattern no longer
+// took it, the build left it out without a word, and the link missed its functions. Said once, as a warning, and the
+// build goes on. Only the folders the project's own patterns and named files reach (not every folder below the
+// project's, not the output and object folders), only a source a tool of the target takes - C, C++, assembly, and on
+// the emulated target a linker command file that speaks of MEMORY or SECTIONS - and never a header, a library (kept
+// beside the sources often enough, linked or not), a file any configuration leaves out, or a CCS 3.x project's, whose
+// .pjt is CCS's list.
+void Planner::unlisted(const ProjectFiles &all, const Words &never) {
+    if (p_.foreign) return;
+    Words folders;
+    for (size_t g = 0; g < p_.groups.size(); ++g)
+        for (size_t e = 0; e < p_.groups[g].entries.size(); ++e) {
+            const std::string entry = forward(tidy(p_.groups[g].entries[e]));
+            const size_t slash = entry.find_last_of('/');
+            const std::string sub = slash == std::string::npos ? std::string() : entry.substr(0, slash);
+            if (wildcard(sub)) continue;
+            const std::string folder = tidy(combine(p_.folder, sub));
+            bool refused = false;
+            for (size_t n = 0; n < never.size(); ++n) if (under(never[n], folder)) refused = true;
+            if (!refused) addOnce(folders, folder);
+        }
+    std::set<std::string> taken;
+    for (size_t i = 0; i < all.files.size(); ++i) taken.insert(lower(tidy(all.files[i].path)));
+    const Configuration debug = p_.configuration("Debug", *t_), release = p_.configuration("Release", *t_);
+    Words found;
+    for (size_t f = 0; f < folders.size(); ++f) {
+        Words names = cx_.fs.list(folders[f]);
+        std::sort(names.begin(), names.end());
+        for (size_t n = 0; n < names.size(); ++n) {
+            const std::string &name = names[n];
+            if (name.empty() || name[name.size() - 1] == '\\') continue;          // a folder
+            const std::string path = combine(folders[f], name);
+            if (taken.count(lower(tidy(path))) || samePath(path, p_.file) || d_.header(path)) continue;
+            const LanguageDef *lang = d_.languageOf(path);
+            bool source = lang && (lang->role == "cCompiler" || lang->role == "cppCompiler" || d_.assembly(*lang));
+            if (!source && t_->emulated && endsWith(name, ".cmd")) {
+                std::string text;
+                source = cx_.fs.read(path, text) && (text.find("MEMORY") != std::string::npos || text.find("SECTIONS") != std::string::npos);
+            }
+            if (!source) continue;
+            const std::string rel = forward(relative(p_.folder, path));
+            if (excluded(p_.exclude, rel) || leftOut(rel) || excluded(debug.excludeFromBuild, rel) || excluded(release.excludeFromBuild, rel)) continue;
+            found.push_back(rel);
+        }
+    }
+    if (found.empty()) return;
+    const size_t shown = found.size() > 4 ? 3 : found.size();
+    std::string names;
+    for (size_t i = 0; i < shown; ++i) names += (i == 0 ? "" : i + 1 == found.size() ? " and " : ", ") + found[i];
+    if (shown < found.size()) {
+        char more[32];
+        std::snprintf(more, sizeof more, " and %u more", static_cast<unsigned>(found.size() - shown));
+        names += more;
+    }
+    if (found.size() == 1)
+        warn(names + " is in the project's folder and no group takes it, so it is not built - add it to a group (Add to Project)");
+    else
+        warn(names + " are in the project's folders and no group takes them, so they are not built - add them to a group (Add to Project)");
 }
 
 // ---- the build ----
@@ -662,6 +788,16 @@ Plan Planner::run() {
                 projectCmds_.push_back(f.path);
             continue;
         }
+        // **A library among the project's files goes to the linker** (1.21, the user, 2026-12-23: ".cmd and .asm
+        // inside a .c project or .cpp project, would be acceptable to all of the options other than shalimar", "along
+        // with a .lib file going directly to linker"): whatever compiler is selected - its objects are the link's, as a
+        // CCS project's .lib is (ccs3.cpp). A group could hold one, and the link never took it. A Shalimar build as before.
+        if (linkable(f.path)) {
+            if (namesShalimar(f.group)) continue;
+            if (f.missing) { error("the build names " + f.relative + ", and it is not there: put it back, or take it out of the group " + f.group, f.path); continue; }
+            addOnce(projectLibs_, f.path);
+            continue;
+        }
         const LanguageDef *lang = d_.languageOf(f.path);
         if (!lang) continue;                      // a group can hold anything: notes, a Makefile
         if (f.missing) { error("the build names " + f.relative + ", and it is not there: put it back, or take it out of the group " + f.group, f.path); continue; }
@@ -672,6 +808,7 @@ Plan Planner::run() {
         s.language = lang;
         sources.push_back(s);
     }
+    if (r_.action != CompileFile) unlisted(all, never);
     if (r_.action == CompileFile) {
         std::string single = tidy(r_.file);
         const LanguageDef *lang = d_.languageOf(single);
@@ -717,6 +854,12 @@ Plan Planner::run() {
         for (size_t i = 0; i < sources.size(); ++i) if (d_.compiledAsOne(*sources[i].language)) unit.push_back(i);
     std::string unitLanguage = unit.empty() ? std::string() : sources[unit[0]].language->name;
     bool asUnit = unit.size() > 1;
+    if (!unit.empty()) projectLibs_.clear();       // a Shalimar program links as it did: no library of the project's files
+    else if (!projectLibs_.empty()) {
+        Words names;
+        for (size_t i = 0; i < projectLibs_.size(); ++i) names.push_back(forward(relative(p_.folder, projectLibs_[i])));
+        note(join(names, ", ") + (names.size() == 1 ? " is a library among the project's files: the link takes it" : " are libraries among the project's files: the link takes them"));
+    }
 
     bool native = r_.native;
     bool cross = !t_->host && !t_->emulated;       // another machine's target: only its assembly is written here
@@ -901,6 +1044,35 @@ Plan Planner::run() {
     return plan_;
 }
 
+// GRIDE's own library folders of the target, in toolchain.json's order: of the C runtime `crt` and of none ("" any)
+Words Planner::ownLibraryDirs(const std::string &crt) const {
+    Words dirs;
+    for (size_t i = 0; i < d_.libraries.size(); ++i) {
+        const LibraryDef &l = d_.libraries[i];
+        if (!same(l.target, t_->arch) || l.directory.empty() || (!crt.empty() && !l.crt.empty() && !same(l.crt, crt))) continue;
+        std::string dir = cx_.findLibraryDir(l);
+        if (!dir.empty()) addOnce(dirs, dir);
+    }
+    return dirs;
+}
+
+// an entry of the project's "libraries": the file the link is given (1.21, the user's report of 2026-12-23)
+std::string Planner::projectLibrary(const std::string &entry, const Words &gride, bool say) {
+    std::string name = trim(entry), own = inProject(name);
+    bool bare = name.find_first_of("\\/:") == std::string::npos && name.find("$(") == std::string::npos;
+    if (!bare || cx_.fs.isFile(own)) return own;
+    for (size_t i = 0; i < gride.size(); ++i) {
+        std::string there = combine(gride[i], name);
+        if (!cx_.fs.isFile(there)) continue;
+        if (say) note(name + " is GRIDE's, from " + gride[i] + " - it is not in the project's folder");
+        return there;
+    }
+    if (say) warn("the project's library " + name + " is not in its folder (" + p_.folder + ")" +
+                  (gride.empty() ? std::string(" and GRIDE has no library folder for ") + t_->arch : " or in GRIDE's library folders for " + t_->arch + " (" + join(gride, "; ") + ")") +
+                  " - the link is given " + own);
+    return own;
+}
+
 // ---- rule 5: the runtime and the libraries of a host link ----
 // The Windows C runtime is GRIDE's or Microsoft's. The settings say which; automatic is Microsoft's only where
 // Visual Studio is found and the link has cl's objects or a library that names Microsoft's runtime by
@@ -912,7 +1084,15 @@ bool Planner::hostLibraries(const std::vector<Source> &sources, const std::strin
     table_["LibDirFlags"] = dirs;
 
     Words libs = filled(c_.libs);
-    for (size_t i = 0; i < p_.libraries.size(); ++i) if (!trim(p_.libraries[i]).empty()) libs.push_back(inProject(trim(p_.libraries[i])));
+    // the project's "libraries", a bare name found in GRIDE's folders too (1.21) - below, in those of the C runtime the
+    // link takes. GRIDE's own library follows the runtime and does not choose it: here, where a library that names
+    // Microsoft's runtime is looked for, the project's folder alone, as before (msvc\shmrt.lib names libcmt, and a bare
+    // shmrt.lib found there turned a link of GRIDE's runtime into Microsoft's)
+    const size_t projectAt = libs.size();
+    Words named;
+    for (size_t i = 0; i < p_.libraries.size(); ++i) if (!trim(p_.libraries[i]).empty()) named.push_back(trim(p_.libraries[i]));
+    for (size_t i = 0; i < named.size(); ++i) libs.push_back(projectLibrary(named[i], Words(), false));
+    for (size_t i = 0; i < projectLibs_.size(); ++i) addOnce(libs, projectLibs_[i]);         // among its files (1.21)
     Words shared = filled(cx_.settings.libraries);
     for (size_t i = 0; i < shared.size(); ++i) addOnce(libs, shared[i]);
 
@@ -978,6 +1158,10 @@ bool Planner::hostLibraries(const std::vector<Source> &sources, const std::strin
         }
     }
     table_["CrtLibs"] = crtLibs;
+    // the project's bare names in GRIDE's folders of the C runtime in force: shmrt.lib is GRIDE's runtime's in
+    // lib\x86_64-windows and Microsoft's in lib\x86_64-windows\msvc (1.21)
+    const Words own = ownLibraryDirs(crt);
+    for (size_t i = 0; i < named.size(); ++i) libs[projectAt + i] = projectLibrary(named[i], own, true);
 
     // a Shalimar program takes its runtime library first: the one built for the C runtime in force
     if (!unit.empty()) {
@@ -1025,7 +1209,10 @@ bool Planner::emulatedLibraries(const std::string &unit) {
         addOnce(libs, l);
     }
     if (!runtimeNamed) { Words files = rts->filesFor(config_); if (!files.empty()) addOnce(libs, files[0]); }
-    for (size_t i = 0; i < p_.libraries.size(); ++i) if (!trim(p_.libraries[i]).empty()) addOnce(libs, inProject(trim(p_.libraries[i])));
+    // the project's "libraries": a bare name not in its folder is GRIDE's, from lib\tms6747, by its full path (1.21)
+    const Words own = ownLibraryDirs(std::string());
+    for (size_t i = 0; i < p_.libraries.size(); ++i) if (!trim(p_.libraries[i]).empty()) addOnce(libs, projectLibrary(p_.libraries[i], own, true));
+    for (size_t i = 0; i < projectLibs_.size(); ++i) addOnce(libs, projectLibs_[i]);         // among its files (1.21)
     if (!unit.empty()) {
         const LibraryDef *shm = d_.libraryWhen(t_->arch, unit);
         Words files = shm ? shm->filesFor(config_) : Words();
@@ -1108,6 +1295,7 @@ void Planner::link(const std::vector<Source> &sources, const Words &objects, con
     for (size_t i = 0; i < own.size(); ++i) addOnce(linkFlags, own[i]);
     table_["LinkFlags"] = linkFlags;
     if (t_->emulated ? !emulatedLibraries(unit) : !hostLibraries(sources, unit, *ld, step)) return;
+    for (size_t i = 0; i < projectLibs_.size(); ++i) addOnce(linkReads_, projectLibs_[i]);     // a library rebuilt links again
 
     bool ok;
     step = make("link", *ld, "link", std::string(), ok);

@@ -1604,6 +1604,99 @@ namespace Gride
             try { if (File::Exists(f)) File::Delete(f); } catch (Exception^) {}
         }
 
+        // **The libraries among the project's files** (compile 1.21, the user, 2026-12-23: ".cmd and .asm inside a .c
+        // project or .cpp project, would be acceptable to all of the options other than shalimar", "along with a .lib
+        // file going directly to linker"): a .lib, and a .a where the target is not Windows, of a group the build takes,
+        // linked whatever compiler is selected - as the block links it. A group could hold one, and the link never took
+        // it. A Shalimar build links as it did: none. A project read from CCS or Visual Studio gives its own.
+        List<String^>^ LibraryFiles()
+        {
+            List<String^>^ r = gcnew List<String^>();
+            if (project->IsImported || project->SourceFiles == nullptr) return r;
+            for each (String^ rel in project->SourceFiles)
+            {
+                String^ full = project->ResolvePath(rel);
+                String^ ext = Path::GetExtension(full)->ToLowerInvariant();
+                if (!project->IsBuilt(rel) || config->Excludes(full)) continue;
+                if (settings->IsShalimarExtension(ext)) return gcnew List<String^>();
+                bool lib = ext == ".lib" || (ext == ".a" && target->Kind != TargetKind::Windows);
+                if (!lib || !File::Exists(full) || String::Equals(ToolWords::ToolOfWord(project->ToolchainFor(full)), ToolIds::CompilerShalimar)) continue;
+                if (!r->Contains(full)) r->Add(full);
+            }
+            return r;
+        }
+
+        // whether an entry of the .pro (a name, or a pattern whose last part takes * and ?) takes a project-relative path
+        static bool EntryTakes(String^ entry, String^ rel)
+        {
+            String^ e = entry->Trim()->Replace(L'\\', L'/');
+            if (e->StartsWith("./")) e = e->Substring(2);
+            String^ re = "^" + System::Text::RegularExpressions::Regex::Escape(e)->Replace("\\*", "[^/]*")->Replace("\\?", "[^/]") + "$";
+            return System::Text::RegularExpressions::Regex::IsMatch(rel->Replace(L'\\', L'/'), re, System::Text::RegularExpressions::RegexOptions::IgnoreCase);
+        }
+
+        // **A source in the project's folders that no group takes** (compile 1.21, the user's case of 2026-12-23: b.c
+        // renamed b.cpp outside GRIDE under "Sources": ["*.c"] was left out of the build without a word, and the link
+        // missed its functions): a C, C++ or assembly file - on the C6747 a .cmd of MEMORY or SECTIONS - in a folder the
+        // project's own entries reach, that no group takes and nothing excludes; said once as a warning, in the block's
+        // words. Not a header, a library, the output or object folders, or a project read from CCS or Visual Studio.
+        String^ UnlistedSources()
+        {
+            if (!project->ByPattern || project->GroupEntries == nullptr) return String::Empty;
+            HashSet<String^>^ taken = gcnew HashSet<String^>(StringComparer::OrdinalIgnoreCase);
+            if (project->SourceFiles != nullptr) for each (String^ rel in project->SourceFiles) taken->Add(Path::GetFullPath(project->ResolvePath(rel)));
+            array<String^>^ never = gcnew array<String^>{ Path::GetFullPath(outDir)->TrimEnd(L'\\'), Path::GetFullPath(objDir)->TrimEnd(L'\\') };
+            List<String^>^ folders = gcnew List<String^>();
+            for each (KeyValuePair<String^, List<String^>^> g in project->GroupEntries)
+                for each (String^ e in g.Value)
+                {
+                    String^ entry = e->Replace(L'/', L'\\');
+                    int slash = entry->LastIndexOf(L'\\');
+                    String^ sub = slash < 0 ? String::Empty : entry->Substring(0, slash);
+                    if (sub->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) >= 0) continue;
+                    String^ folder;
+                    try { folder = Path::GetFullPath(Path::Combine(projectDir, sub))->TrimEnd(L'\\'); }
+                    catch (Exception^) { continue; }
+                    bool refused = false, there = false;
+                    for each (String^ n in never)
+                        if (String::Compare(folder, n, true) == 0 || folder->StartsWith(n + "\\", StringComparison::OrdinalIgnoreCase)) refused = true;
+                    for each (String^ d in folders) if (String::Compare(d, folder, true) == 0) there = true;
+                    if (!refused && !there) folders->Add(folder);
+                }
+            List<String^>^ found = gcnew List<String^>();
+            for each (String^ folder in folders)
+            {
+                array<String^>^ names;
+                try { names = Directory::GetFiles(folder); }
+                catch (Exception^) { continue; }
+                Array::Sort(names, StringComparer::OrdinalIgnoreCase);
+                for each (String^ f in names)
+                {
+                    String^ ext = Path::GetExtension(f)->ToLowerInvariant();
+                    if (taken->Contains(f) || TargetInfo::IsHeader(ext) || PathUtil::SamePath(f, project->FilePath)) continue;
+                    bool source = ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++" || TargetInfo::IsAssemblySource(ext);
+                    if (!source && TargetInfo::IsLinkerCommandFile(ext, target->Kind))
+                    {
+                        try { String^ text = File::ReadAllText(f); source = text->Contains("MEMORY") || text->Contains("SECTIONS"); }
+                        catch (Exception^) { }
+                    }
+                    if (!source || config->Excludes(f)) continue;
+                    bool dropped = false;
+                    if (project->Configurations != nullptr) for each (BuildConfiguration^ c in project->Configurations) if (c != nullptr && c->Excludes(f)) dropped = true;
+                    String^ rel = project->RelativePath(f)->Replace(L'\\', L'/');
+                    if (project->Exclude != nullptr) for each (String^ x in project->Exclude) if (EntryTakes(x, rel)) dropped = true;
+                    if (!dropped) found->Add(rel);
+                }
+            }
+            if (found->Count == 0) return String::Empty;
+            int shown = found->Count > 4 ? 3 : found->Count;
+            String^ names = String::Empty;
+            for (int i = 0; i < shown; ++i) names += gcnew String(i == 0 ? "" : i + 1 == found->Count ? " and " : ", ") + found[i];
+            if (shown < found->Count) names += " and " + (found->Count - shown).ToString() + " more";
+            return found->Count == 1 ? names + " is in the project's folder and no group takes it, so it is not built - add it to a group (Add to Project)"
+                                     : names + " are in the project's folders and no group takes them, so they are not built - add them to a group (Add to Project)";
+        }
+
         // Newest project header and the TMS linker command files.
         void ScanProjectFiles(DateTime% newestHeader, List<String^>^ cmdFiles)
         {
@@ -1692,12 +1785,24 @@ namespace Gride
                 }
             Dictionary<String^, String^>^ compilers = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
             int shalimarFiles = 0;
+            bool boundSaid = false;
             for each (String^ src in files)
             {
                 String^ ext = Path::GetExtension(src);
                 if (project->TakesCAsCpp(src, settings->TreatCAsCpp)) ext = ".cpp";      // Treat .c as .cpp: the C++ compiler's
                 String^ why;
                 String^ compilerId = TargetInfo::CompilerFor(ext, settings, project->ToolchainFor(src), why);
+                // a compiler of C alone named in a project a C++ file binds to cpp11 gives way to it, said once (compile 1.21,
+                // the user's rule: "if only one .cpp file exist in a project, you find yourself bound to use cpp11")
+                String^ named = ToolWords::ToolOfWord(project->ToolchainFor(src));
+                String^ cppFile = compilerId == nullptr && why->Length > 0 && String::Equals(named, ToolIds::CompilerC90) ? project->CppFile() : nullptr;
+                if (cppFile != nullptr && String::Equals(TargetInfo::CompilerFor(ext, settings), ToolIds::CompilerCpp11))
+                {
+                    compilerId = ToolIds::CompilerCpp11;
+                    String^ text = "c90 is selected, but " + Path::GetFileName(cppFile) + " is C++, so the whole project is compiled by cpp11, its .c files as C++";
+                    if (!boundSaid) Out(dry ? String::Format("{0,-13} {1}", "note", text) : "note: " + text);
+                    boundSaid = true;
+                }
                 if (compilerId == nullptr && why->Length > 0) { refusal = why; refusedFile = src; return nullptr; }   // the refusal
                 if (compilerId == nullptr && !TargetInfo::IsAssemblySource(ext)) continue;
                 if (config->Excludes(src)) continue;                 // excluded in this configuration (a CCS project's sourceEntries)
@@ -2104,6 +2209,8 @@ namespace Gride
             DateTime newestHeader;
             List<String^>^ cmdFiles = gcnew List<String^>();
             ScanProjectFiles(newestHeader, cmdFiles);
+            String^ unlisted = UnlistedSources();       // compile 1.21: a source no group takes, said once
+            if (unlisted->Length > 0) AddMessage("warning", unlisted, nullptr, 0);
 
             String^ refusal;
             String^ refused;
@@ -2288,21 +2395,57 @@ namespace Gride
             bool runtimeNamed = false;
             List<String^>^ named = gcnew List<String^>(project->Libraries);
             named->AddRange(config->LibrariesHere);
+            int projectNamed = named->Count;                                     // the project's own, before the shared ones
             if (target->Host) named->AddRange(settings->SharedLibraries);      // the shared libraries, on every host link
-            for each (String^ l in named)
+            List<String^>^ own = nullptr;
+            for (int i = 0; i < named->Count; i++)
             {
+                String^ l = named[i];
                 if (String::IsNullOrWhiteSpace(l)) continue;
                 String^ lp = names->Expand(l->Trim());
                 if (runtime != nullptr && rl != nullptr && (rl->IsAlias(lp) || IsTiRuntimeName(lp))) { lp = runtime; runtimeNamed = true; }
                 else if (lp->IndexOf(L'\\') >= 0 || lp->IndexOf(L'/') >= 0 || File::Exists(Path::Combine(projectDir, lp)))
                     lp = PathUtil::Resolve(projectDir, lp);
+                else if (i < projectNamed && l->IndexOf("$(") < 0 && lp->IndexOf(L':') < 0)
+                {
+                    // **A bare name of the project's not in its folder is GRIDE's, from its own library folders**
+                    // (compile 1.21, the user's report of 2026-12-23: "In 1.10.45, I'd to give the project the
+                    // complete/absolute library path of GRIDE/lib"): by its full path, from the folders toolchain.json
+                    // names for the target's libraries (of the C runtime in force on Windows). Found nowhere, the name
+                    // goes to the linker as before - its own search path may hold it (kernel32.lib through LIB) - and
+                    // where it was looked for is said.
+                    if (own == nullptr) own = OwnLibraryDirs();
+                    String^ there = nullptr;
+                    for each (String^ d in own) if (File::Exists(Path::Combine(d, lp))) { there = Path::Combine(d, lp); break; }
+                    if (there != nullptr) Out(String::Format("[{0} is GRIDE's, from {1} - it is not in the project's folder]", lp, Path::GetDirectoryName(there)));
+                    else Out(String::Format("[{0} is not in the project's folder ({1}) or in GRIDE's library folders for {2} ({3}) - {4} looks for it on its own search path]",
+                                            lp, projectDir, target->Arch, own->Count == 0 ? "none" : String::Join("; ", own), linker->DisplayName));
+                    if (there != nullptr) lp = there;
+                }
                 if (!libs->Contains(lp)) libs->Add(lp);
             }
+            // a library among the files the project builds (compile 1.21), after its own named ones
+            for each (String^ l in LibraryFiles()) if (!libs->Contains(l)) libs->Add(l);
             // added once: here, or through the linker's own {runtime}
             bool argsUseRuntime = linker->Arguments->IndexOf("{runtime}", StringComparison::OrdinalIgnoreCase) >= 0 ||
                                   linker->Arguments->IndexOf("$(Runtime)", StringComparison::OrdinalIgnoreCase) >= 0;
             if (runtime != nullptr && !runtimeNamed && !argsUseRuntime) libs->Add(runtime);
             return libs;
+        }
+
+        // GRIDE's own library folders of the target, in toolchain.json's order: on Windows those of the C runtime in force
+        // and of none (compile 1.21)
+        List<String^>^ OwnLibraryDirs()
+        {
+            List<String^>^ dirs = gcnew List<String^>();
+            for each (LibraryEntry^ l in ToolchainFile::Current->Libraries)
+            {
+                if (!String::Equals(l->Target, target->Arch, StringComparison::OrdinalIgnoreCase) || String::IsNullOrEmpty(l->Directory)) continue;
+                if (!String::IsNullOrEmpty(crtChosen) && !String::IsNullOrEmpty(l->Crt) && !String::Equals(l->Crt, crtChosen, StringComparison::OrdinalIgnoreCase)) continue;
+                String^ dir = IdeSettingsPaths::FindLibraryDir(l);
+                if (dir != nullptr && Path::IsPathRooted(dir) && !dirs->Contains(dir)) dirs->Add(dir);
+            }
+            return dirs;
         }
 
         // TI's names for the C runtime (toolchain.json's ccs.tiRuntime: libc.a, rts6740_elf_eh.lib, rts6740_elf.lib)

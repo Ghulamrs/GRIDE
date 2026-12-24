@@ -1239,8 +1239,11 @@ bool Project::moveToGroup(const std::string& rel, const std::string& group) {
 
 ToolchainKind toolchainOf(const Toolchain& tool, const Part& part) {
 
-    if (part.toolchain != ToolAuto) return part.toolchain;
-    return resolve(tool, part.lang);
+    const ToolchainKind kind = part.toolchain != ToolAuto ? part.toolchain : resolve(tool, part.lang);
+    // c90 selected for C++ - a project one C++ file binds to cpp11 (compile 1.21, the user: "if only one .cpp file exist
+    // in a project, you find yourself bound to use cpp11"): cpp11 compiles the part, its .c files as C++
+    if (kind == ToolCc1 && part.lang == LangCpp) return ToolCxx1;
+    return kind;
 }
 
 ToolchainKind Project::toolchainFor(const std::string& group) const {
@@ -1306,8 +1309,12 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
                     here = path::relativeTo(ccsNow->sources[s], root_) == group.files[f] || withSlashes(ccsNow->sources[s]) == group.files[f];
                 if (!here) continue;
             }
-            // Treat .c as .cpp: the C++ compiler's, with -xc++ - not a file its group or the project gives to c90 by name
-            if (lang == LangC && cAsCpp && group.toolchain != ToolCc1 && toolchain_ != ToolCc1) lang = LangCpp;
+            // Treat .c as .cpp: the C++ compiler's, with -xc++ - in a CCS project not a file its group or the project gives
+            // to c90 by name. Elsewhere one C++ file binds the whole project to cpp11, c90 named or not, and cpp11 named
+            // takes every .c as C++, in a project of .c files alone too (compile 1.21, the user's decision of 2026-12-23:
+            // the compiler the user selects wins)
+            const bool namesCpp11 = !ccs_ && (group.toolchain == ToolCxx1 || (group.toolchain == ToolAuto && toolchain_ == ToolCxx1));
+            if (lang == LangC && (namesCpp11 || (cAsCpp && (!ccs_ || (group.toolchain != ToolCc1 && toolchain_ != ToolCc1))))) lang = LangCpp;
             if (lang == LangShalimar) sawShalimar = true; else sawOther = true;
             std::string full = absolute(group.files[f]);
             if (!path::exists(full)) gone.push_back(group.files[f]);

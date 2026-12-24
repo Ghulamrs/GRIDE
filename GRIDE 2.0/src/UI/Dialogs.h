@@ -507,7 +507,7 @@ namespace Gride
         property LanguageKind Language;
         [Category("General"), Description("Target platform: Windows (MASM/LINK), Linux, macOS, or TMS6747 DSP (ASM6x/LNK6x/RTS6747).")]
         property TargetKind Target;
-        [Category("General"), Description("The .pro's toolchain word: auto (each file's own compiler), c90, cpp11 or shalimar (cc1, cxx1 and shc are the same). A compiler named for a file it does not take refuses the build.")]
+        [Category("General"), Description("The .pro's toolchain word: auto (each file's own compiler), c90, cpp11 or shalimar (cc1, cxx1 and shc are the same). cpp11 compiles every .c file as C++; one C++ file makes the whole project cpp11's, c90 named or not. A compiler named for a file it does not take otherwise refuses the build.")]
         property String^ Toolchain;
         [Category("General"), Description("The .pro's emulateOnly (TMS6747): the build stops at the assembly, which vm6747 runs - no asm6x, no lnk6x, no .out.")]
         property bool EmulateOnly;

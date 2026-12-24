@@ -921,6 +921,21 @@ namespace Gride { namespace Model {
             return shalimar ? Language::Shalimar : Language::C90;
         }
 
+        // the first file of the folders that makes the project C++, by the rule above; nullptr in a C project - the
+        // file a build names where c90 selected gives way to cpp11 (compile 1.21)
+        static String^ CppFileOf(List<ProjectFolder^>^ folders)
+        {
+            if (folders == nullptr) return nullptr;
+            for each (ProjectFolder^ f in folders)
+                for each (String^ rel in f->Files)
+                {
+                    List<String^>^ one = gcnew List<String^>();
+                    one->Add(rel);
+                    if (MakesCpp(one)) return rel;
+                }
+            return nullptr;
+        }
+
         void Save()
         {
             if (IsReadOnly) return;

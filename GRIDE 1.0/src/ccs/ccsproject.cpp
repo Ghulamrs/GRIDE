@@ -461,6 +461,14 @@ void mapConfig(const XmlNode& toolChain, const std::vector<Stored>& compiler,
         const std::string flag = defs.spell(t, o.value, o.items);
         if (t == "linkerID.HEAP_SIZE") { out.link.heap = unquoted(o.value); out.mapped.push_back(flag + " -> lnk6x " + flag); }
         else if (t == "linkerID.STACK_SIZE") { out.link.stack = unquoted(o.value); out.mapped.push_back(flag + " -> lnk6x " + flag); }
+        // --define=NAME[=VALUE] is lnk6x's too (1.6), for the command file's preprocessor: CCS gives an OMAP-L137 /
+        // OMAP-L138 project --define=DSP_CORE=1, and its OMAPL137.cmd keeps the DSP's own memory under #ifdef DSP_CORE.
+        // It was listed as not supported and left out of the link (2026-12-23). A list in CCS 7.4, one string in 5.5.
+        else if (t == "linkerID.DEFINE") {
+            for (size_t k = 0; k < o.items.size(); ++k) if (!unquoted(o.items[k]).empty()) addUnique(out.link.defines, unquoted(o.items[k]));
+            if (o.items.empty() && !unquoted(o.value).empty()) addUnique(out.link.defines, unquoted(o.value));
+            out.mapped.push_back(flag + " -> lnk6x " + flag);
+        }
         else if (t == "linkerID.SEARCH_PATH") {
             std::vector<std::string> dropped;
             for (size_t k = 0; k < o.items.size(); ++k) {
@@ -584,11 +592,15 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     options.clear(); ccsproject.find("deviceEndianness", options);
     if (!options.empty()) endianness = options[0]->attribute("value");
 
-    // Only the C674x: the C6747 is what cpp11, c90, asm6x, lnk6x and vm6747 are built for.
+    // Only the C674x: the C6747 is what cpp11, c90, asm6x, lnk6x and vm6747 are built for. A C6000 device is one by
+    // its name, or by the core every configuration read stores (the user, 2026-12-23: an OMAP-L137 / OMAP-L138
+    // project was refused; CCS names it "TMS320C67XX.OMAPL137", its DSP is a C674x and it stores -mv6740) - so the
+    // refusal of a C6000 device named otherwise waits for the configurations, below.
+    std::string otherDevice;
     if (out.family != "C6000" || out.device.find("C674") == std::string::npos) {
-        error = out.name + " is for " + (out.device.empty() ? "an unnamed device" : out.device) +
-                (out.family.empty() ? "" : " (" + out.family + ")") + ", and GRIDE builds only C6000 C674x/C6747 projects";
-        return false;
+        otherDevice = out.name + " is for " + (out.device.empty() ? "an unnamed device" : out.device) +
+                      (out.family.empty() ? "" : " (" + out.family + ")") + ", and GRIDE builds only C6000 C674x/C6747 projects";
+        if (out.family != "C6000") { error = otherDevice; return false; }
     }
     if (!out.elf) { error = out.name + " builds COFF, and GRIDE's C6000 toolchain makes ELF only"; return false; }
     if (endianness == "big") { error = out.name + " is big-endian, and GRIDE's C6000 toolchain is little-endian only"; return false; }
@@ -688,11 +700,13 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
         const XmlNode* linkerTool = toolNamed(toolChain, ".linker");
         std::vector<Stored> compiler = compilerTool ? optionsOf(*compilerTool) : std::vector<Stored>();
         std::vector<Stored> linker = linkerTool ? optionsOf(*linkerTool) : std::vector<Stored>();
-        if (const Stored* silicon = stored(compiler, "compilerID.SILICON_VERSION"))
-            if (silicon->value != "6740") {
-                error = out.name + " (" + config.name + ") is built for -mv" + silicon->value + ", and GRIDE's C6000 toolchain is the C674x's (-mv6740)";
-                return false;
-            }
+        const Stored* silicon = stored(compiler, "compilerID.SILICON_VERSION");
+        if (silicon && silicon->value != "6740") {
+            error = out.name + " (" + config.name + ") is built for -mv" + silicon->value + ", and GRIDE's C6000 toolchain is the C674x's (-mv6740)";
+            return false;
+        }
+        // a device not named for the C674x, and a configuration that does not say 6740 itself: the device's refusal
+        if (!silicon && !otherDevice.empty()) { error = otherDevice; return false; }
         if (const Stored* abi = stored(compiler, "compilerID.ABI"))
             if (enumSuffix(std::string(), abi->value) == "coffabi") { error = out.name + " (" + config.name + ") uses the COFF ABI, and GRIDE's C6000 toolchain makes ELF only"; return false; }
         if (const Stored* big = stored(compiler, "compilerID.BIG_ENDIAN"))

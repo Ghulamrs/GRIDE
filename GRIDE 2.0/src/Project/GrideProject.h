@@ -340,13 +340,30 @@ namespace Gride
         // "Treat .c as .cpp": a .c file of a C++ project is a C++ source where the project or Options (`option`) says so
         bool TakesCAsCpp(String^ path, bool option)
         {
+            if (String::IsNullOrEmpty(path) || !String::Equals(Path::GetExtension(path), ".c", StringComparison::OrdinalIgnoreCase)) return false;
             // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++;
-            // not a CCS project, which is compiled as CCS compiles it - its .c files C unless its --cpp_default says C++
-            const bool cppFiles = !IsCcs && !IsCcs3 && SourceFiles != nullptr && MakesCpp(SourceFiles);
-            if (!(CAsCpp || option || cppFiles) || (LanguageValue != LanguageKind::Cpp11 && !cppFiles) || String::IsNullOrEmpty(path) ||
-                !String::Equals(Path::GetExtension(path), ".c", StringComparison::OrdinalIgnoreCase)) return false;
+            // not a CCS project, which is compiled as CCS compiles it - its .c files C unless its --cpp_default says C++.
+            // Since compile 1.21 (the user's decision of 2026-12-23) whatever is selected: a group or the project naming c90
+            // no longer keeps them C, and cpp11 named takes every .c as C++, in a project of .c files alone too - it was
+            // refused, "cpp11 compiles C++, not C". The compiler the user selects wins.
+            if (!IsCcs && !IsCcs3 && SourceFiles != nullptr && MakesCpp(SourceFiles)) return true;
+            String^ named = ToolWords::ToolOfWord(ToolchainFor(path));
+            if (!IsCcs && !IsCcs3 && String::Equals(named, ToolIds::CompilerCpp11)) return true;
+            if (!(CAsCpp || option) || LanguageValue != LanguageKind::Cpp11) return false;
             // a file its group, or the project, gives to c90 by name is C
-            return !String::Equals(ToolWords::ToolOfWord(ToolchainFor(path)), ToolIds::CompilerC90);
+            return !String::Equals(named, ToolIds::CompilerC90);
+        }
+        // the first of the project's files that makes it C++ (MakesCpp), else nullptr; not a CCS project's
+        String^ CppFile()
+        {
+            if (IsCcs || IsCcs3 || SourceFiles == nullptr) return nullptr;
+            for each (String^ f in SourceFiles)
+            {
+                List<String^>^ one = gcnew List<String^>();
+                one->Add(f);
+                if (MakesCpp(one)) return f;
+            }
+            return nullptr;
         }
         property VsInfo^ Vs;                                   // a Visual Studio project's reading and report (R08), or nullptr
         // the .pro's "paths": NAME -> value, which its lists use as $(NAME); kept in the file as it is, null when it has none

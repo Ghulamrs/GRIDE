@@ -15,6 +15,11 @@ It copies the tools of -Bin into a folder of its own, puts the candidate among t
   the suites side by side, -Parallel at a time, each with a TEMP of its own:
              own (cpp11: conformance on Windows; c90: run-c90), own-c6747 (cpp11), examples, rts6x, grt-complete,
              grt-conformance, volatile (cpp11), random (seeds 1 to -Seeds against cl's output, this compiler's builds)
+  speed      after the suites, one at a time: the programs the candidate makes (speed: toolchain\Compilers\speed\loss.ps1 -
+             cycles on the C6747, time beside cl on Windows) and its own time to compile (compile-time: compile-time.ps1 -
+             processor time beside cl's), each held against its baseline there. Slower than the baseline by more than
+             the tolerance, in two measurements, fails the gate; a version meant to be the new mark is accepted with
+             the two scripts' -Accept. Run them alone (-Only speed,compile-time) where the machine was busy.
 A program the antivirus holds is said and is not a failure of the compiler; run that suite again.
 The result: gate-results\<compiler>-<version>.json - version, hash, date, and each check's verdict and last words.
 Exit 0 when everything passed, 1 when not, 2 when it could not run.
@@ -213,4 +218,17 @@ if ($bash -and (Get-Command node.exe -ErrorAction SilentlyContinue)) {
     }
 } elseif (Wanted 'random') { Note 'random' $false 0 'Git Bash or node is not here: the random check was not run' }
 Run-All $jobs $Parallel
+
+# ---- speed, after the suites and one at a time: what the candidate's programs take to run and what it takes to compile,
+# held against the baselines kept in toolchain\Compilers\speed. A loss is a failure of the gate (the user, 2026-12-23:
+# "more focus on speed loss checking")
+$slow = { param($out, $ok)
+    $lost = @($out | Where-Object { $_ -cmatch 'SLOWER' })
+    $said = "$($out | Where-Object { $_ -match '\d' } | Select-Object -Last 1)".Trim()
+    $ok, $(if ($lost) { "$said - $($lost[0].Trim())" } else { $said }) }
+$speed = Join-Path $root 'toolchain\Compilers\speed'
+if (Test-Path (Join-Path $speed 'loss.ps1')) {
+    Run-All @(@{ name = 'speed'; run = (Script 'toolchain\Compilers\speed\loss.ps1' "-Bin $(Q $tools) -Compiler $Compiler -Out (Join-Path `$env:TEMP 'out')"); judge = $slow },
+              @{ name = 'compile-time'; run = (Script 'toolchain\Compilers\speed\compile-time.ps1' "-Bin $(Q $tools) -Compiler $Compiler -Out (Join-Path `$env:TEMP 'out')"); judge = $slow }) 1
+}
 Finish

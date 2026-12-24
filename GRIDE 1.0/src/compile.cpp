@@ -1119,8 +1119,9 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     for (size_t i = 0; i < sources.size(); ++i)
         objects.push_back(sources[i].substr(0, sources[i].size() - 2) + ".obj");
     // A CCS project's own assembly (a vectors.asm): each assembled where it is, its object put here beside the others,
-    // as Black and Grey do it - never beside the source, in the CCS folder.
-    const std::vector<std::string>& own = tool.tiLink.assembly;
+    // as Black and Grey do it - never beside the source, in the CCS folder. A .pro's the same (compile 1.21).
+    std::vector<std::string> own = tool.tiLink.assembly;
+    own.insert(own.end(), tool.ownAssembly.begin(), tool.ownAssembly.end());
     for (size_t i = 0; i < own.size(); ++i) {
         std::string leaf = path::filename(own[i]);
         size_t dot = leaf.find_last_of('.');
@@ -1205,7 +1206,8 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     // and initialisation model, as .cproject says them (ccs/ccsproject.h); GRIDE's own flat memory map otherwise.
     const TiLink& given = tool.tiLink;
     std::string cmdfile = path::join(dir, "ti-link.cmd");
-    if (!given.given || given.cmdFiles.empty()) {
+    // a .pro's own command file (compile 1.21) is in cmdFiles with "given" false: linked as the block links it
+    if (given.cmdFiles.empty()) {
         if (std::FILE* f = std::fopen(cmdfile.c_str(), "wb")) { std::fputs(tiLinkCmd().c_str(), f); std::fclose(f); }
     }
     // the exception-handling build of TI's runtime where there is one (CCS
@@ -1227,13 +1229,15 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
         result.output += left + "\n";
         if (sink) sink(context, left);
     }
-    if (given.given && !given.cmdFiles.empty()) {
+    if (!given.cmdFiles.empty()) {
         for (size_t i = 0; i < given.cmdFiles.size(); ++i) link += " " + q(given.cmdFiles[i]);
     } else {
         link += " " + q(cmdfile);
     }
     if (given.given && !given.heap.empty()) link += " --heap_size=" + given.heap;
     if (given.given && !given.stack.empty()) link += " --stack_size=" + given.stack;
+    // the project's names for its command files' #ifdef (CCS's OMAPL137.cmd: DSP_CORE)
+    for (size_t i = 0; given.given && i < given.defines.size(); ++i) link += " " + q("--define=" + given.defines[i]);
     if (given.given && given.romModel == 1) link += " --rom_model";
     if (given.given && given.romModel == 0) link += " --ram_model";
     // TI's linker takes c_int00 from the library only under --rom_model, the model CCS defaults to.
@@ -1293,7 +1297,7 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     }
     link += " -o " + q(out);
     tell("$ lnk6x " + std::to_string(objects.size()) + " objects, " + (shmPacked ? shmLib + ", " : std::string()) + rts + ownLibs +
-                    (given.given && !given.cmdFiles.empty() ? ", " + path::filename(given.cmdFiles[0]) : std::string()) +
+                    (!given.cmdFiles.empty() ? ", " + path::filename(given.cmdFiles[0]) : std::string()) +
                     " -o " + path::filename(out));
     if (runCaptured(link, result.output, sink, context) != 0) {
         result.ok = false;
@@ -1438,7 +1442,8 @@ Built buildPartsOnce(const Toolchain& tool, const std::vector<Part>& parts,
     // but for a Windows program of the three, which is linked here with the runtime chosen for it.
     if (parts.size() == 1) {
         ToolchainKind only = toolchainOf(tool, parts[0]);
-        if ((tool.libraries.empty() || isEmulated(arch) || only == ToolShc) && !linkedHere(only, arch))
+        // a .pro's own assembly is assembled for the link here on Windows (compile 1.21)
+        if ((tool.libraries.empty() || isEmulated(arch) || only == ToolShc) && (tool.ownAssembly.empty() || isEmulated(arch)) && !linkedHere(only, arch))
             return buildTargetOnce(tool, only, parts[0].sources, parts[0].lang, arch, config,
                                    program, sink, context);
     }
@@ -1531,6 +1536,29 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
             if (toolchainOf(tool, parts[i]) == ToolShc) result.shalimar = true;
         makeTiProgram(result, tool, program, config, sink, context);
         return result;
+    }
+
+    // **A .pro's own assembly, whatever compiler is selected** (compile 1.21, the user: ".cmd and .asm inside a .c
+    // project or .cpp project, would be acceptable to all of the options other than shalimar"): GRIDE's masm - or the
+    // assembler named under Tools - makes each .asm an object for this link, as the block plans it. It was left out.
+    if (arch == "x86_64-windows" && !tool.ownAssembly.empty()) {
+        const std::string as = settings::assembler().empty() ? path::besideProgram("masm.exe") : settings::assembler();
+        const bool ml64 = path::lower(path::filename(as)).compare(0, 4, "ml64") == 0;
+        for (size_t i = 0; i < tool.ownAssembly.size(); ++i) {
+            const std::string leaf = path::filename(tool.ownAssembly[i]);
+            const size_t dot = leaf.find_last_of('.');
+            std::string obj = path::join(objects, (dot == std::string::npos ? leaf : leaf.substr(0, dot)) + ".obj");
+            if (std::find(made.begin(), made.end(), obj) != made.end()) obj = path::join(objects, leaf + ".obj");   // main.c and main.asm: both kept
+            const std::string command = ml64 ? q(as) + " /nologo /c /Fo" + q(obj) + " " + q(tool.ownAssembly[i])
+                                             : q(as) + " -t x64 " + q(tool.ownAssembly[i]) + " -o " + q(obj);
+            if (sink) sink(context, "$ " + path::filename(as) + " " + leaf);
+            if (runCaptured(command, result.output, sink, context) != 0) {
+                say(path::filename(as) + " refused " + leaf + " - see its messages above");
+                path::removeTree(objects);
+                return result;
+            }
+            made.push_back(obj);
+        }
     }
 
     std::string crt;

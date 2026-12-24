@@ -8,8 +8,10 @@
   refused.
 
     .\speed.ps1 [-Bin <toolchain>] [-Old <an earlier toolchain>] [-Rounds 5] [-Out <folder>]
-  Writes speed.tsv (target, source, build, program, checksum, time) and prints the two tables, a ratio to the reference
-  in each cell: cl /O1 or /O2 on Windows, cl6x 8.2.2 -O1 or -O2 on the C6747. Under 1 is faster than the reference.
+  Writes speed.tsv (target, source, build, program, checksum, time, median) and prints the two tables, a ratio to the
+  reference in each cell: cl /O1 or /O2 on Windows, cl6x 8.2.2 -O1 or -O2 on the C6747. Under 1 is faster than the
+  reference. median is the middle one of the -Rounds runs' times where time is the least of them (on the C6747 the two
+  are the same cycles): the least can be one lucky run in forty, so loss.ps1 holds a compiler to the median.
 #>
 param([string]$Bin = "", [string]$Old = "", [int]$Rounds = 5, [string]$Out = (Join-Path $env:TEMP 'gride-speed'))
 $ErrorActionPreference = 'Stop'
@@ -50,7 +52,7 @@ foreach ($b in $builds) {
     $i++; $o = Join-Path $Out "w$i.exe"
     if ($b.ms) { [void](Exe $vc.FullName (@('/nologo', '/MT', '/w') + $b.a + $clArgs + @($b.src, "/Fo$Out\w$i.obj", "/Fe$o") + $clLink)) }
     else { [void](Exe $b.exe (@('-nologo') + $b.a + @($b.src, '-o', $o))) }
-    $win += @{ b = $b; o = $o; best = [ordered]@{}; sum = @{} }
+    $win += @{ b = $b; o = $o; best = [ordered]@{}; sum = @{}; all = @{} }
 }
 for ($r = 0; $r -lt $Rounds; $r++) {
     foreach ($w in $win) {
@@ -58,10 +60,12 @@ for ($r = 0; $r -lt $Rounds; $r++) {
             $k, $s, $t = $line -split ' '
             if ($w.sum[$k] -and $w.sum[$k] -ne $s) { throw "$($w.b.name): $k answers $s, then $($w.sum[$k])" }
             $w.sum[$k] = $s; if (-not $w.best.Contains($k) -or [double]$t -lt $w.best[$k]) { $w.best[$k] = [double]$t }
+            if (-not $w.all[$k]) { $w.all[$k] = @() }; $w.all[$k] += [double]$t
         }
     }
 }
-foreach ($w in $win) { foreach ($k in $w.best.Keys) { [void]$rows.Add([pscustomobject]@{ target = 'windows'; source = [IO.Path]::GetFileName($w.b.src); build = $w.b.name; program = $k; checksum = $w.sum[$k]; time = $w.best[$k] }) } }
+function Middle($times) { $s = @($times | Sort-Object); $n = $s.Count; if ($n % 2) { $s[[int](($n - 1) / 2)] } else { ($s[[int]($n / 2) - 1] + $s[[int]($n / 2)]) / 2 } }
+foreach ($w in $win) { foreach ($k in $w.best.Keys) { [void]$rows.Add([pscustomobject]@{ target = 'windows'; source = [IO.Path]::GetFileName($w.b.src); build = $w.b.name; program = $k; checksum = $w.sum[$k]; time = $w.best[$k]; median = (Middle $w.all[$k]) }) } }
 
 # the C6747: GRIDE's programs linked by GRIDE, TI's by TI's linker with TI's own library
 $cmd = Join-Path $Out 'link.cmd'
@@ -80,7 +84,7 @@ foreach ($b in $builds | Where-Object { -not $_.ms }) {
     $lines = @(& { $ErrorActionPreference = 'Continue'; & (Join-Path $Bin 'sim6747.exe') --run $o 2>&1 } | ForEach-Object { "$_" } | Where-Object { $_ -match '^\w+ \d+ [\d.]+$' })
     if (-not $lines.Count) { throw "$($b.name): $o printed nothing" }
     foreach ($line in $lines) { $k, $s, $t = $line -split ' '
-        [void]$rows.Add([pscustomobject]@{ target = 'c6747'; source = [IO.Path]::GetFileName($b.src); build = $b.name; program = $k; checksum = $s; time = [double]$t }) }
+        [void]$rows.Add([pscustomobject]@{ target = 'c6747'; source = [IO.Path]::GetFileName($b.src); build = $b.name; program = $k; checksum = $s; time = [double]$t; median = [double]$t }) }
 }
 $rows | Export-Csv (Join-Path $Out 'speed.tsv') -Delimiter "`t" -NoTypeInformation -Encoding UTF8
 

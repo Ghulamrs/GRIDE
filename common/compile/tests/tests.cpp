@@ -426,9 +426,21 @@ void testEntries() {
 
     // a file renamed
     Project n = projectOf(fs, text);
-    check(renameFile(n, fs, "C:\\p\\sample.cpp", "C:\\p\\input\\first.cpp"), "rename: a named file");
+    check(renameFile(n, fs, defs, "C:\\p\\sample.cpp", "C:\\p\\input\\first.cpp", note), "rename: a named file");
     equal(entriesOf(n, "Input"), "input/first.cpp", "rename: its entry follows");
-    check(!renameFile(n, fs, "C:\\p\\util.cpp", "C:\\p\\tools.cpp"), "rename: a file a pattern gives needs nothing written");
+    check(!renameFile(n, fs, defs, "C:\\p\\util.cpp", "C:\\p\\tools.cpp", note), "rename: a file a pattern gives needs nothing written");
+    // 1.21 (the user's report of 2026-12-23): b.c renamed b.cpp under *.c - no pattern takes the new name, and the
+    // project lost the file, its one C++ file; its group takes it as Add to Project writes it
+    Fake fr;
+    fr.put("C:\\p\\a.c"); fr.put("C:\\p\\c.c"); fr.put("C:\\p\\b.cpp");
+    Project rc = projectOf(fr, "{\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"*.h\"]}}");
+    note.clear();
+    check(renameFile(rc, fr, defs, "C:\\p\\b.c", "C:\\p\\b.cpp", note), "rename: a file renamed out of its pattern's reach is written");
+    equal(entriesOf(rc, "Sources") + " / " + filesOf(resolveFiles(rc, fr, neverMatched(rc)), "Sources"), "*.c|*.cpp / a.c c.c b.cpp", "rename: its group takes the new name, and the build has it");
+    Project rs = projectOf(fr, "{\"groups\":{\"Sources\":[\"*.c\",\"*.cpp\"]}}");
+    check(!renameFile(rs, fr, defs, "C:\\p\\b.c", "C:\\p\\b.cpp", note), "rename: where another pattern takes the new name, nothing is written");
+    Project rx = projectOf(fr, "{\"groups\":{\"Sources\":[\"*.c\"]},\"exclude\":[\"b.c\"]}");
+    check(!renameFile(rx, fr, defs, "C:\\p\\b.c", "C:\\p\\b.cpp", note), "rename: a file excluded before stays out");
 
     // a language compiled as one run: the group's first file keeps its name in front of the pattern
     Fake fu;
@@ -532,6 +544,10 @@ void testEntriesHeld() {
     check(compact.changed && words(compact.entries.groups[0].entries) == "*.c", "workspace: names as patterns");
     EntriesChange moved = w.renamed("C:\\w\\demo.pro", names, "C:\\w\\util.c", "C:\\w\\tools.c");
     check(moved.changed && words(moved.entries.groups[0].entries) == "main.c|tools.c", "workspace: a renamed file's entry follows");
+    // 1.21: as Black and Grey rename a file - on disk first, then the entries - b.c to b.cpp under *.c stays in the project
+    b.fs.put("C:\\w\\b.cpp");
+    EntriesChange out = w.renamed("C:\\w\\demo.pro", held, "C:\\w\\b.c", "C:\\w\\b.cpp");
+    check(out.changed && words(out.entries.groups[0].entries) == "*.c|*.cpp", "workspace: a file renamed out of its pattern's reach keeps its group: " + words(out.entries.groups[0].entries));
 }
 
 // One compiler to a project (1.12): a project with a C++ file in it compiles its .c files as C++, where the C++
@@ -563,13 +579,322 @@ void testOneCompiler() {
     check(h.runnable() && !h.steps.empty() && h.steps[0].tool == "cxx" && h.steps[0].why.find("b.hpp") != std::string::npos,
           "one compiler: a C++ header makes it a C++ project too: " + problemsOf(h));
 
+    // 1.21: a group that names the C compiler no longer keeps its files C - one C++ file binds the whole project to the
+    // C++ compiler (the user, 2026-12-23), and the build says so once
     Plan n = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\"],\"C\":{\"files\":[\"main.c\"],\"toolchain\":\"cc\"}}}");
-    bool kept = false;
-    for (size_t i = 0; i < n.steps.size(); ++i) if (line(n.steps[i]).find("main.c ") != std::string::npos) kept = n.steps[i].tool == "cc";
-    check(n.runnable() && kept, "one compiler: a group that names the C compiler keeps its files C: " + problemsOf(n));
+    bool bound = false;
+    for (size_t i = 0; i < n.steps.size(); ++i) if (line(n.steps[i]).find("main.c ") != std::string::npos) bound = n.steps[i].tool == "cxx" && line(n.steps[i]).find("-xc++") != std::string::npos;
+    check(n.runnable() && bound, "one compiler: a group that names the C compiler in a C++ project is bound to the C++ compiler: " + problemsOf(n));
+    check(join(n.notes, " | ").find("cc is selected (the group C names cc), but x.cpp is C++, so the whole project is compiled by cxx, its .c files as C++") != std::string::npos,
+          "one compiler: and a note says so: " + join(n.notes, " | "));
 
     Plan one = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"x.cpp\"]}}", "Debug", "box", CompileFile, "C:\\p\\main.c");
     check(one.runnable() && !one.steps.empty() && one.steps[0].tool == "cxx", "one compiler: Compile on a .c of a C++ project is the C++ compiler's too: " + problemsOf(one));
+}
+
+// 1.21 (the user's decision of 2026-12-23): the compiler the user selects wins. cxx stands for cpp11 (it can be told a
+// .c is C++), cc for c90, uc for shalimar and both for cl.
+void testSelectedCompiler() {
+    Bench b;
+    std::string tc = toolchainForTests;
+    const std::string cxx = "\"cxx\":{\"role\":\"cppCompiler\",\"languages\":[\"C++\"],";
+    tc.replace(tc.find(cxx), cxx.size(), cxx + "\"asLanguageFlags\":{\"C++\":\"-xc++\"},");
+    const std::string tools = "\"tools\":{";
+    tc.replace(tc.find(tools), tools.size(), tools + "\"both\":{\"role\":\"hostCompiler\",\"languages\":[\"C\",\"C++\"],\"exe\":\"both.exe\",\"words\":[\"both\"],\"lookup\":{\"installDir\":\"bin\"},"
+               "\"operations\":{\"compileToAssembly\":{\"args\":\"-S \\\"$(Source)\\\" -o \\\"$(AsmFile)\\\" $(ConfigFlags)\"}}},");
+    b.fs.put(b.paths.shippedToolchain, tc);
+    b.fs.put("C:\\gride\\both.exe");
+    b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\util.c"); b.fs.put("C:\\p\\x.cpp");
+    struct Of {
+        static std::string tools(const Plan &p) { Words r; for (size_t i = 0; i < p.steps.size(); ++i) if (p.steps[i].kind == "compile") r.push_back(p.steps[i].tool + (line(p.steps[i]).find(" -xc++") != std::string::npos ? "+xc++" : "")); return join(r, " "); }
+        static std::string said(const Plan &p) { return join(p.notes, " | "); }
+    };
+    const std::string allC = "\"Sources\":[\"main.c\",\"util.c\"]", mixed = "\"Sources\":[\"main.c\",\"util.c\",\"x.cpp\"]";
+
+    // cpp11 selected on a project of .c files alone: every .c to it as C++ - by the project, a group, the settings
+    Plan p = b.plan("{\"name\":\"demo\",\"toolchain\":\"cxx\",\"groups\":{" + allC + "}}");
+    equal(Of::tools(p), "cxx+xc++ cxx+xc++", "selected: cpp11 named by the project compiles every .c as C++: " + problemsOf(p));
+    if (!p.steps.empty()) {
+        equal(line(p.steps[0]), "cxx.exe -S C:\\p\\main.c -o C:\\p\\obj\\Debug\\Box\\main.s -g -xc++", "selected: its command line");
+        equal(p.steps[0].why, "chosen: the project names cxx, which reads .c files as C++", "selected: and the step says why");
+    }
+    Plan g = b.plan("{\"name\":\"demo\",\"groups\":{\"Mine\":{\"files\":[\"main.c\",\"util.c\"],\"toolchain\":\"cxx\"}}}");
+    equal(Of::tools(g), "cxx+xc++ cxx+xc++", "selected: cpp11 named by a group: " + problemsOf(g));
+    if (!g.steps.empty()) equal(g.steps[0].why, "chosen: the group Mine names cxx, which reads .c files as C++", "selected: a group's word, said");
+    Plan f = b.plan("{\"name\":\"demo\",\"toolchain\":\"cxx\",\"groups\":{" + allC + "}}", "Debug", "box", CompileFile, "C:\\p\\util.c");
+    equal(Of::tools(f), "cxx+xc++", "selected: Compile on one .c is cpp11's too: " + problemsOf(f));
+
+    // c90 selected: a project of .c files alone is its; one C++ file binds the project to cpp11, with a note
+    Plan c = b.plan("{\"name\":\"demo\",\"toolchain\":\"cc\",\"groups\":{" + allC + "}}");
+    equal(Of::tools(c), "cc cc", "selected: c90 named on .c files alone: " + problemsOf(c));
+    Plan m = b.plan("{\"name\":\"demo\",\"toolchain\":\"cc\",\"groups\":{" + mixed + "}}");
+    check(m.runnable() && Of::tools(m) == "cxx+xc++ cxx+xc++ cxx", "selected: c90 named with a C++ file - not refused, every file cpp11's: " + Of::tools(m) + " " + problemsOf(m));
+    check(Of::said(m).find("cc is selected (the project names cc), but x.cpp is C++, so the whole project is compiled by cxx, its .c files as C++") != std::string::npos,
+          "selected: the note: " + Of::said(m));
+    if (m.steps.size() > 2) check(m.steps[0].why.find("a C++ project (x.cpp is C++), bound to its C++ compiler: cc, which the project names, compiles C alone") != std::string::npos,
+                                  "selected: a bound file's reason: " + m.steps[0].why);
+
+    // Automatic: the rule of 1.12, both ways
+    Plan a = b.plan("{\"name\":\"demo\",\"toolchain\":\"auto\",\"groups\":{" + allC + "}}");
+    equal(Of::tools(a), "cc cc", "selected: Automatic on .c files alone is c90's");
+    Plan am = b.plan("{\"name\":\"demo\",\"groups\":{" + mixed + "}}");
+    equal(Of::tools(am), "cxx+xc++ cxx+xc++ cxx", "selected: Automatic with a C++ file is cpp11's, .c as C++");
+    if (!am.steps.empty()) equal(am.steps[0].why, "chosen: a C++ project (x.cpp is C++), so its .c files are C++ too", "selected: Automatic's reason as it was");
+
+    // shalimar and cl as they were
+    Plan u = b.plan("{\"name\":\"demo\",\"toolchain\":\"uc\",\"groups\":{" + allC + "}}");
+    check(!u.runnable() && problemsOf(u).find("uc does not compile C: main.c (the project names uc)") != std::string::npos, "selected: shalimar named on C is refused as before: " + problemsOf(u));
+    Plan um = b.plan("{\"name\":\"demo\",\"toolchain\":\"uc\",\"groups\":{" + mixed + "}}");
+    check(!um.runnable() && problemsOf(um).find("uc does not compile C++: main.c (the project names uc)") != std::string::npos, "selected: and on a C++ project: " + problemsOf(um));
+    Plan l = b.plan("{\"name\":\"demo\",\"toolchain\":\"both\",\"groups\":{" + allC + "}}");
+    equal(Of::tools(l), "both both", "selected: cl named on C compiles it, by its name");
+    Plan lm = b.plan("{\"name\":\"demo\",\"toolchain\":\"both\",\"groups\":{" + mixed + "}}");
+    equal(Of::tools(lm), "both both both", "selected: cl named on a C++ project compiles every file, each by its name: " + problemsOf(lm));
+
+    // the settings' word: cpp11 there takes .c files as C++; c90 there gives way to a C++ file with the note
+    b.paths.settings = "C:\\u\\settings.json";
+    b.fs.put(b.paths.settings, "{\"build\":{\"compiler\":\"cxx\"}}");
+    Plan s = b.plan("{\"name\":\"demo\",\"groups\":{" + allC + "}}");
+    equal(Of::tools(s), "cxx+xc++ cxx+xc++", "selected: cpp11 named by the settings compiles every .c as C++: " + problemsOf(s) + " " + Of::said(s));
+    if (!s.steps.empty()) equal(s.steps[0].why, "chosen: the settings name cxx, which reads .c files as C++", "selected: the settings' word, said");
+    check(Of::said(s).find("does not compile") == std::string::npos, "selected: and no note passes it over: " + Of::said(s));
+    b.fs.put(b.paths.settings, "{\"build\":{\"compiler\":\"cc\"}}");
+    Plan sm = b.plan("{\"name\":\"demo\",\"groups\":{" + mixed + "}}");
+    check(sm.runnable() && Of::tools(sm) == "cxx+xc++ cxx+xc++ cxx" &&
+          Of::said(sm).find("cc is selected (the settings name cc), but x.cpp is C++, so the whole project is compiled by cxx, its .c files as C++") != std::string::npos,
+          "selected: c90 named by the settings with a C++ file: " + Of::tools(sm) + " " + Of::said(sm));
+    Plan sc = b.plan("{\"name\":\"demo\",\"groups\":{" + allC + "}}");
+    equal(Of::tools(sc), "cc cc", "selected: c90 named by the settings on .c files alone");
+}
+
+// a test toolchain with an emulated target (emu: its runtime, its flat memory) and ".asm" assembly beside ".s", for
+// the checks of 1.21's assembly, linker command files and libraries
+std::string emulatedToolchain() {
+    std::string tc = toolchainForTests;
+    const std::string cxx = "\"cxx\":{\"role\":\"cppCompiler\",\"languages\":[\"C++\"],";
+    tc.replace(tc.find(cxx), cxx.size(), cxx + "\"asLanguageFlags\":{\"C++\":\"-xc++\"},");
+    const std::string tools = "\"tools\":{";
+    tc.replace(tc.find(tools), tools.size(), tools + "\"both\":{\"role\":\"hostCompiler\",\"languages\":[\"C\",\"C++\"],\"exe\":\"both.exe\",\"words\":[\"both\"],\"lookup\":{\"installDir\":\"bin\"},"
+               "\"operations\":{\"compileToAssembly\":{\"args\":\"-S \\\"$(Source)\\\" -o \\\"$(AsmFile)\\\" $(ConfigFlags)\"}}},");
+    const std::string asmExt = "\"extensions\":[\".s\"]";
+    tc.replace(tc.find(asmExt), asmExt.size(), "\"extensions\":[\".s\",\".asm\"]");
+    const std::string targets = "\"targets\":{";
+    tc.replace(tc.find(targets), targets.size(), targets +
+               "\"emu\":{\"ideTarget\":\"Emu\",\"folder\":\"Emu\",\"host\":false,\"emulated\":true,\"runtime\":\"ert\",\"linkerCommandFile\":\"flat\","
+               "\"assemblyExtension\":\".s\",\"objectExtension\":\".o\",\"programExtension\":\".out\",\"libraryDirFlag\":\"-i\",\"libraryFlag\":\"-l \","
+               "\"roles\":{\"cCompiler\":\"cc\",\"cppCompiler\":\"cxx\",\"unitCompiler\":\"uc\",\"assembler\":\"as\",\"linker\":\"ld\"}},");
+    const std::string libs = "\"libraries\":{";
+    tc.replace(tc.find(libs), libs.size(), libs + "\"ert\":{\"kind\":\"runtime\",\"target\":\"emu\",\"directory\":\"lib\",\"marker\":\"ert.lib\",\"files\":{\"Debug\":\"ertd.lib\",\"Release\":\"ert.lib\"}},");
+    tc.replace(tc.rfind('}'), 1, ",\"linkerCommandFiles\":{\"flat\":{\"name\":\"flat.cmd\",\"lines\":[\"MEMORY { RAM : origin = 0, length = 0x1000 }\"]}}}");
+    return tc;
+}
+
+// **.asm, .s and .cmd go with every compiler choice but Shalimar; a .lib among the files goes to the linker** (1.21,
+// the user, 2026-12-23: ".cmd and .asm inside a .c project or .cpp project, would be acceptable to all of the options
+// other than shalimar", "along with a .lib file going directly to linker"). An assembly file to the target's
+// assembler, a linker command file to the linker, whatever compiler a group, the project or the settings name - and a
+// library among the project's files linked, which the link never took (only "libraries" and a configuration's "libs").
+void testAnyCompilerTakesAssembly() {
+    Bench b;
+    b.fs.put(b.paths.shippedToolchain, emulatedToolchain());
+    b.fs.put("C:\\gride\\both.exe"); b.fs.put("C:\\gride\\lib\\ert.lib"); b.fs.put("C:\\gride\\lib\\ertd.lib");
+    b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\x.s"); b.fs.put("C:\\p\\y.asm"); b.fs.put("C:\\p\\m.lib"); b.fs.put("C:\\p\\n.a");
+    b.fs.put("C:\\p\\board.cmd", "MEMORY { SDRAM : origin = 0xC0000000, length = 0x4000000 }\nSECTIONS { .text > SDRAM }\n");
+    struct Of {
+        static std::string kinds(const Plan &p, const std::string &kind) {
+            Words r;
+            for (size_t i = 0; i < p.steps.size(); ++i) if (p.steps[i].kind == kind) r.push_back(p.steps[i].tool + ":" + p.steps[i].shown);
+            return join(r, " ");
+        }
+        static const Step *link(const Plan &p) { for (size_t i = 0; i < p.steps.size(); ++i) if (p.steps[i].kind == "link") return &p.steps[i]; return 0; }
+        static bool links(const Plan &p, const std::string &file) {
+            const Step *l = link(p);
+            if (!l) return false;
+            for (size_t i = 0; i < l->argv.size(); ++i) if (endsWith(l->argv[i], file)) return true;
+            for (size_t i = 0; i < l->inputs.size(); ++i) if (endsWith(l->inputs[i], file)) return true;
+            return false;
+        }
+    };
+    const char *words[] = { "cxx", "cc", "both", "auto" };
+    const char *targets[] = { "box", "emu" };
+    for (int t = 0; t < 2; ++t)
+        for (int w = 0; w < 4; ++w)
+            for (int cpp = 0; cpp < 2; ++cpp)
+                for (int by = 0; by < 3; ++by) {
+                    const std::string word = words[w], target = targets[t];
+                    if (word == "both" && target == "emu") continue;          // cl builds for the machine it is on
+                    if (cpp) b.fs.put("C:\\p\\z.cpp"); else b.fs.remove("C:\\p\\z.cpp");
+                    const std::string sources = std::string("\"main.c\"") + (cpp ? ",\"z.cpp\"" : "");
+                    // the word: by the project, by a group holding only the assembly, by the settings
+                    std::string pro;
+                    b.paths.settings.clear();
+                    if (by == 0) pro = "{\"name\":\"demo\",\"toolchain\":\"" + word + "\",\"groups\":{\"Sources\":[" + sources + ",\"x.s\",\"y.asm\",\"board.cmd\",\"m.lib\",\"n.a\"]}}";
+                    else if (by == 1) pro = "{\"name\":\"demo\",\"groups\":{\"Sources\":[" + sources + ",\"board.cmd\"],\"Asm\":{\"files\":[\"x.s\",\"y.asm\"],\"toolchain\":\"" + word + "\"},\"Libraries\":[\"*.lib\",\"*.a\"]}}";
+                    else {
+                        b.paths.settings = "C:\\u\\settings.json";
+                        b.fs.put(b.paths.settings, "{\"build\":{\"compiler\":\"" + word + "\"}}");
+                        pro = "{\"name\":\"demo\",\"groups\":{\"Sources\":[" + sources + ",\"x.s\",\"y.asm\",\"board.cmd\",\"m.lib\",\"n.a\"]}}";
+                    }
+                    Plan p = b.plan(pro, "Debug", target);
+                    const std::string what = std::string("asm/lib: ") + (by == 0 ? "the project" : by == 1 ? "a group of the assembly" : "the settings") + " naming " +
+                                             word + (cpp ? ", a C++ project" : ", a C project") + ", " + target + ": ";
+                    check(p.runnable(), what + "not refused: " + problemsOf(p));
+                    const std::string as = Of::kinds(p, "assemble");
+                    check(as.find("as:x.s") != std::string::npos && as.find("as:y.asm") != std::string::npos, what + "x.s and y.asm to the target's assembler: " + as);
+                    check(Of::links(p, "m.lib"), what + "m.lib linked");
+                    check(Of::links(p, "n.a"), what + "n.a linked (not Windows)");
+                    if (target == "emu") check(Of::links(p, "board.cmd") && !Of::links(p, "flat.cmd"), what + "the project's board.cmd linked, not GRIDE's flat memory");
+                }
+    b.paths.settings.clear();
+    b.fs.remove("C:\\p\\z.cpp");
+
+    // said once, among the notes
+    Plan said = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"m.lib\"]}}");
+    check(join(said.notes, " | ").find("m.lib is a library among the project's files: the link takes it") != std::string::npos, "asm/lib: the library said: " + join(said.notes, " | "));
+    // a library named and not there: said as a source is, not handed to the linker
+    Plan gone = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"gone.lib\"]}}");
+    check(!gone.runnable() && problemsOf(gone).find("the build names gone.lib, and it is not there") != std::string::npos, "asm/lib: a library not there is said: " + problemsOf(gone));
+
+    // Shalimar as it was: named by the project on C, refused as before; its program takes no library of the files
+    Plan u = b.plan("{\"name\":\"demo\",\"toolchain\":\"uc\",\"groups\":{\"Sources\":[\"main.c\",\"x.s\",\"m.lib\"]}}");
+    check(!u.runnable() && problemsOf(u).find("uc does not compile C: main.c (the project names uc)") != std::string::npos, "asm/lib: Shalimar named on C refused as before: " + problemsOf(u));
+    b.fs.put("C:\\p\\a.u"); b.fs.put("C:\\p\\b.u");
+    Plan uu = b.plan("{\"name\":\"demo\",\"toolchain\":\"uc\",\"groups\":{\"Sources\":[\"a.u\",\"b.u\",\"m.lib\"]}}");
+    check(uu.runnable() && !Of::links(uu, "m.lib"), "asm/lib: a Shalimar program links no library of its files, as before: " + problemsOf(uu));
+    Plan ua = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"a.u\",\"b.u\",\"m.lib\"]}}");
+    check(ua.runnable() && !Of::links(ua, "m.lib"), "asm/lib: nor one Automatic makes: " + problemsOf(ua));
+    // a group naming Shalimar on the assembly alone: assembled, as it was
+    Plan ug = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"],\"Asm\":{\"files\":[\"x.s\"],\"toolchain\":\"uc\"}}}");
+    check(ug.runnable() && Of::kinds(ug, "assemble").find("as:x.s") != std::string::npos, "asm/lib: a group naming Shalimar on assembly, assembled as before: " + problemsOf(ug));
+    // Windows takes .lib, not .a
+    b.fs.put(b.paths.shippedToolchain, replaceAll(emulatedToolchain(), "\"box\":{\"ideTarget\":\"Box\"", "\"x86_64-windows\":{\"ideTarget\":\"Win\""));
+    Plan win = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"m.lib\",\"n.a\"]}}", "Debug", "x86_64-windows");
+    check(win.runnable() && Of::links(win, "m.lib") && !Of::links(win, "n.a"), "asm/lib: Windows links .lib and not .a: " + problemsOf(win));
+}
+
+// **A library the project names by its file name alone is found in GRIDE's own library folders** (1.21, the user's
+// report of 2026-12-23: "In 1.10.45, I'd to give the project the complete/absolute library path of GRIDE/lib").
+// "libraries": ["printf6x.lib"] was linked as <project>\printf6x.lib. Now the project's folder first, then the folders
+// toolchain.json names for the target's libraries (on Windows those of the C runtime in force), by the full path; a
+// name found nowhere as before, with where it was looked for; a name with a folder, or absolute, as written.
+void testBareLibraries() {
+    Bench b;
+    b.fs.put(b.paths.shippedToolchain, builtIn("toolchain.json"));
+    b.fs.put("C:\\gride\\compatibility.json", builtIn("compatibility.json"));
+    const char *files[] = { "c90.exe", "asm6x.exe", "lnk6x.exe", "masm.exe", "link.exe",
+                            "lib\\tms6747\\rts6x.lib", "lib\\tms6747\\rts6xd.lib", "lib\\tms6747\\printf6x.lib", "lib\\tms6747\\printf6xd.lib",
+                            "lib\\x86_64-windows\\grtstart.lib", "lib\\x86_64-windows\\grtcompat.lib", "lib\\x86_64-windows\\grtcxx.lib", "lib\\x86_64-windows\\grtc.lib",
+                            "lib\\x86_64-windows\\grtwin.lib", "lib\\x86_64-windows\\grtstartd.lib", "lib\\x86_64-windows\\grtcompatd.lib", "lib\\x86_64-windows\\grtcxxd.lib",
+                            "lib\\x86_64-windows\\grtcd.lib", "lib\\x86_64-windows\\grtwind.lib", "lib\\x86_64-windows\\kernel32.lib",
+                            "lib\\x86_64-windows\\shmrt.lib", "lib\\x86_64-windows\\shmrtd.lib", "lib\\x86_64-windows\\msvc\\shmrt.lib", "lib\\x86_64-windows\\msvc\\shmrtd.lib" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; ++i) b.fs.put(std::string("C:\\gride\\") + files[i]);
+    b.fs.put("C:\\p\\main.c");
+    struct Of {
+        static std::string link(const Plan &p) { for (size_t i = 0; i < p.steps.size(); ++i) if (p.steps[i].kind == "link") return " " + join(p.steps[i].argv, " ") + " "; return std::string(); }
+        static bool links(const Plan &p, const std::string &file) { return link(p).find(" " + file + " ") != std::string::npos; }
+        static std::string pro(const std::string &library) { return "{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"libraries\":[\"" + library + "\"]}"; }
+    };
+    const char *configs[] = { "Debug", "Release" };
+    for (int c = 0; c < 2; ++c) {
+        const std::string config = configs[c], at = std::string("bare library, tms6747 ") + config + ": ";
+        // only in GRIDE's lib\tms6747: GRIDE's, by its full path, and said
+        Plan g = b.plan(Of::pro("printf6x.lib"), config, "tms6747");
+        check(g.runnable() && Of::links(g, "C:\\gride\\lib\\tms6747\\printf6x.lib") && !Of::links(g, "C:\\p\\printf6x.lib"),
+              at + "GRIDE's printf6x.lib, not the project folder's - " + Of::link(g) + problemsOf(g));
+        check(join(g.notes, " | ").find("printf6x.lib is GRIDE's, from C:\\gride\\lib\\tms6747 - it is not in the project's folder") != std::string::npos, at + "said - " + join(g.notes, " | "));
+        // the project's own copy wins
+        b.fs.put("C:\\p\\printf6x.lib");
+        Plan own = b.plan(Of::pro("printf6x.lib"), config, "tms6747");
+        check(Of::links(own, "C:\\p\\printf6x.lib") && !Of::links(own, "C:\\gride\\lib\\tms6747\\printf6x.lib"), at + "the project's own copy first - " + Of::link(own));
+        b.fs.remove("C:\\p\\printf6x.lib");
+        // nowhere: as before, and where it was looked for said
+        Plan none = b.plan(Of::pro("mine.lib"), config, "tms6747");
+        check(Of::links(none, "C:\\p\\mine.lib") && problemsOf(none).find("warning: the project's library mine.lib is not in its folder (C:\\p) or in GRIDE's library folders for tms6747 "
+                                                                    "(C:\\gride\\lib\\tms6747) - the link is given C:\\p\\mine.lib") != std::string::npos,
+              at + "found nowhere: as before, where it was looked for said - " + problemsOf(none));
+        // a folder in the name: relative to the project as before, absolute as it is, though GRIDE has the file
+        Plan rel = b.plan(Of::pro("..\\\\libs\\\\printf6x.lib"), config, "tms6747");
+        check(Of::links(rel, "C:\\libs\\printf6x.lib") && !Of::links(rel, "C:\\gride\\lib\\tms6747\\printf6x.lib"), at + "a relative path is the project's - " + Of::link(rel));
+        Plan abs = b.plan(Of::pro("D:\\\\x\\\\printf6x.lib"), config, "tms6747");
+        check(Of::links(abs, "D:\\x\\printf6x.lib") && !Of::links(abs, "C:\\gride\\lib\\tms6747\\printf6x.lib"), at + "an absolute path is as written - " + Of::link(abs));
+
+        // Windows: GRIDE's runtime's folder, and with Microsoft's runtime the folder of that one
+        const std::string win = std::string("bare library, x86_64-windows ") + config + ": ";
+        Plan w = b.plan(Of::pro("shmrt.lib"), config, "x86_64-windows");
+        check(w.runnable() && Of::links(w, "C:\\gride\\lib\\x86_64-windows\\shmrt.lib") && !Of::links(w, "C:\\p\\shmrt.lib"),
+              win + "GRIDE's runtime's shmrt.lib - " + Of::link(w) + problemsOf(w));
+        b.paths.settings = "C:\\u\\settings.json";
+        b.fs.put(b.paths.settings, "{\"build\":{\"windowsRuntime\":\"msvc\"}}");
+        Plan m = b.plan(Of::pro("shmrt.lib"), config, "x86_64-windows");
+        check(Of::links(m, "C:\\gride\\lib\\x86_64-windows\\msvc\\shmrt.lib") && !Of::links(m, "C:\\gride\\lib\\x86_64-windows\\shmrt.lib"),
+              win + "with Microsoft's runtime, its shmrt.lib - " + Of::link(m) + problemsOf(m));
+        b.paths.settings.clear();
+        b.fs.put("C:\\p\\shmrt.lib");
+        Plan wo = b.plan(Of::pro("shmrt.lib"), config, "x86_64-windows");
+        check(Of::links(wo, "C:\\p\\shmrt.lib") && !Of::links(wo, "C:\\gride\\lib\\x86_64-windows\\shmrt.lib"), win + "the project's own copy first - " + Of::link(wo));
+        b.fs.remove("C:\\p\\shmrt.lib");
+        Plan wn = b.plan(Of::pro("mine.lib"), config, "x86_64-windows");
+        check(Of::links(wn, "C:\\p\\mine.lib") && problemsOf(wn).find("warning: the project's library mine.lib is not in its folder (C:\\p) or in GRIDE's library folders for "
+                                                                "x86_64-windows (C:\\gride\\lib\\x86_64-windows) - the link is given C:\\p\\mine.lib") != std::string::npos,
+              win + "found nowhere: as before, where it was looked for said - " + problemsOf(wn));
+        Plan wr = b.plan(Of::pro("sub\\\\shmrt.lib"), config, "x86_64-windows");
+        check(Of::links(wr, "C:\\p\\sub\\shmrt.lib"), win + "a relative path is the project's - " + Of::link(wr));
+    }
+}
+
+// **A source in the project's folders that no group takes: a warning** (1.21, the user's case of 2026-12-23: b.c
+// renamed b.cpp outside GRIDE under "Sources": ["*.c"], left out of the build without a word)
+void testUnlisted() {
+    Bench b;
+    b.fs.put(b.paths.shippedToolchain, emulatedToolchain());
+    b.fs.put("C:\\gride\\lib\\ert.lib"); b.fs.put("C:\\gride\\lib\\ertd.lib");
+    b.fs.put("C:\\p\\main.c"); b.fs.put("C:\\p\\b.cpp"); b.fs.put("C:\\p\\p.h"); b.fs.put("C:\\p\\notes.txt"); b.fs.put("C:\\p\\kept.lib");
+    b.fs.put("C:\\p\\sub\\deep.c"); b.fs.put("C:\\p\\obj\\Debug\\Box\\old.c");
+    struct Of {
+        static Words warnings(const Plan &p) {
+            Words r;
+            for (size_t i = 0; i < p.problems.size(); ++i) if (p.problems[i].severity == "warning") r.push_back(p.problems[i].text);
+            return r;
+        }
+        static std::string about(const Plan &p) { Words w = warnings(p); Words r; for (size_t i = 0; i < w.size(); ++i) if (w[i].find("no group takes") != std::string::npos) r.push_back(w[i]); return join(r, " / "); }
+    };
+    // the user's case: said once, naming the file; the header, the notes, the library, a folder no entry reaches and
+    // the objects' folder are not
+    Plan p = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"*.h\"]}}");
+    equal(Of::about(p), "b.cpp is in the project's folder and no group takes it, so it is not built - add it to a group (Add to Project)", "unlisted: the renamed file said");
+    check(p.runnable(), "unlisted: a warning, and the build goes on: " + problemsOf(p));
+    // a group takes it - one the build does not build too: nothing said
+    Plan taken = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"*.c\"],\"Other\":[\"b.cpp\"]},\"build\":{\"groups\":[\"Sources\"]}}");
+    equal(Of::about(taken), "", "unlisted: a file a group takes is not said");
+    // left out by the project or by a configuration: nothing said
+    Plan ex = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"*.c\"]},\"exclude\":[\"b.cpp\"]}");
+    equal(Of::about(ex), "", "unlisted: an excluded file is not said");
+    Plan exb = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"*.c\"]},\"excludeFromBuild\":[\"b.cpp\"]}");
+    equal(Of::about(exb), "", "unlisted: a file the build leaves out is not said");
+    Plan exr = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"*.c\"]},\"configurations\":{\"Release|Box\":{\"excludeFromBuild\":[\"b.cpp\"]}}}");
+    equal(Of::about(exr), "", "unlisted: a file Release leaves out is not said in Debug either");
+    // named files, no pattern: a source beside them is said
+    Plan named = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"b.cpp\"]}}");
+    equal(Of::about(named), "", "unlisted: every source named, nothing said");
+    b.fs.put("C:\\p\\util.c");
+    Plan beside = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"b.cpp\"]}}");
+    equal(Of::about(beside), "util.c is in the project's folder and no group takes it, so it is not built - add it to a group (Add to Project)", "unlisted: a source beside named files");
+    // Compile File says nothing of the others
+    Plan one = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]}}", "Debug", "box", CompileFile, "C:\\p\\main.c");
+    equal(Of::about(one), "", "unlisted: Compile File says nothing of them");
+    b.fs.remove("C:\\p\\util.c");
+    // a folder a pattern reaches: its sources by their path; more than four: the first three and a count
+    b.fs.put("C:\\p\\src\\a.c"); b.fs.put("C:\\p\\src\\b.cpp"); b.fs.put("C:\\p\\src\\c.s"); b.fs.put("C:\\p\\src\\d.asm"); b.fs.put("C:\\p\\src\\e.cpp"); b.fs.put("C:\\p\\src\\f.cpp");
+    Plan many = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"b.cpp\",\"src/*.c\"]}}");
+    equal(Of::about(many), "src/b.cpp, src/c.s, src/d.asm and 2 more are in the project's folders and no group takes them, so they are not built - add them to a group (Add to Project)",
+          "unlisted: several, the first three and a count");
+    check(Of::warnings(many).size() == 1, "unlisted: said once");
+    // the emulated target: a linker command file that speaks of MEMORY is a source of the link; a batch script is not
+    b.fs.put("C:\\p\\board.cmd", "MEMORY { RAM : origin = 0, length = 0x1000 }\n"); b.fs.put("C:\\p\\go.cmd", "@echo off\r\nbuild\r\n");
+    Plan emu = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"b.cpp\"]}}", "Debug", "emu");
+    equal(Of::about(emu), "board.cmd is in the project's folder and no group takes it, so it is not built - add it to a group (Add to Project)", "unlisted: an untaken board.cmd on the emulated target");
+    Plan host = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"b.cpp\"]}}", "Debug", "box");
+    equal(Of::about(host), "", "unlisted: a .cmd is no source of a host link");
 }
 
 // compile 1.13 and 1.14 (the review of 2026-12-14): the settings' own names, filled in, and the one C++-project rule the
@@ -827,8 +1152,14 @@ void testPlan() {
           line(two.steps[2]).find("\\main.s") != std::string::npos, "plan: two sources of one name get objects named from their paths");
 
     b.fs.put("C:\\p\\x.cpp");
+    // 1.21: the C compiler named in a project with a C++ file is not refused - the C++ file goes to its own compiler, and
+    // a note says so; here the C++ compiler cannot be told a .c is C++, so main.c stays the C compiler's
     Plan named = b.plan("{\"name\":\"demo\",\"toolchain\":\"cc\",\"groups\":{\"Sources\":[\"main.c\",\"x.cpp\"]}}");
-    check(!named.runnable() && problemsOf(named).find("does not compile C++") != std::string::npos, "plan: a named compiler that does not take a file's language is refused: " + problemsOf(named));
+    check(named.runnable() && named.steps.size() >= 2 && named.steps[0].tool == "cc" && named.steps[1].tool == "cxx" &&
+          join(named.notes, " | ").find("cc is selected (the project names cc), but x.cpp is C++, so its C++ files are compiled by cxx") != std::string::npos,
+          "plan: the C compiler named in a project with a C++ file gives that file to the C++ compiler, and says so: " + problemsOf(named) + " " + join(named.notes, " | "));
+    Plan other1 = b.plan("{\"name\":\"demo\",\"toolchain\":\"uc\",\"groups\":{\"Sources\":[\"main.c\"]}}");
+    check(!other1.runnable() && problemsOf(other1).find("uc does not compile C: main.c (the project names uc)") != std::string::npos, "plan: a named compiler of another language alone is refused, as before: " + problemsOf(other1));
     Plan group = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"],\"Cxx\":{\"files\":[\"x.cpp\"],\"toolchain\":\"cxx\"}}}");
     check(group.runnable() && group.steps.size() == 5 && group.steps[1].tool == "cxx" && group.steps[1].why.find("the group Cxx names cxx") != std::string::npos,
           "plan: a group's own compiler word, and the step says so");
@@ -1789,6 +2120,10 @@ int main(int argc, char **argv) {
     testEntriesHeld();
     testPlan();
     testOneCompiler();
+    testSelectedCompiler();
+    testAnyCompilerTakesAssembly();
+    testBareLibraries();
+    testUnlisted();
     testNamesAndCppRule();
     testLog();
     testToolContract();

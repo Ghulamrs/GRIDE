@@ -670,7 +670,9 @@ bool canCompile(ToolchainKind kind, Language lang) {
     if (lang == LangShalimar) return kind == ToolShc;
     if (kind == ToolShc) return false;
     if (lang == LangCpp) return kind == ToolMsvc || kind == ToolCxx || kind == ToolCxx1;
-    if (lang == LangC) return kind != ToolCxx1;
+    // cpp11 takes C as C++, told so by -xc++ (asCppFlag): the compiler the user selects wins (compile 1.21, the user's
+    // decision of 2026-12-23) - "cpp11 compiles C++, not C" refused it
+    if (lang == LangC) return true;
     return false;
 }
 
@@ -683,8 +685,6 @@ std::string refusal(ToolchainKind kind, Language lang) {
                " - Ctrl-K for automatic";
     if (lang == LangCpp && kind == ToolCc1)
         return "c90 compiles C, not C++ - Ctrl-K for automatic, and it picks cpp11";
-    if (lang == LangC && kind == ToolCxx1)
-        return "cpp11 compiles C++, not C - Ctrl-K for automatic, and it picks c90";
     if (lang == LangPlain)
         return "nothing to compile: no extension names a language - .c, .cpp or .shl picks the compiler";
     if (lang != LangC && lang != LangCpp)

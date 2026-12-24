@@ -231,7 +231,7 @@
       "lookup": { "env": "C90", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "tested": "1.32" },
+      "version": { "args": "--version", "tested": "1.33" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {
@@ -292,7 +292,7 @@
       "lookup": { "env": "CPP11", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "min": "1.90", "tested": "2.12" },
+      "version": { "args": "--version", "min": "1.90", "tested": "2.13" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {

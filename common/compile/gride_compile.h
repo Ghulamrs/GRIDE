@@ -123,8 +123,31 @@
 // stops a build. And gride-plan -compat fails where it could not check: a file of the two that was not read (the
 // built-in copy is what the parts were then held to) and a folder with no tool whose version can be told are each a
 // NOT CHECKED: line and exit code 1 - a missing comma had it say "compatible".
-#define GRIDE_COMPILE_MINOR 20
-#define GRIDE_COMPILE_NUMBER "1.20"
+//
+// 1.21 (2026-12-23; the user: "When I selected cpp11 as compiler ... IT fails to run cpp11, instead telling me the first
+// file I encountering is .c and c90 would be required to compile it"): the compiler the user selects wins. cpp11 named
+// by a group, the project or the settings compiles every .c given to it as C++ (-xc++), in a project of .c files alone
+// too, where it was refused ("cpp11 does not compile C: a.c"). One C++ file binds the whole project to cpp11 whatever
+// is selected ("if only one .cpp file exist in a project, you find yourself bound to use cpp11"): c90 named in such a
+// project is said in a note, and every file goes to cpp11, its .c files as C++ - it kept the .c files C and refused
+// the C++ ones. Automatic is the rule of 1.12; Shalimar and cl are as they were; a CCS 3.x project is compiled as CCS
+// compiled it. And a file a pattern gave that is renamed out of the pattern's reach (b.c to b.cpp under *.c) stays in
+// its group, written as Add to Project writes it: the project lost it without a word, and with it its one C++ file.
+// Also in 1.21 (the user: ".cmd and .asm inside a .c project or .cpp project, would be acceptable to all of the options
+// other than shalimar", "along with a .lib file going directly to linker"): a .lib among the project's files - and a
+// .a where the target is not Windows - is linked, after the project's "libraries", whatever compiler is selected; a
+// group could hold one and the link never took it. Assembly (.s, .asm) and a linker command file were already the
+// target's assembler's and linker's under every choice, and are checked so now; a Shalimar build is as it was. And a C,
+// C++ or assembly source - on the emulated target a .cmd of MEMORY or SECTIONS - lying in a folder the project's own
+// entries reach, that no group takes and nothing excludes, is said once as a warning ("b.cpp is in the project's
+// folder and no group takes it, so it is not built - add it to a group (Add to Project)"): b.c renamed b.cpp outside
+// GRIDE under "*.c" was left out without a word, and the link missed its functions.
+// And (the user: "In 1.10.45, I'd to give the project the complete/absolute library path of GRIDE/lib"): a library the
+// project's "libraries" names by its file name alone (printf6x.lib) and that is not in the project's folder is taken by
+// its full path from GRIDE's own library folders of the target (on Windows those of the C runtime in force) - it was
+// joined to the project's folder and the link failed; found nowhere, it is as before with where it was looked for said.
+#define GRIDE_COMPILE_MINOR 21
+#define GRIDE_COMPILE_NUMBER "1.21"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -295,7 +318,8 @@ public:
     EntriesChange withFile(const std::string &project, const ProjectEntries &, const std::string &group, const std::string &file) const;
     // Remove from project: a named entry is taken out; a file a pattern gives goes into "exclude".
     EntriesChange withoutFile(const std::string &project, const ProjectEntries &, const std::string &file) const;
-    // A file renamed on disk: its named entry follows; a file a pattern gives needs nothing written.
+    // A file renamed on disk: its named entry follows; a file a pattern gives needs nothing written where a pattern
+    // takes its new name too, else its group takes the new name as withFile does (1.21: b.c renamed b.cpp under *.c).
     EntriesChange renamed(const std::string &project, const ProjectEntries &, const std::string &from, const std::string &to) const;
     // An existing list of names: written as patterns where nothing is lost by it, else as it is.
     EntriesChange asPatterns(const std::string &project, const ProjectEntries &) const;

@@ -6201,10 +6201,12 @@ private:
         int parts = gride_project_target_parts(project_);
         System::Collections::Generic::List<String^>^ compilers =
             gcnew System::Collections::Generic::List<String^>();
+        bool bound = false;     // c90 selected, and a C++ file binds the project to cpp11 (compile 1.21)
         for (int i = 0; i < parts; ++i) {
             int partLang = gride_project_part_language(project_, i);
             int partKind = gride_project_part_toolchain(project_, i, tools->cc1(), tools->cl(),
                                                        tools->shc(), tools->cxx1(), toolKind_);
+            if (toolKind_ == GRIDE_TOOL_CC1 && partKind == GRIDE_TOOL_CXX1) bound = true;
             if (gride_can_compile(partKind, partLang) == 0) {
                 what_->Text = FromUtf8(gride_refusal(partKind, partLang));
                 delete tools;
@@ -6229,6 +6231,7 @@ private:
         System::Text::StringBuilder^ said = gcnew System::Text::StringBuilder();
         if (whyNotBlock->Length > 0) {
             said->Append("[planned by White's own planner: " + whyNotBlock + "]\r\n");
+            if (bound) said->Append("note: c90 is selected, but the project has a C++ file, so the whole project is compiled by cpp11, its .c files as C++\r\n");
             said->Append("$ " + String::Join(", ", compilers->ToArray()) + " " + howMany +
                          (howMany == 1 ? " source -o " : " sources -o ") + program + "\r\n");
             for (int i = 0; i < howMany; ++i)

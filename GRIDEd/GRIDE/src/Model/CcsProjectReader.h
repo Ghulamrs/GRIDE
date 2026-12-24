@@ -165,6 +165,7 @@ namespace Gride { namespace Model {
                 List<String^>^ link = gcnew List<String^>();
                 if (c->Link->Heap->Length > 0) link->Add("--heap_size=" + c->Link->Heap);
                 if (c->Link->Stack->Length > 0) link->Add("--stack_size=" + c->Link->Stack);
+                for each (String^ d in c->Link->Defines) link->Add("--define=" + d);    // the command files' #ifdef names (OMAPL137.cmd: DSP_CORE)
                 if (c->Link->RomModel == 1) link->Add("--rom_model");
                 else if (c->Link->RomModel == 0) link->Add("--ram_model");
                 b->ExtraLinkFlags = String::Join(" ", link);

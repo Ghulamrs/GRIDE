@@ -239,10 +239,11 @@ namespace Gride
     public ref class CcsLink
     {
     public:
-        CcsLink() { Given = false; Heap = String::Empty; Stack = String::Empty; SearchPaths = gcnew List<String^>(); Libraries = gcnew List<String^>(); RomModel = -1; CmdFiles = gcnew List<String^>(); }
+        CcsLink() { Given = false; Heap = String::Empty; Stack = String::Empty; Defines = gcnew List<String^>(); SearchPaths = gcnew List<String^>(); Libraries = gcnew List<String^>(); RomModel = -1; CmdFiles = gcnew List<String^>(); }
         property bool Given;
         property String^ Heap;
         property String^ Stack;
+        property List<String^>^ Defines;    // --define=, NAME or NAME=VALUE: the names the command files' #ifdef reads
         property List<String^>^ SearchPaths;
         property List<String^>^ Libraries;
         property int RomModel;          // 1 --rom_model, 0 --ram_model, -1 unsaid
@@ -748,10 +749,19 @@ namespace Gride
             out->Elf = elf != "false";
             String^ endianness = Attr(ccsproject->SelectSingleNode("//deviceEndianness"), "value");
 
-            // only the C674x: the C6747 is what the toolchain is built for; GRIDE notes and reads on
+            // only the C674x: the C6747 is what the toolchain is built for; GRIDE notes and reads on. A device of the
+            // family is one by its name, or by the core every configuration read stores (2026-12-23, as White: an
+            // OMAP-L137 / OMAP-L138 project, "TMS320C67XX.OMAPL137", has a C674x for its DSP and stores -mv6740) - so
+            // the note for a device of the family named otherwise waits for the configurations, below
+            String^ otherDevice = nullptr;
+            int otherDeviceAt = out->Refusals->Count;
+            bool everyCore = true;
             if (out->Family != cd->DeviceFamily || !out->Device->Contains(cd->DeviceVariant))
-                out->Refusals->Add(out->Name + " is for " + (out->Device->Length == 0 ? "an unnamed device" : out->Device) +
-                                   (out->Family->Length == 0 ? String::Empty : " (" + out->Family + ")") + ", and GRIDE builds only C6000 C674x/C6747 projects");
+            {
+                otherDevice = out->Name + " is for " + (out->Device->Length == 0 ? "an unnamed device" : out->Device) +
+                              (out->Family->Length == 0 ? String::Empty : " (" + out->Family + ")") + ", and GRIDE builds only C6000 C674x/C6747 projects";
+                if (out->Family != cd->DeviceFamily) { out->Refusals->Add(otherDevice); otherDevice = nullptr; }
+            }
             if (!out->Elf) out->Refusals->Add(out->Name + " builds COFF, and GRIDE's C6000 toolchain makes ELF only");
             if (endianness == "big") out->Refusals->Add(out->Name + " is big-endian, and GRIDE's C6000 toolchain is little-endian only");
 
@@ -839,8 +849,12 @@ namespace Gride
                     // CCS stores the core as a string; a project written with it enumerated (as one of the CCS test projects is) means its suffix
                     String^ core = silicon->Value->StartsWith("com.ti.") ? CcsOptionDefs::EnumSuffix(String::Empty, silicon->Value) : silicon->Value;
                     if (core != cd->SiliconVersion)
+                    {
+                        everyCore = false;
                         out->Refusals->Add(out->Name + " (" + config->Name + ") is built for -mv" + core + ", and GRIDE's C6000 toolchain is the C674x's (-mv" + cd->SiliconVersion + ")");
+                    }
                 }
+                else everyCore = false;
                 CcsStored^ abi = Stored(compiler, "compilerID.ABI");
                 if (abi != nullptr && CcsOptionDefs::EnumSuffix(String::Empty, abi->Value) == "coffabi")
                     out->Refusals->Add(out->Name + " (" + config->Name + ") uses the COFF ABI, and GRIDE's C6000 toolchain makes ELF only");
@@ -855,6 +869,7 @@ namespace Gride
                         config->Excluded->Add(CcsWorkspace::WithSlashes(n));
                 out->Configs->Add(config);
             }
+            if (otherDevice != nullptr && !everyCore) out->Refusals->Insert(otherDeviceAt, otherDevice);
             if (out->Configs->Count == 0) out->Refusals->Add(out->Name + ": no Debug or Release configuration in .cproject");
             out->Configs->Sort(gcnew Comparison<CcsConfig^>(&CcsReading::DebugFirst));
 
@@ -1322,6 +1337,16 @@ namespace Gride
                 String^ flag = defs->Spell(t, o->Value, o->Items);
                 if (t == "linkerID.HEAP_SIZE") { out->Link->Heap = Unquoted(o->Value); out->Mapped->Add(flag + " -> lnk6x " + flag); }
                 else if (t == "linkerID.STACK_SIZE") { out->Link->Stack = Unquoted(o->Value); out->Mapped->Add(flag + " -> lnk6x " + flag); }
+                // --define=NAME[=VALUE] is lnk6x's too (1.6), for the command file's preprocessor: CCS gives an OMAP-L137 /
+                // OMAP-L138 project --define=DSP_CORE=1, and its OMAPL137.cmd keeps the DSP's own memory under #ifdef
+                // DSP_CORE. It was listed as not supported and left out of the link (2026-12-23, as White). A list in
+                // CCS 7.4, one string in 5.5.
+                else if (t == "linkerID.DEFINE")
+                {
+                    for each (String^ item in o->Items) if (Unquoted(item)->Length > 0 && !out->Link->Defines->Contains(Unquoted(item))) out->Link->Defines->Add(Unquoted(item));
+                    if (o->Items->Count == 0 && Unquoted(o->Value)->Length > 0 && !out->Link->Defines->Contains(Unquoted(o->Value))) out->Link->Defines->Add(Unquoted(o->Value));
+                    out->Mapped->Add(flag + " -> lnk6x " + flag);
+                }
                 else if (t == "linkerID.SEARCH_PATH")
                 {
                     List<String^>^ dropped = gcnew List<String^>();

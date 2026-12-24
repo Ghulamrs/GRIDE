@@ -153,16 +153,24 @@ namespace Gride { namespace Settings {
             return ToolchainRules::SearchPlaces(d, dir, InstallationRoot);
         }
 
-        // the RTS6x directory in force: the one named, else found as White finds it
+        // the RTS6x directory in force: the one named, else found as White finds it. Always absolute: a relative
+        // one (toolchain.json's lib\tms6747) is GRIDE's - under the tool folder, beside GRIDE.exe, in the
+        // installation - never the current directory's. With no default tool folder (1.10.45) Resolve gave
+        // "lib\tms6747" back as it was when the current directory held one - GRIDE started from the Start menu, in
+        // its own folder - and lnk6x, run in the project's folder, found no rts6x.lib through that -i
         String^ ResolveRuntimeDir()
         {
             if (!String::IsNullOrWhiteSpace(RuntimeDir))
             {
                 String^ r = Resolve(RuntimeDir);
-                if (Directory::Exists(r)) return r;
+                if (Path::IsPathRooted(r) && Directory::Exists(r)) return r;
             }
             String^ found = ToolchainRules::FindRuntimeDir(ToolDir, InstallationRoot);
-            return found == nullptr ? (String::IsNullOrWhiteSpace(RuntimeDir) ? String::Empty : Resolve(RuntimeDir)) : found;
+            if (found != nullptr) return found;
+            if (String::IsNullOrWhiteSpace(RuntimeDir)) return String::Empty;
+            String^ named = Resolve(RuntimeDir);
+            String^ ide = ToolchainRules::IdeDirectory();
+            return Path::IsPathRooted(named) || ide == nullptr ? named : Path::Combine(ide, named);
         }
 
         // everything from toolchain.json: the tools the target's roles name, their operations'

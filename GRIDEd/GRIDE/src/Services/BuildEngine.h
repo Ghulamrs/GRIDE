@@ -187,6 +187,100 @@ namespace Gride { namespace Services {
             return String::Empty;
         }
 
+        // **A library among the files the project builds goes to the linker** (compile 1.21, the user, 2026-12-23: ".cmd
+        // and .asm inside a .c project or .cpp project, would be acceptable to all of the options other than shalimar",
+        // "along with a .lib file going directly to linker"): a .lib, and a .a where the target is not Windows, whatever
+        // compiler is selected - as the block links it. Only a CCS project's was linked (AddCcsFile writes it into Libs); a
+        // group of a .pro could hold one, and the link never took it. A Shalimar build links as it did: none.
+        List<String^>^ LibraryFiles(GrideProject^ p, BuildConfiguration^ cfg)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            if (p->IsImported) return r;
+            for each (String^ f in p->AllFiles())
+            {
+                if (!p->IsBuilt(f) || p->IsExcludedIn(f, cfg->Config)) continue;
+                if (!IsHeader(f) && SourceLanguage(p, f) == Language::Shalimar) return gcnew List<String^>();
+                bool lib = PathUtil::HasExtension(f, ".lib") || (cfg->TargetKind != Target::Windows && PathUtil::HasExtension(f, ".a"));
+                if (!lib || !File::Exists(f) || ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(f))) == CompilerKind::Shalimar) continue;
+                if (!r->Contains(f)) r->Add(f);
+            }
+            return r;
+        }
+
+        // **A source in the project's folders that no group takes** (compile 1.21, the user's case of 2026-12-23: b.c
+        // renamed b.cpp outside GRIDE under "Sources": ["*.c"], left out of the build without a word, and the link missed
+        // its functions): a C, C++ or assembly file - on the C6747 a .cmd of MEMORY or SECTIONS - in a folder the
+        // project's own entries reach, that no group takes and nothing excludes, said once as a warning, as the block
+        // says it. Not a header, a library, the output or object folders, or a CCS project's files.
+        String^ UnlistedSources(GrideProject^ p, BuildConfiguration^ cfg)
+        {
+            if (p->IsImported) return String::Empty;
+            HashSet<String^>^ taken = gcnew HashSet<String^>(StringComparer::OrdinalIgnoreCase);
+            for each (String^ f in p->AllFiles()) taken->Add(Path::GetFullPath(f));
+            List<String^>^ never = gcnew List<String^>();
+            never->Add(Path::GetFullPath(p->ToAbsolute(cfg->OutDir))->TrimEnd(L'\\'));
+            never->Add(Path::GetFullPath(p->ToAbsolute(cfg->ObjDir))->TrimEnd(L'\\'));
+            List<String^>^ folders = gcnew List<String^>();
+            for each (ProjectFolder^ g in p->Folders)
+                for each (String^ e in g->Entries)
+                {
+                    String^ entry = e->Replace(L'/', L'\\');
+                    int slash = entry->LastIndexOf(L'\\');
+                    String^ sub = slash < 0 ? String::Empty : entry->Substring(0, slash);
+                    if (sub->IndexOfAny(gcnew array<wchar_t>{ L'*', L'?' }) >= 0) continue;
+                    String^ folder;
+                    try { folder = Path::GetFullPath(Path::Combine(p->ProjectDir, sub))->TrimEnd(L'\\'); }
+                    catch (Exception^) { continue; }
+                    bool refused = false;
+                    for each (String^ n in never)
+                        if (String::Compare(folder, n, true) == 0 || folder->StartsWith(n + "\\", StringComparison::OrdinalIgnoreCase)) refused = true;
+                    bool there = false;
+                    for each (String^ d in folders) if (String::Compare(d, folder, true) == 0) there = true;
+                    if (!refused && !there) folders->Add(folder);
+                }
+            List<String^>^ found = gcnew List<String^>();
+            for each (String^ folder in folders)
+            {
+                array<String^>^ names;
+                try { names = Directory::GetFiles(folder); }
+                catch (Exception^) { continue; }
+                Array::Sort(names, StringComparer::OrdinalIgnoreCase);
+                for each (String^ f in names)
+                {
+                    if (taken->Contains(f) || IsHeader(f) || String::Compare(f, Path::GetFullPath(p->FilePath), true) == 0) continue;
+                    String^ e = Path::GetExtension(f)->ToLowerInvariant();
+                    bool source = e == ".c" || e == ".cpp" || e == ".cc" || e == ".cxx" || e == ".c++" || e == ".s" || e == ".asm";
+                    if (!source && e == ".cmd" && cfg->TargetKind == Target::C6747)
+                    {
+                        try { String^ text = File::ReadAllText(f); source = text->Contains("MEMORY") || text->Contains("SECTIONS"); }
+                        catch (Exception^) { }
+                    }
+                    if (!source || p->IsExcludedIn(f, "Debug") || p->IsExcludedIn(f, "Release") || p->IsExcludedIn(f, cfg->Config)) continue;
+                    String^ rel = p->ToRelative(f)->Replace(L'\\', L'/');
+                    bool dropped = false;
+                    for each (String^ x in p->Exclude) if (EntryTakes(x, rel)) dropped = true;
+                    if (dropped) continue;
+                    found->Add(p->ToRelative(f)->Replace(L'\\', L'/'));
+                }
+            }
+            if (found->Count == 0) return String::Empty;
+            int shown = found->Count > 4 ? 3 : found->Count;
+            String^ names = String::Empty;
+            for (int i = 0; i < shown; ++i) names += gcnew String(i == 0 ? "" : i + 1 == found->Count ? " and " : ", ") + found[i];
+            if (shown < found->Count) names += " and " + (found->Count - shown).ToString() + " more";
+            return found->Count == 1 ? names + " is in the project's folder and no group takes it, so it is not built - add it to a group (Add to Project)"
+                                     : names + " are in the project's folders and no group takes them, so they are not built - add them to a group (Add to Project)";
+        }
+
+        // whether an entry of the .pro (a name, or a pattern whose last part takes * and ?) takes a project-relative path
+        static bool EntryTakes(String^ entry, String^ rel)
+        {
+            String^ e = entry->Trim()->Replace(L'\\', L'/');
+            if (e->StartsWith("./")) e = e->Substring(2);
+            String^ re = "^" + System::Text::RegularExpressions::Regex::Escape(e)->Replace("\\*", "[^/]*")->Replace("\\?", "[^/]") + "$";
+            return System::Text::RegularExpressions::Regex::IsMatch(rel->Replace(L'\\', L'/'), re, System::Text::RegularExpressions::RegexOptions::IgnoreCase);
+        }
+
         // include files are never compiled or assembled ( .inc is an assembler include )
         static bool IsHeader(String^ path)
         {
@@ -321,7 +415,7 @@ namespace Gride { namespace Services {
             {
                 Language lang = SourceLanguage(p, src);
                 if (lang == Language::Assembly) continue;
-                CompilerKind tool = ToolchainRules::Resolve(ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang);
+                CompilerKind tool = CompilerOf(p, src, lang);
                 if (ToolchainRules::DebugsWithCodeView(tool, t, true) && !ToolchainRules::OwnCodeView(tool, t, true)) return true;
             }
             return false;
@@ -964,7 +1058,7 @@ namespace Gride { namespace Services {
             for each (String^ src in sources)
             {
                 Language lang = SourceLanguage(p, src);
-                if (lang != Language::Assembly && ToolchainRules::Resolve(ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang) == CompilerKind::Cl) cl = true;
+                if (lang != Language::Assembly && CompilerOf(p, src, lang) == CompilerKind::Cl) cl = true;
                 else other = true;
             }
         }
@@ -1514,6 +1608,11 @@ namespace Gride { namespace Services {
 
             List<String^>^ sources = BuildableFiles(p, cfg->Config);
             List<String^>^ named = sources;      // the file set object names are chosen from
+            if (r->Action != BuildAction::CompileFile)
+            {
+                String^ unlisted = UnlistedSources(p, cfg);         // compile 1.21: a source no group takes, said once
+                if (unlisted->Length > 0) Report(Severity::Warning, nullptr, unlisted);
+            }
             if (r->Action == BuildAction::CompileFile)
             {
                 sources = gcnew List<String^>();
@@ -1529,6 +1628,7 @@ namespace Gride { namespace Services {
             List<String^>^ unit = r->Action == BuildAction::CompileFile ? gcnew List<String^>() : ShalimarUnit(p, sources);
             bool unitDone = false;
             bool shalimarProgram = false;
+            bool boundSaid = false;         // c90 selected, and a C++ file binds the project to cpp11: said once (compile 1.21)
             bool crossTarget = false;
             CompilerKind crossTool = CompilerKind::C90;
             bool codeView = false;
@@ -1541,7 +1641,7 @@ namespace Gride { namespace Services {
             {
                 Language srcLang = SourceLanguage(p, src);
                 if (srcLang == Language::Assembly) continue;
-                CompilerKind srcTool = ToolchainRules::Resolve(ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src))), srcLang);
+                CompilerKind srcTool = CompilerOf(p, src, srcLang);
                 String^ srcTempl = tc->CompileCmd;
                 if (srcTool == CompilerKind::Cl || srcTool == CompilerKind::HostCxx) { if (!String::IsNullOrWhiteSpace(tc->CompileCmdCl)) srcTempl = tc->CompileCmdCl; }
                 else if (srcTool == CompilerKind::Shalimar && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) srcTempl = tc->CompileCmdShalimar;
@@ -1584,8 +1684,17 @@ namespace Gride { namespace Services {
                         catch (Exception^) { }
                     }
 
-                    // which compiler takes the file: the folder's word, else the project's, else the language (White's resolve)
-                    CompilerKind tool = ToolchainRules::Resolve(ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src))), lang);
+                    // which compiler takes the file: the folder's word, else the project's, else the language (White's resolve);
+                    // c90 named in a project a C++ file binds to cpp11 gives way to it, and the build says so once (compile 1.21)
+                    CompilerKind tool = CompilerOf(p, src, lang);
+                    CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
+                    if (lang != Language::Assembly && named != CompilerKind::Auto && tool != named && !ToolchainRules::CanCompile(named, lang) && !boundSaid)
+                    {
+                        boundSaid = true;
+                        String^ cppFile = GrideProject::CppFileOf(p->Folders);
+                        Report(Severity::Info, String::Empty, ToolchainRules::Name(named) + " is selected, but " + (cppFile == nullptr ? "the project has a C++ file" : Path::GetFileName(cppFile) + " is C++") +
+                               ", so the whole project is compiled by " + ToolchainRules::Name(tool) + ", its .c files as C++");
+                    }
                     if (lang != Language::Assembly && !ToolchainRules::CanCompile(tool, lang))
                     {
                         Report(Severity::Error, src, ToolchainRules::Refusal(tool, lang));
@@ -1869,6 +1978,8 @@ namespace Gride { namespace Services {
                 mx->Set("CrtLibs", String::Empty);
                 Say("[cl's objects name their own C runtime - " + ld->Name + " takes it from them, no CRT list is added]");
             }
+            // the libraries again, a bare name of the .pro's in GRIDE's folder of the runtime chosen (compile 1.21)
+            if (!emulated) mx->Set("LibFlags", MacroExpander::JoinFlags(tc->LibFlag, LinkLibraries(p, cfg, tc, crt, true)));
             int linked = emulated ? TiLink(p, cfg, tc, mx, run, ld, objects, program, debug, shalimarProgram, native)
                                   : HostLink(p, tc, mx, run, ld, objects, program, shalimarProgram || unit->Count > 0, debug, crt);
             if (linked != 0) { failedStep = "link"; return -1; }
@@ -1961,8 +2072,17 @@ namespace Gride { namespace Services {
             // board library, a DSP library) was linked without it, and every printf and _c_int00 was unresolved (the review
             // of 2026-12-02). It goes last - a library is searched for what is still wanted, so a project's own come first.
             if (!namedRts && rts->Length > 0) { libs->Add(rts); namedRts = true; }
-            // the .pro's "libraries", for every configuration
-            for each (String^ l in p->Libraries) if (!String::IsNullOrWhiteSpace(l) && !libs->Contains(p->ToAbsolute(l->Trim()))) libs->Add(p->ToAbsolute(l->Trim()));
+            // the .pro's "libraries", for every configuration - a bare name not in the project's folder is GRIDE's, from
+            // lib\tms6747, by its full path (compile 1.21)
+            List<String^>^ own = OwnLibraryDirs(tc, cfg->TargetKind, String::Empty);
+            for each (String^ l in p->Libraries)
+            {
+                if (String::IsNullOrWhiteSpace(l)) continue;
+                String^ lib = ProjectLibrary(p, l, ToolchainRules::Arch(cfg->TargetKind), own, true);
+                if (!libs->Contains(lib)) libs->Add(lib);
+            }
+            // a library among the files it builds (compile 1.21)
+            if (!shalimarProgram) for each (String^ l in LibraryFiles(p, cfg)) if (!libs->Contains(l)) libs->Add(l);
             if (shalimarProgram)
             {
                 String^ shm = ToolchainRules::ShalimarRtsLibrary(debug);
@@ -2108,16 +2228,37 @@ namespace Gride { namespace Services {
 
         // The language a source is compiled as: the settings' reading of it, except that a .c file its folder or its
         // project gives to c90 by name stays C under "Treat .c as .cpp" - the build was refused, "c90 does not compile C++".
+        // And the compiler the user selects wins (compile 1.21, the user's decision of 2026-12-23): cpp11 named by the
+        // folder or the project compiles every .c as C++, in a project of .c files alone too - it was refused, "cpp11
+        // compiles C++, not C"; one C++ file binds the whole project to cpp11, so c90 named keeps .c files C only where no
+        // C++ file does. A CCS project is compiled as CCS compiles it.
         Language SourceLanguage(GrideProject^ p, String^ src)
         {
             Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
+            const bool c = PathUtil::HasExtension(src, ".c"), cppProject = CppProject(p);
+            const CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
             // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++;
             // not a CCS project, which is compiled as CCS compiles it - its .c files C unless its --cpp_default says C++
-            if (lang == Language::C90 && PathUtil::HasExtension(src, ".c") && !p->IsCcs && !p->IsCcs3 && p->Folders != nullptr &&
-                GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11) lang = Language::Cpp11;
-            if (lang == Language::Cpp11 && PathUtil::HasExtension(src, ".c") &&
-                ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src))) == CompilerKind::C90) lang = Language::C90;
+            if (lang == Language::C90 && c && cppProject) lang = Language::Cpp11;
+            if (lang == Language::C90 && c && !p->IsCcs && !p->IsCcs3 && named == CompilerKind::Cpp11) lang = Language::Cpp11;
+            if (lang == Language::Cpp11 && c && !cppProject && named == CompilerKind::C90) lang = Language::C90;
             return lang;
+        }
+
+        // a project a C++ file binds to cpp11 (compile 1.12); not a CCS project
+        static bool CppProject(GrideProject^ p)
+        {
+            return !p->IsCcs && !p->IsCcs3 && p->Folders != nullptr && GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11;
+        }
+
+        // which compiler takes a file: the folder's word, else the project's, else the language (White's resolve) - except
+        // that a compiler of C alone named in a project a C++ file binds to cpp11 gives way to it (compile 1.21)
+        static CompilerKind CompilerOf(GrideProject^ p, String^ src, Language lang)
+        {
+            CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
+            if (lang == Language::Cpp11 && named != CompilerKind::Auto && !ToolchainRules::CanCompile(named, lang) &&
+                ToolchainRules::CanCompile(named, Language::C90) && CppProject(p)) return ToolchainRules::Resolve(CompilerKind::Auto, lang);
+            return ToolchainRules::Resolve(named, lang);
         }
 
         void SetCompilerMacros(MacroExpander^ mx, CompilerKind tool, Language lang, GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc)
@@ -2300,15 +2441,74 @@ namespace Gride { namespace Services {
             for each (String^ d in cfg->LibDirs) libDirs->Add(p->ToAbsolute(d));
             libDirs->AddRange(Filled(p, tc->LibDirs));
             mx->Set("LibDirFlags", MacroExpander::JoinFlags(tc->LibDirFlag, libDirs));
-            // the project's libraries, then the shared ones every host link takes (settings.json "libraries")
+            // the link's libraries; a host link sets them again once its C runtime is chosen (Link)
+            String^ choice = settings->Env->EffectiveWindowsRuntime();
+            mx->Set("LibFlags", MacroExpander::JoinFlags(tc->LibFlag, LinkLibraries(p, cfg, tc, choice == "auto" ? String::Empty : choice, false)));
+            return mx;
+        }
+
+        // the project's libraries, then the shared ones every host link takes (settings.json "libraries"); `crt`: the
+        // Windows C runtime in force, whose folder a bare name of the .pro's is looked for in ("" every one)
+        List<String^>^ LinkLibraries(GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc, String^ crt, bool say)
+        {
             List<String^>^ libs = Filled(p, cfg->Libs);
-            // the .pro's "libraries", for every configuration
-            for each (String^ l in p->Libraries) if (!String::IsNullOrWhiteSpace(l)) libs->Add(p->ToAbsolute(l->Trim()));
+            // the .pro's "libraries", for every configuration - a bare name found in GRIDE's own folders too (compile 1.21)
+            List<String^>^ own = OwnLibraryDirs(tc, cfg->TargetKind, crt);
+            for each (String^ l in p->Libraries) if (!String::IsNullOrWhiteSpace(l)) libs->Add(ProjectLibrary(p, l, ToolchainRules::Arch(cfg->TargetKind), own, say));
+            // a library among the files it builds (compile 1.21)
+            for each (String^ l in LibraryFiles(p, cfg)) if (!libs->Contains(l)) libs->Add(l);
             if (!ToolchainRules::IsEmulated(cfg->TargetKind))
                 for each (String^ l in settings->Env->SharedLibraries)
                     if (!String::IsNullOrWhiteSpace(l) && !libs->Contains(l->Trim())) libs->Add(Filled(p, l->Trim()));
-            mx->Set("LibFlags", MacroExpander::JoinFlags(tc->LibFlag, libs));
-            return mx;
+            return libs;
+        }
+
+        // **A library the .pro's "libraries" names by its file name alone is found in GRIDE's own library folders**
+        // (compile 1.21, the user's report of 2026-12-23: "In 1.10.45, I'd to give the project the complete/absolute
+        // library path of GRIDE/lib"). A bare name was made the project folder's, so printf6x.lib was looked for there
+        // and lnk6x failed unless the whole path to GRIDE's lib\tms6747 was typed. Now: the project's folder first (its
+        // own copy wins, as before), then the folders toolchain.json names for the target's libraries, found beside GRIDE
+        // (on Windows those of the C runtime in force), by the full path; found nowhere, as before, and said with where
+        // it was looked for. A name with a folder in it, absolute or relative, or a $(NAME), is as written.
+        List<String^>^ OwnLibraryDirs(ToolchainSettings^ tc, Target target, String^ crt)
+        {
+            List<String^>^ dirs = gcnew List<String^>();
+            String^ arch = ToolchainRules::Arch(target);
+            for each (LibraryDefinition^ l in ToolchainDefinitions::Current->Libraries)
+            {
+                if (!String::Equals(l->Target, arch, StringComparison::OrdinalIgnoreCase) || String::IsNullOrEmpty(l->Directory)) continue;
+                if (!String::IsNullOrEmpty(crt) && !String::IsNullOrEmpty(l->Crt) && !String::Equals(l->Crt, crt, StringComparison::OrdinalIgnoreCase)) continue;
+                String^ dir = ToolchainRules::FindLibraryDir(l, tc->ToolDir, ToolchainSettings::InstallationRoot);
+                // always absolute, as ResolveRuntimeDir is (d0f3d2c): never the current directory's lib\tms6747
+                if (dir != nullptr && !Path::IsPathRooted(dir))
+                {
+                    String^ ide = ToolchainRules::IdeDirectory();
+                    dir = ide == nullptr ? nullptr : Path::Combine(ide, l->Directory);
+                    if (dir != nullptr && !Directory::Exists(dir)) dir = nullptr;
+                }
+                if (dir != nullptr && !dirs->Contains(dir)) dirs->Add(dir);
+            }
+            return dirs;
+        }
+
+        String^ ProjectLibrary(GrideProject^ p, String^ entry, String^ arch, List<String^>^ gride, bool say)
+        {
+            String^ name = entry->Trim();
+            String^ own = p->ToAbsolute(name);
+            bool bare = name->IndexOfAny(gcnew array<wchar_t>{ L'\\', L'/', L':' }) < 0 && name->IndexOf("$(") < 0;
+            if (!bare || File::Exists(own)) return own;
+            for each (String^ dir in gride)
+            {
+                String^ there = Path::Combine(dir, name);
+                if (!File::Exists(there)) continue;
+                if (say) Say("[" + name + " is GRIDE's, from " + dir + " - it is not in the project's folder]");
+                return there;
+            }
+            if (say)
+                Report(Severity::Warning, p->FilePath, "the project's library " + name + " is not in its folder (" + p->ProjectDir + ")" +
+                       (gride->Count == 0 ? " and GRIDE has no library folder for " + arch
+                                          : " or in GRIDE's library folders for " + arch + " (" + String::Join("; ", gride) + ")") + " - the link is given " + own);
+            return own;
         }
 
         DateTime NewestHeader(GrideProject^ p)
