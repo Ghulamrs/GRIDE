@@ -1,8 +1,10 @@
 #include "ccsproject.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <unordered_set>
 
 #include "../block.h"
@@ -99,6 +101,66 @@ Kind kindOf(const std::string& name) {
 bool linkable(const std::string& name) {
     const std::string ext = extensionOf(name);
     return ext == "lib" || ext == "a" || ext == "obj" || ext == "o";
+}
+
+// **The member of a library that is not TI ELF** (1.10.48, as Black's LibraryArchive::NotElfMember): lnk6x takes ELF
+// objects only and names a COFF library's member at the link (toolchain\TI\LNK6x\src\archive.cpp, "the first object
+// member says what the library is"). Read here as Black reads it - the symbol index, the long names and a BSD index
+// passed over, the first object looked at - a member header at a time, not the whole file. "" for a file that is not
+// there, not an archive, cut short, or whose first object is ELF.
+std::string notElfMember(const std::string& file) {
+    std::FILE* in = path::open(file, "rb");
+    if (!in) return std::string();
+    std::string found, longNames;
+    long total = -1;
+    if (std::fseek(in, 0, SEEK_END) == 0) total = std::ftell(in);
+    std::fseek(in, 0, SEEK_SET);
+    char magic[8];
+    if (total >= 8 && std::fread(magic, 1, 8, in) == 8 && std::memcmp(magic, "!<arch>\n", 8) == 0) {
+        long at = 8;
+        char header[60];
+        while (at + 60 <= total && std::fseek(in, at, SEEK_SET) == 0 && std::fread(header, 1, 60, in) == 60) {
+            std::string name(header, 16);
+            name.erase(name.find_last_not_of(' ') + 1);
+            const long size = std::strtol(std::string(header + 48, 10).c_str(), 0, 10);
+            const long data = at + 60;
+            if (size < 0 || data + size > total) break;
+            if (name == "//") {
+                longNames.assign(static_cast<size_t>(size), '\0');
+                if (size > 0 && std::fread(&longNames[0], 1, static_cast<size_t>(size), in) != static_cast<size_t>(size)) break;
+            } else if (name != "/" && name != "/SYM64/" && name.compare(0, 9, "__.SYMDEF") != 0) {
+                if (!name.empty() && name[0] == '/' && !longNames.empty()) {
+                    char* end = 0;
+                    const unsigned long offset = std::strtoul(name.c_str() + 1, &end, 10);
+                    if (end != name.c_str() + 1 && *end == '\0' && offset < longNames.size()) {
+                        const size_t stop = longNames.find_first_of("/\n", offset);
+                        name = longNames.substr(offset, stop == std::string::npos ? std::string::npos : stop - offset);
+                    }
+                } else {
+                    while (!name.empty() && name[name.size() - 1] == '/') name.erase(name.size() - 1);
+                }
+                unsigned char head[4] = {0, 0, 0, 0};
+                const bool elf = size >= 4 && std::fread(head, 1, 4, in) == 4 &&
+                                 head[0] == 0x7F && head[1] == 'E' && head[2] == 'L' && head[3] == 'F';
+                if (!elf) found = name;
+                break;
+            }
+            at = data + size + (size & 1);
+        }
+    }
+    std::fclose(in);
+    return found;
+}
+
+// A library as the link finds it: by its own name when it has a folder, else in the configuration's search paths,
+// as lnk6x's -i looks; "" where it is not on this machine.
+std::string libraryFound(const std::string& library, const Config& config) {
+    if (library.find_first_of("/\\") != std::string::npos) return path::exists(library) ? library : std::string();
+    for (size_t i = 0; i < config.link.searchPaths.size(); ++i) {
+        const std::string there = path::join(config.link.searchPaths[i], library);
+        if (path::exists(there) && !path::isDirectory(there)) return there;
+    }
+    return std::string();
 }
 
 // One option as .cproject stores it: its definition's id tail, a value, or list items.
@@ -1053,6 +1115,22 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
         before.insert(before.end(), config.link.libraries.begin(), config.link.libraries.end());
         before.insert(before.end(), after.begin(), after.end());
         config.link.libraries.swap(before);
+    }
+    // A library lnk6x would refuse - a COFF one, TI's rts6740.lib of CCS 5 say - is said at open, in Black's words,
+    // and not first at the link in lnk6x's (1.10.48). Each once, whichever configurations link it.
+    std::set<std::string> looked;
+    for (size_t c = 0; c < out.configs.size(); ++c) {
+        const Config& config = out.configs[c];
+        for (size_t l = 0; l < config.link.libraries.size(); ++l) {
+            const std::string& library = config.link.libraries[l];
+            if (!path::endsIn(library, ".lib") && !path::endsIn(library, ".a")) continue;   // in either case, as Black
+            const std::string file = libraryFound(library, config);
+            if (file.empty() || !looked.insert(path::oneName(file)).second) continue;
+            const std::string member = notElfMember(file);
+            if (!member.empty())
+                out.libraryNotes.push_back(library + ": its member " + member + " is not TI ELF (a COFF library?) - lnk6x refuses it; "
+                                           "rebuild it with cl6x --abi=eabi or from its sources");
+        }
     }
     return true;
 }

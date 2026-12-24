@@ -303,8 +303,8 @@ namespace {
 
 // %APPDATA%\GRIDE - the folder of GRIDE's one settings.json, whichever outlook is installed (GRIDEx3).
 std::string appDataGride() {
-    const char* appData = std::getenv("APPDATA");
-    if (appData && *appData) return path::join(appData, product::kName);
+    const std::string appData = path::environment("APPDATA");     // wide: a user's profile named in Urdu
+    if (!appData.empty()) return path::join(appData, product::kName);
     return path::join(path::join(path::join(path::homeDir(), "AppData"), "Roaming"), product::kName);
 }
 

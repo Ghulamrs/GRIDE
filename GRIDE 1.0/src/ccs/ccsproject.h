@@ -75,6 +75,9 @@ struct Reading {
     // with what GRIDE builds instead ("... makes ELF only - built as ELF here"): one Console line each at open.
     // The user's OMAP-L137 project is likely a CCS 5 one built COFF, and Black and Grey read such a one on.
     std::vector<std::string> readOn;
+    // A library the link is handed whose first object is not TI ELF - a COFF one, which lnk6x refuses: one Console
+    // line each at open, in Black's words (1.10.48), "<lib>: its member <m> is not TI ELF (a COFF library?) - ...".
+    std::vector<std::string> libraryNotes;
     std::map<std::string, std::string> macros;   // build variables, per project (the first configuration's), then the workspace's
     // The workspace the project was opened from (ccsworkspace.h), or "" for a folder opened alone,
     // where WORKSPACE_LOC is taken to be the folder's parent as before.

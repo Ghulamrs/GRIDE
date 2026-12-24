@@ -640,7 +640,7 @@ namespace Gride { namespace UI {
         String^ text;
         if (f != nullptr) text = File::ReadAllText(f);
         else text =
-            "GRIDE 1.6.0 - the Black outlook\r\n"
+            "GRIDE 1.7.0 - the Black outlook\r\n"
             "===============================\r\n\r\n"
             "* Visual Studio's shell and keys, or White's key set (Tools > Options > Environment > Keyboard)\r\n"
             "* Workspaces (.grws) of GRIDE projects (.pro), CCS 7.4 / 5.5 projects and Visual Studio solutions\r\n"

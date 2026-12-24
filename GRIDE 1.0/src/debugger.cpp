@@ -545,9 +545,14 @@ bool envSet(const char* name) {
     const char* v = std::getenv(name);
     return v && *v && *v != '0';
 }
-bool modifiedAt(const std::string& path, long long* when) {
+bool modifiedAt(const std::string& file, long long* when) {
+#ifdef _WIN32
+    struct _stat64 st;   // wide: a project under a folder named in Urdu (1.10.48)
+    if (_wstat64(path::native(file).c_str(), &st) != 0) return false;
+#else
     struct stat st;
-    if (stat(path.c_str(), &st) != 0) return false;
+    if (stat(file.c_str(), &st) != 0) return false;
+#endif
     *when = (long long)st.st_mtime;
     return true;
 }
@@ -633,17 +638,17 @@ const char* dbg_program(DebuggerKind kind) {
     if (found) return found->c_str();
 
     // GRIDE_CDB names a cdb.exe outside the Windows Kits, for a machine whose SDK left the debuggers out.
-    const char* named = std::getenv("GRIDE_CDB");
-    if (named && *named && path::exists(named)) {
+    const std::string named = path::environment("GRIDE_CDB");
+    if (!named.empty() && path::exists(named)) {
         found = new std::string(named);
         return found->c_str();
     }
 
     const char* under[2] = {"ProgramFiles(x86)", "ProgramFiles"};
     for (size_t i = 0; i < 2; ++i) {
-        const char* root = std::getenv(under[i]);
-        if (!root) continue;
-        std::string where = std::string(root) + "\\Windows Kits\\10\\Debuggers\\x64\\cdb.exe";
+        const std::string root = path::environment(under[i]);
+        if (root.empty()) continue;
+        std::string where = root + "\\Windows Kits\\10\\Debuggers\\x64\\cdb.exe";
         if (path::exists(where)) {
             found = new std::string(where);
             return found->c_str();
@@ -654,8 +659,8 @@ const char* dbg_program(DebuggerKind kind) {
 }
 
 std::string dbg_grideDbg() {
-    const char* named = std::getenv("GRIDE_DBG");
-    if (named && *named) return path::exists(named) ? std::string(named) : std::string();
+    const std::string named = path::environment("GRIDE_DBG");
+    if (!named.empty()) return path::exists(named) ? named : std::string();
     return path::besideProgram("gride-dbg.exe");
 }
 
@@ -1566,8 +1571,7 @@ bool runtimeSource(const std::string& file) {
 
 bool ownSource(const std::string& file) {
     if (file.empty() || runtimeSource(file)) return false;
-    struct stat st;
-    return stat(file.c_str(), &st) == 0;
+    return path::exists(file);     // wide: a source under a folder named in Urdu is the user's own too (1.10.48)
 }
 
 // The frames dbg_readFrames lists from a stack as the debugger said it, each by the number the debugger counts it

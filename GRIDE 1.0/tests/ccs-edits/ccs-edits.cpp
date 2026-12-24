@@ -9,7 +9,8 @@
 // 2026-12-24: such a project was refused). Read on (2026-12-24, as Black and Grey): another core, another C6000
 // device, another family, COFF (.ccsproject's or a configuration's), the COFF ABI and big endian were refusals; each
 // project now loads, says each in a line of its own with what is built instead, and is built with GRIDE's flags -
-// the same as the plain copy's. Only a .cproject with no configuration at all is still refused.
+// the same as the plain copy's. Only a .cproject with no configuration at all is still refused. A library the project
+// names whose first object is not TI ELF - a COFF one, which lnk6x refuses - is said at open in Black's words (1.10.48).
 // run.cmd builds this against White's sources and runs it on a copy of examples\projects\ccs\Hello with APPDATA and
 // USERPROFILE in a folder under %TEMP%, so the user's own settings.json is neither read nor written.
 //   ccs-edits.exe <the copy of Hello> <that folder's settings.json>
@@ -67,6 +68,19 @@ static std::string copyFor(const std::string& folder, const std::string& name, c
     }
     spill(to + "\\.cproject", text);
     return to;
+}
+// An ar archive of the members given, name (as the header spells it) and bytes, each padded to an even length.
+static std::string archive(const std::vector<std::pair<std::string, std::string> >& members) {
+    std::string out = "!<arch>\n";
+    for (size_t i = 0; i < members.size(); ++i) {
+        char header[61];
+        std::snprintf(header, sizeof header, "%-16s%-12s%-6s%-6s%-8s%-10u`\n", members[i].first.c_str(), "0", "0", "0", "644",
+                      static_cast<unsigned>(members[i].second.size()));
+        out.append(header, 60);
+        out += members[i].second;
+        if (members[i].second.size() & 1) out += '\n';
+    }
+    return out;
 }
 // `from` replaced by `to` wherever it stands in one file of a copy
 static void replaced(const std::string& file, const std::string& from, const std::string& to) {
@@ -304,6 +318,45 @@ int main(int argc, char** argv) {
               "the linker's --define=DSP_CORE=1 is not among the options left out: " + (debug ? joined(debug->unsupported) : error));
         check(loaded && joined(d.tiLink(ConfigDebug).defines) == "DSP_CORE=1" && joined(d.tiLink(ConfigRelease).defines) == "DSP_CORE=1",
               "and is among what the link is handed, in Debug and Release: " + (loaded ? joined(d.tiLink(ConfigDebug).defines) : error));
+    }
+    // a library the project names whose member is not TI ELF - a COFF one, which lnk6x refuses: said at open, in Black's
+    // words, once whatever configurations link it (1.10.48); an ELF one, one not there and one not an archive say nothing
+    {
+        const std::string libs = copyFor(folder, "Libs", "TMS320C67XX.TMS320C6747", "6740", "6740");
+        CreateDirectoryA((libs + "\\libs").c_str(), 0);
+        CreateDirectoryA((libs + "\\search").c_str(), 0);
+        const std::string coff("\xC2\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", 22);
+        const std::string elf("\x7F" "ELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00", 16);
+        spill(libs + "\\libs\\coff6x.lib", archive({{"/", std::string(4, '\0')}, {"coff.obj/", coff}}));
+        spill(libs + "\\libs\\elf6x.lib", archive({{"/", std::string(4, '\0')}, {"elf.obj/", elf}}));
+        spill(libs + "\\libs\\text.lib", "not an archive\n");
+        // a bare name, found in the search path; its member's name in the long names, //
+        const std::string longName = "a_rather_long_member_name.obj";
+        spill(libs + "\\search\\bare6x.lib", archive({{"/", std::string(4, '\0')}, {"//", longName + "/\n"}, {"/0", coff}}));
+        const std::string named = "<listOptionValue builtIn=\"false\" value=\"libc.a\"/>";
+        replaced(libs + "\\.cproject", named, named +
+                 "<listOptionValue builtIn=\"false\" value=\"${PROJECT_ROOT}/libs/coff6x.lib\"/>"
+                 "<listOptionValue builtIn=\"false\" value=\"${PROJECT_ROOT}/libs/elf6x.lib\"/>"
+                 "<listOptionValue builtIn=\"false\" value=\"${PROJECT_ROOT}/libs/text.lib\"/>"
+                 "<listOptionValue builtIn=\"false\" value=\"${PROJECT_ROOT}/libs/gone.lib\"/>"
+                 "<listOptionValue builtIn=\"false\" value=\"bare6x.lib\"/>");
+        replaced(libs + "\\.cproject", "<listOptionValue builtIn=\"false\" value=\"${CG_TOOL_ROOT}/lib\"/>",
+                 "<listOptionValue builtIn=\"false\" value=\"${CG_TOOL_ROOT}/lib\"/><listOptionValue builtIn=\"false\" value=\"${PROJECT_ROOT}/search\"/>");
+        Project q;
+        error.clear();
+        const bool loaded = q.load(libs, error) && q.isCcs();
+        check(loaded, "a project naming libraries loads: " + error);
+        const std::string notes = loaded ? joined(q.ccsReading().libraryNotes) : std::string();
+        const std::string tail = " is not TI ELF (a COFF library?) - lnk6x refuses it; rebuild it with cl6x --abi=eabi or from its sources";
+        check(loaded && joined(q.tiLink(ConfigDebug).libraries).find("coff6x.lib") != std::string::npos,
+              "the libraries are among what the link is handed: " + (loaded ? joined(q.tiLink(ConfigDebug).libraries) : error));
+        check(has(notes, "libs/coff6x.lib: its member coff.obj" + tail), "the COFF library is named, with its member: " + notes);
+        check(has(notes, "bare6x.lib: its member " + longName + tail), "and one named bare, found in the search path, its member a long name: " + notes);
+        check(loaded && q.ccsReading().libraryNotes.size() == 2, "once each though Debug and Release both link them; the ELF one, the text and the one not there say nothing: " + notes);
+        const std::string console = loaded ? joined(q.ccsReport(ConfigDebug)) : std::string();
+        // the copy keeps .project's name, Hello
+        check(has(console, "CCS project Hello: " + libs.substr(0, 2)) && has(console, "coff6x.lib: its member coff.obj" + tail) &&
+                  has(console, "CCS project Hello: bare6x.lib: its member " + longName + tail), "said on the Console at open, a line each: " + console);
     }
     check(!has(slurp(settingsFile), "\"edits\""), "settings.json never held \"edits\"");
     std::printf("%d checks, %d failed\n", checks, failed);

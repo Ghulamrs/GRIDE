@@ -1,4 +1,5 @@
 #include "process.h"
+#include "path.h"
 
 #include <atomic>
 #include <cstdio>
@@ -110,6 +111,11 @@ Process::~Process() {
 
 namespace {
 
+// **Every command line is UTF-8, and started wide** (1.10.48). White keeps its names in UTF-8 (path.h); CreateProcessA
+// read the line in the ANSI code page, where a folder named in Urdu is mojibake - a project there opened, and its
+// build's first compiler "could not be run". So each line, its folder and its environment go to CreateProcessW.
+std::wstring writableLine(const std::string& command) { return path::wide(command); }
+
 // **A program named without a directory is found as cmd found it: on PATH** (GRIDE 1.0). Started
 // without cmd, CreateProcess would look beside the editor first, where GRIDE's own link.exe is - and a
 // Debug build's "link.exe" is Microsoft's, the linker that writes a PDB. So the name is looked for on
@@ -129,34 +135,38 @@ std::string onPathFirst(const std::string& command) {
     }
     if (program.empty() || program.find_first_of("\\/:") != std::string::npos) return command;
 
-    const DWORD size = GetEnvironmentVariableA("PATH", NULL, 0);
+    const DWORD size = GetEnvironmentVariableW(L"PATH", NULL, 0);
     if (size == 0) return command;
-    std::vector<char> path(size);
-    GetEnvironmentVariableA("PATH", &path[0], size);
-    char found[MAX_PATH];
-    const DWORD n = SearchPathA(&path[0], program.c_str(), ".exe", MAX_PATH, found, NULL);
-    if (n == 0 || n >= MAX_PATH) return command;
-    return "\"" + std::string(found) + "\"" + rest;
+    std::vector<wchar_t> list(size);
+    GetEnvironmentVariableW(L"PATH", &list[0], size);
+    std::vector<wchar_t> found(32768);
+    const DWORD n = SearchPathW(&list[0], path::wide(program).c_str(), L".exe", static_cast<DWORD>(found.size()), &found[0], NULL);
+    if (n == 0 || n >= found.size()) return command;
+    return "\"" + path::utf8(std::wstring(&found[0], n)) + "\"" + rest;
 }
 
-// This process's environment with `added` laid over it, as CreateProcess takes one: NAME=value, a zero after
-// each and one more at the end. A name is one whatever its case, and Windows' own "=C:=..." entries are kept.
-std::string environmentWith(const std::vector<std::pair<std::string, std::string> >& added) {
-    std::string block;
-    char* own = GetEnvironmentStringsA();
-    for (const char* at = own; at && *at; at += std::strlen(at) + 1) {
-        const std::string entry(at);
-        const size_t equals = entry.find('=', 1);
+// This process's environment with `added` laid over it, as CreateProcessW takes one with
+// CREATE_UNICODE_ENVIRONMENT: NAME=value, a zero after each and one more at the end. A name is one whatever its
+// case, and Windows' own "=C:=..." entries are kept. Wide, as the system keeps it: the ANSI block lost a folder
+// named in Urdu from PATH, and an added value - UTF-8 - was read in the ANSI code page.
+std::wstring environmentWith(const std::vector<std::pair<std::string, std::string> >& added) {
+    std::vector<std::wstring> names;
+    for (size_t i = 0; i < added.size(); ++i) names.push_back(path::wide(added[i].first));
+    std::wstring block;
+    wchar_t* own = GetEnvironmentStringsW();
+    for (const wchar_t* at = own; at && *at; at += wcslen(at) + 1) {
+        const std::wstring entry(at);
+        const size_t equals = entry.find(L'=', 1);
         bool replaced = false;
-        for (size_t i = 0; i < added.size() && !replaced; ++i)
-            replaced = equals != std::string::npos && equals == added[i].first.size() &&
-                       _strnicmp(entry.c_str(), added[i].first.c_str(), equals) == 0;
-        if (!replaced) block.append(entry).push_back('\0');
+        for (size_t i = 0; i < names.size() && !replaced; ++i)
+            replaced = equals != std::wstring::npos && equals == names[i].size() &&
+                       _wcsnicmp(entry.c_str(), names[i].c_str(), equals) == 0;
+        if (!replaced) block.append(entry).push_back(L'\0');
     }
-    if (own) FreeEnvironmentStringsA(own);
+    if (own) FreeEnvironmentStringsW(own);
     for (size_t i = 0; i < added.size(); ++i)
-        block.append(added[i].first + "=" + added[i].second).push_back('\0');
-    block.push_back('\0');
+        block.append(path::wide(added[i].first + "=" + added[i].second)).push_back(L'\0');
+    block.push_back(L'\0');
     return block;
 }
 
@@ -180,7 +190,7 @@ bool Process::start(const std::string& command) {
     SetHandleInformation(weWrite, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(weRead, HANDLE_FLAG_INHERIT, 0);
 
-    STARTUPINFOA startup;
+    STARTUPINFOW startup;
     std::memset(&startup, 0, sizeof startup);
     startup.cb = sizeof startup;
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -190,13 +200,11 @@ bool Process::start(const std::string& command) {
 
     // The program itself, not through cmd: a policy may disable cmd (it does where GRIDE 1.0 was
     // made), and the debuggers started here are a program and its quoted arguments.
-    const std::string line = onPathFirst(command);
-    std::vector<char> writable(line.begin(), line.end());
-    writable.push_back('\0');
+    std::wstring writable = writableLine(onPathFirst(command));
 
     PROCESS_INFORMATION made;
     std::memset(&made, 0, sizeof made);
-    BOOL ok = CreateProcessA(NULL, &writable[0], NULL, NULL, TRUE, CREATE_NO_WINDOW,
+    BOOL ok = CreateProcessW(NULL, &writable[0], NULL, NULL, TRUE, CREATE_NO_WINDOW,
                              NULL, NULL, &startup, &made);
 
     CloseHandle(childReads);
@@ -241,7 +249,7 @@ bool Process::startOnConsole(const std::string& command) {
         return false;
     }
 
-    STARTUPINFOEXA startup;
+    STARTUPINFOEXW startup;
     std::memset(&startup, 0, sizeof startup);
     startup.StartupInfo.cb = sizeof startup;
 
@@ -263,8 +271,7 @@ bool Process::startOnConsole(const std::string& command) {
         return false;
     }
 
-    std::vector<char> writable(command.begin(), command.end());
-    writable.push_back('\0');
+    std::wstring writable = writableLine(command);
 
     HANDLE keepIn = GetStdHandle(STD_INPUT_HANDLE);
     HANDLE keepOut = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -276,7 +283,7 @@ bool Process::startOnConsole(const std::string& command) {
     PROCESS_INFORMATION made;
     std::memset(&made, 0, sizeof made);
 
-    BOOL ok = CreateProcessA(NULL, &writable[0], NULL, NULL, FALSE,
+    BOOL ok = CreateProcessW(NULL, &writable[0], NULL, NULL, FALSE,
                              EXTENDED_STARTUPINFO_PRESENT,
                              NULL, NULL, &startup.StartupInfo, &made);
 
@@ -347,7 +354,7 @@ namespace {
 // and cannot hold this one's output open. Suspended until it is in the job, so nothing escapes it.
 bool launchInJob(const std::string& line, HANDLE input, HANDLE output, HANDLE errors,
                  HANDLE& child, HANDLE& job, const std::string& directory = std::string(),
-                 const std::string* environment = 0) {
+                 const std::wstring* environment = 0) {
     job = CreateJobObjectA(NULL, NULL);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
@@ -356,7 +363,7 @@ bool launchInJob(const std::string& line, HANDLE input, HANDLE output, HANDLE er
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
     }
 
-    STARTUPINFOEXA startup;
+    STARTUPINFOEXW startup;
     std::memset(&startup, 0, sizeof startup);
     startup.StartupInfo.cb = sizeof startup;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -383,13 +390,16 @@ bool launchInJob(const std::string& line, HANDLE input, HANDLE output, HANDLE er
         flags |= EXTENDED_STARTUPINFO_PRESENT;
     }
 
-    std::vector<char> writable(line.begin(), line.end());
-    writable.push_back('\0');
+    std::wstring writable = writableLine(line);
+    // the folder as the system names it: '\\' between its parts (a step's folder comes with '/' from White)
+    std::wstring folder = path::wide(directory);
+    for (size_t i = 0; i < folder.size(); ++i) if (folder[i] == L'/') folder[i] = L'\\';
+    if (environment) flags |= CREATE_UNICODE_ENVIRONMENT;
     PROCESS_INFORMATION made;
     std::memset(&made, 0, sizeof made);
-    BOOL ok = CreateProcessA(NULL, &writable[0], NULL, NULL, TRUE, flags,
-                             environment ? const_cast<char*>(environment->data()) : NULL,
-                             directory.empty() ? NULL : directory.c_str(), &startup.StartupInfo, &made);
+    BOOL ok = CreateProcessW(NULL, &writable[0], NULL, NULL, TRUE, flags,
+                             environment ? const_cast<wchar_t*>(environment->data()) : NULL,
+                             folder.empty() ? NULL : folder.c_str(), &startup.StartupInfo, &made);
     if (listed) DeleteProcThreadAttributeList(list);
     if (!ok) {
         if (job) CloseHandle(job);
@@ -437,7 +447,7 @@ bool Process::startCaptured(const std::string& command, const std::string& direc
     if (!inheritablePipe(weRead, childWrites, false)) { CloseHandle(nothing); return false; }
 
     HANDLE child = NULL, job = NULL;
-    std::string block;
+    std::wstring block;
     if (environment && !environment->empty()) block = environmentWith(*environment);
     bool ok = launchInJob(onPathFirst(command), nothing, childWrites, childWrites, child, job, directory,
                           block.empty() ? 0 : &block);
@@ -537,7 +547,7 @@ bool Process::startOnPseudoConsole(const std::string& command) {
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
     }
 
-    STARTUPINFOEXA startup;
+    STARTUPINFOEXW startup;
     std::memset(&startup, 0, sizeof startup);
     startup.StartupInfo.cb = sizeof startup;
     SIZE_T room = 0;
@@ -553,8 +563,7 @@ bool Process::startOnPseudoConsole(const std::string& command) {
     std::memset(&child, 0, sizeof child);
     BOOL ok = FALSE;
     if (listed) {
-        std::vector<char> writable(command.begin(), command.end());
-        writable.push_back('\0');
+        std::wstring writable = writableLine(command);
         // As startOnConsole does: the window's own standard handles are not the child's.
         HANDLE keepIn = GetStdHandle(STD_INPUT_HANDLE);
         HANDLE keepOut = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -562,7 +571,7 @@ bool Process::startOnPseudoConsole(const std::string& command) {
         SetStdHandle(STD_INPUT_HANDLE, NULL);
         SetStdHandle(STD_OUTPUT_HANDLE, NULL);
         SetStdHandle(STD_ERROR_HANDLE, NULL);
-        ok = CreateProcessA(NULL, &writable[0], NULL, NULL, FALSE,
+        ok = CreateProcessW(NULL, &writable[0], NULL, NULL, FALSE,
                             EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED, NULL, NULL,
                             &startup.StartupInfo, &child);
         SetStdHandle(STD_INPUT_HANDLE, keepIn);

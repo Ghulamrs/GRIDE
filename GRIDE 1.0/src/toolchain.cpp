@@ -25,11 +25,14 @@ namespace editor {
 
 namespace {
 
+// The environment's names are read wide and kept UTF-8 (path::environment), and set the same way: std::getenv and
+// _putenv_s took them in the ANSI code page, where a folder named in Urdu - TEMP under such a user's profile, GRIDE
+// installed there, a tool named under Tools - became mojibake on its way to a compiler (1.10.48).
 std::string tempDir() {
 #ifdef _WIN32
-    const char* t = std::getenv("TEMP");
-    if (!t) t = std::getenv("TMP");
-    return t ? t : ".";
+    std::string t = path::environment("TEMP");
+    if (t.empty()) t = path::environment("TMP");
+    return t.empty() ? std::string(".") : t;
 #else
     const char* t = std::getenv("TMPDIR");
     return t ? t : "/tmp";
@@ -107,9 +110,9 @@ std::string findVisualStudio() {
         if (!root.empty() && path::isDirectory(path::join(root, kMsvcTools))) return root;
     }
 
-    const char* programFiles = std::getenv("ProgramFiles(x86)");
-    if (programFiles) {
-        std::string vswhere = std::string(programFiles) +
+    const std::string programFiles = path::environment("ProgramFiles(x86)");
+    if (!programFiles.empty()) {
+        std::string vswhere = programFiles +
                               "\\Microsoft Visual Studio\\Installer\\vswhere.exe";
         if (path::exists(vswhere)) {
             std::string where = firstLineOf(quote(vswhere) + " -latest -prerelease -products *"
@@ -138,18 +141,18 @@ std::string findVisualStudio() {
 
 // The Windows SDK: where the registry says it is installed, else where its installer puts it.
 std::string windowsKit() {
-    char value[MAX_PATH];
+    wchar_t value[MAX_PATH];
     DWORD size = sizeof value;
-    if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\Microsoft SDKs\\Windows\\v10.0",
-                     "InstallationFolder", RRF_RT_REG_SZ, NULL, value, &size) == ERROR_SUCCESS) {
-        std::string kit = value;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Microsoft\\Microsoft SDKs\\Windows\\v10.0",
+                     L"InstallationFolder", RRF_RT_REG_SZ, NULL, value, &size) == ERROR_SUCCESS) {
+        std::string kit = path::utf8(value);
         while (kit.size() > 3 && kit[kit.size() - 1] == '\\') kit.resize(kit.size() - 1);
         if (path::isDirectory(path::join(kit, "Lib"))) return kit;
     }
     static const char* const homes[] = {"ProgramFiles(x86)", "ProgramFiles"};
     for (size_t i = 0; i < sizeof homes / sizeof homes[0]; ++i) {
-        const char* home = std::getenv(homes[i]);
-        if (!home) continue;
+        const std::string home = path::environment(homes[i]);
+        if (home.empty()) continue;
         std::string kit = path::join(home, "Windows Kits\\10");
         if (path::isDirectory(path::join(kit, "Lib"))) return kit;
     }
@@ -158,9 +161,8 @@ std::string windowsKit() {
 
 // A variable's directories put ahead of what it held.
 void putAhead(const char* name, const std::string& dirs) {
-    const char* held = std::getenv(name);
-    const std::string value = held && *held ? dirs + ";" + held : dirs;
-    _putenv_s(name, value.c_str());
+    const std::string held = path::environment(name);
+    path::setEnvironment(name, held.empty() ? dirs : dirs + ";" + held);
 }
 
 // **Visual Studio's environment without cmd** (GRIDE 1.0). GRIDE ran vcvars64.bat and took its `set`;
@@ -175,7 +177,7 @@ bool importMsvcEnvironment() {
     // A failure is tried again once a person has named the batch file.
     if (done == -1 && settings::vcvars().empty()) return false;
 
-    if (std::getenv("VSCMD_ARG_TGT_ARCH")) {
+    if (!path::environment("VSCMD_ARG_TGT_ARCH").empty()) {
         done = 1;
         return true;
     }
@@ -205,17 +207,17 @@ bool importMsvcEnvironment() {
         }
         const std::string kitBin = path::join(kit, "bin\\" + sdk + "\\x64");
         if (path::isDirectory(kitBin)) bins += ";" + kitBin;
-        _putenv_s("WindowsSdkDir", (kit + "\\").c_str());
-        _putenv_s("WindowsSDKVersion", (sdk + "\\").c_str());
+        path::setEnvironment("WindowsSdkDir", kit + "\\");
+        path::setEnvironment("WindowsSDKVersion", sdk + "\\");
     }
 
     putAhead("PATH", bins);
     putAhead("INCLUDE", includes);
     putAhead("LIB", libs);
-    _putenv_s("VSINSTALLDIR", (root + "\\").c_str());
-    _putenv_s("VCToolsInstallDir", (msvc + "\\").c_str());
-    _putenv_s("VSCMD_ARG_HOST_ARCH", "x64");
-    _putenv_s("VSCMD_ARG_TGT_ARCH", "x64");
+    path::setEnvironment("VSINSTALLDIR", root + "\\");
+    path::setEnvironment("VCToolsInstallDir", msvc + "\\");
+    path::setEnvironment("VSCMD_ARG_HOST_ARCH", "x64");
+    path::setEnvironment("VSCMD_ARG_TGT_ARCH", "x64");
     done = 1;
     return true;
 }
@@ -345,16 +347,16 @@ static std::string asCppFlag(ToolchainKind kind, const std::vector<std::string>&
 }
 
 std::string emulatorProgram() {
-    const char* fromEnv = std::getenv("VM6747");
-    if (fromEnv && *fromEnv) return fromEnv;
+    const std::string fromEnv = path::environment("VM6747");
+    if (!fromEnv.empty()) return fromEnv;
     std::string beside = path::besideProgram("vm6747.exe");
     if (beside.empty()) beside = path::besideProgram("vm6747");
     return beside.empty() ? std::string("vm6747") : beside;
 }
 
 std::string simulatorProgram() {
-    const char* fromEnv = std::getenv("SIM6747");
-    if (fromEnv && *fromEnv) return fromEnv;
+    const std::string fromEnv = path::environment("SIM6747");
+    if (!fromEnv.empty()) return fromEnv;
     std::string beside = path::besideProgram("sim6747.exe");
     if (beside.empty()) beside = path::besideProgram("sim6747");
     return beside;
@@ -395,8 +397,8 @@ std::string sessionCommand(const std::string& program) {
 }
 
 std::string c6xAssembler() {
-    const char* fromEnv = std::getenv("ASM6X");
-    if (fromEnv && *fromEnv) return fromEnv;
+    const std::string fromEnv = path::environment("ASM6X");
+    if (!fromEnv.empty()) return fromEnv;
     return path::besideProgram("asm6x.exe");
 }
 
@@ -421,8 +423,8 @@ std::string emulatedProgram(const std::string& program) {
 // shmrt at -O2, and for a Debug build shmrt-debug at -O0 with SHM_DEBUG where it is there (lib/shmrt-tms6747[-debug]
 // in an earlier installation).
 std::string shalimarRuntimeDir(Configuration config) {
-    const char* fromEnv = std::getenv(config == ConfigDebug ? "SHMRT6747D" : "SHMRT6747");
-    if (fromEnv && *fromEnv) return fromEnv;
+    const std::string fromEnv = path::environment(config == ConfigDebug ? "SHMRT6747D" : "SHMRT6747");
+    if (!fromEnv.empty()) return fromEnv;
     // A directory, which besideProgram does not answer for: it names files.
     std::string where = path::programDirectory();
     if (where.empty()) return std::string();
@@ -438,9 +440,9 @@ std::string shalimarRuntimeDir(Configuration config) {
 // RTS6x for a TI program: the directory beside the editor whose rts6x.lib lnk6x links against
 // when TI's own compiler directory is not named (5.1). Empty where it is not there.
 std::string rts6xRuntimeDir() {
-    const char* fromEnv = std::getenv("RTS6X");
+    const std::string fromEnv = path::environment("RTS6X");
     std::string dir;
-    if (fromEnv && *fromEnv) dir = fromEnv;
+    if (!fromEnv.empty()) dir = fromEnv;
     else if (!path::programDirectory().empty()) {
         dir = path::join(path::join(path::programDirectory(), "lib"), "tms6747");
         if (!path::exists(path::join(dir, "rts6x.lib"))) dir = path::join(path::join(path::programDirectory(), "lib"), "rts6x-tms6747");
@@ -532,10 +534,9 @@ bool clangAvailable() {
     bool found = false;
     const std::string vs = findVisualStudio();
     if (!vs.empty()) found = path::exists(path::join(vs, "VC\\Tools\\Llvm\\x64\\bin\\clang.exe"));
-    const char* pf = std::getenv("ProgramFiles");
-    if (!found && pf) found = path::exists(path::join(pf, "LLVM\\bin\\clang.exe"));
-    char onPath[MAX_PATH];
-    if (!found) found = SearchPathA(nullptr, "clang.exe", nullptr, MAX_PATH, onPath, nullptr) > 0;
+    const std::string pf = path::environment("ProgramFiles");
+    if (!found && !pf.empty()) found = path::exists(path::join(pf, "LLVM\\bin\\clang.exe"));
+    if (!found) found = !path::onPath("clang.exe").empty();
     known = found ? 1 : 0;
     return found;
 #else
@@ -867,19 +868,19 @@ Recipe targetRecipe(const Toolchain& tool, ToolchainKind kind,
 
 namespace {
 
-const char* hostDriver() {
-    const char* named = std::getenv("C90_CC");
-    return (named && *named) ? named : "cc";
+std::string hostDriver() {
+    const std::string named = path::environment("C90_CC");
+    return !named.empty() ? named : std::string("cc");
 }
 
-const char* hostLinker() {
-    const char* named = std::getenv("C90_LD");
-    return (named && *named) ? named : "link.exe";
+std::string hostLinker() {
+    const std::string named = path::environment("C90_LD");
+    return !named.empty() ? named : std::string("link.exe");
 }
 
-const char* hostCppDriver() {
-    const char* named = std::getenv("CXX");
-    return (named && *named) ? named : hostCxxName();
+std::string hostCppDriver() {
+    const std::string named = path::environment("CXX");
+    return !named.empty() ? named : std::string(hostCxxName());
 }
 
 }
@@ -888,7 +889,7 @@ std::string linkerNameFor(bool windows, bool withCpp) {
     if (windows) {
         // The project's linker where one is named - see settings::linker.
         std::string named = settings::linker();
-        return named.empty() ? std::string(hostLinker()) : named;
+        return named.empty() ? hostLinker() : named;
     }
     if (withCpp) return hostCppDriver();
     return hostDriver();
@@ -990,8 +991,8 @@ std::string microsoftCrt(Configuration config) {
 }
 
 std::string grtDirectory() {
-    const char* named = std::getenv("GRT");
-    if (named && *named) return named;
+    const std::string named = path::environment("GRT");
+    if (!named.empty()) return named;
     // lib\x86_64-windows beside the editor (docs\Runtime_Design.md 5.3), else an earlier installation's lib
     const std::string here = path::programDirectory();
     const std::string tree = path::join(here.empty() ? std::string("lib") : path::join(here, "lib"), "x86_64-windows");
@@ -1215,12 +1216,7 @@ std::string shownCommand(const Toolchain& tool, ToolchainKind kind,
 static void optionEnvironment(Configuration config) {
     std::map<std::string, std::string> env = options::environment(options::active(), config);
     for (std::map<std::string, std::string>::const_iterator it = env.begin(); it != env.end(); ++it) {
-#ifdef _WIN32
-        _putenv_s(it->first.c_str(), it->second.c_str());
-#else
-        if (it->second.empty()) unsetenv(it->first.c_str());
-        else setenv(it->first.c_str(), it->second.c_str(), 1);
-#endif
+        path::setEnvironment(it->first, it->second);
     }
 }
 
@@ -1236,18 +1232,18 @@ bool prepareFor(ToolchainKind kind, Configuration config, const std::string& arc
     // and the project's masm was handed clang's command line ("usage: asm -t x64") - so clang, by not naming
     // one. A Debug build with its own CodeView takes the project's masm, which reads its .FILE and .LINE.
     std::string as = debugsWithCodeView(kind, arch, config) ? std::string() : settings::assembler();
-    _putenv_s("C90_AS", as.c_str());
-    _putenv_s("CPP11_AS", as.c_str());
-    _putenv_s("SHALIMAR_AS", as.c_str());
+    path::setEnvironment("C90_AS", as);
+    path::setEnvironment("CPP11_AS", as);
+    path::setEnvironment("SHALIMAR_AS", as);
     // And the linker for x86_64-windows the same way, where one is named: each compiler links its
     // own program through what *_LD says, else link.exe. An empty value unsets the variable,
     // which is what a yes to the native tools needs (settings::forceNative).
     // A Debug build that carries clang's CodeView links with Microsoft's link.exe; one with its own CodeView
     // with the project's link, whose /DEBUG writes the PDB from it.
     std::string ld = debugsWithCodeView(kind, arch, config) ? std::string() : settings::linker();
-    _putenv_s("C90_LD", ld.c_str());
-    _putenv_s("CPP11_LD", ld.c_str());
-    _putenv_s("SHALIMAR_LD", ld.c_str());
+    path::setEnvironment("C90_LD", ld);
+    path::setEnvironment("CPP11_LD", ld);
+    path::setEnvironment("SHALIMAR_LD", ld);
     return true;
 #else
     (void)kind;

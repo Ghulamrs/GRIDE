@@ -12,15 +12,29 @@ namespace path {
 
 // **Every name here is UTF-8** (the window hands its names over so, Marshal.h): on Windows each is turned to UTF-16
 // for the system's W functions, and an absolute name too long for MAX_PATH is handed over as \\?\C:\... A name
-// that is not UTF-8 - the ANSI one getenv or GetModuleFileNameA gives - is taken in the ANSI code page, as before.
+// that is not UTF-8 - the ANSI one std::getenv gives - is taken in the ANSI code page, as before.
 // The ANSI functions read a folder named in Urdu as nothing there, and a CCS project in it as no project (the
-// user's "White could not open the ccs project", 2026-12-23).
+// user's "White could not open the ccs project", 2026-12-23). From 1.10.48 the program's own name, the environment
+// and the command lines White starts are UTF-8 and wide too, so a project there is built and run, and GRIDE
+// installed there finds its tools (process.cpp).
 
 // A file opened as fopen opens it, by its UTF-8 name; null where it cannot be.
 std::FILE* open(const std::string& path, const char* mode);
 
 // An environment variable's value in UTF-8; "" where it is not set.
 std::string environment(const std::string& name);
+// One set, in UTF-8, for this process and every program it starts - and for std::getenv, in the ANSI code page; an
+// empty value takes the variable away. _putenv_s handed the UTF-8 on as if it were ANSI: a folder named in Urdu
+// reached a compiler as mojibake.
+void setEnvironment(const std::string& name, const std::string& value);
+
+#ifdef _WIN32
+// A UTF-8 text as UTF-16, and back: what is handed to a W function and what one hands back.
+std::wstring wide(const std::string& text);
+std::string utf8(const std::wstring& text);
+// A name as a W function that opens a file takes it: \\?\ in front past 247 characters (see above).
+std::wstring native(const std::string& path);
+#endif
 
 std::string withSlashes(const std::string& path);
 

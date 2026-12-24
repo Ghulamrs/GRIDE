@@ -206,7 +206,8 @@ namespace Gride { namespace UI {
         Color ColorFor(String^ s)
         {
             Theme^ t = ThemeManager::Current;
-            String^ low = s->ToLowerInvariant();
+            // a line of a project built beside others is coloured by what it says, not by its "fir> " (1.10.48)
+            String^ low = BuildMessageParser::Unmarked(s)->ToLowerInvariant();
             if (low->StartsWith("------") || low->StartsWith("======")) return low->Contains(" 0 failed") ? t->SuccessText : t->Accent;
             // a file compiled with nothing wrong, the build log's one line for it: "      c90: obj\Debug\Win\main.s - 0 errors"
             if (Regex::IsMatch(low, "^\\s+[\\w+-]+: .* - 0 errors\\b")) return t->SuccessText;
@@ -256,8 +257,10 @@ namespace Gride { namespace UI {
             if (line < 0 || line >= box->Lines->Length) return;
             // The log names a file from its project's folder, or from <tools>: the place is read as written and the
             // window finds the file (MainForm::OnNavigateTo) - a name a path cannot hold is no reason to go nowhere.
-            BuildMessage^ m = BuildMessageParser::TryParseLocation(box->Lines[line], nullptr);
-            if (m == nullptr || m->Line <= 0) m = BuildMessageParser::TryParse(box->Lines[line], nullptr);
+            // the place as the line names it after a project's "fir> " and a lane's "1> " (1.10.48)
+            String^ text = BuildMessageParser::Unmarked(box->Lines[line]);
+            BuildMessage^ m = BuildMessageParser::TryParseLocation(text, nullptr);
+            if (m == nullptr || m->Line <= 0) m = BuildMessageParser::TryParse(text, nullptr);
             if (m == nullptr || m->Line <= 0) return;
             NavigateTo(m->File, m->Line, m->Column);
         }

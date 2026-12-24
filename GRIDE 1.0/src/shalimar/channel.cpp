@@ -1,4 +1,5 @@
 #include "channel.h"
+#include "../path.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -66,7 +67,7 @@ bool Channel::start(const std::string& command, const std::string& environment) 
     if (!makePipe(held_->fromError, childErr, false)) return false;
     if (!makePipe(held_->fromOutput, childOut, false)) return false;
 
-    STARTUPINFOA startup;
+    STARTUPINFOW startup;
     std::memset(&startup, 0, sizeof startup);
     startup.cb = sizeof startup;
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -74,22 +75,24 @@ bool Channel::start(const std::string& command, const std::string& environment) 
     startup.hStdOutput = childOut;
     startup.hStdError = childErr;
 
-    std::vector<char> block;
-    LPCH inherited = GetEnvironmentStrings();
-    for (LPCH at = inherited; *at; ) {
-        size_t n = std::strlen(at);
-        block.insert(block.end(), at, at + n + 1);
+    // Wide, the command line and the environment both (1.10.48): the program is the user's, under a folder that may
+    // be named in Urdu, and White keeps its name in UTF-8 - which CreateProcessA read in the ANSI code page.
+    std::wstring block;
+    wchar_t* inherited = GetEnvironmentStringsW();
+    for (const wchar_t* at = inherited; at && *at; ) {
+        const size_t n = wcslen(at);
+        block.append(at, n + 1);
         at += n + 1;
     }
-    FreeEnvironmentStrings(inherited);
-    block.insert(block.end(), environment.begin(), environment.end());
-    block.push_back('\0');
-    block.push_back('\0');
+    if (inherited) FreeEnvironmentStringsW(inherited);
+    block += editor::path::wide(environment);
+    block.push_back(L'\0');
+    block.push_back(L'\0');
 
-    std::string line = command;
+    std::wstring line = editor::path::wide(command);
     PROCESS_INFORMATION made;
     std::memset(&made, 0, sizeof made);
-    BOOL ok = CreateProcessA(0, &line[0], 0, 0, TRUE, CREATE_NO_WINDOW, &block[0], 0,
+    BOOL ok = CreateProcessW(0, &line[0], 0, 0, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, &block[0], 0,
                              &startup, &made);
     CloseHandle(childIn);
     CloseHandle(childErr);

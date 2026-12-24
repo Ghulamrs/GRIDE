@@ -10,7 +10,7 @@
    Plain macros, so that C++/CLI and White's native core read the same file. White's number is also the name of its
    former settings folder, "GRIDE 1.0", which Setup's cleanup removes: change it knowing that. */
 
-#define GRIDE_BLACK_VERSION "1.6.0"
+#define GRIDE_BLACK_VERSION "1.7.0"
 #define GRIDE_GREY_VERSION  "2.0.0"
 #define GRIDE_WHITE_VERSION "1.0"
 

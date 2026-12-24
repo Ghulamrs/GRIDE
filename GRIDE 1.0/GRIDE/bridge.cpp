@@ -122,7 +122,9 @@ std::string& scratch() {
 
 #ifdef _WIN32
 
-char faultLog[MAX_PATH] = "";   // set before main, by EarlyWatch below
+// set before main, by EarlyWatch below; wide, as the log is opened - its folder is the user's TEMP, or the log folder
+// Program.cpp names, either of which may be named in Urdu (1.10.48)
+wchar_t faultLog[MAX_PATH] = L"";
 
 void write(FILE* f, const char* text) { std::fputs(text, f); }
 
@@ -176,11 +178,11 @@ LONG CALLBACK onFault(EXCEPTION_POINTERS* info) {
     inside = true;
 
     // Kept to a megabyte: past that it is begun again rather than grown for ever.
-    const char* where = faultLog[0] ? faultLog : "fault.log";
+    const wchar_t* where = faultLog[0] ? faultLog : L"fault.log";
     WIN32_FILE_ATTRIBUTE_DATA facts;
-    bool full = GetFileAttributesExA(where, GetFileExInfoStandard, &facts) &&
+    bool full = GetFileAttributesExW(where, GetFileExInfoStandard, &facts) &&
                 (facts.nFileSizeHigh != 0 || facts.nFileSizeLow > 1024 * 1024);
-    FILE* f = std::fopen(where, full ? "w" : "a");
+    FILE* f = _wfopen(where, full ? L"w" : L"a");
     if (!f) {
         inside = false;
         return EXCEPTION_CONTINUE_SEARCH;
@@ -605,8 +607,10 @@ void gride_watch_for_faults(const char* logPath) {
 #ifdef _WIN32
     static bool watching = false;
     if (logPath && *logPath) {
-        std::strncpy(faultLog, logPath, sizeof faultLog - 1);
-        faultLog[sizeof faultLog - 1] = '\0';
+        const std::wstring wide = editor::path::wide(logPath);
+        const size_t n = wide.size() < MAX_PATH - 1 ? wide.size() : MAX_PATH - 1;
+        wide.copy(faultLog, n);
+        faultLog[n] = L'\0';
     }
     if (!watching) AddVectoredExceptionHandler(1, onFault);
     watching = true;
@@ -621,10 +625,9 @@ void gride_watch_for_faults(const char* logPath) {
 namespace {
 struct EarlyWatch {
     EarlyWatch() {
-        char temp[MAX_PATH];
-        DWORD n = GetEnvironmentVariableA("TEMP", temp, MAX_PATH);
+        const std::string temp = editor::path::environment("TEMP");
         const std::string leaf = std::string(editor::product::kName) + "-fault.log";
-        std::string where = (n > 0 && n < MAX_PATH) ? std::string(temp) + "\\" + leaf : leaf;
+        std::string where = !temp.empty() ? temp + "\\" + leaf : leaf;
         gride_watch_for_faults(where.c_str());
     }
 } earlyWatch;

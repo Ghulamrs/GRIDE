@@ -1754,6 +1754,8 @@ std::vector<std::string> Project::ccsReport(Configuration config) const {
     lines.push_back(ccs::report(ccsReading_, config));
     // what White refused the project for until 2026-12-24, and what GRIDE builds instead: a line each, at open
     for (size_t i = 0; i < ccsReading_.readOn.size(); ++i) lines.push_back("CCS project " + name_ + ": " + ccsReading_.readOn[i]);
+    // a library lnk6x would refuse, said before the link does (1.10.48)
+    for (size_t i = 0; i < ccsReading_.libraryNotes.size(); ++i) lines.push_back("CCS project " + name_ + ": " + ccsReading_.libraryNotes[i]);
     if (!ccsOpenNote_.empty()) lines.push_back("CCS project " + name_ + ": " + ccsOpenNote_);
     std::string sources = ccs::sourceReport(ccsReading_);
     if (!sources.empty()) lines.push_back(sources);

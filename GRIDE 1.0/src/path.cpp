@@ -203,6 +203,23 @@ std::string environment(const std::string& name) {
 #endif
 }
 
+void setEnvironment(const std::string& name, const std::string& value) {
+#ifdef _WIN32
+    // the C runtime's wide one: it sets the process's own environment, which a child inherits, and keeps its narrow
+    // copy - std::getenv's - in step
+    _wputenv_s(wideOf(name).c_str(), wideOf(value).c_str());
+#else
+    if (value.empty()) unsetenv(name.c_str());
+    else setenv(name.c_str(), value.c_str(), 1);
+#endif
+}
+
+#ifdef _WIN32
+std::wstring wide(const std::string& text) { return wideOf(text); }
+std::string utf8(const std::wstring& text) { return utf8Of(text.data(), text.size()); }
+std::wstring native(const std::string& path) { return nativeName(path); }
+#endif
+
 std::string withSlashes(const std::string& path) {
     std::string out = path;
     for (size_t i = 0; i < out.size(); ++i)
@@ -379,9 +396,9 @@ bool removeTree(const std::string& path) {
 
 std::string tempDir() {
 #ifdef _WIN32
-    const char* named = std::getenv("TEMP");
-    if (!named) named = std::getenv("TMP");
-    std::string out = named ? named : ".";
+    std::string out = environment("TEMP");
+    if (out.empty()) out = environment("TMP");
+    if (out.empty()) out = ".";
 #else
     const char* named = std::getenv("TMPDIR");
     std::string out = named ? named : "/tmp";
@@ -393,12 +410,12 @@ std::string tempDir() {
 
 std::string homeDir() {
 #ifdef _WIN32
-    const char* named = std::getenv("USERPROFILE");
-    if (!named) named = std::getenv("HOMEPATH");
+    std::string named = environment("USERPROFILE");
+    if (named.empty()) named = environment("HOMEPATH");
 #else
-    const char* named = std::getenv("HOME");
+    std::string named = environment("HOME");
 #endif
-    if (!named || !*named) return std::string();
+    if (named.empty()) return std::string();
 
     std::string out = withSlashes(named);
     while (out.size() > 1 && out[out.size() - 1] == '/') out.resize(out.size() - 1);
@@ -407,10 +424,14 @@ std::string homeDir() {
 
 std::string programFile() {
 #ifdef _WIN32
-    std::vector<char> buffer(32768);   // a long name too: MAX_PATH cut an installation's deep folder off
-    DWORD wrote = GetModuleFileNameA(NULL, &buffer[0], static_cast<DWORD>(buffer.size()));
+    // a long name too: MAX_PATH cut an installation's deep folder off; and wide, so GRIDE installed under a folder
+    // named in Urdu finds its tools, its compile.dll and its settings.json beside it (1.10.48)
+    std::vector<wchar_t> buffer(32768);
+    DWORD wrote = GetModuleFileNameW(NULL, &buffer[0], static_cast<DWORD>(buffer.size()));
     if (wrote == 0 || wrote >= buffer.size()) return std::string();
-    return withSlashes(std::string(&buffer[0], wrote));
+    std::string here = withSlashes(utf8Of(&buffer[0], wrote));
+    if (here.compare(0, 4, "//?/") == 0) here.erase(0, 4);
+    return here;
 #elif defined(__APPLE__)
     char buffer[4096];
     uint32_t room = sizeof buffer;
@@ -427,10 +448,8 @@ std::string programFile() {
 
 std::string programDirectory() {
 #ifdef _WIN32
-    std::vector<char> buffer(32768);   // a long name too: MAX_PATH cut an installation's deep folder off
-    DWORD wrote = GetModuleFileNameA(NULL, &buffer[0], static_cast<DWORD>(buffer.size()));
-    if (wrote == 0 || wrote >= buffer.size()) return std::string();
-    return parent(withSlashes(std::string(&buffer[0], wrote)));
+    const std::string file = programFile();
+    return file.empty() ? std::string() : parent(file);
 #elif defined(__APPLE__)
     char buffer[4096];
     uint32_t room = sizeof buffer;
@@ -468,14 +487,13 @@ std::string besideProgram(const std::string& name) {
 
 std::string onPath(const std::string& name) {
     if (name.empty() || name.find_first_of("/\\") != std::string::npos) return std::string();
-    const char* all = std::getenv("PATH");
-    if (!all) return std::string();
+    const std::string list = environment("PATH");
+    if (list.empty()) return std::string();
 #ifdef _WIN32
     const char split = ';';
 #else
     const char split = ':';
 #endif
-    std::string list = all;
     size_t at = 0;
     while (at <= list.size()) {
         size_t cut = list.find(split, at);
@@ -552,9 +570,9 @@ std::string environmentFilled(const std::string& text) {
     for (size_t at = text.find('%'); at != std::string::npos; at = text.find('%', from)) {
         const size_t end = text.find('%', at + 1);
         if (end == std::string::npos) break;
-        const char* value = std::getenv(text.substr(at + 1, end - at - 1).c_str());
+        const std::string value = environment(text.substr(at + 1, end - at - 1));
         out.append(text, from, at - from);
-        if (value) { out += value; from = end + 1; }
+        if (!value.empty()) { out += value; from = end + 1; }
         else { out += '%'; from = at + 1; }
     }
     return out.append(text, from, std::string::npos);

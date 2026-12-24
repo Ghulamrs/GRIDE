@@ -25,6 +25,11 @@
 //  there, two projects of one name, a library not built for the target) goes to the Error List and stops the build;
 //  a project one of whose references failed is skipped by name; each project the block plans is planned knowing
 //  that the projects it references are built in this run before it (withReferences).
+//  **Projects at the same time** (Setup 1.10.48, the design's decision U5 taken up): a Build or Rebuild of several
+//  projects starts a project as soon as every project it uses is done, so the projects of one level build together;
+//  each runs in an engine of its own (BuildTogether), all of them drawing their workers from one pool of Jobs() lanes,
+//  so the machine runs no more steps at once than for one project. Each of their lines in the Output pane begins with
+//  the project's name, "fir> ", before the lane's "1> ".
 // =============================================================================
 #pragma once
 #include "MacroExpander.h"
@@ -112,6 +117,14 @@ namespace Gride { namespace Services {
                 System::Threading::Interlocked::CompareExchange<BuildMessage^>(firstError, m, nullptr);
         }
 
+        // what a project built beside others counted for itself, added to the build's when it ends (1.10.48)
+        void Add(BuildSummary^ part)
+        {
+            System::Threading::Interlocked::Add(errors, part->errors);
+            System::Threading::Interlocked::Add(warnings, part->warnings);
+            if (part->firstError != nullptr) System::Threading::Interlocked::CompareExchange<BuildMessage^>(firstError, part->firstError, nullptr);
+        }
+
     private:
         int errors;
         int warnings;
@@ -138,6 +151,10 @@ namespace Gride { namespace Services {
             logPath = nullptr;
             logWriter = nullptr;
             logLock = gcnew Object();
+            lanes = nullptr;
+            children = gcnew List<BuildEngine^>();
+            outLock = gcnew Object();
+            projectDone = gcnew System::Threading::AutoResetEvent(false);
         }
 
         event TextLineHandler^ Output;            // worker thread
@@ -172,7 +189,25 @@ namespace Gride { namespace Services {
             return true;
         }
 
-        void Cancel() { runner->Cancel(); StopWorkers(); }
+        void Cancel()
+        {
+            runner->Cancel();
+            StopWorkers();
+            // and every project building beside the others (BuildTogether)
+            System::Threading::Monitor::Enter(children);
+            try { for each (BuildEngine^ c in children) c->Cancel(); }
+            finally { System::Threading::Monitor::Exit(children); }
+        }
+
+        // the mark of a project's lines when several build at once: its name, a blank or '>' in it as '_' (so that
+        // BuildMessageParser::Unmarked can always take it off), then "> "
+        static String^ MarkOf(GrideProject^ p)
+        {
+            StringBuilder^ b = gcnew StringBuilder();
+            for each (wchar_t c in p->Name) b->Append(Char::IsWhiteSpace(c) || c == L'>' ? L'_' : c);
+            if (b->Length == 0) b->Append(L'_');
+            return b->ToString() + "> ";
+        }
 
         // full path of the linked program for a project/config/target
         static String^ ProgramPath(GrideProject^ p, BuildConfiguration^ cfg)
@@ -455,6 +490,51 @@ namespace Gride { namespace Services {
         Object^ logLock;             // a tool's stdout and stderr are read on two threads
         DateTime logStart;
         List<String^>^ loggedEnvironment;   // the variables the command logged before was given
+
+        // ---- the lanes: the workers a build has, 1 .. Jobs(), shared by the projects building at once (1.10.48) ----
+        // A step takes the lowest lane that is free and gives it back when its tool has ended; with none free it waits.
+        // Each lane is one tool running, so the projects of a level together run no more steps than one project would,
+        // and a step's "1> " names its lane among all of them.
+        ref class LanePool
+        {
+        public:
+            LanePool(int jobs) { busy = gcnew array<bool>(Math::Max(1, jobs) + 1); waiting = gcnew List<System::Threading::AutoResetEvent^>(); }
+            // the lowest free lane, taken; 0 when every lane is busy
+            int Take()
+            {
+                System::Threading::Monitor::Enter(busy);
+                try { for (int lane = 1; lane < busy->Length; lane++) if (!busy[lane]) { busy[lane] = true; return lane; } return 0; }
+                finally { System::Threading::Monitor::Exit(busy); }
+            }
+            // a lane given back: every engine waiting for one is woken
+            void Give(int lane)
+            {
+                array<System::Threading::AutoResetEvent^>^ wake;
+                System::Threading::Monitor::Enter(busy);
+                try { if (lane > 0 && lane < busy->Length) busy[lane] = false; wake = waiting->ToArray(); }
+                finally { System::Threading::Monitor::Exit(busy); }
+                for each (System::Threading::AutoResetEvent^ e in wake) e->Set();
+            }
+            void Watch(System::Threading::AutoResetEvent^ e)
+            {
+                System::Threading::Monitor::Enter(busy);
+                try { if (!waiting->Contains(e)) waiting->Add(e); }
+                finally { System::Threading::Monitor::Exit(busy); }
+            }
+            void Unwatch(System::Threading::AutoResetEvent^ e)
+            {
+                System::Threading::Monitor::Enter(busy);
+                try { waiting->Remove(e); }
+                finally { System::Threading::Monitor::Exit(busy); }
+            }
+        private:
+            array<bool>^ busy;
+            List<System::Threading::AutoResetEvent^>^ waiting;
+        };
+        LanePool^ lanes;                    // this build's; a project building beside others has its parent's
+        List<BuildEngine^>^ children;       // the projects building now (BuildTogether), which Cancel stops too
+        Object^ outLock;                    // their lines reach Output and Message one at a time
+        System::Threading::AutoResetEvent^ projectDone;     // a project building beside others has ended
 
         // The Windows C runtime a link takes: "grt" (GRIDE's) or "msvc" (Microsoft's). Tools > Options says which;
         // automatic is Microsoft's only where Visual Studio is found and the link has cl's objects or a library that
@@ -941,6 +1021,7 @@ namespace Gride { namespace Services {
                 for each (BuildRequest^ r in requests)
                 {
                     dry = r->DryRun;
+                    lanes = gcnew LanePool(Jobs());
                     if (r->Projects->Count > 1 && (r->Action == BuildAction::Build || r->Action == BuildAction::Rebuild || r->Action == BuildAction::Clean))
                     {
                         List<String^>^ names = gcnew List<String^>();
@@ -949,6 +1030,7 @@ namespace Gride { namespace Services {
                     }
                     if (!GraphUsable(r)) continue;
                     ProjectGraph^ graph = r->Space == nullptr ? nullptr : r->Space->Graph();
+                    if (Together(r)) { BuildTogether(r, graph); continue; }
                     HashSet<GrideProject^>^ failedHere = gcnew HashSet<GrideProject^>();
                     Dictionary<GrideProject^, String^>^ blame = gcnew Dictionary<GrideProject^, String^>();
                     for each (GrideProject^ p in r->Projects)
@@ -956,35 +1038,15 @@ namespace Gride { namespace Services {
                         if (runner->Cancelled) break;
                         // **a failure stops what depends on it** (4.3): a project whose reference failed, or was skipped for
                         // one that failed, is not started
-                        String^ who = nullptr;
-                        if (graph != nullptr && !r->DryRun)
-                            for each (ProjectUse^ u in graph->UsesOf(p))
-                            {
-                                if (failedHere->Contains(u->Project)) { who = u->Project->Name; break; }
-                                if (blame->TryGetValue(u->Project, who)) break;
-                            }
+                        String^ who = r->DryRun ? nullptr : Blamed(graph, p, failedHere, blame);
                         if (who != nullptr)
                         {
-                            Say("------ Skipped: Project " + p->Name + " - " + who + " failed ------");
+                            Say(SkippedLine(p, who));
                             blame[p] = who;
                             summary->Skipped++;
                             continue;
                         }
-                        currentProject = p;
-                        currentWithReferences = WithReferences(p, r);
-                        projectLines->Clear();
-                        failedStep = String::Empty;
-                        placedError = false;
-                        codeViewWarned = false;
-                        clSettingsSaid = false;
-                        installHeadersSaid = false;
-                        crtSaid = false;
-                        dry = r->DryRun;
-                        // Rebuild Project: the project itself from nothing, what it references brought up to date
-                        BuildRequest^ own = r->RebuildOnly != nullptr && r->Action == BuildAction::Rebuild && p != r->RebuildOnly ? r->With(BuildAction::Build) : r;
-                        int result = dry ? DryOne(p, own) : BuildOne(p, own, false);
-                        if (result == -1 && !runner->Cancelled && !dry) result = NativeFallback(p, own);
-                        EndLog(result);
+                        int result = RunProject(p, r);
                         if (result > 0) summary->Succeeded++;
                         else if (result == 0) summary->UpToDate++;
                         else if (result == -2) summary->Skipped++;
@@ -1020,6 +1082,249 @@ namespace Gride { namespace Services {
             Say(String::Format("Elapsed {0:0.00} s", summary->Elapsed.TotalSeconds));
             busy = false;
             Finished(summary);
+        }
+
+        // ---- one project of a request; several at once (1.10.48) ---------------------------------------------------
+
+        // one project's build - Black's own planner or the block's, the native tools' question after a failure - and its
+        // log closed: 1 built, 0 up to date, -1 failed, -2 skipped
+        int RunProject(GrideProject^ p, BuildRequest^ r)
+        {
+            currentProject = p;
+            currentWithReferences = WithReferences(p, r);
+            projectLines->Clear();
+            failedStep = String::Empty;
+            placedError = false;
+            codeViewWarned = false;
+            clSettingsSaid = false;
+            installHeadersSaid = false;
+            crtSaid = false;
+            dry = r->DryRun;
+            // Rebuild Project: the project itself from nothing, what it references brought up to date
+            BuildRequest^ own = Own(p, r);
+            int result = dry ? DryOne(p, own) : BuildOne(p, own, false);
+            if (result == -1 && !runner->Cancelled && !dry) result = NativeFallback(p, own);
+            EndLog(result);
+            return result;
+        }
+
+        static BuildRequest^ Own(GrideProject^ p, BuildRequest^ r)
+        {
+            return r->RebuildOnly != nullptr && r->Action == BuildAction::Rebuild && p != r->RebuildOnly ? r->With(BuildAction::Build) : r;
+        }
+
+        static String^ SkippedLine(GrideProject^ p, String^ who) { return "------ Skipped: Project " + p->Name + " - " + who + " failed ------"; }
+
+        // **a failure stops what depends on it** (4.3): the project whose failure p is not built for - one p uses that
+        // failed, or the one a use of p was skipped for; null when there is none
+        static String^ Blamed(ProjectGraph^ graph, GrideProject^ p, HashSet<GrideProject^>^ failed, Dictionary<GrideProject^, String^>^ blame)
+        {
+            if (graph == nullptr) return nullptr;
+            for each (ProjectUse^ u in graph->UsesOf(p))
+            {
+                if (failed->Contains(u->Project)) return u->Project->Name;
+                String^ who = nullptr;
+                if (blame->TryGetValue(u->Project, who)) return who;
+            }
+            return nullptr;
+        }
+
+        // whether a request's projects build at the same time: a Build or Rebuild of several, with more than one lane. A
+        // dry run stays each project's text as it is alone, one after another; a Clean only removes folders.
+        bool Together(BuildRequest^ r)
+        {
+            return !r->DryRun && r->Projects->Count > 1 && (r->Action == BuildAction::Build || r->Action == BuildAction::Rebuild) && Jobs() > 1;
+        }
+
+        // one project of BuildTogether: what it waits for, and its own engine once it has started
+        ref class ProjectRun
+        {
+        public:
+            ProjectRun(BuildEngine^ parent, GrideProject^ p, BuildRequest^ r)
+            {
+                this->parent = parent; Project = p; Request = r; Waits = gcnew List<ProjectRun^>();
+                Started = false; Ended = false; Done = false; Result = -1;
+            }
+            GrideProject^ Project;
+            BuildRequest^ Request;
+            BuildEngine^ Engine;            // its own, from the moment it starts
+            List<ProjectRun^>^ Waits;       // the projects before it in the order that it uses: it starts when they have ended
+            String^ Mark;                   // "fir> "
+            bool Alone;                     // built by Black's own planner: nothing builds beside it
+            bool Started;
+            bool Ended;                     // built, failed or skipped - and counted
+            volatile bool Done;             // its thread has ended
+            int Result;
+
+            void Run()
+            {
+                try { Result = Engine->RunProject(Project, Request); }
+                catch (Exception^ ex)
+                {
+                    try { Engine->Report(Severity::Error, nullptr, "internal build error: " + ex->Message); Engine->EndLog(-1); }
+                    catch (Exception^) { }
+                    Result = -1;
+                }
+                finally
+                {
+                    Done = true;
+                    parent->projectDone->Set();
+                }
+            }
+            // its lines with its mark to the Output pane, its messages to the Error List - the build's, one at a time
+            void Line(String^ s) { parent->Relay(Mark + s); }
+            void Listed(BuildMessage^ m) { parent->RelayMessage(m); }
+
+        private:
+            BuildEngine^ parent;
+        };
+
+        void Relay(String^ s)
+        {
+            System::Threading::Monitor::Enter(outLock);
+            try { Output(s); }
+            finally { System::Threading::Monitor::Exit(outLock); }
+        }
+
+        void RelayMessage(BuildMessage^ m)
+        {
+            System::Threading::Monitor::Enter(outLock);
+            try { Message(m); }
+            finally { System::Threading::Monitor::Exit(outLock); }
+        }
+
+        // **Projects of one level at once** (1.10.48; the workspace design's decision U5 taken up). A project starts as soon
+        // as every project before it in the order that it uses has ended - in ws-signal fir, iir, window and report start
+        // together, filters when fir, iir and window are built, app when filters and report are. Each builds in an engine
+        // of its own (its tool runner, its log, its diagnostics reader, its flags) on a thread of its own, its steps on
+        // the lanes of this build, so no more tools run at once than for one project. Its lines reach the Output pane
+        // with its name before them ("fir> "), its messages the Error List under its name, its kept log is its own. A
+        // project one of whose uses failed is skipped as before, and the projects that do not reach the failure go on; a
+        // project Black's own planner builds (a CCS or Visual Studio project, a toolchain changed from its defaults)
+        // builds alone, as every project did in 1.10.47. The counts are the projects', as before; the build's program is
+        // the one the last project in the order wrote.
+        void BuildTogether(BuildRequest^ r, ProjectGraph^ graph)
+        {
+            int n = r->Projects->Count;
+            array<ProjectRun^>^ runs = gcnew array<ProjectRun^>(n);
+            Dictionary<GrideProject^, ProjectRun^>^ before = gcnew Dictionary<GrideProject^, ProjectRun^>();
+            for (int i = 0; i < n; i++)
+            {
+                GrideProject^ p = r->Projects[i];
+                ProjectRun^ run = gcnew ProjectRun(this, p, r);
+                run->Mark = MarkOf(p);
+                run->Alone = WhyNotBlock(p, Own(p, r)) != nullptr;
+                if (graph != nullptr)
+                    for each (ProjectUse^ u in graph->UsesOf(p))
+                    {
+                        ProjectRun^ w = nullptr;
+                        if (before->TryGetValue(u->Project, w) && !run->Waits->Contains(w)) run->Waits->Add(w);
+                    }
+                runs[i] = run;
+                if (!before->ContainsKey(p)) before[p] = run;
+            }
+            HashSet<GrideProject^>^ failedHere = gcnew HashSet<GrideProject^>();
+            Dictionary<GrideProject^, String^>^ blame = gcnew Dictionary<GrideProject^, String^>();
+            array<String^>^ programs = gcnew array<String^>(n);
+            int ended = 0;
+            try
+            {
+                for (;;)
+                {
+                    // the projects that have ended, counted
+                    int running = 0;
+                    bool alone = false;
+                    for (int i = 0; i < n; i++)
+                    {
+                        ProjectRun^ run = runs[i];
+                        if (!run->Started || run->Ended) continue;
+                        if (!run->Done) { running++; if (run->Alone) alone = true; continue; }
+                        run->Ended = true;
+                        ended++;
+                        Leave(run->Engine);
+                        summary->Add(run->Engine->summary);
+                        programs[i] = run->Engine->summary->Program;
+                        if (run->Result > 0) summary->Succeeded++;
+                        else if (run->Result == 0) summary->UpToDate++;
+                        else if (run->Result == -2) summary->Skipped++;
+                        else { summary->Failed++; failedHere->Add(run->Project); }
+                    }
+                    if (runner->Cancelled)
+                    {
+                        if (running == 0) break;          // what had not started is not counted, as one after another
+                    }
+                    else
+                    {
+                        // those that can start, in the order: their uses have ended - or one failed, and they are skipped
+                        for (int i = 0; i < n && !alone; i++)
+                        {
+                            ProjectRun^ run = runs[i];
+                            if (run->Started || run->Ended) continue;
+                            String^ who = Blamed(graph, run->Project, failedHere, blame);
+                            if (who != nullptr)
+                            {
+                                Relay(run->Mark + SkippedLine(run->Project, who));
+                                blame[run->Project] = who;
+                                summary->Skipped++;
+                                run->Ended = true;
+                                ended++;
+                                continue;
+                            }
+                            bool ready = true;
+                            for each (ProjectRun^ w in run->Waits) if (!w->Ended) { ready = false; break; }
+                            if (!ready) continue;
+                            if (run->Alone && running > 0) break;     // it waits for the others to end; nothing after it starts first
+                            Start(run);
+                            running++;
+                            if (run->Alone) alone = true;
+                        }
+                        if (ended == n) break;
+                    }
+                    projectDone->WaitOne(100);
+                }
+            }
+            catch (Exception^)
+            {
+                // nothing may go on building once the build has ended: what runs is stopped and waited for
+                for each (ProjectRun^ run in runs) if (run->Started && !run->Done) run->Engine->Cancel();
+                for each (ProjectRun^ run in runs) while (run->Started && !run->Done) projectDone->WaitOne(100);
+                for each (ProjectRun^ run in runs) if (run->Started) Leave(run->Engine);
+                throw;
+            }
+            for (int i = 0; i < n; i++) if (programs[i] != nullptr) summary->Program = programs[i];
+        }
+
+        // a project of BuildTogether started: its engine, sharing this build's settings, lanes and question, counting
+        // for itself (added to the build's when it ends), its lines and messages relayed
+        void Start(ProjectRun^ run)
+        {
+            BuildEngine^ e = gcnew BuildEngine(settings);
+            e->lanes = lanes;
+            e->summary = gcnew BuildSummary();
+            e->summary->Action = summary->Action;
+            e->summary->Program = nullptr;          // set only where the project's build names its program
+            e->Asker = Asker;
+            e->Output += gcnew TextLineHandler(run, &ProjectRun::Line);
+            e->Message += gcnew BuildMessageHandler(run, &ProjectRun::Listed);
+            lanes->Watch(e->stepDone);
+            run->Engine = e;
+            run->Started = true;
+            System::Threading::Monitor::Enter(children);
+            try { children->Add(e); }
+            finally { System::Threading::Monitor::Exit(children); }
+            if (runner->Cancelled) e->Cancel();
+            System::Threading::Thread^ t = gcnew System::Threading::Thread(gcnew System::Threading::ThreadStart(run, &ProjectRun::Run));
+            t->IsBackground = true;
+            t->Name = "GRIDE build " + run->Project->Name;
+            t->Start();
+        }
+
+        void Leave(BuildEngine^ e)
+        {
+            lanes->Unwatch(e->stepDone);
+            System::Threading::Monitor::Enter(children);
+            try { children->Remove(e); }
+            finally { System::Threading::Monitor::Exit(children); }
         }
 
         // ---- the native-tools question (White's nativeFallbackWanted) -----------------------------
@@ -1388,6 +1693,7 @@ namespace Gride { namespace Services {
                 catch (Exception^ ex) { text->AppendLine("error: " + ex->Message); Code = ToolRunner::ExitStartFailed; }
                 finally
                 {
+                    engine->lanes->Give(Lane);
                     engine->Dismiss(r);
                     Done = true;
                     engine->stepDone->Set();
@@ -1482,10 +1788,12 @@ namespace Gride { namespace Services {
         // wave begins - the wave before has by then rewritten what it reads - and read back in the plan's order, so
         // the Output pane, the Error List and the log are what one tool after another gave. The first step to fail
         // stops the rest. 1 when something ran, 0 when every step was up to date, -1 when one failed or was cancelled.
+        // A step starts when it takes a lane (LanePool): the lanes are the build's, shared with the projects building beside
+        // this one (1.10.48).
         int RunBlockSteps(BlockPlan^ plan)
         {
-            int n = plan->Steps->Count, jobs = Jobs(), at = 0;
-            array<bool>^ busy = gcnew array<bool>(jobs + 2);      // the workers' numbers in use, 1 .. jobs
+            int n = plan->Steps->Count, at = 0;
+            if (lanes == nullptr) lanes = gcnew LanePool(Jobs());
             bool anyRan = false;
             while (at < n)
             {
@@ -1533,8 +1841,6 @@ namespace Gride { namespace Services {
                     }
                     int running = 0;
                     for each (BlockWorker^ w in workers) if (w != nullptr && w->Started && !w->Done) running++;
-                    for (int b = 1; b < busy->Length; b++) busy[b] = false;
-                    for each (BlockWorker^ w in workers) if (w != nullptr && w->Started && !w->Done && w->Lane > 0 && w->Lane < busy->Length) busy[w->Lane] = true;
                     if (failed || runner->Cancelled)
                     {
                         if (running == 0) return -1;
@@ -1542,14 +1848,14 @@ namespace Gride { namespace Services {
                     else
                     {
                         if (read == end) break;
-                        while (running < jobs && started < end)
+                        while (started < end)
                         {
-                            BlockWorker^ next = workers[started++ - at];
-                            if (next == nullptr) continue;
+                            BlockWorker^ next = workers[started - at];
+                            if (next == nullptr) { started++; continue; }
+                            int lane = lanes->Take();
+                            if (lane == 0) break;           // every lane busy, with this project's steps or another's
+                            started++;
                             next->Started = true;
-                            int lane = 1;
-                            while (lane < busy->Length - 1 && busy[lane]) lane++;
-                            busy[lane] = true;
                             next->Lane = lane;
                             System::Threading::Thread^ th = gcnew System::Threading::Thread(gcnew System::Threading::ThreadStart(next, &BlockWorker::Run));
                             th->IsBackground = true;

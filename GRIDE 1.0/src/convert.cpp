@@ -13,8 +13,8 @@ bool convertsFrom(Language lang, bool* toShalimar) {
 }
 
 std::string findConverter() {
-    const char* fromEnv = std::getenv("C2S");
-    if (fromEnv && *fromEnv) return fromEnv;
+    const std::string fromEnv = path::environment("C2S");
+    if (!fromEnv.empty()) return fromEnv;
 
     std::string beside = path::besideProgram("c2s.exe");
     if (beside.empty()) beside = path::besideProgram("c2s");

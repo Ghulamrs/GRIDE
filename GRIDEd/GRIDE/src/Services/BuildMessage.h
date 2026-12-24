@@ -182,6 +182,16 @@ namespace Gride { namespace Services {
             return t->Contains("G. R. Akhtar - ") || banner->IsMatch(t);
         }
 
+        // a line of the Output pane without what a build of several projects at once puts before it (1.10.48) - the
+        // project's name, "fir> " (BuildEngine::MarkOf) - and without a step's lane, "1> ": what the line itself says,
+        // for its colour and for the place it names. A tool's own line never begins with a word and "> ".
+        static String^ Unmarked(String^ line)
+        {
+            if (String::IsNullOrEmpty(line)) return line;
+            Match^ m = marks->Match(line);
+            return m->Success ? line->Substring(m->Length) : line;
+        }
+
         // a toolchain's custom error pattern; null when empty or not a valid regex
         static Regex^ Compile(String^ pattern)
         {
@@ -212,6 +222,7 @@ namespace Gride { namespace Services {
 
         static initonly Dictionary<String^, Regex^>^ custom = gcnew Dictionary<String^, Regex^>();
         static initonly Regex^ shalimar = gcnew Regex("^Error: line (?<line>\\d+):\\s*(?<msg>.*)$", RegexOptions::Compiled);
+        static initonly Regex^ marks = gcnew Regex("^(?:[^\\s>]+> )+", RegexOptions::Compiled);
         static initonly Regex^ location = gcnew Regex(
             "^\\s*(?<file>[^:(]*(?::[\\\\/][^:(]*)?)(?::(?<line>\\d+)(?::(?<col>\\d+))?:|\\((?<line>\\d+)(?:,(?<col>\\d+))?\\)\\s*:)",
             RegexOptions::Compiled);

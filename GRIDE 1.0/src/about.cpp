@@ -224,8 +224,8 @@ std::string selfLine() {
     const std::string file = path::programFile();
     if (file.empty()) return std::string();
 #ifdef _WIN32
-    struct _stat64 st;
-    if (_stat64(file.c_str(), &st) != 0) return std::string(name()) + " " + version();
+    struct _stat64 st;   // wide: GRIDE installed under a folder named in Urdu is there too (1.10.48)
+    if (_wstat64(path::native(file).c_str(), &st) != 0) return std::string(name()) + " " + version();
 #else
     struct stat st;
     if (stat(file.c_str(), &st) != 0) return std::string(name()) + " " + version();
@@ -323,7 +323,7 @@ int writeReleaseRecord(const std::string& directory, const std::vector<std::stri
         if (!crc32Of(file, crc)) continue;
 #ifdef _WIN32
         struct _stat64 st;
-        if (_stat64(file.c_str(), &st) != 0) continue;
+        if (_wstat64(path::native(file).c_str(), &st) != 0) continue;
 #else
         struct stat st;
         if (stat(file.c_str(), &st) != 0) continue;

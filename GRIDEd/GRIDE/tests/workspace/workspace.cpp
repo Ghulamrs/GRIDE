@@ -5,9 +5,11 @@
 // and No, the projects a reference reaches taken in when a workspace or a lone .pro opens, Remove Project taking the
 // references with it, and a Visual Studio solution's ProjectReference surviving the .grws Black writes for it. And the
 // toolbar's Compiler box (1.10.47): its word written to a .pro and planned by the block, and a lone file's session word
-// and the settings' word taken by Black's own planner.
-// run.cmd builds this against Black's headers into its own TEMP folder and runs it there; every file it reads it
-// writes itself, under <its folder>\case.
+// and the settings' word taken by Black's own planner. And (1.10.48) the projects of one level built together: the
+// example ws-signal built for real, Windows and the C6747, its lines marked by project, its order, a failure's skips,
+// the Error List's project, the kept log, one lane, and a project of Black's own planner built alone.
+// run.cmd builds this against Black's headers into its own TEMP folder, with the tools beside it, and runs it there;
+// every file it reads it writes itself, under <its folder>\case - the example it copies there.
 #include "Services/BuildEngine.h"
 using namespace System;
 using namespace System::IO;
@@ -389,8 +391,15 @@ static void CompilerBox()
 {
     Console::WriteLine("-- the Compiler box");
     // no tool is run: an empty file of each name beside workspace.exe stands for it, so that a dry run writes every command
-    array<String^>^ fakes = gcnew array<String^>{ "c90.exe", "cpp11.exe", "masm.exe", "link.exe", "asm6x.exe", "lnk6x.exe" };
-    for each (String^ t in fakes) File::WriteAllText(Path::Combine(AppDomain::CurrentDomain->BaseDirectory, t), String::Empty);
+    // (where run.cmd put the real tools there for the builds of Levels, they are left as they are)
+    List<String^>^ fakes = gcnew List<String^>();
+    for each (String^ t in gcnew array<String^>{ "c90.exe", "cpp11.exe", "masm.exe", "link.exe", "asm6x.exe", "lnk6x.exe" })
+    {
+        String^ at = Path::Combine(AppDomain::CurrentDomain->BaseDirectory, t);
+        if (File::Exists(at)) continue;
+        File::WriteAllText(at, String::Empty);
+        fakes->Add(at);
+    }
     String^ pro = Case::Put("box/stats/stats.pro", "{ 'name': 'stats', 'groups': { 'Sources': ['*.c', '*.cpp'], 'Headers': ['*.h'] }, 'build': { 'target': 'stats', 'groups': ['Sources'] }, 'toolchain': 'auto' }");
     Case::Put("box/stats/main.c", "int sum(int);\nint main(void) { return sum(3); }\n");
     Case::Put("box/stats/sum.c", "int sum(int n) { return n * (n + 1) / 2; }\n");
@@ -436,10 +445,259 @@ static void CompilerBox()
     check(l == "$ src (c90) | no -xc++", "a lone .c, c90 chosen: the choice wins over the settings' cpp11 - " + l);
     l = LoneDry(lone, "auto", "cl", Target::C6747);
     check(l->StartsWith("$ src (c90)"), "the settings name cl, which does not build for the C6747: the file's own c90 - " + l);
-    for each (String^ t in fakes) File::Delete(Path::Combine(AppDomain::CurrentDomain->BaseDirectory, t));
+    for each (String^ t in fakes) File::Delete(t);
 }
 
-int main()
+// ---- the projects of one level built together (1.10.48) ----------------------------------------------------------------
+// The example ws-signal (examples\projects\ws-signal, copied into the case) built for real with the tools run.cmd puts
+// beside workspace.exe: fir, iir, window and report use nothing (level 0), filters uses fir, iir and window, app uses
+// filters and report.
+
+ref class Built
+{
+public:
+    List<String^>^ lines = gcnew List<String^>();
+    List<BuildMessage^>^ messages = gcnew List<BuildMessage^>();
+    BuildSummary^ summary;
+    System::Threading::ManualResetEvent^ done = gcnew System::Threading::ManualResetEvent(false);
+    void Line(String^ s) { System::Threading::Monitor::Enter(lines); try { lines->Add(s); } finally { System::Threading::Monitor::Exit(lines); } }
+    void Listed(BuildMessage^ m) { System::Threading::Monitor::Enter(messages); try { messages->Add(m); } finally { System::Threading::Monitor::Exit(messages); } }
+    void Ended(BuildSummary^ s) { summary = s; done->Set(); }
+    // the first line that begins so, -1 for none
+    int At(String^ start) { for (int i = 0; i < lines->Count; i++) if (lines[i]->StartsWith(start)) return i; return -1; }
+    int Count(String^ start) { int n = 0; for each (String^ l in lines) if (l->StartsWith(start)) n++; return n; }
+    String^ Closing() { int i = At("=========="); return i < 0 ? "no closing line" : lines[i]; }
+};
+
+static void CopyFolder(String^ from, String^ to)
+{
+    Directory::CreateDirectory(to);
+    for each (String^ f in Directory::GetFiles(from)) File::Copy(f, Path::Combine(to, Path::GetFileName(f)), true);
+    for each (String^ d in Directory::GetDirectories(from)) CopyFolder(d, Path::Combine(to, Path::GetFileName(d)));
+}
+
+// the projects a build leaves out: those not named
+ref class Names_
+{
+public:
+    Names_(List<String^>^ keep) { this->keep = keep; }
+    bool Out(GrideProject^ p) { return !keep->Contains(p->Name); }
+private:
+    List<String^>^ keep;
+};
+
+// a build of the workspace's projects, in its order, as Build > Rebuild Workspace starts it; `jobs` lanes; `only`: those
+// projects alone (null: all)
+static Built^ BuildSpace(String^ grws, Target target, BuildAction action, int jobs, List<String^>^ only)
+{
+    GrideSettings^ settings = GrideSettings::FromJson(JsonParser::Parse("{}"));
+    settings->Env->BuildJobs = jobs;
+    Workspace^ w = Workspace::Load(grws, nullptr);
+    BuildEngine^ engine = gcnew BuildEngine(settings);
+    Built^ b = gcnew Built();
+    engine->Output += gcnew TextLineHandler(b, &Built::Line);
+    engine->Message += gcnew BuildMessageHandler(b, &Built::Listed);
+    engine->Finished += gcnew BuildFinishedHandler(b, &Built::Ended);
+    BuildRequest^ r = gcnew BuildRequest();
+    r->Projects = w->BuildOrder();
+    if (only != nullptr) r->Projects->RemoveAll(gcnew Predicate<GrideProject^>(gcnew Names_(only), &Names_::Out));
+    r->Config = "Debug"; r->TargetKind = target; r->Action = action;
+    r->WorkspaceDir = w->Directory; r->Space = w;
+    if (!engine->StartAsync(r)) { b->lines->Add("not started"); return b; }
+    if (!b->done->WaitOne(180000)) b->lines->Add("did not end in 3 minutes");
+    return b;
+}
+
+
+// each project's lines in the order one project alone gives them: its started line first, its steps [1/3] [2/3]
+// [3/3], its built line last
+static bool InOwnOrder(Built^ b, String^ name, String^ target)
+{
+    String^ mark = name + "> ";
+    List<String^>^ own = gcnew List<String^>();
+    for each (String^ l in b->lines) if (l->StartsWith(mark)) own->Add(BuildMessageParser::Unmarked(l));
+    if (own->Count < 5 || !own[0]->StartsWith("------ Rebuild All started: Project " + name + ", Configuration Debug | " + target + " ------")) return false;
+    if (!own[own->Count - 1]->StartsWith("built ")) return false;
+    int step = 0;
+    for each (String^ l in own)
+        if (l->StartsWith("[")) { if (!l->StartsWith("[" + (step + 1).ToString() + "/3]")) return false; step++; }
+    return step == 3;
+}
+
+static void Levels(String^ example)
+{
+    Console::WriteLine("-- the projects of one level built together");
+    array<String^>^ signal = gcnew array<String^>{ "fir", "iir", "window", "filters", "report", "app" };
+    if (example == nullptr || !Directory::Exists(example)) { check(false, "the example ws-signal is there: " + example); return; }
+    if (!File::Exists(Path::Combine(AppDomain::CurrentDomain->BaseDirectory, "c90.exe")) ||
+        (gcnew FileInfo(Path::Combine(AppDomain::CurrentDomain->BaseDirectory, "c90.exe")))->Length == 0)
+    { check(false, "the tools are beside workspace.exe (run.cmd copies them from GRIDE_TOOLS, else the tree's x64\\Release)"); return; }
+    String^ ws = Case::At("ws-signal");
+    CopyFolder(example, ws);
+    String^ grws = Path::Combine(ws, "Signal.grws");
+
+    // ---- Windows, Debug, four lanes: a Rebuild
+    Built^ b = BuildSpace(grws, Target::Windows, BuildAction::Rebuild, 4, nullptr);
+    check(b->Closing() == "========== Rebuild All: 6 succeeded, 0 failed, 0 up-to-date, 0 skipped ==========", "Rebuild of ws-signal, Windows, four lanes: " + b->Closing());
+    check(b->lines->Count > 0 && b->lines[0] == "Build order: fir, iir, window, filters, report, app", "the Build order line first, as before");
+    int closing = b->At("==========");
+    bool marked = closing > 1;
+    for (int i = 1; i < closing; i++)
+    {
+        bool one = false;
+        for each (String^ n in signal) if (b->lines[i]->StartsWith(n + "> ")) one = true;
+        if (!one) { marked = false; Console::WriteLine("      not marked: " + b->lines[i]); }
+    }
+    check(marked, "every line of a project begins with its name: \"fir> \"");
+    bool startedOnce = true;
+    for each (String^ n in signal) if (b->Count(n + "> ------ Rebuild All started: Project " + n + ", Configuration Debug | Windows ------") != 1) startedOnce = false;
+    check(startedOnce, "each project's started line, once, with its mark: fir> ------ Rebuild All started: Project fir, ...");
+    array<String^>^ level0 = gcnew array<String^>{ "fir", "iir", "window", "report" };
+    int lastStart = -1, firstBuilt = Int32::MaxValue;
+    for each (String^ n in level0)
+    {
+        lastStart = Math::Max(lastStart, b->At(n + "> ------ Rebuild All started"));
+        int built = b->At(n + "> built ");
+        if (built >= 0) firstBuilt = Math::Min(firstBuilt, built);
+    }
+    check(lastStart >= 0 && lastStart < firstBuilt, "fir, iir, window and report all start before any of them is built: together");
+    int filters = b->At("filters> ------ Rebuild All started");
+    check(filters > b->At("fir> built ") && filters > b->At("iir> built ") && filters > b->At("window> built "), "filters starts when fir, iir and window are built");
+    int app = b->At("app> ------ Rebuild All started");
+    check(app > b->At("filters> built ") && app > b->At("report> built "), "app starts when filters and report are built");
+    Regex^ lane = gcnew Regex("^\\w+> (\\d+)> ");
+    bool inRange = true;
+    HashSet<int>^ level0Lanes = gcnew HashSet<int>();
+    for each (String^ l in b->lines)
+    {
+        Match^ m = lane->Match(l);
+        if (!m->Success) continue;
+        int k = Int32::Parse(m->Groups[1]->Value);
+        if (k < 1 || k > 4) inRange = false;
+        if (l->Contains("[1/3] compile") && !l->StartsWith("filters") && !l->StartsWith("app")) level0Lanes->Add(k);
+    }
+    check(inRange, "every lane mark is 1> .. 4>: the four lanes are shared, no more steps run at once than four");
+    check(level0Lanes->Count >= 2, "the level's compiles ran on different lanes: " + level0Lanes->Count.ToString() + " lanes");
+    bool ordered = true;
+    for each (String^ n in signal) if (!InOwnOrder(b, n, "Windows")) ordered = false;
+    check(ordered, "each project's own lines in the order one project alone gives them");
+    String^ firLog = Path::Combine(ws, "filters\\fir\\obj\\Debug\\Win\\fir.build.log");
+    String^ log = File::Exists(firLog) ? File::ReadAllText(firLog) : String::Empty;
+    check(log->StartsWith("GRIDE rebuild  fir ") && log->Contains("fir.c") && !log->Contains("iir.c") && !log->Contains("window.c") &&
+          !log->Contains("report.c") && log->TrimEnd()->Substring(log->TrimEnd()->LastIndexOf(L'\n') + 1)->StartsWith("built "),
+          "fir's kept log is fir's alone, whole, from its head to its built line");
+    String^ exe = Path::Combine(ws, "app\\out\\Debug\\Win\\app.exe");
+    String^ said = String::Empty;
+    int rc = -1;
+    if (File::Exists(exe))
+    {
+        System::Diagnostics::ProcessStartInfo^ si = gcnew System::Diagnostics::ProcessStartInfo(exe);
+        si->UseShellExecute = false; si->RedirectStandardOutput = true; si->CreateNoWindow = true;
+        System::Diagnostics::Process^ p = System::Diagnostics::Process::Start(si);
+        said = p->StandardOutput->ReadToEnd()->Trim();
+        p->WaitForExit();
+        rc = p->ExitCode;
+    }
+    check(rc == 0 && said == "ws-signal: 5 libraries and 1 prebuilt, checksum 16331", "app.exe, linked after its libraries, runs: " + said);
+
+    // ---- the Output pane's reading of a marked line
+    check(BuildMessageParser::Unmarked("fir> 1> [1/3] compile   fir.c        c90 - 0 errors") == "[1/3] compile   fir.c        c90 - 0 errors", "Unmarked: the project's and the lane's marks taken off");
+    check(BuildMessageParser::Unmarked("app> ------ Skipped: Project app - iir failed ------") == "------ Skipped: Project app - iir failed ------", "Unmarked: a skipped line read as it is (its colour)");
+    BuildMessage^ at = BuildMessageParser::TryParseLocation(BuildMessageParser::Unmarked("iir>       iir.c:4:5: error: x"), nullptr);
+    check(at != nullptr && at->File == "iir.c" && at->Line == 4 && at->Column == 5, "a marked diagnostic still names its place: iir.c:4:5");
+    check(BuildMessageParser::Unmarked("      a.c:3: note: a -> b") == "      a.c:3: note: a -> b" && BuildMessageParser::Unmarked("> c90.exe -S a.c") == "> c90.exe -S a.c",
+          "Unmarked leaves a tool's line and a command line as they are");
+
+    // ---- iir does not compile: filters and app, which reach it, are skipped; fir, window and report are built
+    String^ iir = Path::Combine(ws, "filters\\iir\\iir.c");
+    String^ good = File::ReadAllText(iir);
+    File::WriteAllText(iir, good + "\nthis is not C;\n");
+    b = BuildSpace(grws, Target::Windows, BuildAction::Rebuild, 4, nullptr);
+    check(b->Closing() == "========== Rebuild All: 3 succeeded, 1 failed, 0 up-to-date, 2 skipped ==========", "iir broken: " + b->Closing());
+    check(b->At("filters> ------ Skipped: Project filters - iir failed ------") >= 0 && b->At("app> ------ Skipped: Project app - iir failed ------") >= 0,
+          "filters and app skipped, each naming iir");
+    check(b->Count("filters> ") == 1 && b->Count("app> ") == 1, "nothing of filters or app is built: one line each");
+    check(b->At("report> built ") >= 0 && b->At("fir> built ") >= 0 && b->At("window> built ") >= 0, "report, fir and window, which do not reach iir, are built");
+    bool listed = b->messages->Count > 0, iirOnly = true;
+    for each (BuildMessage^ m in b->messages)
+        if (m->Project != "iir") iirOnly = false;
+    bool placed = false;
+    for each (BuildMessage^ m in b->messages)
+        if (m->Sev == Severity::Error && m->File->EndsWith("iir.c", StringComparison::OrdinalIgnoreCase) && m->Line > 0) placed = true;
+    check(listed && iirOnly && placed, "the Error List: iir.c's error, its Project iir - " + b->messages->Count.ToString() + " message(s)");
+
+    // ---- mended: a Build brings up to date what the failure left - iir built, app linked again, the rest up to date
+    File::WriteAllText(iir, good);
+    b = BuildSpace(grws, Target::Windows, BuildAction::Build, 4, nullptr);
+    check(b->Closing() == "========== Build: 2 succeeded, 0 failed, 4 up-to-date, 0 skipped ==========", "iir mended, a Build: " + b->Closing());
+    check(b->At("iir> built ") >= 0 && b->At("app> built ") >= 0 && b->At("app> ------ Build started") > b->At("iir> built "),
+          "iir built, and app linked again after it");
+
+    // ---- one lane: one project after another, as 1.10.47 wrote it - no marks
+    b = BuildSpace(grws, Target::Windows, BuildAction::Rebuild, 1, nullptr);
+    check(b->Closing() == "========== Rebuild All: 6 succeeded, 0 failed, 0 up-to-date, 0 skipped ==========", "one lane: " + b->Closing());
+    List<String^>^ starts = gcnew List<String^>();
+    bool bare = true;
+    for each (String^ l in b->lines)
+    {
+        if (l->StartsWith("------ Rebuild All started: Project ")) starts->Add(l->Substring(36, l->IndexOf(L',') - 36));
+        for each (String^ n in signal) if (l->StartsWith(n + "> ")) bare = false;
+    }
+    check(bare && String::Join(", ", starts) == "fir, iir, window, filters, report, app", "one lane: in the build order, no marks - " + String::Join(", ", starts));
+
+    // ---- the C6747, Debug, four lanes: ar6x writes the libraries, lnk6x links app.out after them
+    b = BuildSpace(grws, Target::C6747, BuildAction::Rebuild, 4, nullptr);
+    check(b->Closing() == "========== Rebuild All: 6 succeeded, 0 failed, 0 up-to-date, 0 skipped ==========", "Rebuild for the C6747: " + b->Closing());
+    ordered = true;
+    for each (String^ n in signal) if (!InOwnOrder(b, n, "TMS320C6747")) ordered = false;
+    filters = b->At("filters> ------ Rebuild All started");
+    app = b->At("app> ------ Rebuild All started");
+    check(ordered && filters > b->At("iir> built ") && app > b->At("filters> built ") && app > b->At("report> built "),
+          "the C6747: each project's lines in order, filters after its three, app after filters and report");
+    int archives = 0;
+    for each (String^ l in b->lines) if (l->Contains("] archive ") && l->Contains(" ar6x ")) archives++;
+    check(archives == 5, "the C6747's five libraries written by ar6x: " + archives.ToString());
+    check(File::Exists(Path::Combine(ws, "app\\out\\Debug\\C6747\\app.out")) && b->At("app> built         out\\Debug\\C6747\\app.out") >= 0, "app.out linked by lnk6x");
+
+    // ---- Build > Cancel while the first level builds: the projects building stop, nothing more starts
+    {
+        GrideSettings^ settings = GrideSettings::FromJson(JsonParser::Parse("{}"));
+        settings->Env->BuildJobs = 4;
+        Workspace^ w = Workspace::Load(grws, nullptr);
+        BuildEngine^ engine = gcnew BuildEngine(settings);
+        Built^ c = gcnew Built();
+        engine->Output += gcnew TextLineHandler(c, &Built::Line);
+        engine->Finished += gcnew BuildFinishedHandler(c, &Built::Ended);
+        BuildRequest^ r = gcnew BuildRequest();
+        r->Projects = w->BuildOrder(); r->Config = "Debug"; r->TargetKind = Target::Windows; r->Action = BuildAction::Rebuild;
+        r->WorkspaceDir = w->Directory; r->Space = w;
+        engine->StartAsync(r);
+        for (int i = 0; i < 2000 && c->At("fir> ------") < 0 && !c->done->WaitOne(0); i++) System::Threading::Thread::Sleep(5);
+        engine->Cancel();
+        bool ended = c->done->WaitOne(60000);
+        check(ended && c->Closing() == "========== Rebuild All cancelled ==========" && c->At("filters> ------ Rebuild All started") < 0 && c->At("app> ------ Rebuild All started") < 0,
+              "Cancel during the first level: the build ends cancelled, filters and app never start - " + c->Closing());
+    }
+
+    // ---- a project Black's own planner builds is built alone: nothing beside it (GRIDE_OLD_PLANNER: all of them)
+    Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", "1");
+    List<String^>^ libs = gcnew List<String^>(gcnew array<String^>{ "fir", "iir", "window", "report" });
+    b = BuildSpace(grws, Target::Windows, BuildAction::Rebuild, 4, libs);
+    Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", nullptr);
+    check(b->Closing() == "========== Rebuild All: 4 succeeded, 0 failed, 0 up-to-date, 0 skipped ==========", "Black's own planner, the four libraries: " + b->Closing());
+    bool alone = true;
+    String^ last = nullptr;
+    HashSet<String^>^ seen = gcnew HashSet<String^>();
+    for (int i = 1; i < b->lines->Count && !b->lines[i]->StartsWith("=========="); i++)
+    {
+        int gt = b->lines[i]->IndexOf("> ");
+        String^ who = gt > 0 ? b->lines[i]->Substring(0, gt) : String::Empty;
+        if (who != last) { if (seen->Contains(who)) alone = false; seen->Add(who); last = who; }
+    }
+    check(alone && seen->Count == 4, "built alone: each project's lines all together, one project after another");
+}
+
+int main(array<String^>^ args)
 {
     Case::Root = Path::Combine(AppDomain::CurrentDomain->BaseDirectory, "case");
     if (Directory::Exists(Case::Root)) Directory::Delete(Case::Root, true);
@@ -457,6 +715,7 @@ int main()
         RemoveChecks();
         Solution();
         CompilerBox();
+        Levels(args->Length > 0 ? args[0] : nullptr);
     }
     catch (Exception^ ex) { check(false, "no exception: " + ex->ToString()); }
     Console::WriteLine(String::Format("{0} checks, {1} failed", checks, failed));
