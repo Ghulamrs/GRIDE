@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
+#include <share.h>
 #else
 #include <dirent.h>
 #include <sys/stat.h>
@@ -23,6 +24,45 @@ namespace editor {
 namespace path {
 
 namespace {
+
+#ifdef _WIN32
+// UTF-8 to UTF-16; a name that is not UTF-8 is the ANSI code page's (path.h)
+std::wstring wideOf(const std::string& text) {
+    if (text.empty()) return std::wstring();
+    const int size = static_cast<int>(text.size());
+    UINT page = CP_UTF8;
+    int n = MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, text.data(), size, 0, 0);
+    if (n <= 0) { page = CP_ACP; n = MultiByteToWideChar(page, 0, text.data(), size, 0, 0); }
+    if (n <= 0) return std::wstring();
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(page, page == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0, text.data(), size, &out[0], n);
+    return out;
+}
+
+std::string utf8Of(const wchar_t* text, size_t length) {
+    if (length == 0) return std::string();
+    const int size = static_cast<int>(length);
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text, size, 0, 0, 0, 0);
+    if (n <= 0) return std::string();
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, size, &out[0], n, 0, 0);
+    return out;
+}
+
+// The name a W function is handed. Past 247 characters (CreateDirectoryW's limit, MAX_PATH less a file name of
+// 8.3) an absolute name goes as \\?\C:\..., or \\?\UNC\server\share\..., where no MAX_PATH applies - that form takes
+// no '/' and no "..", which absolute() has already taken out.
+std::wstring nativeName(const std::string& path) {
+    std::wstring wide = wideOf(path);
+    if (wide.size() < 248) return wide;
+    if (wide.compare(0, 4, L"\\\\?\\") == 0) return wide;
+    std::wstring full = wideOf(absolute(path));
+    for (size_t i = 0; i < full.size(); ++i) if (full[i] == L'/') full[i] = L'\\';
+    if (full.size() > 2 && full[1] == L':') return L"\\\\?\\" + full;
+    if (full.size() > 2 && full[0] == L'\\' && full[1] == L'\\') return L"\\\\?\\UNC\\" + full.substr(2);
+    return wide;
+}
+#endif
 
 struct Split {
     std::string root;
@@ -82,12 +122,15 @@ std::string joined(const Split& s) {
 }
 
 std::string currentDirectory() {
-    char buffer[4096];
 #ifdef _WIN32
-    DWORD got = GetCurrentDirectoryA(sizeof buffer, buffer);
-    if (got == 0 || got >= sizeof buffer) return std::string(".");
-    return withSlashes(buffer);
+    std::vector<wchar_t> buffer(32768);
+    DWORD got = GetCurrentDirectoryW(static_cast<DWORD>(buffer.size()), &buffer[0]);
+    if (got == 0 || got >= buffer.size()) return std::string(".");
+    std::string here = withSlashes(utf8Of(&buffer[0], got));
+    if (here.compare(0, 4, "//?/") == 0) here.erase(0, 4);
+    return here;
 #else
+    char buffer[4096];
     if (!getcwd(buffer, sizeof buffer)) return std::string(".");
     return withSlashes(buffer);
 #endif
@@ -101,7 +144,7 @@ bool statOf(const std::string& path, struct stat& out, bool followLinks) {
 
 bool makeOneDirectory(const std::string& path) {
 #ifdef _WIN32
-    return _mkdir(path.c_str()) == 0 || isDirectory(path);
+    return CreateDirectoryW(nativeName(path).c_str(), NULL) != 0 || isDirectory(path);
 #else
     return ::mkdir(path.c_str(), 0777) == 0 || isDirectory(path);
 #endif
@@ -109,15 +152,23 @@ bool makeOneDirectory(const std::string& path) {
 
 bool removeOneDirectory(const std::string& path) {
 #ifdef _WIN32
-    return _rmdir(path.c_str()) == 0;
+    return RemoveDirectoryW(nativeName(path).c_str()) != 0;
 #else
     return ::rmdir(path.c_str()) == 0;
 #endif
 }
 
+bool removeFile(const std::string& path) {
+#ifdef _WIN32
+    return DeleteFileW(nativeName(path).c_str()) != 0;
+#else
+    return std::remove(path.c_str()) == 0;
+#endif
+}
+
 bool isLink(const std::string& path) {
 #ifdef _WIN32
-    DWORD attributes = GetFileAttributesA(path.c_str());
+    DWORD attributes = GetFileAttributesW(nativeName(path).c_str());
     return attributes != INVALID_FILE_ATTRIBUTES &&
            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 #else
@@ -126,6 +177,30 @@ bool isLink(const std::string& path) {
 #endif
 }
 
+}
+
+std::FILE* open(const std::string& path, const char* mode) {
+#ifdef _WIN32
+    // shared as fopen shares a file (_wfopen_s would hold it for itself)
+    const std::wstring how = wideOf(mode ? mode : "rb");
+    return _wfsopen(nativeName(path).c_str(), how.c_str(), _SH_DENYNO);
+#else
+    return std::fopen(path.c_str(), mode);
+#endif
+}
+
+std::string environment(const std::string& name) {
+#ifdef _WIN32
+    const std::wstring wanted = wideOf(name);
+    const DWORD size = GetEnvironmentVariableW(wanted.c_str(), NULL, 0);
+    if (size == 0) return std::string();
+    std::vector<wchar_t> value(size);
+    const DWORD got = GetEnvironmentVariableW(wanted.c_str(), &value[0], size);
+    return got == 0 || got >= size ? std::string() : utf8Of(&value[0], got);
+#else
+    const char* value = std::getenv(name.c_str());
+    return value ? std::string(value) : std::string();
+#endif
 }
 
 std::string withSlashes(const std::string& path) {
@@ -240,7 +315,7 @@ std::string join(const std::string& directory, const std::string& leaf) {
 
 bool exists(const std::string& path) {
 #ifdef _WIN32
-    return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    return GetFileAttributesW(nativeName(path).c_str()) != INVALID_FILE_ATTRIBUTES;
 #else
     struct stat info;
     return statOf(path, info, true);
@@ -249,7 +324,7 @@ bool exists(const std::string& path) {
 
 bool isDirectory(const std::string& path) {
 #ifdef _WIN32
-    DWORD attributes = GetFileAttributesA(path.c_str());
+    DWORD attributes = GetFileAttributesW(nativeName(path).c_str());
     return attributes != INVALID_FILE_ATTRIBUTES &&
            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 #else
@@ -271,12 +346,17 @@ bool makeDirectories(const std::string& path) {
 }
 
 bool rename(const std::string& from, const std::string& to) {
+#ifdef _WIN32
+    // as std::rename does it on Windows: a file that is there already is not replaced
+    return MoveFileExW(nativeName(from).c_str(), nativeName(to).c_str(), MOVEFILE_COPY_ALLOWED) != 0;
+#else
     return std::rename(from.c_str(), to.c_str()) == 0;
+#endif
 }
 
 bool remove(const std::string& path) {
     if (isDirectory(path)) return removeOneDirectory(path);
-    return std::remove(path.c_str()) == 0;
+    return removeFile(path);
 }
 
 bool removeTree(const std::string& path) {
@@ -294,7 +374,7 @@ bool removeTree(const std::string& path) {
             if (!removeTree(join(path, inside[i].name))) ok = false;
         return removeOneDirectory(path) && ok;
     }
-    return std::remove(path.c_str()) == 0;
+    return removeFile(path);
 }
 
 std::string tempDir() {
@@ -327,10 +407,10 @@ std::string homeDir() {
 
 std::string programFile() {
 #ifdef _WIN32
-    char buffer[MAX_PATH];
-    DWORD wrote = GetModuleFileNameA(NULL, buffer, sizeof buffer);
-    if (wrote == 0 || wrote >= sizeof buffer) return std::string();
-    return withSlashes(std::string(buffer, wrote));
+    std::vector<char> buffer(32768);   // a long name too: MAX_PATH cut an installation's deep folder off
+    DWORD wrote = GetModuleFileNameA(NULL, &buffer[0], static_cast<DWORD>(buffer.size()));
+    if (wrote == 0 || wrote >= buffer.size()) return std::string();
+    return withSlashes(std::string(&buffer[0], wrote));
 #elif defined(__APPLE__)
     char buffer[4096];
     uint32_t room = sizeof buffer;
@@ -347,10 +427,10 @@ std::string programFile() {
 
 std::string programDirectory() {
 #ifdef _WIN32
-    char buffer[MAX_PATH];
-    DWORD wrote = GetModuleFileNameA(NULL, buffer, sizeof buffer);
-    if (wrote == 0 || wrote >= sizeof buffer) return std::string();
-    return parent(withSlashes(std::string(buffer, wrote)));
+    std::vector<char> buffer(32768);   // a long name too: MAX_PATH cut an installation's deep folder off
+    DWORD wrote = GetModuleFileNameA(NULL, &buffer[0], static_cast<DWORD>(buffer.size()));
+    if (wrote == 0 || wrote >= buffer.size()) return std::string();
+    return parent(withSlashes(std::string(&buffer[0], wrote)));
 #elif defined(__APPLE__)
     char buffer[4096];
     uint32_t room = sizeof buffer;
@@ -419,18 +499,21 @@ std::vector<Entry> entries(const std::string& directory, bool* ok) {
     if (ok) *ok = false;
 
 #ifdef _WIN32
-    WIN32_FIND_DATAA data;
-    HANDLE search = FindFirstFileA(join(directory, "*").c_str(), &data);
+    WIN32_FIND_DATAW data;
+    HANDLE search = FindFirstFileW(nativeName(join(directory, "*")).c_str(), &data);
     if (search == INVALID_HANDLE_VALUE) return found;
     if (ok) *ok = true;
 
     do {
         Entry entry;
-        entry.name = data.cFileName;
-        if (entry.name == "." || entry.name == "..") continue;
+        entry.name = utf8Of(data.cFileName, wcslen(data.cFileName));
+        if (entry.name == "." || entry.name == ".." || entry.name.empty()) continue;
         entry.directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        // dwReserved0 is the reparse tag where the attribute is set
+        entry.link = (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+                     (data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT || data.dwReserved0 == IO_REPARSE_TAG_SYMLINK);
         found.push_back(entry);
-    } while (FindNextFileA(search, &data));
+    } while (FindNextFileW(search, &data));
     FindClose(search);
 #else
     DIR* open = opendir(directory.c_str());
@@ -442,6 +525,7 @@ std::vector<Entry> entries(const std::string& directory, bool* ok) {
         entry.name = it->d_name;
         if (entry.name == "." || entry.name == "..") continue;
         entry.directory = isDirectory(join(directory, entry.name));
+        entry.link = isLink(join(directory, entry.name));
         found.push_back(entry);
     }
     closedir(open);

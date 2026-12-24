@@ -558,7 +558,7 @@ bool modifiedAt(const std::string& path, long long* when) {
 // with). The runtime's own units, had the image any, would not place a row in the program's code.
 bool dbg_imageHasLines(const std::string& out, std::string* why) {
     if (why) why->clear();
-    std::FILE* f = std::fopen(out.c_str(), "rb");
+    std::FILE* f = path::open(out, "rb");
     if (!f) { if (why) *why = "the image is not there"; return false; }
     std::string d;
     char buf[65536];
@@ -716,7 +716,7 @@ size_t dbg_mainLineIn(const std::string& file) {
     const size_t dot = file.find_last_of('.');
     if (dot != std::string::npos && (file.substr(dot) == ".h" || file.substr(dot) == ".H")) return 0;
     // <cstdio>, not <fstream>: this file is compiled into the mixed-mode window (dbg_shalimarRuntime says why)
-    std::FILE* in = std::fopen(file.c_str(), "rb");
+    std::FILE* in = path::open(file, "rb");
     if (!in) return 0;
     char text[4096];
     size_t row = 0, found = 0;
@@ -738,7 +738,7 @@ size_t dbg_mainLineIn(const std::string& file) {
 std::string dbg_shalimarRuntime(const std::string& assembly) {
     // <cstdio> and not <fstream>: the window compiles this file mixed-mode, and an iostream there
     // killed it before main with STATUS_HEAP_CORRUPTION (2026-10-13), as a native global does.
-    std::FILE* in = std::fopen(assembly.c_str(), "rb");
+    std::FILE* in = path::open(assembly, "rb");
     if (!in) return std::string();
     char head[512];
     const bool got = std::fgets(head, sizeof head, in) != 0;

@@ -19,6 +19,9 @@ namespace Gride { namespace UI {
         GrideBlock::Block::SettingsFile = settings->FilePath;
         workspace = nullptr;
         lone = nullptr;
+        loneCompiler = "auto";
+        compilerBoxShown = nullptr;
+        compilerStatus = String::Empty;
         looseBreakpoints = gcnew Dictionary<String^, SortedSet<int>^>(StringComparer::OrdinalIgnoreCase);
         looseConditions = BreakConditions::Make();
         afterBuild = AfterBuild::Nothing;
@@ -114,11 +117,13 @@ namespace Gride { namespace UI {
         stMessage->TextAlign = ContentAlignment::MiddleLeft;
         stLine = gcnew ToolStripStatusLabel();
         stLang = gcnew ToolStripStatusLabel();
+        stCompiler = gcnew ToolStripStatusLabel();
+        stCompiler->ToolTipText = "The compiler the build gives the project (the Compiler box); * when it is chosen automatically";
         stTarget = gcnew ToolStripStatusLabel();
         stConfig = gcnew ToolStripStatusLabel();
         stEncoding = gcnew ToolStripStatusLabel();
         stEol = gcnew ToolStripStatusLabel();
-        status->Items->AddRange(gcnew array<ToolStripItem^>{ stMessage, stLine, stLang, stTarget, stConfig, stEncoding, stEol });
+        status->Items->AddRange(gcnew array<ToolStripItem^>{ stMessage, stLine, stLang, stCompiler, stTarget, stConfig, stEncoding, stEol });
         for each (ToolStripItem^ i in status->Items) i->Margin = WF::Padding(8, 3, 8, 2);
 
         splitMain = gcnew SplitContainer();
@@ -186,6 +191,9 @@ namespace Gride { namespace UI {
         explorer->SelectionChanged += gcnew EventHandler(this, &MainForm::OnExplorerSelection);
         explorer->RenameRequested += gcnew RenameHandler(this, &MainForm::OnRenameRequested);
         explorer->RemoveRequested += gcnew EventHandler(this, &MainForm::OnExplorerRemove);
+        explorer->MissingActivated += gcnew EventHandler(this, &MainForm::OnExplorerMissing);
+        explorer->PrebuiltActivated += gcnew EventHandler(this, &MainForm::OnExplorerPrebuilt);
+        explorer->PathNames = gcnew Func<GrideProject^, NamedPaths^>(this, &MainForm::PrebuiltNames);
         classView = gcnew ClassViewPane();
         symbols = gcnew GrideSymbols::ProjectSymbols();
         symbols->FindInclude = gcnew GrideSymbols::IncludeResolver(this, &MainForm::ResolveInclude);   // headers, as Open Document finds them
@@ -469,6 +477,7 @@ namespace Gride { namespace UI {
             stEncoding->Text = String::Empty;
             stEol->Text = String::Empty;
         }
+        stCompiler->Text = compilerStatus;
         stTarget->Text = TargetInfo::Name(CurrentTarget());
         stConfig->Text = CurrentConfig();
         if (btnStart != nullptr)
@@ -494,6 +503,7 @@ namespace Gride { namespace UI {
         EditorDocument^ d = docs->Active;
         if (d != nullptr && LanguageInfo::IsCompiled(d->Lang)) cbLanguage->SelectedIndex = (int)d->Lang;
         updatingCombos = false;
+        RefreshCompilerBox();
     }
 
     // refresh Enabled/Checked of every command item, menus included, so that
@@ -515,6 +525,8 @@ namespace Gride { namespace UI {
             if (ts->Visible) commands->Refresh(ts->Items);
         cbConfig->Enabled = !engine->IsBuilding;
         cbTarget->Enabled = !engine->IsBuilding;
+        // the project's compiler, followed as the selection, the document, the target and the settings change
+        RefreshCompilerBox();
         UpdateTitle();
         if (btnStart != nullptr) UpdateStatus();
         // the main() marks follow the symbols as they are read and typed, and the configuration: a look-up, and the

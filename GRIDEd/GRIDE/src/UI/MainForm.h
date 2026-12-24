@@ -116,6 +116,9 @@ namespace Gride { namespace UI {
         GrideSettings^ settings;
         Workspace^ workspace;
         Workspace^ lone;                // a source built with no workspace open: its own one-file program (BuildSpace)
+        String^ loneCompiler;           // the Compiler box's word for that file, this session only ("auto" until chosen)
+        String^ compilerBoxShown;       // what the Compiler box shows now (items, choice, state): it is filled again only when this changes
+        String^ compilerStatus;         // the compiler the status bar names, "*" after it when automatic
         Dictionary<String^, SortedSet<int>^>^ looseBreakpoints;   // used when no workspace is open
         Dictionary<String^, String^>^ looseConditions;            // their conditions (WP3.3)
         BuildEngine^ engine;
@@ -146,11 +149,13 @@ namespace Gride { namespace UI {
         ToolStripComboBox^ cbConfig;
         ToolStripComboBox^ cbTarget;
         ToolStripComboBox^ cbLanguage;
+        ToolStripComboBox^ cbCompiler;
         ToolStripButton^ btnStart;
         StatusStrip^ status;
         ToolStripStatusLabel^ stMessage;
         ToolStripStatusLabel^ stLine;
         ToolStripStatusLabel^ stLang;
+        ToolStripStatusLabel^ stCompiler;
         ToolStripStatusLabel^ stTarget;
         ToolStripStatusLabel^ stConfig;
         ToolStripStatusLabel^ stEncoding;
@@ -248,7 +253,11 @@ namespace Gride { namespace UI {
         void OnExternalToolClick(Object^ sender, EventArgs^ e);
         void OnConfigChanged(Object^ sender, EventArgs^ e);
         void OnTargetChanged(Object^ sender, EventArgs^ e);
+        void RefreshForTarget();
         void OnLanguageChanged(Object^ sender, EventArgs^ e);
+        void OnCompilerChanged(Object^ sender, EventArgs^ e);
+        void RefreshCompilerBox();
+        CompilerKind AutomaticCompiler(GrideProject^ p, Language loneLang);
         // CanExecute tests
         bool HasWorkspace();
         bool HasDocument();
@@ -270,6 +279,14 @@ namespace Gride { namespace UI {
         bool IsSplit();
         bool IsFullScreen();
         bool IsSelectedExcluded();
+        // the tree's references and missing projects (Setup 1.10.47)
+        NodeInfo^ SelectedReference();
+        bool HasSelectedReference();
+        bool HasReferencedProject();
+        bool CanLinkReference();
+        bool IsReferenceLinked();
+        bool IsReferenceOrderOnly();
+        bool HasSelectedMissing();
         String^ CurrentTheme();
 
         // ================================================== MainForm.File.cpp
@@ -333,6 +350,24 @@ namespace Gride { namespace UI {
         void ProjectSetStartup();
         void ProjectDependencies();
         void ProjectBuildOrder();
+        static String^ BuildOrderText(Workspace^ w);
+        void ProjectGoToReference();
+        void ProjectReferenceLink();
+        void ProjectReferenceOrderOnly();
+        void SetReferenceLink(bool link);
+        void ProjectRemoveReference();
+        void ProjectRemoveMissing();
+        void OnExplorerMissing(Object^ sender, EventArgs^ e);
+        bool AskMissing(MissingProject^ m);
+        NamedPaths^ PrebuiltNames(GrideProject^ p);
+        // prebuilt libraries (1.10.47)
+        bool CanAddPrebuilt();
+        bool HasSelectedPrebuilt();
+        void ProjectAddPrebuilt();
+        void ProjectEditPrebuilt();
+        void ProjectRemovePrebuilt();
+        void ShowPrebuiltDialog(GrideProject^ p, PrebuiltLibrary^ b);
+        void OnExplorerPrebuilt(Object^ sender, EventArgs^ e);
         void ProjectRefreshCcs();
         void ProjectCcsMapping();
         void ReportCcsProjects();
@@ -433,6 +468,7 @@ namespace Gride { namespace UI {
 
         // ================================================= MainForm.Build.cpp
         bool StartBuild(BuildAction action, List<GrideProject^>^ projects, String^ singleFile);
+        bool StartBuild(BuildAction action, List<GrideProject^>^ projects, String^ singleFile, GrideProject^ rebuildOnly);
         void BuildWorkspace();
         void RebuildWorkspace();
         void CleanWorkspace();

@@ -59,6 +59,7 @@ namespace GrideBlock {
         // the build log (design 5.1): the lines now due, to be printed as they are
         List<String^>^ Begin();
         List<String^>^ Finished(int step, int exitCode, String^ output, double seconds);
+        List<String^>^ Finished(int step, int exitCode, String^ output, double seconds, int lane);   // lane: the worker, 1, 2 ... ("1> ")
         List<String^>^ UpToDate(int step);
         List<String^>^ End(double elapsedSeconds);
         String^ DryRun();                       // "DRY RUN ONLY", then every command of a full build, written whole
@@ -101,6 +102,34 @@ namespace GrideBlock {
         property String^ Note;
         void Add(String^ group, List<String^>^ entries) { Groups->Add(group); Entries->Add(entries); }
     };
+    // **The graph of references** (compile 1.22, the workspace design's 4.3): one project of it, dependencies first
+    public ref class BlockGraphReference
+    {
+    public:
+        property String^ Project;               // the .pro it names, full path
+        property bool Link;                     // false: build order only ("link": false)
+    };
+
+    public ref class BlockGraphProject
+    {
+    public:
+        property String^ Project;               // the .pro, full path
+        property String^ Name;
+        property String^ Kind;                  // program | library
+        property String^ Output;                // what its build writes for the configuration and target asked, "" for none
+        property bool Builds;                   // false: it does not build for this target
+        property List<BlockGraphReference^>^ References;     // its own, as written - those that are not there too
+        property int Level;                     // 0: uses nothing; else one more than the highest level it uses
+    };
+
+    public ref class BlockGraph
+    {
+    public:
+        property List<BlockGraphProject^>^ Projects;          // dependencies first; the roots last
+        property List<BlockProblem^>^ Problems;               // a ring, a reference not there, two of one name, a linked library not built for the target
+        property bool Usable;                   // no error among the problems: the projects may be built in this order
+    };
+
     public ref class Block abstract sealed
     {
     public:
@@ -121,6 +150,17 @@ namespace GrideBlock {
         // the same for a CCS 3.x project with GRIDE's own changes to it, the JSON of its "edits" in the workspace (compile 1.17)
         static BlockPlan^ Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
                                bool native, String^ workspaceFolder, bool showCommands, String^ outlook, String^ edits);
+        // the same, for a caller that builds the graph itself (compile 1.22): `withReferences` true - a library a
+        // reference makes that is not built yet is no error, as the caller builds it first
+        static BlockPlan^ Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
+                               bool native, String^ workspaceFolder, bool showCommands, String^ outlook, String^ edits, bool withReferences);
+
+        // **The graph of references** (compile 1.22): the project and every project it reaches by its "references",
+        // or the same for several - a workspace's projects, in its list's order - in build order, with its problems.
+        // It reads .pro files and runs nothing. Null when the block cannot be used.
+        static BlockGraph^ Graph(String^ project, String^ configuration, String^ arch, String^ workspaceFolder);
+        static BlockGraph^ Graph(IEnumerable<String^>^ projects, String^ configuration, String^ arch, String^ workspaceFolder);
+
 
         // A project's files by pattern (design 3.4): the outlooks expand no pattern themselves. Each is null when the
         // block cannot be used. `held` is what the outlook's own model has, which may be ahead of the .pro.

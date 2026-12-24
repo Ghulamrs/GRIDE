@@ -649,7 +649,7 @@ namespace Gride
                                       : action == BuildAction::CompileFile ? GrideBlock::BlockAction::CompileFile : GrideBlock::BlockAction::Build;
             return GrideBlock::Block::Plan(project->FilePath, config->Name, target->Arch, a,
                                            String::IsNullOrEmpty(SingleFile) ? String::Empty : Path::GetFullPath(SingleFile), nativeTools,
-                                           projectDir, true, String::Concat("Grey ", AppInfo::Version),
+                                           projectDir, false, String::Concat("Grey ", AppInfo::Version),     // one line a file (1.10.47); a failed step shows its command
                                            // a .pjt's changes as held (kept or not): "{}" for none, "" would have the block read the file
                                            project->IsCcs3 && project->Edits == nullptr ? Str("{}") : CcsEdits::ToJson(project->Edits));
         }
@@ -662,6 +662,7 @@ namespace Gride
             property int Code;
             property double Seconds;
             property bool Started;
+            property int Lane;          // the worker it was given, 1 .. Jobs(): its lines begin "1> " (compile 1.22)
             volatile bool Done;
             property String^ Text { String^ get() { System::Threading::Monitor::Enter(text); try { return text->ToString(); } finally { System::Threading::Monitor::Exit(text); } } }
             void Run()
@@ -760,6 +761,7 @@ namespace Gride
         bool RunBlockSteps(GrideBlock::BlockPlan^ plan)
         {
             int n = plan->Steps->Count, jobs = Jobs(), at = 0;
+            array<bool>^ busy = gcnew array<bool>(jobs + 2);      // the workers' numbers in use, 1 .. jobs
             while (at < n)
             {
                 int end = at;
@@ -792,7 +794,7 @@ namespace Gride
                                 AddMessage("error", String::Concat(step->Tool, " could not be run: ", step->Program), nullptr, 0);
                             }
                             plan->Ran(read, w->Code == 0);
-                            SayLog(plan->Finished(read, w->Code, text, w->Seconds));
+                            SayLog(plan->Finished(read, w->Code, text, w->Seconds, w->Lane));
                             if (w->Code != 0)
                             {
                                 failed = true;
@@ -804,6 +806,8 @@ namespace Gride
                     }
                     int running = 0;
                     for each (BlockWorker^ w in workers) if (w != nullptr && w->Started && !w->Done) running++;
+                    for (int b = 1; b < busy->Length; b++) busy[b] = false;
+                    for each (BlockWorker^ w in workers) if (w != nullptr && w->Started && !w->Done && w->Lane > 0 && w->Lane < busy->Length) busy[w->Lane] = true;
                     if (failed || token.IsCancellationRequested)
                     {
                         if (running == 0) return false;
@@ -816,6 +820,10 @@ namespace Gride
                             BlockWorker^ next = workers[started++ - at];
                             if (next == nullptr) continue;
                             next->Started = true;
+                            int lane = 1;
+                            while (lane < busy->Length - 1 && busy[lane]) lane++;
+                            busy[lane] = true;
+                            next->Lane = lane;
                             System::Threading::Thread^ th = gcnew System::Threading::Thread(gcnew System::Threading::ThreadStart(next, &BlockWorker::Run));
                             th->IsBackground = true;
                             th->Name = "GRIDE build step";
@@ -1297,7 +1305,7 @@ namespace Gride
                 String^ src = project->ResolvePath(rel);
                 if (!project->IsBuilt(rel) || config->Excludes(src)) continue;
                 String^ why;
-                String^ id = TargetInfo::CompilerFor(project->TakesCAsCpp(src, settings->TreatCAsCpp) ? Str(".cpp") : Path::GetExtension(src), settings, project->ToolchainFor(src), why);
+                String^ id = TargetInfo::CompilerFor(AsCpp(src) ? Str(".cpp") : Path::GetExtension(src), settings, WordFor(src), why);
                 ToolDefinition^ c = id == nullptr ? nullptr : settings->GetTool(id);
                 if (c == nullptr || WritesObject(c)) continue;
                 if (!OwnCodeView(c)) return true;
@@ -1754,6 +1762,43 @@ namespace Gride
         CompileStep^ planning;          // the step being planned: what Out and AddMessage say goes into it
         System::Threading::AutoResetEvent^ stepDone;
 
+        // The compiler word a file is given (1.10.47): its group's, else the project's, else the settings' (Tools > Options >
+        // Default compiler) - the block's wordFor. Grey's own planner read the project's word alone, so a lone file and an
+        // imported project built otherwise than the block builds a .pro. The settings' word is the compiler of a project that
+        // names none where it can be, not a rule over every project: one that does not build for the target, or does not
+        // take the file, leaves the file to its own compiler (the block's choose).
+        String^ WordFor(String^ src)
+        {
+            String^ word = project->ToolchainFor(src);
+            if (ToolWords::ToolOfWord(word) != nullptr) return word;
+            String^ named = ToolWords::ToolOfWord(settings->DefaultCompiler);
+            ToolEntry^ e = named == nullptr ? nullptr : ToolIds::EntryOf(named);
+            if (e == nullptr || target == nullptr || !e->ServesTarget(target->Arch)) return word;
+            String^ own = TargetInfo::CompilerFor(AsCpp(src) ? Str(".cpp") : Path::GetExtension(src), settings);
+            String^ lang = own == nullptr ? String::Empty : ToolWords::LanguageOfTool(own);
+            if (lang->Length > 0 && e->CompilesLanguage(lang)) return settings->DefaultCompiler;
+            // c90 there, where a C++ file binds the project to cpp11: it gives way to it, as c90 named does (said once)
+            if (String::Equals(named, ToolIds::CompilerC90) && String::Equals(own, ToolIds::CompilerCpp11) && project->CppFile() != nullptr) return settings->DefaultCompiler;
+            return word;
+        }
+
+        // whether a .c file is compiled as C++ (-xc++): Treat .c as .cpp, a C++ file in the project, or cpp11 named
+        // (GrideProject::TakesCAsCpp) - and cpp11 named by the settings where the project names no compiler, as the block's
+        // asCpp; not in a CCS project, which is compiled as CCS compiles it. c90 named by the settings keeps a .c C under
+        // Treat .c as .cpp, as a group naming it does, where no C++ file binds the project.
+        bool AsCpp(String^ src)
+        {
+            bool own = project->TakesCAsCpp(src, settings->TreatCAsCpp);
+            if (project->IsCcs || project->IsCcs3 || ToolWords::ToolOfWord(project->ToolchainFor(src)) != nullptr ||
+                !String::Equals(Path::GetExtension(src), ".c", StringComparison::OrdinalIgnoreCase)) return own;
+            String^ named = ToolWords::ToolOfWord(settings->DefaultCompiler);
+            ToolEntry^ e = named == nullptr ? nullptr : ToolIds::EntryOf(named);
+            if (e == nullptr || target == nullptr || !e->ServesTarget(target->Arch)) return own;
+            if (String::Equals(named, ToolIds::CompilerCpp11)) return true;
+            if (own && String::Equals(named, ToolIds::CompilerC90) && project->CppFile() == nullptr) return false;
+            return own;
+        }
+
         // Object file names for every source entry, in project order (stable across builds).
         Dictionary<String^, String^>^ StemMap()
         {
@@ -1789,12 +1834,12 @@ namespace Gride
             for each (String^ src in files)
             {
                 String^ ext = Path::GetExtension(src);
-                if (project->TakesCAsCpp(src, settings->TreatCAsCpp)) ext = ".cpp";      // Treat .c as .cpp: the C++ compiler's
+                if (AsCpp(src)) ext = ".cpp";      // Treat .c as .cpp, or cpp11 selected: the C++ compiler's
                 String^ why;
-                String^ compilerId = TargetInfo::CompilerFor(ext, settings, project->ToolchainFor(src), why);
+                String^ compilerId = TargetInfo::CompilerFor(ext, settings, WordFor(src), why);
                 // a compiler of C alone named in a project a C++ file binds to cpp11 gives way to it, said once (compile 1.21,
                 // the user's rule: "if only one .cpp file exist in a project, you find yourself bound to use cpp11")
-                String^ named = ToolWords::ToolOfWord(project->ToolchainFor(src));
+                String^ named = ToolWords::ToolOfWord(WordFor(src));
                 String^ cppFile = compilerId == nullptr && why->Length > 0 && String::Equals(named, ToolIds::CompilerC90) ? project->CppFile() : nullptr;
                 if (cppFile != nullptr && String::Equals(TargetInfo::CompilerFor(ext, settings), ToolIds::CompilerCpp11))
                 {
@@ -1942,7 +1987,7 @@ namespace Gride
                 v["Source"] = first; v["Sources"] = quoted->ToString()->Trim(); v["SourceDir"] = Path::GetDirectoryName(first);
                 v["AsmFile"] = u->AsmFile; v["ObjFile"] = u->ObjFile; v["Name"] = u->Stem;
                 v["AsmSyntaxFlag"] = AsmSyntaxFlag(compiler, codeView);
-                bool cAsCpp = project->TakesCAsCpp(first, settings->TreatCAsCpp);
+                bool cAsCpp = AsCpp(first);
                 v["LangFlags"] = LanguageFlagsFor(compiler, cAsCpp ? Path::ChangeExtension(first, ".cpp") : first);
                 // cpp11 goes by the name unless told: -xc++ with its configuration flags
                 if (cAsCpp && String::Equals(compiler->Id, ToolIds::CompilerCpp11) && v->ContainsKey("ConfigFlags")) v["ConfigFlags"] = String::Concat(v["ConfigFlags"], " -xc++")->Trim();

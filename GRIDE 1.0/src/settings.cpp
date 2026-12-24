@@ -23,7 +23,7 @@ namespace {
 // not replace a file, so MoveFileEx does it there.
 bool replaceFile(const std::string& file, const std::string& text) {
     std::string temporary = file + ".tmp";
-    FILE* out = std::fopen(temporary.c_str(), "wb");
+    FILE* out = path::open(temporary, "wb");
     if (!out) return false;
     bool ok = std::fwrite(text.data(), 1, text.size(), out) == text.size();
     if (std::fclose(out) != 0) ok = false;
@@ -36,17 +36,17 @@ bool replaceFile(const std::string& file, const std::string& text) {
         MultiByteToWideChar(CP_UTF8, 0, file.c_str(), -1, &to[0], m);
         ok = MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-        ok = std::rename(temporary.c_str(), file.c_str()) == 0;
+        ok = path::rename(temporary, file);
 #endif
     }
-    if (!ok) std::remove(temporary.c_str());
+    if (!ok) path::remove(temporary);
     return ok;
 }
 
 // Whether a file holds text that is not a JSON object - one a hand edit broke, say. Writing over it
 // would lose every setting in it, so the write is refused and the file left for its owner to mend.
 bool unreadable(const std::string& file) {
-    FILE* in = std::fopen(file.c_str(), "rb");
+    FILE* in = path::open(file, "rb");
     if (!in) return false;
     std::string text;
     char chunk[1024];
@@ -97,7 +97,7 @@ Json readAll() {
     std::string where = toRead();
     if (where.empty()) return Json::object();
 
-    FILE* in = std::fopen(where.c_str(), "rb");
+    FILE* in = path::open(where, "rb");
     if (!in) return Json::object();
     std::string text;
     char chunk[1024];
@@ -215,7 +215,7 @@ std::string installDir() {
 Json readJsonFile(const std::string& file) {
     if (file.empty() || !path::exists(file)) return Json::object();
 
-    FILE* in = std::fopen(file.c_str(), "rb");
+    FILE* in = path::open(file, "rb");
     if (!in) return Json::object();
     std::string text;
     char chunk[1024];
@@ -664,7 +664,14 @@ static bool ccsForThisRun = false;
 static std::string* ccsRootForThisRun = 0;
 void overrideCcs(bool enabled, const std::string& root) { ccsForThisRun = enabled; overrideWith(ccsRootForThisRun, root); }
 
-bool ccsEnabled() { return ccsForThisRun || readInstall().get("ccs").get("enabled").boolean(false); }
+// The user's "ccs" stands whole over the installation's (readInstall merges key by key), so one that holds only its
+// projects' state or a root had no "enabled", read as off: the installation's word then, which ships on (2026-12-24).
+bool ccsEnabled() {
+    if (ccsForThisRun) return true;
+    const Json said = readInstall().get("ccs").get("enabled");
+    if (said.is(Json::Bool)) return said.boolean(false);
+    return perUserInstallFile() && readJsonFile(defaultsFile()).get("ccs").get("enabled").boolean(false);
+}
 
 std::string ccsRoot() {
     if (ccsRootForThisRun && !ccsRootForThisRun->empty()) return *ccsRootForThisRun;

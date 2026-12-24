@@ -101,6 +101,9 @@ $MsiSchema = [ordered]@{
         (Col "Key" "l255" "RegPath" "" $null $null $null "" "The key for the registry value."),
         (Col "Name" "L255" "Formatted" "" $null $null $null "" "The registry value name."),
         (Col "Type" "I2" "" "" $null 0 18 "" "An integer value that determines if the registry value is a filename or a directory location or to be used as is w/o interpretation.")) }
+    "Icon" = @{ Keys = 1; Columns = @(
+        (Col "Name" "s72" "Identifier" "" $null $null $null "" "Primary key. Name of the icon file."),
+        (Col "Data" "v0" "Binary" "" $null $null $null "" "Binary stream. The binary icon data in PE (.DLL or .EXE) or icon (.ICO) format.")) }
     "Shortcut" = @{ Keys = 1; Columns = @(
         (Col "Shortcut" "s72" "Identifier" "" $null $null $null "" "Primary key, non-localized token."),
         (Col "Directory_" "s72" "Identifier" "Directory" 1 $null $null "" "Foreign key into the Directory table denoting the directory where the shortcut file is created."),

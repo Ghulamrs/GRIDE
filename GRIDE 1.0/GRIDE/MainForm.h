@@ -2417,7 +2417,7 @@ private:
         Utf8 dir(workspace);
         String^ names = FromUtf8(gride_ccs_workspace_projects(dir.c()));
         if (names->Length == 0) {
-            what_->Text = System::IO::Path::GetFileName(workspace) + " is a CCS workspace with no project GRIDE can build";
+            SayNotOpened(System::IO::Path::GetFileName(workspace) + " is a CCS workspace with no CCS project registered in it that is on this machine", true);
             return nullptr;
         }
         array<String^>^ choices = names->Split(gcnew array<wchar_t>{ L'\n' });
@@ -2432,7 +2432,7 @@ private:
         pin_ptr<Byte> whyPin = &why[0];
         if (gride_ccs_workspace_pro(dir.c(), name.c(), reinterpret_cast<char*>(filePin), file->Length,
                                    reinterpret_cast<char*>(whyPin), why->Length) == 0) {
-            what_->Text = FromUtf8(reinterpret_cast<const char*>(whyPin));
+            SayNotOpened(FromUtf8(reinterpret_cast<const char*>(whyPin)), true);
             return nullptr;
         }
         return FromUtf8(reinterpret_cast<const char*>(filePin));
@@ -3743,7 +3743,8 @@ private:
 
         GRIDEProject* trying = gride_project_new();
         Utf8 whereText(where);
-        array<Byte>^ error = gcnew array<Byte>(512);
+        // room for a long reason: a CCS project's names a path or two, and was cut at 512 bytes
+        array<Byte>^ error = gcnew array<Byte>(4096);
         pin_ptr<Byte> errorPin = &error[0];
 
         int loaded = gride_project_load(trying, whereText.c(), reinterpret_cast<char*>(errorPin), error->Length);
@@ -3752,8 +3753,11 @@ private:
             String^ why = FromUtf8(reinterpret_cast<const char*>(errorPin));
             Utf8 dirText(directory);
             if (why->Length > 0 || gride_begin_from_what_is_there(trying, dirText.c()) == 0) {
+                // no .pro made either: its reason (a CCS project there or below, a folder that cannot be written)
+                if (why->Length == 0) why = FromUtf8(gride_outcome_message(trying));
+                if (why->Length == 0) why = System::IO::Directory::Exists(directory) ? "no .pro project in that directory" : directory + " is not there";
                 gride_project_free(trying);
-                what_->Text = why->Length > 0 ? why : "no .pro project in that directory";
+                SayNotOpened(why, IsCcsPlace(where, directory));
                 // With nothing open, the directory asked for is where a new file would go.
                 if (gride_project_loaded(project_) == 0 && System::IO::Directory::Exists(directory)) {
                     gride_project_set_root(project_, dirText.c());
@@ -3764,7 +3768,49 @@ private:
             }
             said = FromUtf8(gride_outcome_message(trying));
         }
+        TakeProject(trying, where, directory, said);
+    }
 
+    // **Project > Import CCS project** (2026-12-24, the user's "even if a project import is used, it didn't take any
+    // action"): the CCS project in a folder, or named by one of its three files, read whatever .pro lies beside it and
+    // whatever "ccs" says - ending in the project open or the reason on the status line and the Console.
+    void LoadCcsProject(String^ where) {
+        bool named = System::IO::File::Exists(where);
+        String^ directory = named ? System::IO::Path::GetDirectoryName(where) : where;
+        GRIDEProject* trying = gride_project_new();
+        Utf8 whereText(where);
+        array<Byte>^ error = gcnew array<Byte>(4096);
+        pin_ptr<Byte> errorPin = &error[0];
+        if (gride_project_load_ccs(trying, whereText.c(), reinterpret_cast<char*>(errorPin), error->Length) == 0) {
+            String^ why = FromUtf8(reinterpret_cast<const char*>(errorPin));
+            gride_project_free(trying);
+            SayNotOpened(why->Length > 0 ? why : where + " could not be read as a CCS project", true);
+            return;
+        }
+        TakeProject(trying, where, directory, nullptr);
+    }
+
+    // Whether a place is a CCS project's: one of its three files, or a folder holding .project or .ccsproject.
+    static bool IsCcsPlace(String^ where, String^ directory) {
+        String^ leaf = System::IO::Path::GetFileName(where)->ToLowerInvariant();
+        if (leaf == ".project" || leaf == ".cproject" || leaf == ".ccsproject") return true;
+        return directory != nullptr && System::IO::Directory::Exists(directory) &&
+               (System::IO::File::Exists(System::IO::Path::Combine(directory, ".project")) ||
+                System::IO::File::Exists(System::IO::Path::Combine(directory, ".ccsproject")));
+    }
+
+    // A project that did not open: why, on the status line and on the Console, where the next message does not
+    // overwrite it - the status line alone went unseen, and Open and Import of a CCS project seemed to do nothing.
+    void SayNotOpened(String^ why, bool ccs) {
+        String^ line = (ccs ? "CCS project not opened: " : "project not opened: ") + why;
+        what_->Text = line->Length > 400 ? line->Substring(0, 400) + "..." : line;
+        String^ before = console_->TextLength > 0 && !console_->Text->EndsWith("\n") ? "\n" : "";
+        Say(before + line + "\n");
+    }
+
+    // The project loaded on a project of its own, put in the place of the one open: the pane, the symbols, the
+    // recent list and the title follow it.
+    void TakeProject(GRIDEProject* trying, String^ where, String^ directory, String^ said) {
         gride_project_free(project_);
         project_ = trying;
         projectDirectory_ = directory;
@@ -3783,6 +3829,12 @@ private:
         SayWhere();
         RefreshTitle();
         SayCcsProject();
+        // a .pro opened from a folder that holds a CCS project too: which was opened, and how to have the other
+        if (gride_project_is_ccs(project_) == 0 && IsCcsPlace(directory, directory)) {
+            String^ before = console_->TextLength > 0 && !console_->Text->EndsWith("\n") ? "\n" : "";
+            Say(before + directory + " holds a CCS project too, and " + FromUtf8(gride_project_name(project_)) +
+                ", GRIDE's own .pro beside it, is what opened - Project > Import CCS project reads the CCS project\n");
+        }
 
         // The project's own file comes to the front whichever way the
         // project was opened - Start() asks the same after the command
@@ -4810,7 +4862,8 @@ private:
 
         msclr::auto_handle<OpenFileDialog> pick(gcnew OpenFileDialog());
         pick->Title = "Open project";
-        pick->Filter = "Projects (*" + suffix + ", CCS .project)|*" + suffix + ";.project;.cproject;.ccsproject"
+        // the CCS files by a pattern: ".project" alone is a name, not a pattern (2026-12-24)
+        pick->Filter = "Projects (*" + suffix + ", CCS .project)|*" + suffix + ";*.project;*.cproject;*.ccsproject"
                        "|All files (*.*)|*.*";
         pick->InitialDirectory = ProjectsDir();
         if (pick->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) {
@@ -4820,10 +4873,11 @@ private:
         String^ chosen = pick->FileName;
         String^ leaf = System::IO::Path::GetFileName(chosen)->ToLowerInvariant();   // .PROJECT as .project
         String^ folder = System::IO::Path::GetDirectoryName(chosen);
-        // A CCS project's three files stand for its folder; any other file of a CCS workspace for the
-        // workspace, which asks which of its projects. A .pro is always itself.
+        // A CCS project's three files are its project, read whatever .pro lies beside them (2026-12-24: the folder
+        // they stood for opened the .pro); any other file of a CCS workspace for the workspace, which asks which of
+        // its projects. A .pro is always itself.
         if (leaf == ".project" || leaf == ".cproject" || leaf == ".ccsproject") {
-            LoadProject(folder);
+            LoadProject(chosen);
             return;
         }
         if (!chosen->EndsWith(suffix, StringComparison::OrdinalIgnoreCase)) {
@@ -6095,8 +6149,8 @@ private:
         OnCompilerOptions(nullptr, nullptr);
     }
 
-    // Project > Import CCS project: a CCS project's folder, or a workspace's, opened as Open does it - CCS's files read,
-    // never written, and what is changed in GRIDE kept in settings.json.
+    // Project > Import CCS project: a CCS project's folder, or a workspace's - CCS's files read, never written, and
+    // what is changed in GRIDE kept beside the project (.gride\edits.json).
     void OnImportCcs(Object^, EventArgs^) {
         msclr::auto_handle<FolderBrowserDialog> pick(gcnew FolderBrowserDialog());
         pick->Description = "The folder of a CCS 7.4 / 5.5 project (its .project, .cproject and .ccsproject), or of a CCS workspace";
@@ -6104,11 +6158,13 @@ private:
         if (pick->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) { what_->Text = "no project imported"; return; }
         String^ folder = pick->SelectedPath;
         Utf8 dir(folder);
-        if (!System::IO::File::Exists(System::IO::Path::Combine(folder, ".project")) && gride_ccs_is_workspace(dir.c()) == 0) {
-            what_->Text = "no CCS project here: " + folder + " has no .project and is no CCS workspace";
+        // a workspace asks which of its projects; anything else is read as a CCS project whatever .pro is beside it,
+        // or said why not - a folder a level above one is the project below it (Project::loadCcsProject)
+        if (!System::IO::File::Exists(System::IO::Path::Combine(folder, ".project")) && gride_ccs_is_workspace(dir.c()) != 0) {
+            LoadProject(folder);
             return;
         }
-        LoadProject(folder);
+        LoadCcsProject(folder);
     }
 
     // Build > Preprocess file: the source in front, compiled alone with GRIDE_PREPROCESS_DIR set, so the compiler

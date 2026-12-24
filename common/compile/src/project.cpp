@@ -30,6 +30,12 @@ const Json *member(const Json &object, const std::string &key) {
 
 }
 
+const PrebuiltFiles *PrebuiltLibrary::forTarget(const std::string &arch, const std::string &ideTarget, const std::string &folder) const {
+    for (size_t i = 0; i < files.size(); ++i)
+        if (same(files[i].target, arch) || same(files[i].target, ideTarget) || same(files[i].target, folder)) return &files[i];
+    return 0;
+}
+
 const Group *Project::group(const std::string &n) const {
     for (size_t i = 0; i < groups.size(); ++i) if (same(groups[i].name, n)) return &groups[i];
     return 0;
@@ -219,7 +225,58 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
     p.toolchain = trim(root.get("toolchain").text());
     p.arch = trim(root.get("arch").text());
     p.language = root.get("language").text();
-    p.kind = root.get("template").text();
+    // 1.22: what the project builds - its "kind", else as before by its "template" (a CCS 3.x library's "CCS 3.3 Library")
+    p.templateName = root.get("template").text();
+    const Json &kindKey = root.get("kind");
+    const std::string kind = lower(trim(kindKey.text()));
+    if (kind == "program" || kind == "library") p.kind = kind;
+    else {
+        if (root.has("kind")) p.kindWritten = kindKey.is(Json::String) ? kindKey.text() : std::string("?");
+        p.kind = p.templateName.find("Library") != std::string::npos ? "library" : "program";
+    }
+    // "references": [ "../fir/fir.pro", { "project": "../tools/gen.pro", "link": false } ]
+    const Json &refs = root.get("references");
+    for (size_t i = 0; i < refs.size(); ++i) {
+        const Json &e = refs.at(i);
+        ProjectReference r;
+        if (e.is(Json::String)) r.written = trim(e.text());
+        else if (e.is(Json::Object)) {
+            r.written = trim(e.get("project").text());
+            if (e.has("link") && e.get("link").is(Json::Bool)) r.link = e.get("link").boolean();
+        }
+        if (!r.written.empty()) p.references.push_back(r);
+    }
+    p.exportsSaid = root.has("exports");
+    p.exports = list(root.get("exports").get("include"));
+    // "prebuilt": [ { "name", "include": [...], "libraries": { "<target>": [...] | { "Debug": [...], "Release": [...] } } } ]
+    const Json &pre = root.get("prebuilt");
+    for (size_t i = 0; i < pre.size(); ++i) {
+        const Json &e = pre.at(i);
+        if (!e.is(Json::Object)) continue;
+        PrebuiltLibrary b;
+        b.name = trim(e.get("name").text());
+        b.include = list(e.get("include"));
+        const Json &by = e.get("libraries");
+        for (size_t t = 0; by.is(Json::Object) && t < by.size(); ++t) {
+            PrebuiltFiles f;
+            f.target = by.keyAt(t);
+            const Json &v = by.valueAt(t);
+            if (v.is(Json::String)) f.debug.push_back(v.text());
+            else if (v.is(Json::Array)) f.debug = list(v);
+            if (!v.is(Json::Object)) f.release = f.debug;
+            else {
+                const Json *d = member(v, "Debug"), *r = member(v, "Release");
+                if (d) f.debug = d->is(Json::String) ? Words(1, d->text()) : list(*d);
+                if (r) f.release = r->is(Json::String) ? Words(1, r->text()) : list(*r);
+                if (!d) f.debug = f.release;                 // one of the two serves both
+                if (!r) f.release = f.debug;
+            }
+            b.files.push_back(f);
+        }
+        if (b.name.empty()) b.name = b.files.empty() || (b.files[0].debug.empty() && b.files[0].release.empty()) ? "(no name)"
+                                   : stem(b.files[0].debug.empty() ? b.files[0].release[0] : b.files[0].debug[0]);
+        p.prebuilt.push_back(b);
+    }
     p.targets = list(root.get("targets"));
     p.emulateOnly = root.get("emulateOnly").boolean();
     p.include = list(root.get("include"));
@@ -265,7 +322,8 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
                                          "include", "libraries", "exclude", "excludeFromBuild", "dependsOn", "paths",
                                          "options", "configurations", "buildConfigurations", "groups", "build", "open",
                                          "version", "description", "comment", "defines",
-                                         "activeConfiguration", "indent", "tabs" };
+                                         "activeConfiguration", "indent", "tabs",
+                                         "kind", "references", "exports", "prebuilt" };      // 1.22
     for (size_t i = 0; i < root.size(); ++i) {
         const std::string k = root.keyAt(i);
         bool seen = false;

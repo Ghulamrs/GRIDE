@@ -1,3 +1,4 @@
 // The window's icon: the exe carries it, so Explorer, the taskbar and a
 // shortcut show it, and MainForm takes it from the exe at start.
-1 ICON "gride.ico"
+// GRIDE's one icon (Setup 1.10.47), common\gride.ico, shared by the three outlooks and the Setup.
+1 ICON "..\\..\\common\\gride.ico"

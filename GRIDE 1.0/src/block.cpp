@@ -100,9 +100,9 @@ bc::Request requestOf(const Asked& asked, bc::Action action, bool nativeTools) {
 std::string outlook() { return std::string("White ") + about::version(); }
 
 bool copyFile(const std::string& from, const std::string& to) {
-    std::FILE* in = std::fopen(from.c_str(), "rb");
+    std::FILE* in = path::open(from, "rb");
     if (!in) return false;
-    std::FILE* out = std::fopen(to.c_str(), "wb");
+    std::FILE* out = path::open(to, "wb");
     if (!out) { std::fclose(in); return false; }
     char bytes[65536];
     bool ok = true;
@@ -176,6 +176,7 @@ bool runSteps(const bc::Plan& plan, bc::BuildLog& log, bc::Stamps& stamps, const
         std::vector<std::string> wrote(count);
         std::vector<int> code(count, 0);
         std::vector<double> seconds(count, 0.0);
+        std::vector<int> lane(count, 0);           // which thread of the pool ran it: 1, 2, 3 ... ("1> " in the console)
         size_t toRun = 0;
         for (size_t k = 0; k < count; ++k) {
             needed[k] = stamps.upToDate(static_cast<int>(at + k)) ? 0 : 1;
@@ -186,7 +187,7 @@ bool runSteps(const bc::Plan& plan, bc::BuildLog& log, bc::Stamps& stamps, const
         std::atomic<bool> stop(false);
         std::mutex held;
         std::condition_variable ended;
-        auto work = [&]() {
+        auto work = [&](int worker) {
             for (size_t k; (k = next.fetch_add(1)) < count;) {
                 std::string out;
                 int rc = 0;
@@ -200,13 +201,13 @@ bool runSteps(const bc::Plan& plan, bc::BuildLog& log, bc::Stamps& stamps, const
                     took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
                 }
                 std::lock_guard<std::mutex> lock(held);
-                wrote[k] = out; code[k] = rc; seconds[k] = took; started[k] = run ? 1 : 0; done[k] = 1;
+                wrote[k] = out; code[k] = rc; seconds[k] = took; lane[k] = worker; started[k] = run ? 1 : 0; done[k] = 1;
                 ended.notify_all();
             }
         };
         std::vector<std::thread> pool;
-        for (size_t t = 0; t < (std::min<size_t>)(toRun, buildJobs()); ++t) pool.emplace_back(work);
-        if (pool.empty()) work();       // nothing to run: every step of the wave marked as it stands
+        for (size_t t = 0; t < (std::min<size_t>)(toRun, buildJobs()); ++t) pool.emplace_back(work, static_cast<int>(t + 1));
+        if (pool.empty()) work(1);      // nothing to run: every step of the wave marked as it stands
 
         bool failed = false;
         for (size_t k = 0; k < count && !failed; ++k) {
@@ -222,14 +223,14 @@ bool runSteps(const bc::Plan& plan, bc::BuildLog& log, bc::Stamps& stamps, const
             std::string text = step.encoding == "utf-8" ? wrote[k] : fromOem(wrote[k]);
             if (code[k] < 0) text += step.tool + " could not be run: " + step.program + "\n";
             stamps.ran(index, code[k] == 0);
-            said.lines(log.finished(index, code[k], text, seconds[k]));
+            said.lines(log.finished(index, code[k], text, seconds[k], lane[k]));
             if (code[k] != 0) {
                 failed = true;
                 stop.store(true);
                 failure.step = index;
                 failure.output = text;
                 // half an object would look up to date
-                for (size_t o = 0; o < step.outputs.size(); ++o) std::remove(step.outputs[o].c_str());
+                for (size_t o = 0; o < step.outputs.size(); ++o) path::remove(step.outputs[o]);
             }
         }
         for (size_t t = 0; t < pool.size(); ++t) pool[t].join();

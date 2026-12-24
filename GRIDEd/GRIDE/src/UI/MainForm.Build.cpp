@@ -23,7 +23,11 @@ namespace Gride { namespace UI {
     // =========================================================================
     //  Build
     // =========================================================================
-    bool MainForm::StartBuild(BuildAction action, List<GrideProject^>^ projects, String^ singleFile)
+    bool MainForm::StartBuild(BuildAction action, List<GrideProject^>^ projects, String^ singleFile) { return StartBuild(action, projects, singleFile, nullptr); }
+
+    // the projects in the graph's order (Workspace::BuildOrder, BuildOrderFor); the engine skips a project whose
+    // reference failed and plans each knowing what this run builds before it (the workspace design's 4.3)
+    bool MainForm::StartBuild(BuildAction action, List<GrideProject^>^ projects, String^ singleFile, GrideProject^ rebuildOnly)
     {
         Workspace^ space = BuildSpace();
         if (space == nullptr || engine->IsBuilding) return false;
@@ -38,6 +42,8 @@ namespace Gride { namespace UI {
         r->Action = action;
         r->SingleFile = singleFile;
         r->WorkspaceDir = space->Directory;
+        r->Space = space;
+        r->RebuildOnly = rebuildOnly;
 
         output->Clear("Build");
         output->ShowSource("Build");
@@ -58,13 +64,13 @@ namespace Gride { namespace UI {
         GrideProject^ p = BuildContextProject();
         if (p != nullptr) StartBuild(BuildAction::Build, BuildSpace()->BuildOrderFor(p), nullptr);
     }
+    // Rebuild Project (4.3): what the project references is built - brought up to date - and the project itself is
+    // rebuilt from nothing
     void MainForm::RebuildProject()
     {
         GrideProject^ p = BuildContextProject();
-        List<GrideProject^>^ one = gcnew List<GrideProject^>();
         if (p == nullptr) return;
-        one->Add(p);
-        StartBuild(BuildAction::Rebuild, one, nullptr);
+        StartBuild(BuildAction::Rebuild, BuildSpace()->BuildOrderFor(p), nullptr, p);
     }
     void MainForm::CleanProject()
     {
@@ -108,6 +114,7 @@ namespace Gride { namespace UI {
         r->TargetKind = CurrentTarget();
         r->Action = BuildAction::Build;
         r->WorkspaceDir = space->Directory;
+        r->Space = space;
         r->DryRun = true;
         afterBuild = AfterBuild::Nothing;
         output->Clear("Build");
@@ -229,6 +236,7 @@ namespace Gride { namespace UI {
             r->TargetKind = item->TargetKind;
             r->Action = dlg->Action;
             r->WorkspaceDir = workspace->Directory;
+            r->Space = workspace;
             requests->Add(r);
         }
         output->Clear("Build");
@@ -339,11 +347,15 @@ namespace Gride { namespace UI {
     // =========================================================================
     // **A CCS library has nothing to run** (2026-12-17): Run, Emulate, Verify and Debug are turned away before anything
     // is built, in the words the three outlooks share
+    // **A library as the active project** (1.10.47, 4.3): Build builds it; Run, Debug, Emulate and Verify say
+    // "fir is a library: nothing to run - make a program the active project"
     bool MainForm::RefusedAsLibrary(GrideProject^ p)
     {
-        String^ lib = p == nullptr ? nullptr : p->CcsLibraryName(CurrentConfig());
-        if (lib == nullptr) return false;
-        String^ why = p->Name + " is a library (" + lib + "): nothing to run - link it into a program";
+        if (p == nullptr) return false;
+        String^ lib = p->CcsLibraryName(CurrentConfig());
+        if (lib == nullptr && !ProjectGraph::IsLibrary(p, CurrentConfig())) return false;
+        String^ why = lib != nullptr ? p->Name + " is a library (" + lib + "): nothing to run - link it into a program"
+                                     : p->Name + " is a library: nothing to run - make a program the active project";
         output->Clear("Build"); output->ShowSource("Build"); bottomArea->ShowPane(output);
         output->Append("Build", why);
         SetStatus(why);

@@ -497,17 +497,29 @@ namespace Gride
     };
 
     // ------------------------------------------------------------------ property views
+    // **The compiler words a Toolchain row offers** (1.10.47, the user's report of 2026-12-24: "the other two Outlooks
+    // compiler slection is not working as per demanded"): a drop-down of toolchain.json's words alone. The row was free
+    // text, and a word it does not know became auto without a word - "C++11" typed built with c90, and "c++", which is
+    // msvc's, built with cl.
+    public ref class ToolWordConverter : public StringConverter
+    {
+    public:
+        virtual bool GetStandardValuesSupported(ITypeDescriptorContext^) override { return true; }
+        virtual bool GetStandardValuesExclusive(ITypeDescriptorContext^) override { return true; }
+        virtual StandardValuesCollection^ GetStandardValues(ITypeDescriptorContext^) override { return gcnew StandardValuesCollection(ToolWords::Words()); }
+    };
+
     [DefaultProperty("Name")]
     public ref class ProjectPropertiesView
     {
     public:
         [Category("General"), Description("Project name.")]
         property String^ Name;
-        [Category("General"), Description("Default language for new files (C90, C++11 or Shalimar). Each file is compiled by the compiler matching its extension.")]
+        [Category("General"), DisplayName("Language of new files"), Description("The language a new file of the project is written in (C90, C++11 or Shalimar). It chooses no compiler: Toolchain, or the toolbar's Compiler box, does.")]
         property LanguageKind Language;
         [Category("General"), Description("Target platform: Windows (MASM/LINK), Linux, macOS, or TMS6747 DSP (ASM6x/LNK6x/RTS6747).")]
         property TargetKind Target;
-        [Category("General"), Description("The .pro's toolchain word: auto (each file's own compiler), c90, cpp11 or shalimar (cc1, cxx1 and shc are the same). cpp11 compiles every .c file as C++; one C++ file makes the whole project cpp11's, c90 named or not. A compiler named for a file it does not take otherwise refuses the build.")]
+        [Category("General"), TypeConverter(ToolWordConverter::typeid), Description("The .pro's toolchain word (the toolbar's Compiler box writes it too): auto (each file's own compiler), c90, cpp11 or shalimar (cc1, cxx1 and shc are the same). cpp11 compiles every .c file as C++; one C++ file makes the whole project cpp11's, c90 named or not. A compiler named for a file it does not take otherwise refuses the build.")]
         property String^ Toolchain;
         [Category("General"), Description("The .pro's emulateOnly (TMS6747): the build stops at the assembly, which vm6747 runs - no asm6x, no lnk6x, no .out.")]
         property bool EmulateOnly;
@@ -544,7 +556,7 @@ namespace Gride
             v->Name = p->Name;
             v->Language = p->LanguageValue;
             v->Target = p->TargetValue;
-            v->Toolchain = p->Toolchain;
+            v->Toolchain = ToolWords::Canonical(p->Toolchain);     // its first word, as the drop-down lists it
             v->EmulateOnly = p->EmulateOnly;
             v->OutputName = p->OutputName;
             v->ProgramArguments = PathUtil::JoinArguments(p->Arguments());
@@ -595,7 +607,7 @@ namespace Gride
         property String^ ReadFrom;
         [Category("Project"), ReadOnly(true), Description("The configuration built. Change it from the toolbar.")]
         property String^ Configuration;
-        [Category("Build"), Description("The compiler: auto (by each file's language: c90, cpp11, shalimar), c90, cpp11, or msvc - Visual Studio's own cl (cl is the same word), which a Visual Studio project is written for. Kept with GRIDE's state for this project (its .pro, else the settings), never in its files.")]
+        [Category("Build"), TypeConverter(ToolWordConverter::typeid), Description("The compiler: auto (by each file's language: c90, cpp11, shalimar), c90, cpp11, or msvc - Visual Studio's own cl (cl is the same word), which a Visual Studio project is written for. Kept with GRIDE's state for this project (its .pro, else the settings), never in its files.")]
         property String^ Toolchain;
         [Category("Run"), Description("The program's arguments as a command line: separated by spaces, one that holds a space in double quotes. Kept with GRIDE's state for this project (its .pro, else the settings), not in its files.")]
         property String^ ProgramArguments;
@@ -607,7 +619,7 @@ namespace Gride
             ImportedProjectPropertiesView^ v = gcnew ImportedProjectPropertiesView();
             v->Name = p->Name;
             v->ReadFrom = p->IsVs ? (p->Vs->StateFile->Length > 0 ? String::Format("{0} (through {1})", p->FilePath, p->Vs->StateFile) : p->FilePath) : p->ProjectDir;
-            v->Toolchain = p->Toolchain;
+            v->Toolchain = ToolWords::Canonical(p->Toolchain);     // its first word, as the drop-down lists it
             v->Configuration = p->ActiveConfig()->Name;
             v->ProgramArguments = PathUtil::JoinArguments(p->Arguments());
             v->EmulateOnly = p->EmulateOnly;
@@ -747,7 +759,7 @@ namespace Gride
     public ref class CcsProjectPropertiesView : public CcsEditsView
     {
     public:
-        [Category("Build"), Description("The compiler: auto (by each file's language: c90, cpp11, shalimar), c90 or cpp11. Kept in GRIDE's settings for this project, never in its files.")]
+        [Category("Build"), TypeConverter(ToolWordConverter::typeid), Description("The compiler: auto (by each file's language: c90, cpp11, shalimar), c90 or cpp11. Kept in GRIDE's settings for this project, never in its files.")]
         property String^ Toolchain;
         [Category("Run"), Description("The program's arguments as a command line: separated by spaces, one that holds a space in double quotes. Kept in GRIDE's settings for this project, not in its files.")]
         property String^ ProgramArguments;
@@ -757,7 +769,7 @@ namespace Gride
         virtual void Fill(GrideProject^ p, CcsBase^ b) override
         {
             CcsEditsView::Fill(p, b);
-            Toolchain = p->Toolchain;
+            Toolchain = ToolWords::Canonical(p->Toolchain);
             ProgramArguments = PathUtil::JoinArguments(p->Arguments());
             EmulateOnly = p->EmulateOnly;
         }

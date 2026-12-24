@@ -38,6 +38,14 @@ namespace Gride { namespace UI {
 
         static Icon^ AppIcon()
         {
+            // the exe's own icon (GRIDE.rc: common\gride.ico, Setup 1.10.47), as Explorer and the Start menu show it;
+            // the drawn G below where the exe has none
+            try
+            {
+                Icon^ own = Icon::ExtractAssociatedIcon(System::Windows::Forms::Application::ExecutablePath);
+                if (own != nullptr) return own;
+            }
+            catch (Exception^) { }
             owned = gcnew List<IDisposable^>();
             Bitmap^ b = gcnew Bitmap(32, 32);
             Graphics^ g = Graphics::FromImage(b);

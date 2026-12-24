@@ -1,0 +1,4 @@
+// GRIDE.exe's icon (Setup 1.10.47): the exe carries it, so Explorer, the taskbar, the Start menu's
+// shortcut and Apps show it, and the main window takes it from the exe at start. One icon for the three
+// outlooks and the Setup: common\gride.ico.
+1 ICON "..\\common\\gride.ico"

@@ -66,6 +66,7 @@ namespace Gride
         MainForm(array<String^>^ args)
         {
             startupArgs = args;
+            loneCompiler = ToolWords::Auto;
             // The block, compile.dll, checked first - before the settings and the environment are loaded - and
             // once: beside GRIDE.exe, and the release this GRIDE.exe was built with. Nothing of the DLL is used when
             // it is not; builds are then planned by Grey's own planner, and OnShown says why.
@@ -171,6 +172,8 @@ namespace Gride
         GrideProject^ project;
         GrideSymbols::ProjectSymbols^ symbols;   // the project's sources and headers, one for every editor (2026-12-11)
         GrideProject^ lone;                 // a source built with no project open: its own one-file program (BuildProject)
+        String^ loneCompiler;               // the Compiler box's word for that file, this session only (auto until chosen)
+        String^ compilerBoxShown;           // what the Compiler box shows now: it is filled again only when this changes
         DateTime projectDiskTime;           // last write time of the .pro we know about
         array<String^>^ startupArgs;
         int untitledCounter;
@@ -219,10 +222,12 @@ namespace Gride
         ToolStripStatusLabel^ lblStatus;
         ToolStripStatusLabel^ lblPos;
         ToolStripStatusLabel^ lblLang;
+        ToolStripStatusLabel^ lblCompiler;
         ToolStripStatusLabel^ lblEnc;
         ToolStripStatusLabel^ lblTarget;
         ToolStripComboBox^ cboConfig;
         ToolStripComboBox^ cboTarget;
+        ToolStripComboBox^ cboCompiler;
 
         ToolStripMenuItem^ miRecentFiles;
         ToolStripMenuItem^ miRecentProjects;
@@ -351,7 +356,10 @@ namespace Gride
             Size = System::Drawing::Size(1280, 820);
             MinimumSize = System::Drawing::Size(800, 500);
             StartPosition = FormStartPosition::CenterScreen;
-            Icon = SystemIcons::Application;
+            // the exe's own icon (GRIDE.rc: common\gride.ico, Setup 1.10.47); Windows' plain one where it has none
+            try { Icon = System::Drawing::Icon::ExtractAssociatedIcon(Application::ExecutablePath); }
+            catch (Exception^) { Icon = SystemIcons::Application; }
+            if (Icon == nullptr) Icon = SystemIcons::Application;
 
             // ---- Solution Explorer
             tree = gcnew TreeView();
@@ -744,6 +752,13 @@ namespace Gride
             for each (String^ n in Names::TargetNames()) cboTarget->Items->Add(n);
             cboTarget->SelectedIndexChanged += GRIDE_EH(OnTargetChanged);
             toolbar->Items->Add(cboTarget);
+            // the project's compiler (1.10.47): RefreshCompilerBox fills it
+            toolbar->Items->Add(gcnew ToolStripLabel("Compiler:"));
+            cboCompiler = gcnew ToolStripComboBox();
+            cboCompiler->DropDownStyle = ComboBoxStyle::DropDownList;
+            cboCompiler->Width = 130;
+            cboCompiler->SelectedIndexChanged += GRIDE_EH(OnCompilerChanged);
+            toolbar->Items->Add(cboCompiler);
             toolbar->Items->Add(gcnew ToolStripSeparator());
 
             tbBuild = AddButton("Build", "Build Project (Ctrl+Shift+B)", GRIDE_EH(OnBuild));
@@ -759,10 +774,13 @@ namespace Gride
             lblStatus->TextAlign = ContentAlignment::MiddleLeft;
             lblPos = gcnew ToolStripStatusLabel("");
             lblLang = gcnew ToolStripStatusLabel("");
+            lblLang->ToolTipText = "How the editor reads this file";
+            lblCompiler = gcnew ToolStripStatusLabel("");
+            lblCompiler->ToolTipText = "The compiler the build gives the project (the Compiler box); * when it is chosen automatically";
             lblEnc = gcnew ToolStripStatusLabel("");
             lblTarget = gcnew ToolStripStatusLabel("");
             lblPos->AutoSize = true;
-            statusBar->Items->AddRange(gcnew array<ToolStripItem^>{ lblStatus, lblPos, lblLang, lblEnc, lblTarget });
+            statusBar->Items->AddRange(gcnew array<ToolStripItem^>{ lblStatus, lblPos, lblLang, lblCompiler, lblEnc, lblTarget });
         }
 
         // ============================================================ window layout persistence
@@ -931,6 +949,7 @@ namespace Gride
             miCompilerOptions->Enabled = hasProject && !busy;
             miImportCcs->Enabled = settings->CcsEnabled && !busy;
             cboTarget->Enabled = writable && !busy;
+            RefreshCompilerBox();
 
             String^ ext = (ed != nullptr && ed->FilePath != nullptr) ? Path::GetExtension(ed->FilePath) : String::Empty;
             miConvC2S->Enabled = !busy && ed != nullptr && ed->FilePath != nullptr && String::Equals(ext, ".c", StringComparison::OrdinalIgnoreCase);
@@ -1400,6 +1419,150 @@ namespace Gride
                 else cboTarget->SelectedIndex = -1;
             }
             finally { updatingCombos = false; }
+            RefreshCompilerBox();
+        }
+
+        // **The Compiler box** (1.10.47; the user's report of 2026-12-24: "the other two Outlooks compiler slection is not
+        // working as per demanded. In the top bar, cpp11 in the compilation trail c90 is shown as it is"). The compiler was
+        // a word typed into Project Properties' Toolchain row, where a word it did not know became auto - c90 for a project
+        // of .c files - without a word. This box is the .pro's toolchain word, written as the Properties dialog writes it,
+        // as White's Compiler menu does: the first item is Automatic, naming the compiler it gives now (c90 for a project of
+        // .c files alone, cpp11 where a C++ file is, the settings' compiler where Tools > Options names one); then
+        // toolchain.json's words. The compiler the user selects wins (the user's decision of 2026-12-23): cpp11 compiles
+        // every .c as C++ (-xc++), in a project of .c files alone too. With no project it is the lone file's compiler, for
+        // this session alone - the settings' default is never written. A CCS 3.x project (.pjt) is compiled as CCS compiled it.
+        String^ AutomaticWord(GrideProject^ p, String^ loneFile)
+        {
+            LanguageKind lang = LanguageKind::C90;
+            String^ arch = TargetInfo::Get(p != nullptr ? p->TargetValue : TargetKind::Windows)->Arch;
+            if (p != nullptr) lang = GrideProject::LanguageOfFiles(p->SourceFiles);
+            else if (loneFile != nullptr)
+            {
+                String^ c = TargetInfo::CompilerFor(Path::GetExtension(loneFile), settings);
+                lang = String::Equals(c, ToolIds::CompilerCpp11) ? LanguageKind::Cpp11 : String::Equals(c, ToolIds::CompilerShalimar) ? LanguageKind::Shalimar : LanguageKind::C90;
+            }
+            String^ own = lang == LanguageKind::Cpp11 ? Str(ToolIds::CompilerCpp11) : lang == LanguageKind::Shalimar ? Str(ToolIds::CompilerShalimar) : Str(ToolIds::CompilerC90);
+            // the settings' word where its compiler takes the project and builds for the target (the block's choose); cpp11
+            // there takes .c files as C++, but not a CCS project's, which is compiled as CCS compiles it
+            String^ named = ToolWords::ToolOfWord(settings->DefaultCompiler);
+            ToolEntry^ e = named == nullptr ? nullptr : ToolIds::EntryOf(named);
+            bool cAsCpp = String::Equals(named, ToolIds::CompilerCpp11) && lang == LanguageKind::C90 && (p == nullptr || !p->IsCcs);
+            if (e != nullptr && e->ServesTarget(arch) && (e->CompilesLanguage(ToolWords::LanguageOfTool(own)) || cAsCpp)) return ToolWords::WordOfTool(named);
+            return ToolWords::WordOfTool(own);
+        }
+
+        void RefreshCompilerBox()
+        {
+            if (cboCompiler == nullptr || lblCompiler == nullptr) return;
+            CodeEditor^ ed = ActiveEditor();
+            String^ loneFile = project == nullptr && LoneSource(ed) ? ed->FilePath : nullptr;
+            List<String^>^ items = gcnew List<String^>();
+            array<String^>^ words = ToolWords::Words();
+            int chosen = 0;
+            bool open = !busy;
+            String^ status = String::Empty;
+            String^ tip;
+            // a CCS project, 3.x or 7, is compiled as CCS compiles it: "as CCS", as Black shows it (a CCS 7 project's .c files
+            // stay C, so cpp11 chosen there was refused)
+            if (project != nullptr && (project->IsCcs3 || project->IsCcs))
+            {
+                items->Add("as CCS");
+                open = false;
+                status = "as CCS";
+                tip = String::Format("{0} is a CCS project: it is compiled as CCS compiles it", project->Name);
+            }
+            else if (project != nullptr && project->IsReadOnly && !project->IsImported)
+            {
+                items->Add("Automatic");
+                open = false;
+                tip = "GRIDE does not build this project";
+            }
+            else if (project == nullptr && loneFile == nullptr)
+            {
+                items->Add("Automatic");
+                open = false;
+                tip = "The compiler of the project, or of the C, C++ or Shalimar file built alone";
+            }
+            else
+            {
+                String^ automatic = AutomaticWord(project, loneFile);
+                String^ word = ToolWords::Canonical(project != nullptr ? project->Toolchain : loneCompiler);
+                items->Add(String::Format("Automatic ({0})", automatic));
+                for (int i = 1; i < words->Length; i++)
+                {
+                    items->Add(words[i]);
+                    if (String::Equals(words[i], word)) chosen = i;
+                }
+                // what the build gives the project: the one chosen - c90 chosen where a C++ file binds the project to cpp11 gives way to it
+                String^ shown = chosen == 0 ? automatic : word;
+                if (String::Equals(ToolWords::ToolOfWord(shown), ToolIds::CompilerC90) && project != nullptr && project->CppFile() != nullptr) shown = ToolWords::WordOfTool(ToolIds::CompilerCpp11);
+                status = String::Concat(shown, chosen == 0 ? Str("*") : String::Empty);
+                tip = project != nullptr ? String::Format("The compiler of {0}, kept as Project Properties' Toolchain keeps it", project->Name)
+                                         : String::Format("The compiler of {0} built alone, for this session", Path::GetFileName(loneFile));
+                // a group's own choice stays its own, and is named
+                for each (String^ kept in GroupsKeeping(word)) tip = String::Concat(tip, "\n", kept);
+            }
+            lblCompiler->Text = status;
+            String^ key = String::Format("{0}#{1}#{2}#{3}", String::Join("|", items), chosen, open, tip);
+            if (String::Equals(key, compilerBoxShown)) return;
+            compilerBoxShown = key;
+            updatingCombos = true;
+            try
+            {
+                cboCompiler->Items->Clear();
+                cboCompiler->Items->AddRange(items->ToArray());
+                cboCompiler->SelectedIndex = chosen;
+                cboCompiler->Enabled = open;
+                cboCompiler->ToolTipText = tip;
+            }
+            finally { updatingCombos = false; }
+        }
+
+        // the project's groups that name a compiler of their own other than the word given: "src keeps c90 (the .pro's groups)"
+        List<String^>^ GroupsKeeping(String^ word)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            if (project == nullptr || project->GroupToolchains == nullptr) return r;
+            for each (KeyValuePair<String^, String^> kv in project->GroupToolchains)
+            {
+                String^ own = ToolWords::Canonical(kv.Value);
+                if (!String::Equals(own, ToolWords::Auto) && !String::Equals(own, ToolWords::Canonical(word)))
+                    r->Add(String::Format("{0} keeps {1} (the .pro's groups)", kv.Key, own));
+            }
+            return r;
+        }
+
+        void OnCompilerChanged(Object^ sender, EventArgs^ e)
+        {
+            if (updatingCombos || cboCompiler->SelectedIndex < 0) return;
+            array<String^>^ words = ToolWords::Words();
+            int i = cboCompiler->SelectedIndex;
+            String^ word = i < words->Length ? words[i] : Str(ToolWords::Auto);
+            String^ name = String::Equals(word, ToolWords::Auto) ? Str("automatic (by language)") : word;
+            if (project == nullptr)
+            {
+                loneCompiler = word;
+                CodeEditor^ ed = ActiveEditor();
+                SetStatus(String::Format("Compiler: {0}{1}, built alone - this session only", name,
+                                         LoneSource(ed) ? String::Concat(" for ", Path::GetFileName(ed->FilePath)) : String::Empty));
+            }
+            else
+            {
+                if (project->IsCcs3 || (project->IsReadOnly && !project->IsImported) || busy) { compilerBoxShown = nullptr; RefreshCompilerBox(); return; }
+                // as Project Properties writes it: the compiler's first word; an imported project's kept as the dialog keeps it
+                String^ canonical = ToolWords::Canonical(word);
+                if (!String::Equals(ToolWords::Canonical(project->Toolchain), canonical))
+                {
+                    project->Toolchain = canonical;
+                    if (project->IsImported) RememberCcsState(project);
+                    else SaveProject();
+                }
+                List<String^>^ kept = GroupsKeeping(word);
+                SetStatus(String::Format("Compiler of {0}: {1}{2}", project->Name, name, kept->Count > 0 ? String::Concat(" - ", String::Join(", ", kept)) : String::Empty));
+                UpdatePropertyGrid();
+            }
+            compilerBoxShown = nullptr;
+            UpdateUi();
         }
 
         // ---- Solution Explorer
@@ -3251,9 +3414,12 @@ namespace Gride
             if (project != nullptr) return project;
             CodeEditor^ ed = ActiveEditor();
             if (!LoneSource(ed)) return nullptr;
+            // the Compiler box's word as it is now (1.10.47: the settings' default was taken when the project was made, and
+            // never again): cpp11 chosen compiles a .c as C++ (-xc++), as a .pro naming cpp11 does
             if (lone != nullptr && lone->ContainsFile(ed->FilePath))
             {
                 lone->SetOptionStore(settings->OptionStore());   // Tools > Options' Compiler Options as they are now
+                lone->Toolchain = loneCompiler;
                 return lone;
             }
             String^ compiler = TargetInfo::CompilerFor(Path::GetExtension(ed->FilePath), settings);
@@ -3262,6 +3428,7 @@ namespace Gride
             GrideProject^ p = GrideProject::Create(Path::GetFileNameWithoutExtension(ed->FilePath), Path::GetDirectoryName(ed->FilePath),
                                                    lang, TargetKind::Windows, settings);
             p->AddNamedFile(ed->FilePath);
+            p->Toolchain = loneCompiler;
             lone = p;
             return lone;
         }

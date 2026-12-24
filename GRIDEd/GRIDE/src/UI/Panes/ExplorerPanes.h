@@ -21,8 +21,10 @@ namespace Gride { namespace UI {
     public delegate void FileActivatedHandler(String^ file, GrideProject^ project);
     public delegate void RenameHandler(GrideProject^ project, String^ oldPath, String^ newName);
 
-    // SolutionFolder / SolutionItem: a Visual Studio solution's folders and the files they hold, which belong to no project
-    public enum class NodeKind { Workspace, Project, Folder, File, SolutionFolder, SolutionItem };
+    // SolutionFolder / SolutionItem: a Visual Studio solution's folders and the files they hold, which belong to no project.
+    // References / Reference, PrebuiltFolder / Prebuilt: a project's References and Prebuilt Libraries headings and
+    // what they hold; MissingProject: an entry of the .grws whose project is not there (Setup 1.10.47, the design's 4.9)
+    public enum class NodeKind { Workspace, Project, Folder, File, SolutionFolder, SolutionItem, References, Reference, PrebuiltFolder, Prebuilt, MissingProject };
 
     public ref class NodeInfo
     {
@@ -34,6 +36,10 @@ namespace Gride { namespace UI {
         property String^ Folder;
         property String^ Label;                      // the node's text without its main() mark
         property GrideSymbols::EntryPoint^ Entry;    // the file defines the project's main (2026-12-17), or null
+        property GrideProject^ Used;                 // a Reference: the project it names, null where that is not there
+        property ProjectReference^ Reference;        // a Reference: the .pro's entry, null for a dependsOn name
+        property PrebuiltLibrary^ Prebuilt;          // a Prebuilt node's library
+        property MissingProject^ Missing;            // a MissingProject node's entry
         property String^ Key
         {
             String^ get()
@@ -105,6 +111,12 @@ namespace Gride { namespace UI {
         event RenameHandler^ RenameRequested;
         event EventHandler^ RemoveRequested;    // Del pressed on a file while the pane floats
         event NavigateColumnHandler^ EntryActivated;   // a marked file double-clicked: its main's line
+        event EventHandler^ PrebuiltActivated;         // a prebuilt library double-clicked: its dialog (Selected names it)
+        event EventHandler^ MissingActivated;          // a missing project double-clicked: the question again
+
+        // the names a prebuilt library's files may use ($(GrideLib), a "paths" name ...), as a build of the project knows
+        // them - MainForm asks its BuildEngine; null: relative paths alone are looked for
+        property Func<GrideProject^, NamedPaths^>^ PathNames;
 
         // **Where each project's program starts** (the user, 2026-12-17: "Among many files, how could we find which .c
         // file contains the main() function, the entry point to the project?" - "Mark it in the project tree"): the
@@ -167,6 +179,11 @@ namespace Gride { namespace UI {
         property System::Windows::Forms::ContextMenuStrip^ ProjectMenu;
         property System::Windows::Forms::ContextMenuStrip^ FolderMenu;
         property System::Windows::Forms::ContextMenuStrip^ FileMenu;
+        property System::Windows::Forms::ContextMenuStrip^ ReferencesMenu;
+        property System::Windows::Forms::ContextMenuStrip^ ReferenceMenu;
+        property System::Windows::Forms::ContextMenuStrip^ PrebuiltFolderMenu;
+        property System::Windows::Forms::ContextMenuStrip^ PrebuiltMenu;
+        property System::Windows::Forms::ContextMenuStrip^ MissingMenu;
 
         property NodeInfo^ Selected
         {
@@ -204,6 +221,8 @@ namespace Gride { namespace UI {
                     workspace->Projects->Count, plural),
                     "workspace", gcnew NodeInfo(NodeKind::Workspace, nullptr, workspace->FilePath, nullptr));
                 tree->Nodes->Add(root);
+                ProjectGraph^ graph = workspace->Graph();
+                String^ config = workspace->ActiveConfig;
                 // a Visual Studio solution's folders, nested as the .sln nests them, with their items
                 Dictionary<String^, TreeNode^>^ solutionFolders = gcnew Dictionary<String^, TreeNode^>(StringComparer::OrdinalIgnoreCase);
                 for each (String^ path in workspace->SolutionFolders) SolutionFolderNode(root, path, solutionFolders);
@@ -226,6 +245,8 @@ namespace Gride { namespace UI {
                     else if (p->IsCcs3) label = p->Name + "   [CCS 3.x" + ccsState + "]";
                     else if (p->IsVs) label = p->Name + "   [" + (p->Vs != nullptr && p->Vs->Version->Length > 0 ? p->Vs->Version->Split(L',')[0] : "Visual Studio") +
                                               (p->Vs != nullptr && p->Vs->Toolset->Length > 0 ? " " + p->Vs->Toolset : String::Empty) + ", read-only]";
+                    // a project that is a library says so: "filters   [C, library]"
+                    if (IsLibrary(p, config) && label->EndsWith("]")) label = label->Substring(0, label->Length - 1) + ", library]";
                     TreeNode^ pn = MakeNode(label, FileIcons::ForProject(p), gcnew NodeInfo(NodeKind::Project, p, p->FilePath, nullptr));
                     if (String::Compare(p->Name, workspace->StartupName, true) == 0)
                     {
@@ -237,6 +258,8 @@ namespace Gride { namespace UI {
                     TreeNode^ under = root;
                     if (p->IsVs && p->Vs != nullptr && p->Vs->SolutionFolder->Length > 0) under = SolutionFolderNode(root, p->Vs->SolutionFolder, solutionFolders);
                     under->Nodes->Add(pn);
+                    AddReferences(pn, p, graph, config);
+                    AddPrebuilt(pn, p);
                     for each (ProjectFolder^ f in p->Folders)
                     {
                         // a folder that names its compiler says so, as White's pane names a group's toolchain
@@ -257,6 +280,16 @@ namespace Gride { namespace UI {
                             fn->Nodes->Add(MakeNode(text, FileIcons::ForFile(rel), gcnew NodeInfo(NodeKind::File, p, abs, f->Name)));
                         }
                     }
+                }
+                // an entry of the .grws whose project is not there: kept, in grey - "iir  (missing)"
+                for each (MissingProject^ m in workspace->Missing)
+                {
+                    NodeInfo^ mi = gcnew NodeInfo(NodeKind::MissingProject, nullptr, m->FilePath, nullptr);
+                    mi->Missing = m;
+                    TreeNode^ mn = MakeNode(m->Name + "  (missing)", "project", mi);
+                    mn->ForeColor = ThemeManager::Current->MutedText;
+                    mn->ToolTipText = m->NotThere ? m->FilePath : m->FilePath + "\n" + m->Why;
+                    root->Nodes->Add(mn);
                 }
                 root->Expand();
                 if (first) for each (TreeNode^ pn in root->Nodes) pn->Expand();
@@ -282,6 +315,13 @@ namespace Gride { namespace UI {
             return n;
         }
 
+        // selects a project's node: a reference double-clicked, Go to Project
+        void RevealProject(GrideProject^ p)
+        {
+            TreeNode^ n = FindProjectNode(tree->Nodes, p);
+            if (n != nullptr) { tree->SelectedNode = n; n->EnsureVisible(); tree->Focus(); }
+        }
+
         // selects the node of a file (used by "Track active item")
         void Reveal(String^ path)
         {
@@ -303,6 +343,88 @@ namespace Gride { namespace UI {
         int markedChanges;
         String^ markedConfig;
         bool marksStale;
+
+        // **References** (4.9): what the project uses - a reference by path or a dependsOn name - each with what it gives:
+        // (library), (program - build order), (build order only); a reference whose project is not there, (missing)
+        void AddReferences(TreeNode^ pn, GrideProject^ p, ProjectGraph^ graph, String^ config)
+        {
+            List<ProjectUse^>^ uses = graph->UsesOf(p);
+            List<ProjectReference^>^ gone = ProjectGraph::Unresolved(workspace->Projects, p);
+            if (uses->Count == 0 && gone->Count == 0) return;
+            TreeNode^ heading = MakeNode("References", "folder", gcnew NodeInfo(NodeKind::References, p, nullptr, "References"));
+            pn->Nodes->Add(heading);
+            for each (ProjectUse^ u in uses)
+            {
+                NodeInfo^ i = gcnew NodeInfo(NodeKind::Reference, p, u->Project->FilePath, "References");
+                i->Used = u->Project;
+                if (!u->ByName)
+                    for each (ProjectReference^ r in p->References)
+                        if (PathUtil::SamePath(p->ReferencedPath(r), u->Project->FilePath)) { i->Reference = r; break; }
+                TreeNode^ n = MakeNode(u->Project->Name + "  (" + ProjectGraph::UseWord(u, config) + ")", FileIcons::ForProject(u->Project), i);
+                n->ToolTipText = u->ByName ? "dependsOn: " + u->Project->Name : (i->Reference != nullptr ? i->Reference->Path : u->Project->FilePath);
+                heading->Nodes->Add(n);
+            }
+            for each (ProjectReference^ r in gone)
+            {
+                NodeInfo^ i = gcnew NodeInfo(NodeKind::Reference, p, p->ReferencedPath(r), "References");
+                i->Reference = r;
+                TreeNode^ n = MakeNode(Path::GetFileNameWithoutExtension(r->Path) + "  (missing)", "project", i);
+                n->ForeColor = ThemeManager::Current->MutedText;
+                n->ToolTipText = r->Path;
+                heading->Nodes->Add(n);
+            }
+        }
+
+        // **Prebuilt Libraries** (4.6, 4.9): each with the files the active target and configuration take, as written;
+        // (missing) where one is not there, (none for C6747) where the library names none for the target
+        void AddPrebuilt(TreeNode^ pn, GrideProject^ p)
+        {
+            if (p->Prebuilt->Count == 0) return;
+            TreeNode^ heading = MakeNode("Prebuilt Libraries", "folder", gcnew NodeInfo(NodeKind::PrebuiltFolder, p, nullptr, "Prebuilt Libraries"));
+            pn->Nodes->Add(heading);
+            NamedPaths^ names = PathNames == nullptr ? nullptr : PathNames->Invoke(p);
+            for each (PrebuiltLibrary^ b in p->Prebuilt)
+            {
+                List<String^>^ files = b->FilesFor(workspace->ActiveTarget, workspace->ActiveConfig);
+                String^ text = b->Name->Length > 0 ? b->Name : "(no name)";
+                bool missing = false;
+                if (files == nullptr || files->Count == 0)
+                    text = text + "  (none for " + (workspace->ActiveTarget == Target::C6747 ? "C6747" : TargetInfo::Name(workspace->ActiveTarget)) + ")";
+                else
+                {
+                    text = text + "   " + String::Join("; ", files);
+                    for each (String^ f in files) if (!PrebuiltThere(p, f, names)) missing = true;
+                    if (missing) text = text + "  (missing)";
+                }
+                NodeInfo^ i = gcnew NodeInfo(NodeKind::Prebuilt, p, nullptr, "Prebuilt Libraries:" + b->Name);
+                i->Prebuilt = b;
+                TreeNode^ n = MakeNode(text, "file", i);
+                if (missing || files == nullptr || files->Count == 0) n->ForeColor = ThemeManager::Current->MutedText;
+                heading->Nodes->Add(n);
+            }
+        }
+
+        // a prebuilt file is there: its names filled in, taken from the .pro's folder; a name nothing knows - not judged
+        static bool PrebuiltThere(GrideProject^ p, String^ written, NamedPaths^ names)
+        {
+            String^ f = names != nullptr ? names->Expand(written) : Environment::ExpandEnvironmentVariables(written);
+            if (f->Contains("$(")) return true;
+            try { return File::Exists(Path::IsPathRooted(f) ? f : Path::GetFullPath(Path::Combine(p->ProjectDir, f))); }
+            catch (Exception^) { return false; }
+        }
+
+        TreeNode^ FindProjectNode(TreeNodeCollection^ nodes, GrideProject^ p)
+        {
+            for each (TreeNode^ n in nodes)
+            {
+                NodeInfo^ i = dynamic_cast<NodeInfo^>(n->Tag);
+                if (i != nullptr && i->Kind == NodeKind::Project && i->Project == p) return n;
+                if (i != nullptr && i->Kind == NodeKind::Project) continue;      // a project's own nodes hold no project
+                TreeNode^ r = FindProjectNode(n->Nodes, p);
+                if (r != nullptr) return r;
+            }
+            return nullptr;
+        }
 
         TreeNode^ MakeNode(String^ text, String^ icon, NodeInfo^ info)
         {
@@ -326,20 +448,10 @@ namespace Gride { namespace UI {
             String^ config;
         };
 
-        // a library has no entry point: its template says so ("Static Library", a CCS 3.x "Library"), as the block
-        // reads it (plan.cpp), or the Visual Studio configuration it is built from is a StaticLibrary or DynamicLibrary,
-        // or the CCS 7.4 configuration makes a .lib
-        static bool IsLibrary(GrideProject^ p, String^ config)
-        {
-            if (config != nullptr && p->CcsLibraryName(config) != nullptr) return true;
-            if (p->Template != nullptr && p->Template->IndexOf("Library", StringComparison::OrdinalIgnoreCase) >= 0) return true;
-            String^ vsName;
-            if (p->IsVs && p->Vs != nullptr && p->Vs->Reading != nullptr && config != nullptr && p->Vs->MappedConfigs->TryGetValue(config, vsName))
-                for each (VsProjectConfig^ c in p->Vs->Reading->Configurations)
-                    if (String::Equals(c->Name, vsName, StringComparison::OrdinalIgnoreCase))
-                        return c->ConfigurationType != nullptr && c->ConfigurationType->EndsWith("Library", StringComparison::OrdinalIgnoreCase);
-            return false;
-        }
+        // a library has no entry point: its "kind" or template says so ("Static Library", a CCS 3.x "Library"), as the
+        // block reads it (plan.cpp), or the Visual Studio configuration it is built from is a StaticLibrary or
+        // DynamicLibrary, or the CCS 7.4 configuration makes a .lib - the one rule of ProjectGraph::IsLibrary
+        static bool IsLibrary(GrideProject^ p, String^ config) { return ProjectGraph::IsLibrary(p, config); }
 
         // Black's mark: the file's name in dark green, the theme's EntryFile colour, with nothing after it (the user,
         // 2026-12-18: "only different color (make it dark green) is sufficient"); a main the active configuration does
@@ -404,6 +516,10 @@ namespace Gride { namespace UI {
             // the file that defines main opens at main's line
             if (i != nullptr && i->Kind == NodeKind::File && i->Entry != nullptr) EntryActivated(i->FilePath, i->Entry->Line, i->Entry->Column + 1);
             else if (i != nullptr && (i->Kind == NodeKind::File || i->Kind == NodeKind::SolutionItem)) FileActivated(i->FilePath, i->Project);
+            // a reference: to that project's node; a prebuilt library: its dialog; a missing project: the question again
+            else if (i != nullptr && i->Kind == NodeKind::Reference && i->Used != nullptr) RevealProject(i->Used);
+            else if (i != nullptr && i->Kind == NodeKind::Prebuilt) { tree->SelectedNode = e->Node; PrebuiltActivated(this, EventArgs::Empty); }
+            else if (i != nullptr && i->Kind == NodeKind::MissingProject) { tree->SelectedNode = e->Node; MissingActivated(this, EventArgs::Empty); }
         }
 
         void OnNodeClick(Object^ sender, TreeNodeMouseClickEventArgs^ e)
@@ -420,6 +536,11 @@ namespace Gride { namespace UI {
             case NodeKind::Folder:    m = FolderMenu; break;
             case NodeKind::SolutionFolder:
             case NodeKind::SolutionItem: m = WorkspaceMenu; break;
+            case NodeKind::References: m = ReferencesMenu; break;
+            case NodeKind::Reference: m = ReferenceMenu; break;
+            case NodeKind::PrebuiltFolder: m = PrebuiltFolderMenu; break;
+            case NodeKind::Prebuilt: m = PrebuiltMenu; break;
+            case NodeKind::MissingProject: m = MissingMenu; break;
             default:                  m = FileMenu; break;
             }
             if (m != nullptr) m->Show(tree, e->Location);

@@ -32,7 +32,10 @@ struct Config {
     TiLink link;
     // The sources this configuration builds: absolute, exclusions applied, .cmd files apart.
     std::vector<std::string> sources;
-    std::vector<std::string> excluded;   // project-relative, as .cproject spells them
+    std::vector<std::string> excluded;   // project-relative, as .cproject spells them (a source folder's name before)
+    // .cproject's source folders (sourceEntries name="src"), project-relative: only what lies under them is built.
+    // Empty for the whole project (name=""), as CCS writes it unless told otherwise.
+    std::vector<std::string> sourcePaths;
     // What GRIDE cannot honour and what it decides for itself, each as cl6x would have been given it.
     std::vector<std::string> unsupported;
     std::vector<std::string> missing;    // include and library folders read and kept, that are not on this machine
@@ -68,11 +71,18 @@ struct Reading {
     std::map<std::string, std::string> places;   // a notBuilt file that is a linked resource: its name in the project -> where it is
     std::vector<std::string> headers;     // the folder's own headers, relative: shown and opened, never built
     std::vector<std::string> notes;       // anything else worth a line: a macro left unresolved, definitions missing
+    // What White refused the project for until 2026-12-24 - another device or core, COFF, the COFF ABI, big endian -
+    // with what GRIDE builds instead ("... makes ELF only - built as ELF here"): one Console line each at open.
+    // The user's OMAP-L137 project is likely a CCS 5 one built COFF, and Black and Grey read such a one on.
+    std::vector<std::string> readOn;
     std::map<std::string, std::string> macros;   // build variables, per project (the first configuration's), then the workspace's
     // The workspace the project was opened from (ccsworkspace.h), or "" for a folder opened alone,
     // where WORKSPACE_LOC is taken to be the folder's parent as before.
     std::string workspace;
     std::map<std::string, std::string> pathVariables;   // the workspace's, for a linked resource's locationURI
+    // .project's own <variableList> (an imported projectspec keeps PDK_INSTALL_PATH there), as written - a URI, or a
+    // value naming another variable; looked up before the workspace's
+    std::map<std::string, std::string> projectVariables;
     std::map<std::string, std::string> projects;        // the workspace's projects, name to folder, for ${workspace_loc:/P}
     std::vector<std::string> references;                // .project's referenced projects, which GRIDE does not build
 
@@ -82,11 +92,16 @@ struct Reading {
 
 // Whether a directory is a CCS project: .project and .ccsproject both there.
 bool isProject(const std::string& dir);
+// The CCS projects one and two folders below a folder (not in it), relative to it, in name order; dot folders,
+// build folders and links passed over. A folder chosen a level too high is named so (2026-12-24).
+std::vector<std::string> projectsBelow(const std::string& dir);
 // Whether a file is one of the three CCS files, so opening one opens its folder.
 bool isProjectFile(const std::string& file);
 
-// Reads the three files. False with the reason - a device that is not a C674x, a COFF project,
-// big endian, a file that will not parse - and the reader's word is final: no half-read project.
+// Reads the three files. False with the reason only where nothing can be read - not a CCS project, a file that
+// will not parse, no configuration at all - and the reader's word is final: no half-read project. Another device,
+// COFF, the COFF ABI, big endian or another core are no refusal (2026-12-24, as Black and Grey read on): each is
+// said in readOn, and the project is built with GRIDE's toolchain - ELF, little-endian, -mv6740.
 // With a workspace, the project is read as a member of it: its locations and macros resolve there.
 struct Workspace;
 bool read(const std::string& dir, Reading& out, std::string& error, const Workspace* workspace = 0);

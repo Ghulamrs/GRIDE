@@ -1543,6 +1543,623 @@ void testProjectKeys() {
           "plan: activeConfiguration, indent and tabs are known keys: " + problemsOf(written));
 }
 
+// **1.22: the four keys of the workspace design** - "kind", "references", "exports", "prebuilt" - read, known, and
+// $(TargetFolder) a name a project's lists may use
+void testReferencesRead() {
+    Fake fs;
+    Project p = projectOf(fs, "{\"name\":\"app\",\"kind\":\"Program\",\"template\":\"Static Library\",\"references\":[\"../filters/filters.pro\","
+                              "{\"project\":\"../tools/gen.pro\",\"link\":false},{\"project\":\"$(WorkspaceDir)/report/report.pro\"},{\"link\":false}],"
+                              "\"exports\":{\"include\":[\"inc\",\"api\"]},"
+                              "\"prebuilt\":[{\"name\":\"scale\",\"include\":[\"../prebuilt/scale/include\"],\"libraries\":{"
+                              "\"x86_64-windows\":{\"Debug\":[\"w/scaled.lib\"],\"Release\":[\"w/scale.lib\"]},\"tms6747\":[\"c/scale.lib\",\"c/more.lib\"],"
+                              "\"Win\":\"one.lib\",\"C6747\":{\"Release\":[\"r.lib\"]}}},{\"libraries\":{\"tms6747\":[\"$(TI_PDK)/lib/csl.lib\"]}}]}");
+    equal(p.kind, "program", "references read: \"kind\" wins over the template, in any case");
+    check(!p.library() && p.kindWritten.empty(), "references read: a program, nothing to say of its kind");
+    check(p.references.size() == 3, "references read: three entries; one with no project is none");
+    if (p.references.size() == 3) {
+        check(p.references[0].written == "../filters/filters.pro" && p.references[0].link, "references read: a bare string is a linked reference");
+        check(p.references[1].written == "../tools/gen.pro" && !p.references[1].link, "references read: \"link\": false");
+        check(p.references[2].written == "$(WorkspaceDir)/report/report.pro" && p.references[2].link, "references read: an object's link is true unless said");
+    }
+    check(p.exportsSaid && words(p.exports) == "inc|api", "references read: exports' include folders");
+    check(p.prebuilt.size() == 2, "references read: two prebuilt entries");
+    if (p.prebuilt.size() == 2) {
+        const PrebuiltLibrary &s = p.prebuilt[0];
+        check(s.name == "scale" && words(s.include) == "../prebuilt/scale/include", "prebuilt read: name and header folders");
+        const PrebuiltFiles *w = s.forTarget("x86_64-windows", "Windows", "Win");
+        check(w && words(w->debug) == "w/scaled.lib" && words(w->release) == "w/scale.lib", "prebuilt read: by target, then by configuration");
+        const PrebuiltFiles *c = s.forTarget("tms6747", "TMS320C6747", "C6747");
+        check(c && words(c->debug) == "c/scale.lib|c/more.lib" && words(c->release) == words(c->debug), "prebuilt read: a list is the same files for both, in order");
+        Project q = projectOf(fs, "{\"name\":\"q\",\"prebuilt\":[{\"name\":\"a\",\"libraries\":{\"Win\":\"one.lib\",\"C6747\":{\"Release\":[\"r.lib\"]}}}]}");
+        const PrebuiltFiles *byFolder = q.prebuilt.empty() ? 0 : q.prebuilt[0].forTarget("x86_64-windows", "Windows", "Win");
+        check(byFolder && words(byFolder->debug) == "one.lib" && words(byFolder->release) == "one.lib", "prebuilt read: the target's folder name as the key, one string");
+        const PrebuiltFiles *one = q.prebuilt.empty() ? 0 : q.prebuilt[0].forTarget("tms6747", "TMS320C6747", "C6747");
+        check(one && words(one->debug) == "r.lib" && words(one->release) == "r.lib", "prebuilt read: one configuration of the two serves both");
+        check(!s.forTarget("x86_64-linux", "Linux", "Linux"), "prebuilt read: no entry for a target");
+        equal(p.prebuilt[1].name, "csl", "prebuilt read: an entry with no name is called by its first file");
+    }
+    Project lib = projectOf(fs, "{\"name\":\"fir\",\"template\":\"Static Library\"}");
+    check(lib.library() && !lib.exportsSaid && lib.references.empty() && lib.prebuilt.empty(), "references read: no kind - a library by its template, as before");
+    Project none = projectOf(fs, "{\"name\":\"fir\",\"exports\":{\"include\":[]}}");
+    check(!none.library() && none.exportsSaid && none.exports.empty(), "references read: an empty exports list is said, and gives nothing");
+    Project odd = projectOf(fs, "{\"name\":\"fir\",\"kind\":\"dll\",\"template\":\"Static Library\"}");
+    check(odd.library() && odd.kindWritten == "dll", "references read: a kind that is neither - by its template, and kept to be said");
+
+    Bench b;
+    b.fs.put("C:\\p\\main.c");
+    b.fs.put("C:\\p\\lib\\Box\\x.lib");
+    Plan known = b.plan("{\"name\":\"demo\",\"kind\":\"program\",\"references\":[],\"exports\":{\"include\":[]},\"prebuilt\":[],"
+                        "\"groups\":{\"Sources\":[\"main.c\"]},\"libraries\":[\"lib/$(TargetFolder)/x.lib\"]}");
+    check(known.runnable() && problemsOf(known).find("is not a key GRIDE reads") == std::string::npos, "references read: none of the four warns as unknown: " + problemsOf(known));
+    bool filled = false;
+    for (size_t i = 0; i < known.steps.size(); ++i) if (known.steps[i].kind == "link") filled = join(known.steps[i].argv, " ").find("C:\\p\\lib\\Box\\x.lib") != std::string::npos;
+    check(filled, "references read: $(TargetFolder) is the target's folder name");
+    Plan wrong = b.plan("{\"name\":\"demo\",\"kind\":\"dll\",\"groups\":{\"Sources\":[\"main.c\"]}}");
+    check(wrong.runnable() && problemsOf(wrong).find("demo.pro's \"kind\": \"dll\" is neither \"program\" nor \"library\" - it is built as a program") != std::string::npos,
+          "references read: a kind that is neither is said: " + problemsOf(wrong));
+}
+
+// the shipped toolchain.json and compatibility.json, as the block carries them, and GRIDE's tools and libraries of both
+// targets beside the program: the tests of 1.22 plan with the real definitions
+void realTools(Bench &b) {
+    b.fs.put(b.paths.shippedToolchain, builtIn("toolchain.json"));
+    b.fs.put("C:\\gride\\compatibility.json", builtIn("compatibility.json"));
+    const char *files[] = { "c90.exe", "cpp11.exe", "asm6x.exe", "lnk6x.exe", "ar6x.exe", "masm.exe", "link.exe",
+                            "lib\\tms6747\\rts6x.lib", "lib\\tms6747\\rts6xd.lib",
+                            "lib\\x86_64-windows\\grtstart.lib", "lib\\x86_64-windows\\grtcompat.lib", "lib\\x86_64-windows\\grtcxx.lib", "lib\\x86_64-windows\\grtc.lib",
+                            "lib\\x86_64-windows\\grtwin.lib", "lib\\x86_64-windows\\grtstartd.lib", "lib\\x86_64-windows\\grtcompatd.lib", "lib\\x86_64-windows\\grtcxxd.lib",
+                            "lib\\x86_64-windows\\grtcd.lib", "lib\\x86_64-windows\\grtwind.lib", "lib\\x86_64-windows\\kernel32.lib" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; ++i) b.fs.put(std::string("C:\\gride\\") + files[i]);
+}
+
+const Step *stepOf(const Plan &p, const std::string &kind) {
+    for (size_t i = 0; i < p.steps.size(); ++i) if (p.steps[i].kind == kind) return &p.steps[i];
+    return 0;
+}
+
+// **1.22: a library project on Windows writes its library** - by GRIDE's link /LIB, toolchain.json's "archiver" of
+// x86_64-windows; it kept its objects. A long line goes into the tool's response file, as the link's does.
+void testLibraryWindows() {
+    Bench b;
+    realTools(b);
+    b.fs.put("C:\\p\\a.c"); b.fs.put("C:\\p\\b.c");
+    const char *configs[] = { "Debug", "Release" };
+    for (int c = 0; c < 2; ++c) {
+        const std::string config = configs[c], at = "library, x86_64-windows " + config + ": ";
+        Plan p = b.plan("{\"name\":\"maths\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"a.c\",\"b.c\"]}}", config, "x86_64-windows");
+        const Step *a = stepOf(p, "archive");
+        check(p.runnable() && a && &p.steps.back() == a && a->tool == "link" && !stepOf(p, "link"), at + "ends in an archive step by link: " + problemsOf(p));
+        if (a) {
+            equal(line(*a), "link.exe /LIB /nologo /out:C:\\p\\out\\" + config + "\\Win\\maths.lib C:\\p\\obj\\" + config + "\\Win\\a.obj C:\\p\\obj\\" + config + "\\Win\\b.obj",
+                  at + "/LIB and /out:, every object");
+            check(a->inputs.size() == 2 && a->outputs.size() == 1 && a->outputs[0] == p.program && a->wave == 2, at + "its objects in, the library out, after the assembly");
+        }
+        equal(p.program, "C:\\p\\out\\" + config + "\\Win\\maths.lib", at + "out\\<Config>\\Win\\<name>.lib");
+        check(join(p.notes, " | ").find("a library project: its objects are packed into out\\" + config + "\\Win\\maths.lib") != std::string::npos, at + "said: " + join(p.notes, " | "));
+    }
+    // a library by its template, as before; its target naming the file
+    Plan t = b.plan("{\"name\":\"maths\",\"template\":\"Static Library\",\"groups\":{\"Sources\":[\"a.c\"]},\"build\":{\"target\":\"../lib/$(TargetFolder)/m.lib\"}}", "Debug", "x86_64-windows");
+    equal(t.program, "C:\\lib\\Win\\m.lib", "library, x86_64-windows: \"target\" names the file, $(TargetFolder) filled");
+    // a program project's library target is refused, and told how
+    Plan r = b.plan("{\"name\":\"maths\",\"groups\":{\"Sources\":[\"a.c\"]},\"build\":{\"target\":\"x.lib\"}}", "Debug", "x86_64-windows");
+    check(!r.runnable() && problemsOf(r).find("\"target\": \"x.lib\" names a library, and a project builds a program - make it a library project (\"kind\": \"library\")") != std::string::npos,
+          "library, x86_64-windows: \"target\": \"x.lib\" in a program is refused: " + problemsOf(r));
+    // four hundred objects with long names: a line past Windows' cap goes into the response file
+    std::string many;
+    for (int i = 0; i < 400; ++i) {
+        char name[96];
+        std::snprintf(name, sizeof name, "a_source_file_with_a_rather_long_name_to_fill_the_line_%03d.c", i);
+        b.fs.put(std::string("C:\\p\\many\\") + name);
+    }
+    Plan big = b.plan("{\"name\":\"big\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"many/*.c\"]}}", "Release", "x86_64-windows");
+    const Step *ba = stepOf(big, "archive");
+    check(big.runnable() && ba && line(*ba) == "link.exe @C:\\p\\obj\\Release\\Win\\big.archive.rsp", "library, x86_64-windows: a long line goes into a response file: " + (ba ? line(*ba) : problemsOf(big)));
+    bool written = false;
+    for (size_t i = 0; i < big.files.size(); ++i)
+        if (big.files[i].first == "C:\\p\\obj\\Release\\Win\\big.archive.rsp") written = startsWith(big.files[i].second, "/LIB\r\n/nologo\r\n/out:C:\\p\\out\\Release\\Win\\big.lib\r\n");
+    check(written, "library, x86_64-windows: the response file starts with /LIB, which link takes first");
+    check(ba && ba->inputs.size() == 400, "library, x86_64-windows: and every object is still among the step's inputs");
+}
+
+// **1.22: the C6747's library as compile 1.10 made it** - ar6x -r, unchanged by Windows' archiver
+void testLibraryC6747() {
+    Bench b;
+    realTools(b);
+    b.fs.put("C:\\p\\a.c"); b.fs.put("C:\\p\\b.c");
+    const char *configs[] = { "Debug", "Release" };
+    for (int c = 0; c < 2; ++c) {
+        const std::string config = configs[c], at = "library, tms6747 " + config + ": ";
+        Plan p = b.plan("{\"name\":\"maths\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"a.c\",\"b.c\"]}}", config, "tms6747");
+        const Step *a = stepOf(p, "archive");
+        check(p.runnable() && a && a->tool == "ar6x" && !stepOf(p, "link"), at + "an archive step by ar6x: " + problemsOf(p));
+        if (a) equal(line(*a), "ar6x.exe -r C:\\p\\out\\" + config + "\\C6747\\maths.lib C:\\p\\obj\\" + config + "\\C6747\\a.obj C:\\p\\obj\\" + config + "\\C6747\\b.obj",
+                     at + "-r, the library, every object");
+        equal(p.program, "C:\\p\\out\\" + config + "\\C6747\\maths.lib", at + "out\\<Config>\\C6747\\<name>.lib");
+    }
+    Plan t = b.plan("{\"name\":\"maths\",\"template\":\"Library\",\"groups\":{\"Sources\":[\"a.c\"]},\"build\":{\"target\":\"..\\\\lib\\\\maths.a\"}}", "Debug", "tms6747");
+    equal(t.program, "C:\\lib\\maths.a", "library, tms6747: a .a the target names, as 1.10");
+    Plan r = b.plan("{\"name\":\"maths\",\"groups\":{\"Sources\":[\"a.c\"]},\"build\":{\"target\":\"x.lib\"}}", "Debug", "tms6747");
+    check(!r.runnable() && problemsOf(r).find("make it a library project (\"kind\": \"library\")") != std::string::npos, "library, tms6747: a program's library target refused: " + problemsOf(r));
+}
+
+// **The design's example, the user's shape** (1.22): app -> filters, report; filters -> fir, iir, window; report ->
+// window too in testGraphShape. Every library C, the program C++; written into the bench's machine at C:\ws.
+void signalWorkspace(Bench &b) {
+    b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"kind\":\"program\",\"groups\":{\"Sources\":[\"*.cpp\"]},"
+                                     "\"references\":[{\"project\":\"../filters/filters.pro\"},\"../report/report.pro\"]}");
+    b.fs.put("C:\\ws\\app\\main.cpp");
+    b.fs.put("C:\\ws\\filters\\filters.pro", "{\"name\":\"filters\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"src/*.c\"],\"Headers\":[\"inc/*.h\"]},"
+                                             "\"exports\":{\"include\":[\"inc\"]},\"references\":[\"fir/fir.pro\",\"iir/iir.pro\",\"window/window.pro\"]}");
+    b.fs.put("C:\\ws\\filters\\src\\filters.c"); b.fs.put("C:\\ws\\filters\\inc\\filters.h");
+    const char *leaves[] = { "fir", "iir", "window" };
+    for (int i = 0; i < 3; ++i) {
+        const std::string n = leaves[i], dir = "C:\\ws\\filters\\" + n + "\\";
+        b.fs.put(dir + n + ".pro", "{\"name\":\"" + n + "\",\"template\":\"Static Library\",\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"*.h\"]}}");
+        b.fs.put(dir + n + ".c"); b.fs.put(dir + n + ".h");
+    }
+    b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"*.h\"]}}");
+    b.fs.put("C:\\ws\\report\\report.c"); b.fs.put("C:\\ws\\report\\report.h");
+}
+
+Request requestFor(const std::string &project, const std::string &config = "Debug", const std::string &target = "x86_64-windows") {
+    Request r;
+    r.project = project;
+    r.configuration = config;
+    r.target = target;
+    return r;
+}
+
+struct GraphOf {
+    static std::string names(const Graph &g) { Words r; for (size_t i = 0; i < g.order.size(); ++i) r.push_back(g.order[i].name); return join(r, " "); }
+    static std::string levels(const Graph &g) {
+        Words r;
+        for (size_t i = 0; i < g.order.size(); ++i) { char n[16]; std::snprintf(n, sizeof n, "%d", g.order[i].level); r.push_back(n); }
+        return join(r, " ");
+    }
+    static std::string problems(const Graph &g) {
+        Words r;
+        for (size_t i = 0; i < g.problems.size(); ++i) r.push_back(g.problems[i].severity + ": " + g.problems[i].text);
+        return join(r, " / ");
+    }
+    static size_t errors(const Graph &g) { size_t n = 0; for (size_t i = 0; i < g.problems.size(); ++i) if (g.problems[i].severity == "error") ++n; return n; }
+    static const GraphProject *named(const Graph &g, const std::string &name) {
+        for (size_t i = 0; i < g.order.size(); ++i) if (g.order[i].name == name) return &g.order[i];
+        return 0;
+    }
+};
+
+// the shape: dependencies first, the references of each in the order written; levels; a project reached twice is once
+void testGraphShape() {
+    Bench b;
+    realTools(b);
+    signalWorkspace(b);
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    Graph g = w.graph(requestFor("C:\\ws\\app\\app.pro"));
+    check(g.usable(), "graph: the example reads: " + GraphOf::problems(g));
+    equal(GraphOf::names(g), "fir iir window filters report app", "graph: dependencies first, in the order written, window once");
+    equal(GraphOf::levels(g), "0 0 0 1 0 2", "graph: the levels");
+    // report uses window too: window is reached twice and there once, and report is one level up
+    b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]},\"references\":[\"../filters/window/window.pro\"]}");
+    Graph twice = Workspace::load(b.paths, b.fs, b.fs).graph(requestFor("C:\\ws\\app\\app.pro"));
+    check(twice.usable() && GraphOf::names(twice) == "fir iir window filters report app" && GraphOf::levels(twice) == "0 0 0 1 1 2",
+          "graph: a project reached twice is there once: " + GraphOf::names(twice) + " / " + GraphOf::levels(twice));
+    signalWorkspace(b);
+    const GraphProject *app = GraphOf::named(g, "app"), *fir = GraphOf::named(g, "fir"), *filters = GraphOf::named(g, "filters");
+    check(app && app->kind == "program" && app->output == "C:\\ws\\app\\out\\Debug\\Win\\app.exe" && app->builds, "graph: the program and what it writes");
+    check(fir && fir->kind == "library" && fir->output == "C:\\ws\\filters\\fir\\out\\Debug\\Win\\fir.lib", "graph: a library by its template, its library on Windows: " + (fir ? fir->output : std::string()));
+    check(app && app->references.size() == 2 && app->references[0].project == "C:\\ws\\filters\\filters.pro" && app->references[0].link &&
+          app->references[1].project == "C:\\ws\\report\\report.pro", "graph: a reference's path is taken from its .pro's folder");
+    check(filters && filters->references.size() == 3 && filters->references[2].project == "C:\\ws\\filters\\window\\window.pro", "graph: a path below the .pro's folder");
+    // the workspace's projects as roots, in its list's order: the same order
+    Words all;
+    all.push_back("C:\\ws\\app\\app.pro"); all.push_back("C:\\ws\\filters\\filters.pro"); all.push_back("C:\\ws\\filters\\fir\\fir.pro");
+    all.push_back("C:\\ws\\filters\\iir\\iir.pro"); all.push_back("C:\\ws\\filters\\window\\window.pro"); all.push_back("C:\\ws\\report\\report.pro");
+    Graph whole = w.graph(all, requestFor(std::string()));
+    equal(GraphOf::names(whole), "fir iir window filters report app", "graph: a workspace's six projects, the same order");
+    // another root first: its graph first
+    Words two;
+    two.push_back("C:\\ws\\report\\report.pro"); two.push_back("C:\\ws\\app\\app.pro");
+    equal(GraphOf::names(w.graph(two, requestFor(std::string()))), "report fir iir window filters app", "graph: the roots in the order given");
+    // the C6747 and Release: the outputs follow
+    Graph c = w.graph(requestFor("C:\\ws\\app\\app.pro", "Release", "tms6747"));
+    const GraphProject *capp = GraphOf::named(c, "app"), *cfir = GraphOf::named(c, "fir");
+    check(capp && capp->output == "C:\\ws\\app\\out\\Release\\C6747\\app.out" && cfir && cfir->output == "C:\\ws\\filters\\fir\\out\\Release\\C6747\\fir.lib",
+          "graph: tms6747 Release outputs");
+    // $(WorkspaceDir) in a reference: the request's workspace folder
+    b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"references\":[\"$(WorkspaceDir)/report/report.pro\"]}");
+    Request in = requestFor("C:\\ws\\app\\app.pro");
+    in.workspaceFolder = "C:\\ws";
+    Graph named = Workspace::load(b.paths, b.fs, b.fs).graph(in);
+    equal(GraphOf::names(named), "report app", "graph: $(WorkspaceDir) in a reference: " + GraphOf::problems(named));
+    // a program referenced, and "link": false: in the order, no error
+    b.fs.put("C:\\ws\\tools\\gen\\gen.pro", "{\"name\":\"gen\",\"groups\":{\"Sources\":[\"gen.c\"]}}");
+    b.fs.put("C:\\ws\\tools\\gen\\gen.c");
+    b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"references\":[{\"project\":\"../tools/gen/gen.pro\",\"link\":false},\"../report/report.pro\"]}");
+    Graph tool = Workspace::load(b.paths, b.fs, b.fs).graph(requestFor("C:\\ws\\app\\app.pro"));
+    const GraphProject *gen = GraphOf::named(tool, "gen");
+    check(tool.usable() && GraphOf::names(tool) == "gen report app" && gen && gen->kind == "program" && gen->output == "C:\\ws\\tools\\gen\\out\\Debug\\Win\\gen.exe",
+          "graph: a program first, by a build-order reference: " + GraphOf::names(tool) + " " + GraphOf::problems(tool));
+    const GraphProject *tapp = GraphOf::named(tool, "app");
+    check(tapp && tapp->references.size() == 2 && !tapp->references[0].link, "graph: \"link\": false kept");
+}
+
+// a ring: one error, the ring in the words, the graph not usable
+void testGraphCycle() {
+    Bench b;
+    realTools(b);
+    signalWorkspace(b);
+    b.fs.put("C:\\ws\\filters\\fir\\fir.pro", "{\"name\":\"fir\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]},\"references\":[\"../../app/app.pro\"]}");
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    Graph g = w.graph(requestFor("C:\\ws\\app\\app.pro"));
+    check(!g.usable() && GraphOf::errors(g) == 1, "graph: a ring of three is one error: " + GraphOf::problems(g));
+    equal(GraphOf::problems(g), "error: a cycle of references: app -> filters -> fir -> app - none of these is built (app\\app.pro, filters\\filters.pro, filters\\fir\\fir.pro)",
+          "graph: the ring in the words");
+    check(!g.problems.empty() && g.problems[0].file == "C:\\ws\\filters\\fir\\fir.pro", "graph: filed under the .pro that holds the reference that closes it");
+    // asked from another project of the ring: the same ring, from there
+    Graph f = w.graph(requestFor("C:\\ws\\filters\\filters.pro"));
+    check(GraphOf::problems(f).find("a cycle of references: filters -> fir -> app -> filters") != std::string::npos, "graph: the ring from another of its projects: " + GraphOf::problems(f));
+    // a ring of one
+    b.fs.put("C:\\ws\\filters\\fir\\fir.pro", "{\"name\":\"fir\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]},\"references\":[\"fir.pro\"]}");
+    Graph self = Workspace::load(b.paths, b.fs, b.fs).graph(requestFor("C:\\ws\\filters\\fir\\fir.pro"));
+    check(!self.usable() && GraphOf::errors(self) == 1, "graph: a project that references itself is one error");
+    equal(GraphOf::problems(self), "error: a cycle of references: fir -> fir - none of these is built (fir.pro)", "graph: the shortest ring in the words");
+    // the workspace's folder: the projects shown from it
+    Request in = requestFor("C:\\ws\\app\\app.pro");
+    in.workspaceFolder = "C:\\";
+    Graph from = Workspace::load(b.paths, b.fs, b.fs).graph(in);
+    check(GraphOf::problems(from).find("(ws\\filters\\fir\\fir.pro)") != std::string::npos, "graph: shown from the workspace's folder: " + GraphOf::problems(from));
+}
+
+// what else the graph says: a reference that is not there, two projects of one name, a linked library that does not
+// build for the target
+void testGraphProblems() {
+    Bench b;
+    realTools(b);
+    signalWorkspace(b);
+    b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]},\"references\":[\"../nothere/x.pro\"]}");
+    Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+    Graph g = w.graph(requestFor("C:\\ws\\app\\app.pro"));
+    check(!g.usable() && GraphOf::problems(g) == "error: report references ../nothere/x.pro, which is not there (C:\\ws\\nothere\\x.pro)",
+          "graph: a reference that is not there: " + GraphOf::problems(g));
+    check(!g.problems.empty() && g.problems[0].file == "C:\\ws\\report\\report.pro", "graph: filed under the .pro that names it");
+    b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]},\"references\":[\"bad.pro\"]}");
+    b.fs.put("C:\\ws\\report\\bad.pro", "{ not json");
+    Graph bad = Workspace::load(b.paths, b.fs, b.fs).graph(requestFor("C:\\ws\\app\\app.pro"));
+    check(GraphOf::problems(bad).find("error: report references bad.pro, which cannot be read: bad.pro is not a project file") != std::string::npos,
+          "graph: a reference that does not read: " + GraphOf::problems(bad));
+    // two projects of one name
+    b.fs.put("C:\\ws\\other\\fir\\fir.pro", "{\"name\":\"fir\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]}}");
+    b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]},\"references\":[\"../other/fir/fir.pro\"]}");
+    Graph twice = Workspace::load(b.paths, b.fs, b.fs).graph(requestFor("C:\\ws\\app\\app.pro"));
+    check(!twice.usable() && GraphOf::problems(twice) == "error: two projects are named fir: filters\\fir\\fir.pro and other\\fir\\fir.pro",
+          "graph: two projects of one name: " + GraphOf::problems(twice));
+    // a linked library that builds for Windows alone, asked for the C6747; a build-order reference to one is no error
+    signalWorkspace(b);
+    b.fs.put("C:\\ws\\filters\\fir\\fir.pro", "{\"name\":\"fir\",\"kind\":\"library\",\"targets\":[\"Windows\"],\"groups\":{\"Sources\":[\"*.c\"]}}");
+    Workspace w2 = Workspace::load(b.paths, b.fs, b.fs);
+    Graph c = w2.graph(requestFor("C:\\ws\\app\\app.pro", "Debug", "tms6747"));
+    const GraphProject *fir = GraphOf::named(c, "fir");
+    check(!c.usable() && GraphOf::problems(c) == "error: filters uses fir, which builds for Windows only - there is nothing to link for tms6747",
+          "graph: a linked library that does not build for the target: " + GraphOf::problems(c));
+    check(fir && !fir->builds && fir->output.empty(), "graph: it is in the order, not built, writing nothing");
+    check(w2.graph(requestFor("C:\\ws\\app\\app.pro")).usable(), "graph: on Windows it builds");
+    b.fs.put("C:\\ws\\filters\\filters.pro", "{\"name\":\"filters\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"src/*.c\"]},"
+                                             "\"references\":[{\"project\":\"fir/fir.pro\",\"link\":false},\"iir/iir.pro\"]}");
+    Graph order = Workspace::load(b.paths, b.fs, b.fs).graph(requestFor("C:\\ws\\app\\app.pro", "Debug", "tms6747"));
+    check(order.usable(), "graph: a build-order reference to it is no error: " + GraphOf::problems(order));
+    // the root itself not there
+    Graph none = w2.graph(requestFor("C:\\ws\\none\\none.pro"));
+    check(!none.usable() && GraphOf::problems(none) == "error: none.pro is not there (C:\\ws\\none\\none.pro)", "graph: a root not there: " + GraphOf::problems(none));
+}
+
+// ---- 1.22: what a reference gives the project that makes it (the workspace design's 4.4 to 4.7) ----
+
+const char *const bothTargets[] = { "x86_64-windows", "tms6747" };
+
+std::string folderOf(const std::string &target) { return target == "tms6747" ? "C6747" : "Win"; }
+
+// the libraries of the example built, as a run of the graph leaves them
+void signalBuilt(Bench &b, const std::string &target, const std::string &config = "Debug") {
+    const std::string f = "\\out\\" + config + "\\" + folderOf(target) + "\\";
+    b.fs.put("C:\\ws\\filters\\fir" + f + "fir.lib"); b.fs.put("C:\\ws\\filters\\iir" + f + "iir.lib");
+    b.fs.put("C:\\ws\\filters\\window" + f + "window.lib"); b.fs.put("C:\\ws\\filters" + f + "filters.lib");
+    b.fs.put("C:\\ws\\report" + f + "report.lib");
+}
+
+struct PlanOf {
+    static Plan of(Bench &b, const std::string &project, const std::string &target, const std::string &config = "Debug", bool withReferences = false) {
+        Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+        Request r = requestFor(project, config, target);
+        r.withReferences = withReferences;
+        return w.plan(r);
+    }
+    static std::string link(const Plan &p) { const Step *s = stepOf(p, "link"); return s ? " " + join(s->argv, " ") + " " : std::string(); }
+    static size_t at(const Plan &p, const std::string &file) { return link(p).find(" " + file + " "); }
+    static bool links(const Plan &p, const std::string &file) { return at(p, file) != std::string::npos; }
+    static bool reads(const Plan &p, const std::string &file) {
+        const Step *s = stepOf(p, "link");
+        if (!s) return false;
+        for (size_t i = 0; i < s->inputs.size(); ++i) if (samePath(s->inputs[i], file)) return true;
+        return false;
+    }
+    static bool includes(const Plan &p, const std::string &dir) {
+        const Step *s = stepOf(p, "compile");
+        if (!s) return false;
+        for (size_t i = 0; i < s->argv.size(); ++i) if (endsWith(s->argv[i], dir) && s->argv[i].find("-I") != std::string::npos) return true;
+        return false;
+    }
+    static std::string notes(const Plan &p) { return join(p.notes, " | "); }
+};
+
+// the parent's link takes the child's library, users before the libraries they use, each an input of the link; its
+// compiles take the child's exports; through two levels; a library parent's archive holds no other library
+void testReferenceLinks() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], f = "\\out\\Debug\\" + folderOf(target) + "\\", at = "reference links, " + target + ": ";
+        Bench b;
+        realTools(b);
+        signalWorkspace(b);
+        signalBuilt(b, target);
+        Plan p = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(p.runnable(), at + "the program plans: " + problemsOf(p));
+        const std::string filters = "C:\\ws\\filters" + f + "filters.lib", fir = "C:\\ws\\filters\\fir" + f + "fir.lib", iir = "C:\\ws\\filters\\iir" + f + "iir.lib",
+                          window = "C:\\ws\\filters\\window" + f + "window.lib", report = "C:\\ws\\report" + f + "report.lib";
+        const size_t a = PlanOf::at(p, filters), b1 = PlanOf::at(p, fir), c = PlanOf::at(p, iir), d = PlanOf::at(p, window), e = PlanOf::at(p, report);
+        check(a != std::string::npos && b1 != std::string::npos && c != std::string::npos && d != std::string::npos && e != std::string::npos,
+              at + "every library reached is linked, through two levels: " + PlanOf::link(p));
+        check(a < b1 && b1 < c && c < d && d < e, at + "users first, then in the order written - filters fir iir window report: " + PlanOf::link(p));
+        check(PlanOf::reads(p, filters) && PlanOf::reads(p, fir) && PlanOf::reads(p, report), at + "each is an input of the link");
+        const std::string runtime = target == "tms6747" ? "rts6xd.lib" : "grtc";
+        check(PlanOf::link(p).find(runtime) > e, at + "and they stand before GRIDE's runtime");
+        check(PlanOf::includes(p, "C:\\ws\\filters\\inc") && PlanOf::includes(p, "C:\\ws\\filters\\fir") && PlanOf::includes(p, "C:\\ws\\report"),
+              at + "the compiles take filters' exports and the header folders of fir and report");
+        check(!PlanOf::includes(p, "C:\\ws\\filters\\src"), at + "not the folders of a library's sources");
+        check(PlanOf::notes(p).find("uses filters (library): ..\\filters" + f + "filters.lib; include ..\\filters\\inc") != std::string::npos,
+              at + "said in the plan's notes: " + PlanOf::notes(p));
+        // a library that references libraries: their include folders, no library in its archive
+        Plan lib = PlanOf::of(b, "C:\\ws\\filters\\filters.pro", target);
+        const Step *ar = stepOf(lib, "archive");
+        bool alone = ar != 0;
+        for (size_t i = 0; ar && i < ar->argv.size(); ++i) if (endsWith(ar->argv[i], ".lib") && !endsWith(ar->argv[i], "filters.lib")) alone = false;
+        for (size_t i = 0; ar && i < ar->inputs.size(); ++i) if (endsWith(ar->inputs[i], ".lib")) alone = false;
+        check(lib.runnable() && alone, at + "a library's archive holds its own objects alone: " + (ar ? line(*ar) : problemsOf(lib)));
+        check(PlanOf::includes(lib, "C:\\ws\\filters\\fir") && PlanOf::includes(lib, "C:\\ws\\filters\\window"), at + "and its compiles take what fir, iir and window give");
+        check(PlanOf::notes(lib).find("uses fir (library): include fir (the folders of its headers: it says no \"exports\") - its library goes to the program that links this one") != std::string::npos,
+              at + "a library's note: " + PlanOf::notes(lib));
+        // a library linked that is planned alone with nothing built: a library parent needs none of them
+        b.fs.remove("C:\\ws\\filters\\fir" + f + "fir.lib");
+        check(PlanOf::of(b, "C:\\ws\\filters\\filters.pro", target).runnable(), at + "a library parent plans with its children not built");
+    }
+}
+
+// a reference to a program, and one with "link": false: build order, nothing on the link, a note
+void testReferenceProgram() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], f = "\\out\\Debug\\" + folderOf(target) + "\\", at = "reference to a program, " + target + ": ";
+        Bench b;
+        realTools(b);
+        signalWorkspace(b);
+        b.fs.put("C:\\ws\\tools\\gen\\gen.pro", "{\"name\":\"gen\",\"groups\":{\"Sources\":[\"gen.c\"]}}");
+        b.fs.put("C:\\ws\\tools\\gen\\gen.c");
+        b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"references\":[\"../tools/gen/gen.pro\",{\"project\":\"../filters/fir/fir.pro\",\"link\":false}]}");
+        Plan p = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(p.runnable(), at + "plans, nothing of them built: " + problemsOf(p));
+        check(!PlanOf::links(p, "C:\\ws\\tools\\gen" + f + (target == "tms6747" ? "gen.out" : "gen.exe")) && PlanOf::link(p).find("fir.lib") == std::string::npos,
+              at + "nothing of them on the link: " + PlanOf::link(p));
+        check(!PlanOf::includes(p, "C:\\ws\\filters\\fir"), at + "nor in the compiles");
+        check(PlanOf::notes(p).find("gen is a program: it is built first, and nothing of it is linked") != std::string::npos &&
+              PlanOf::notes(p).find("fir is build order only (\"link\": false): nothing of it is linked") != std::string::npos, at + "said: " + PlanOf::notes(p));
+    }
+}
+
+// the library a reference makes is not there: an error naming both projects - none where the caller builds the graph
+void testReferenceNotBuilt() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], f = "\\out\\Debug\\" + folderOf(target) + "\\", at = "reference not built, " + target + ": ";
+        Bench b;
+        realTools(b);
+        signalWorkspace(b);
+        signalBuilt(b, target);
+        b.fs.remove("C:\\ws\\filters\\fir" + f + "fir.lib");
+        Plan p = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(!p.runnable() && problemsOf(p).find("error: app links fir's library ..\\filters\\fir" + f + "fir.lib, which is not built - build fir first "
+                                                  "(Black builds it with app; gride-plan -references)") != std::string::npos, at + "said: " + problemsOf(p));
+        check(stepOf(p, "link") == 0, at + "no link is planned");
+        Plan with = PlanOf::of(b, "C:\\ws\\app\\app.pro", target, "Debug", true);
+        check(with.runnable() && PlanOf::links(with, "C:\\ws\\filters\\fir" + f + "fir.lib"), at + "withReferences: no error, and it is on the link: " + problemsOf(with));
+        // a ring stops the plan with the graph's words
+        b.fs.put("C:\\ws\\filters\\fir\\fir.pro", "{\"name\":\"fir\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"]},\"references\":[\"../../app/app.pro\"]}");
+        Plan ring = PlanOf::of(b, "C:\\ws\\app\\app.pro", target, "Debug", true);
+        check(!ring.runnable() && problemsOf(ring).find("a cycle of references: app -> filters -> fir -> app") != std::string::npos, at + "a ring refuses the plan: " + problemsOf(ring));
+    }
+}
+
+// no "exports": the folders of the headers the library lists; an empty list: none
+void testExportsDefault() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], at = "exports, " + target + ": ";
+        Bench b;
+        realTools(b);
+        signalWorkspace(b);
+        signalBuilt(b, target);
+        b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"api/*.h\",\"*.h\"]}}");
+        b.fs.put("C:\\ws\\report\\api\\report_api.h");
+        Plan p = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(PlanOf::includes(p, "C:\\ws\\report\\api") && PlanOf::includes(p, "C:\\ws\\report"), at + "none said: the folders of its listed headers, each once");
+        b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"api/*.h\",\"*.h\"]},\"exports\":{\"include\":[]}}");
+        Plan none = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(none.runnable() && !PlanOf::includes(none, "C:\\ws\\report\\api") && !PlanOf::includes(none, "C:\\ws\\report"), at + "an empty list gives nothing");
+        check(PlanOf::links(none, "C:\\ws\\report\\out\\Debug\\" + folderOf(target) + "\\report.lib"), at + "and the library is linked all the same");
+        check(PlanOf::notes(none).find("uses report (library): ..\\report\\out\\Debug\\" + folderOf(target) + "\\report.lib; include nothing") != std::string::npos,
+              at + "said: " + PlanOf::notes(none));
+        b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"api/*.h\",\"*.h\"]},\"exports\":{\"include\":[\"api\"]}}");
+        Plan narrow = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(PlanOf::includes(narrow, "C:\\ws\\report\\api") && !PlanOf::includes(narrow, "C:\\ws\\report"), at + "exports narrow it");
+    }
+}
+
+// an archive of one member, its object's first bytes given: an ELF object or a COFF one of a machine
+std::string archiveOf(const std::string &object) {
+    char header[61];
+    std::snprintf(header, sizeof header, "%-16s%-12s%-6s%-6s%-8s%-10u`\n", "a.obj/", "0", "0", "0", "644", static_cast<unsigned>(object.size()));
+    return std::string("!<arch>\n") + std::string(header, 60) + object + (object.size() & 1 ? "\n" : "");
+}
+
+// prebuilt libraries: by target and configuration, a list for both, $(GrideLib) and $(TargetFolder); a file not there is
+// an error naming the .pro, the library, the target and configuration; no entry for the target and the other target's
+// kind are warnings; a library's prebuilt goes up to the program that links it
+void testPrebuilt() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], tf = folderOf(target), at = "prebuilt, " + target + ": ";
+        Bench b;
+        realTools(b);
+        signalWorkspace(b);
+        signalBuilt(b, target);
+        signalBuilt(b, target, "Release-small");
+        b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"references\":[\"../report/report.pro\"],"
+                                         "\"prebuilt\":[{\"name\":\"scale\",\"include\":[\"../prebuilt/scale/include\"],\"libraries\":{"
+                                         "\"x86_64-windows\":{\"Debug\":[\"../prebuilt/scale/lib/Win/scaled.lib\"],\"Release\":[\"../prebuilt/scale/lib/Win/scale.lib\"]},"
+                                         "\"TMS320C6747\":[\"../prebuilt/scale/lib/$(TargetFolder)/scale.lib\"]}},"
+                                         "{\"name\":\"gride\",\"libraries\":{\"Win\":[\"$(GrideLib)/x86_64-windows/extra.lib\"],\"C6747\":[\"$(GrideLib)/tms6747/extra.lib\"]}}]}");
+        b.fs.put("C:\\ws\\prebuilt\\scale\\include\\scale.h");
+        b.fs.put("C:\\ws\\prebuilt\\scale\\lib\\Win\\scaled.lib"); b.fs.put("C:\\ws\\prebuilt\\scale\\lib\\Win\\scale.lib");
+        b.fs.put("C:\\ws\\prebuilt\\scale\\lib\\C6747\\scale.lib");
+        b.fs.put("C:\\gride\\lib\\x86_64-windows\\extra.lib"); b.fs.put("C:\\gride\\lib\\tms6747\\extra.lib");
+        const std::string debugFile = target == "tms6747" ? "C:\\ws\\prebuilt\\scale\\lib\\C6747\\scale.lib" : "C:\\ws\\prebuilt\\scale\\lib\\Win\\scaled.lib";
+        const std::string releaseFile = target == "tms6747" ? "C:\\ws\\prebuilt\\scale\\lib\\C6747\\scale.lib" : "C:\\ws\\prebuilt\\scale\\lib\\Win\\scale.lib";
+        Plan d = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(d.runnable() && PlanOf::links(d, debugFile) && PlanOf::reads(d, debugFile), at + "Debug's file linked, an input of the link: " + PlanOf::link(d) + problemsOf(d));
+        check(PlanOf::links(d, "C:\\gride\\lib\\" + target + "\\extra.lib"), at + "$(GrideLib), by the target's folder name: " + PlanOf::link(d));
+        check(PlanOf::at(d, "C:\\ws\\report\\out\\Debug\\" + tf + "\\report.lib") < PlanOf::at(d, debugFile), at + "after the referenced projects' libraries");
+        check(PlanOf::includes(d, "C:\\ws\\prebuilt\\scale\\include"), at + "its header folder in the compiles");
+        Plan r = PlanOf::of(b, "C:\\ws\\app\\app.pro", target, "Release-small");
+        check(r.runnable() && PlanOf::links(r, releaseFile), at + "a configuration named Release-small takes Release's: " + PlanOf::link(r) + problemsOf(r));
+        // not there: an error before any tool runs
+        b.fs.remove(debugFile);
+        Plan gone = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        const std::string shownGone = target == "tms6747" ? "..\\prebuilt\\scale\\lib\\C6747\\scale.lib" : "..\\prebuilt\\scale\\lib\\Win\\scaled.lib";
+        check(!gone.runnable() && problemsOf(gone).find("error: prebuilt library scale: " + shownGone + " is not there (app.pro, \"prebuilt\", " + target + " Debug)") != std::string::npos,
+              at + "a file not there: " + problemsOf(gone));
+        b.fs.put(debugFile);
+        // no entry for the target: a warning, nothing linked
+        b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"prebuilt\":[{\"name\":\"board\",\"libraries\":{\"x86_64-linux\":[\"x.a\"]}}]}");
+        Plan none = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(none.runnable() && problemsOf(none).find("warning: prebuilt library board names no file for " + target + " - nothing of it is linked (app.pro)") != std::string::npos,
+              at + "no entry for the target: " + problemsOf(none));
+        // the other target's kind, by its first object
+        const std::string elf = std::string("\x7f" "ELF", 4) + std::string(16, '\0'), x64 = std::string("\x64\x86\x01\x00", 4) + std::string(16, '\0');
+        b.fs.put("C:\\ws\\prebuilt\\other.lib", archiveOf(target == "tms6747" ? x64 : elf));
+        b.fs.put("C:\\ws\\prebuilt\\right.lib", archiveOf(target == "tms6747" ? elf : x64));
+        b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"prebuilt\":[{\"name\":\"other\",\"libraries\":{\"" + target +
+                                         "\":[\"../prebuilt/other.lib\"]}},{\"name\":\"right\",\"libraries\":{\"" + target + "\":[\"../prebuilt/right.lib\"]}}]}");
+        Plan kind = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        const std::string said = target == "tms6747" ? "warning: prebuilt library other: ..\\prebuilt\\other.lib holds COFF objects, a Windows library - lnk6x links TI ELF alone"
+                                                      : "warning: prebuilt library other: ..\\prebuilt\\other.lib is a TI ELF library, of the C6747 - it cannot be linked for x86_64-windows";
+        check(kind.runnable() && problemsOf(kind).find(said) != std::string::npos, at + "the other target's kind: " + problemsOf(kind));
+        check(problemsOf(kind).find("prebuilt library right") == std::string::npos, at + "and nothing of the right kind");
+        // a library's prebuilt goes up to the program; its own archive takes none of it
+        b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"references\":[\"../report/report.pro\"]}");
+        b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"*.c\"],\"Headers\":[\"*.h\"]},"
+                                               "\"prebuilt\":[{\"name\":\"scale\",\"include\":[\"../prebuilt/scale/include\"],\"libraries\":{\"" + target + "\":[\"../prebuilt/right.lib\"]}}],"
+                                               "\"libraries\":[\"../prebuilt/more.lib\"]}");
+        b.fs.put("C:\\ws\\prebuilt\\more.lib");
+        Plan up = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(up.runnable() && PlanOf::at(up, "C:\\ws\\report\\out\\Debug\\" + tf + "\\report.lib") < PlanOf::at(up, "C:\\ws\\prebuilt\\right.lib") &&
+              PlanOf::at(up, "C:\\ws\\prebuilt\\right.lib") < PlanOf::at(up, "C:\\ws\\prebuilt\\more.lib"),
+              at + "a library's prebuilt and \"libraries\" go up to the program, after its library: " + PlanOf::link(up) + problemsOf(up));
+        check(PlanOf::includes(up, "C:\\ws\\prebuilt\\scale\\include"), at + "and its prebuilt header folders to the program's compiles");
+        Plan rep = PlanOf::of(b, "C:\\ws\\report\\report.pro", target);
+        const Step *ar = stepOf(rep, "archive");
+        check(rep.runnable() && ar && line(*ar).find("right.lib") == std::string::npos && line(*ar).find("more.lib") == std::string::npos && PlanOf::includes(rep, "C:\\ws\\prebuilt\\scale\\include"),
+              at + "the library's archive holds none of it, its compiles take the header folder: " + (ar ? line(*ar) : problemsOf(rep)));
+    }
+}
+
+// the old "libraries" key: a file it names that is not there is said
+void testLibrariesMissing() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], at = "libraries missing, " + target + ": ";
+        Bench b;
+        realTools(b);
+        b.fs.put("C:\\p\\main.c");
+        Plan p = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"libraries\":[\"missing/Debug/none.lib\"]}", "Debug", target);
+        check(p.runnable() && problemsOf(p).find("warning: the project's library missing/Debug/none.lib is not there (C:\\p\\missing\\Debug\\none.lib) - the link will miss it") != std::string::npos,
+              at + "said: " + problemsOf(p));
+        b.fs.put("C:\\p\\missing\\Debug\\none.lib");
+        Plan there = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"]},\"libraries\":[\"missing/Debug/none.lib\"]}", "Debug", target);
+        check(problemsOf(there).find("is not there") == std::string::npos, at + "nothing said of one that is there");
+    }
+}
+
+// the child's library made newer: the parent's link is not up to date, its compiles are
+void testRelink() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], f = "\\out\\Debug\\" + folderOf(target) + "\\", at = "relink, " + target + ": ";
+        Bench b;
+        realTools(b);
+        signalWorkspace(b);
+        signalBuilt(b, target);
+        Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+        Request r = requestFor("C:\\ws\\app\\app.pro", "Debug", target);
+        Plan p = w.plan(r);
+        check(p.runnable() && !p.steps.empty() && p.steps.back().kind == "link", at + "planned: " + problemsOf(p));
+        if (p.steps.empty()) continue;
+        const int last = static_cast<int>(p.steps.size()) - 1;
+        {
+            Stamps s(w, r, p);
+            for (int i = 0; i <= last; ++i) { for (size_t k = 0; k < p.steps[i].outputs.size(); ++k) b.fs.put(p.steps[i].outputs[k]); s.ran(i, true); }
+            s.save();
+        }
+        {
+            Stamps s(w, r, p);
+            bool all = true;
+            for (int i = 0; i <= last; ++i) if (!s.upToDate(i)) all = false;
+            check(all, at + "after a build everything is up to date");
+        }
+        b.fs.put("C:\\ws\\filters\\fir" + f + "fir.lib");                 // fir built again
+        Plan again = w.plan(r);
+        {
+            Stamps s(w, r, again);
+            bool compiles = true;
+            for (int i = 0; i < last; ++i) if (!s.upToDate(i)) compiles = false;
+            check(compiles && !s.upToDate(last), at + "the child's library newer: the parent links again and compiles nothing");
+        }
+    }
+}
+
+// a .grws read for gride-plan: the projects the block plans, in the list's order; the active one by its name; an
+// imported entry named and left out; a file that is no JSON
+void testGrws() {
+    Bench b;
+    signalWorkspace(b);
+    b.fs.put("C:\\ws\\Signal.grws", "{\"gride\":\"1.0\",\"type\":\"workspace\",\"name\":\"Signal\",\"projects\":["
+                                    "{\"path\":\"app/app.pro\"},{\"path\":\"filters/filters.pro\"},{\"path\":\"tools/x.vcxproj\",\"kind\":\"vs\",\"readOnly\":true},"
+                                    "{\"path\":\"filters/fir/fir.pro\",\"kind\":\"gride\"},{\"path\":\"ccs/board\",\"kind\":\"ccs7\"},{\"path\":\"old/old.pjt\"},"
+                                    "{\"path\":\"report/report.pro\"}],\"startup\":\"report\",\"activeConfig\":\"Debug\",\"activeTarget\":\"Windows\"}");
+    Words projects, skipped;
+    std::string active, problem;
+    check(workspaceProjectsFrom(b.fs, "C:\\ws\\Signal.grws", projects, active, skipped, problem), "grws: reads: " + problem);
+    equal(join(projects, " "), "C:\\ws\\app\\app.pro C:\\ws\\filters\\filters.pro C:\\ws\\filters\\fir\\fir.pro C:\\ws\\old\\old.pjt C:\\ws\\report\\report.pro",
+          "grws: the projects the block plans, in the list's order, full paths");
+    equal(active, "C:\\ws\\report\\report.pro", "grws: the active project, by its name");
+    equal(join(skipped, " / "), "tools/x.vcxproj (vs) / ccs/board (ccs7)", "grws: imported entries named and left out");
+    // the name is the .pro's own, not its file's
+    b.fs.put("C:\\ws\\Other.grws", "{\"projects\":[\"a/main.pro\"],\"startup\":\"Engine\"}");
+    b.fs.put("C:\\ws\\a\\main.pro", "{\"name\":\"Engine\",\"groups\":{}}");
+    check(workspaceProjectsFrom(b.fs, "C:\\ws\\Other.grws", projects, active, skipped, problem) && active == "C:\\ws\\a\\main.pro",
+          "grws: a path written alone, and the active project by the .pro's name: " + active);
+    b.fs.put("C:\\ws\\Other.grws", "{\"projects\":[\"a/main.pro\"],\"startup\":\"nobody\"}");
+    check(workspaceProjectsFrom(b.fs, "C:\\ws\\Other.grws", projects, active, skipped, problem) && active.empty(), "grws: an active project not listed: none");
+    b.fs.put("C:\\ws\\Bad.grws", "{ \"projects\": [ }");
+    check(!workspaceProjectsFrom(b.fs, "C:\\ws\\Bad.grws", projects, active, skipped, problem) && startsWith(problem, "Bad.grws is not a workspace file: "),
+          "grws: a file that is no JSON: " + problem);
+    b.fs.put("C:\\ws\\Bad.grws", "[1, 2]");
+    check(!workspaceProjectsFrom(b.fs, "C:\\ws\\Bad.grws", projects, active, skipped, problem) && problem == "Bad.grws is not a workspace file: it holds no JSON object",
+          "grws: JSON that is no object: " + problem);
+    check(!workspaceProjectsFrom(b.fs, "C:\\ws\\None.grws", projects, active, skipped, problem) && problem == "C:\\ws\\None.grws cannot be read",
+          "grws: a file not there: " + problem);
+}
+
 // 1.17: GRIDE's own changes to a CCS 3.x project, kept in the outlook's workspace, laid over what the .pjt says - and a
 // configuration's own excludeFromBuild
 void testCcsEdits() {
@@ -1724,7 +2341,12 @@ void testLog() {
     lines = log.finished(0, 0, "", 0.2);
     check(lines.size() == 5 && startsWith(lines[0], "[1/4] compile   main.c") && startsWith(lines[2], "[2/4] compile   util.c") &&
           lines[4] == "      util.c(3): warning: unused", "log: then both are released, in the plan's order, each in one piece");
-    check(log.finished(3, 0, "", 0.1).empty() && log.finished(2, 0, "", 0.1).size() == 3, "log: an item of two steps is released when both have ended");
+    check(log.finished(3, 0, "", 0.1).empty(), "log: an item of two steps waits for both");
+    lines = log.finished(2, 0, "", 0.1);
+    check(lines.size() == 3 && lines[0] == "[3/4] assemble  2 files      as - 0 errors" && startsWith(lines[1], "      as.exe ") && startsWith(lines[2], "      as.exe "),
+          "log: the assembles of a build that ended well are one line on the screen (1.22): " + join(lines, " / "));
+    check(log.text().find("[3/4] assemble  main.s, util.s") != std::string::npos && log.text().find("      as.exe ") != std::string::npos,
+          "log: and whole in the kept log");
     lines = log.finished(4, 0, "", 0.3);
     check(lines.size() == 2, "log: the link");
     lines = log.end();
@@ -1748,12 +2370,14 @@ void testLog() {
         BuildLog clean(w, r, p, "Test 1.0", "t");
         clean.begin();
         lines = clean.finished(0, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\r\nC:\\p\\obj\\Debug\\Box\\main.s\r\ncc: compilation completed successfully - 0 errors\r\n", 0.1);
-        check(lines.size() == 3 && startsWith(lines[0], "[1/4] compile   main.c") && lines[1] == "      cc: obj\\Debug\\Box\\main.s - 0 errors" &&
-              startsWith(lines[2], "      cc.exe -S main.c"), "log: a clean compile is one line, before its command: " + join(lines, " / "));
+        check(lines.size() == 2 && lines[0] == "[1/4] compile   main.c       cc - 0 errors" &&
+              startsWith(lines[1], "      cc.exe -S main.c"), "log: a clean compile is one line on the screen (1.22), before its command: " + join(lines, " / "));
+        check(clean.text().find("      cc: obj\\Debug\\Box\\main.s - 0 errors") != std::string::npos && clean.text().find("[1/4] compile   main.c       cc") != std::string::npos,
+              "log: the kept log has the file it wrote and the reason, as before\n" + clean.text());
         lines = clean.finished(1, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nutil.c(3): warning: unused\nC:\\p\\obj\\Debug\\Box\\util.s\n"
                                      "cc: compilation completed successfully - 0 errors, 1 file compiled without -O because it uses 'volatile'\n", 0.1);
-        check(lines.size() == 4 && lines[1] == "      cc: obj\\Debug\\Box\\util.s - 0 errors, 1 file compiled without -O because it uses 'volatile'" &&
-              startsWith(lines[2], "      cc.exe -S util.c") && lines[3] == "      util.c(3): warning: unused",
+        check(lines.size() == 3 && lines[0] == "[2/4] compile   util.c       cc - 0 errors, 1 file compiled without -O because it uses 'volatile'" &&
+              startsWith(lines[1], "      cc.exe -S util.c") && lines[2] == "      util.c(3): warning: unused",
               "log: what else the compiler wrote stays below the command: " + join(lines, " / "));
         check(clean.warnings() == 1 && clean.errors() == 0, "log: and is counted as it was");
         BuildLog failing(w, r, p, "Test 1.0", "t");
@@ -1810,6 +2434,32 @@ void testLog() {
         check(quiet.text().find("      cc.exe -S main.c") != std::string::npos, "log: and the kept text still has the command");
         got = quiet.finished(1, 2, "util.c(1): error: no\n", 0.1);
         check(got.size() == 4 && got[3].find("cc.exe -S util.c") != std::string::npos, "log: a step that fails shows its command after all: " + join(got, " / "));
+    }
+    // the worker that ran a step, at the start of its line: "2> " (the user, 2026-12-24)
+    {
+        BuildLog lanes(w, r, p, "Test 1.0", "t");
+        lanes.showCommands(false);
+        lanes.begin();
+        const std::string done = "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nC:\\p\\obj\\Debug\\Box\\main.s\ncc: compilation completed successfully - 0 errors\n";
+        std::vector<std::string> got = lanes.finished(1, 0, done, 0.1, 2);
+        check(got.empty(), "lanes: nothing before the first step");
+        got = lanes.finished(0, 0, done, 0.1, 1);
+        check(got.size() == 2 && got[0] == "1> [1/4] compile   main.c       cc - 0 errors" && got[1] == "2> [2/4] compile   util.c       cc - 0 errors",
+              "lanes: one line a file, its worker first: " + join(got, " / "));
+        check(lanes.text().find("1> [1/4] compile   main.c       cc") != std::string::npos, "lanes: the kept log carries the mark too");
+        got = lanes.finished(2, 0, "", 0.1, 1);
+        got = lanes.finished(3, 1, "util.s(2): error: bad\n", 0.1, 2);
+        check(got.size() >= 3 && startsWith(got[0], "[3/4] assemble  main.s, util.s") && std::find(got.begin(), got.end(), "      util.s(2): error: bad") != got.end(),
+              "lanes: an assemble that failed is told whole: " + join(got, " / "));
+        BuildLog linking(w, r, p, "Test 1.0", "t");
+        linking.showCommands(false);
+        linking.begin();
+        linking.finished(0, 0, done, 0.1, 1);
+        linking.finished(1, 0, done, 0.1, 2);
+        linking.finished(2, 0, "", 0.1, 1);
+        check(linking.finished(3, 0, "", 0.1, 2).size() == 1, "lanes: the assembles that ended well, one line");
+        got = linking.finished(4, 1, "unresolved\n", 0.1, 3);
+        check(!got.empty() && startsWith(got[0], "3> [4/4] link"), "lanes: a step of its own that did not end well carries its worker: " + join(got, " / "));
     }
     BuildLog third(w, r, p, "Test 1.0", "t");
     third.begin();
@@ -2132,6 +2782,20 @@ int main(int argc, char **argv) {
     testJsonPlaces();
     testBuiltIn();
     testProjectKeys();
+    testReferencesRead();
+    testLibraryWindows();
+    testLibraryC6747();
+    testGraphShape();
+    testGraphCycle();
+    testGraphProblems();
+    testReferenceLinks();
+    testReferenceProgram();
+    testReferenceNotBuilt();
+    testExportsDefault();
+    testPrebuilt();
+    testLibrariesMissing();
+    testRelink();
+    testGrws();
     testSettingsFile();
     testCcsEdits();
     testCcsEditsFile();

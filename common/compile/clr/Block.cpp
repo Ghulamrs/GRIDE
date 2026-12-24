@@ -94,6 +94,12 @@ namespace GrideBlock {
     BlockPlan^ Block::Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
                            bool native, String^ workspaceFolder, bool showCommands, String^ outlook, String^ edits)
     {
+        return Plan(project, configuration, arch, action, file, native, workspaceFolder, showCommands, outlook, edits, false);
+    }
+
+    BlockPlan^ Block::Plan(String^ project, String^ configuration, String^ arch, BlockAction action, String^ file,
+                           bool native, String^ workspaceFolder, bool showCommands, String^ outlook, String^ edits, bool withReferences)
+    {
         if (Problem != nullptr) return nullptr;
         // whose old settings keys are read first: the outlook's own - the head's word before the number
         String^ whose = String::IsNullOrEmpty(outlook) ? String::Empty : outlook->Split(L' ')[0];
@@ -109,6 +115,7 @@ namespace GrideBlock {
         request.native = native;
         request.workspaceFolder = Narrow(workspaceFolder);
         request.edits = Narrow(edits);
+        request.withReferences = withReferences;
 
         bc::Plan *plan = new bc::Plan(workspace.plan(request));
         BlockPlan^ r = gcnew BlockPlan();
@@ -196,6 +203,74 @@ namespace GrideBlock {
         {
             return bc::Workspace::load(PathsOf(std::string()), bc::systemFileSystem(), bc::systemEnvironment());
         }
+    }
+
+    // ---- the graph of references (compile 1.22) ----
+
+    namespace {
+
+        BlockGraph^ GraphOf(const bc::Graph &g)
+        {
+            BlockGraph^ r = gcnew BlockGraph();
+            r->Projects = gcnew List<BlockGraphProject^>();
+            for (size_t i = 0; i < g.order.size(); ++i)
+            {
+                const bc::GraphProject &p = g.order[i];
+                BlockGraphProject^ b = gcnew BlockGraphProject();
+                b->Project = Wide(p.project);
+                b->Name = Wide(p.name);
+                b->Kind = Wide(p.kind);
+                b->Output = Wide(p.output);
+                b->Builds = p.builds;
+                b->Level = p.level;
+                b->References = gcnew List<BlockGraphReference^>();
+                for (size_t k = 0; k < p.references.size(); ++k)
+                {
+                    BlockGraphReference^ ref = gcnew BlockGraphReference();
+                    ref->Project = Wide(p.references[k].project);
+                    ref->Link = p.references[k].link;
+                    b->References->Add(ref);
+                }
+                r->Projects->Add(b);
+            }
+            r->Problems = gcnew List<BlockProblem^>();
+            for (size_t i = 0; i < g.problems.size(); ++i)
+            {
+                BlockProblem^ p = gcnew BlockProblem();
+                p->Severity = Wide(g.problems[i].severity);
+                p->File = Wide(g.problems[i].file);
+                p->Text = Wide(g.problems[i].text);
+                r->Problems->Add(p);
+            }
+            r->Usable = g.usable();
+            return r;
+        }
+
+        bc::Request GraphRequest(String^ configuration, String^ arch, String^ workspaceFolder)
+        {
+            bc::Request request;
+            request.configuration = Narrow(configuration);
+            request.target = Narrow(arch);
+            request.workspaceFolder = Narrow(workspaceFolder);
+            return request;
+        }
+    }
+
+    BlockGraph^ Block::Graph(String^ project, String^ configuration, String^ arch, String^ workspaceFolder)
+    {
+        if (Problem != nullptr) return nullptr;
+        bc::Request request = GraphRequest(configuration, arch, workspaceFolder);
+        request.project = Narrow(project);
+        return GraphOf(Loaded().graph(request));
+    }
+
+    BlockGraph^ Block::Graph(IEnumerable<String^>^ projects, String^ configuration, String^ arch, String^ workspaceFolder)
+    {
+        if (Problem != nullptr) return nullptr;
+        std::vector<std::string> roots;
+        if (projects != nullptr)
+            for each (String^ p in projects) roots.push_back(Narrow(p));
+        return GraphOf(Loaded().graph(roots, GraphRequest(configuration, arch, workspaceFolder)));
     }
 
     List<BlockListed^>^ Block::Files(String^ project, BlockEntries^ held)
@@ -341,6 +416,11 @@ namespace GrideBlock {
     List<String^>^ BlockPlan::Finished(int step, int exitCode, String^ output, double seconds)
     {
         return Lines(static_cast<bc::BuildLog *>(log)->finished(step, exitCode, Narrow(output), seconds));
+    }
+
+    List<String^>^ BlockPlan::Finished(int step, int exitCode, String^ output, double seconds, int lane)
+    {
+        return Lines(static_cast<bc::BuildLog *>(log)->finished(step, exitCode, Narrow(output), seconds, lane));
     }
 
     List<String^>^ BlockPlan::UpToDate(int step) { return Lines(static_cast<bc::BuildLog *>(log)->upToDate(step)); }

@@ -315,8 +315,10 @@ namespace Gride
         {
             int i = IndexOfFile(full);
             String^ g; String^ w;
+            // a group's "auto" is no choice of its own: the project's word is its, as the block reads it (1.10.47 - the
+            // toolbar's Compiler box writes the project's word, which a group's "toolchain": "auto" hid)
             if (i >= 0 && GroupOf != nullptr && GroupToolchains != nullptr && GroupOf->TryGetValue(SourceFiles[i], g) &&
-                GroupToolchains->TryGetValue(g, w)) return w;
+                GroupToolchains->TryGetValue(g, w) && !String::IsNullOrWhiteSpace(w) && String::Compare(w->Trim(), "auto", true) != 0) return w;
             return Toolchain;
         }
 

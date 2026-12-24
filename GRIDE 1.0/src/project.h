@@ -63,6 +63,12 @@ public:
     static std::vector<std::string> projectFilesIn(const std::string& directory);
 
     bool load(const std::string& dir, std::string& error);
+    // **Project > Import CCS project** (2026-12-24): the CCS project in a folder - or named by one of its three files -
+    // read whatever .pro lies beside it and whatever settings.json's "ccs" says, as a member of the workspace it is
+    // registered in, where it is, and nothing written. Open lets a .pro beside the CCS files win: that is GRIDE's own.
+    bool loadCcsProject(const std::string& where, std::string& error);
+    // A word on how the CCS project was opened, for the report the Console shows: a .pro beside it, a .pro not written.
+    const std::string& ccsOpenNote() const { return ccsOpenNote_; }
     bool save(std::string& error);
 
     bool saveAs(const std::string& file, std::string& error);
@@ -292,6 +298,7 @@ private:
     bool ccsUnkept_ = false;  // ccsEdits_ holds changes the edits file could not be written with
     std::string ccsUnkeptWhy_;    // the block's word for it: "<path> cannot be written"
     std::string ccsEditsProblem_; // the edits file could not be taken at open
+    std::string ccsOpenNote_;     // how it was opened, where that is worth a line (loadCcsProject)
     std::string ccsSaid_;         // the writes' lines for the Console, '\n' between
     void writeCcsEditsFile();     // ccsEdits_ into the edits file: ccsWrote_, ccsUnkept_, ccsSaid_
     std::string ccsWorkspace_;

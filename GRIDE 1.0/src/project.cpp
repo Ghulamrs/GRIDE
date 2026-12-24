@@ -1,6 +1,7 @@
 #include "project.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -516,7 +517,7 @@ std::string Project::mainFile() const {
             Language lang = sourceLanguageFor(relative);
             if (lang == LangPlain) continue;
 
-            FILE* in = std::fopen(absolute(relative).c_str(), "rb");
+            FILE* in = path::open(absolute(relative), "rb");
             if (!in) continue;
             char line[1024];
             bool found = false, inComment = false;
@@ -577,20 +578,34 @@ std::vector<std::string> Project::absoluteTargetArgs() const {
     return out;
 }
 
+namespace {
+
+// A .pro beside a CCS project read all the same: which of the two opening the folder gives.
+std::string besideNote(const std::string& pro) {
+    return path::filename(pro) + " beside it is a GRIDE project of its own, and opening the folder (Project > Open on the folder, " +
+           "Project > Recent) opens that one - rename or remove " + path::filename(pro) + " to have the folder open as this CCS project";
+}
+
+}
+
 bool Project::load(const std::string& dir, std::string& error) {
     error.clear();
     loaded_ = false;
+    ccsOpenNote_.clear();
 
     std::string base = path::absolute(dir);
     ccs_ = false;
     ccsWorkspace_.clear();
 
-    // **A CCS project folder** - or one of its three files named outright. A .pro beside them wins:
-    // that is GRIDE's own. One registered in the workspace it sits in opens through
-    // <workspace>/<project>.pro, written if it is not there, and needs no switch; one alone needs "ccs" on.
+    // **A CCS project folder** - or one of its three files named outright. A .pro beside them wins when the folder is
+    // opened: that is GRIDE's own. One of the three files named reads the CCS project whatever .pro is there - it is
+    // what was chosen (the user's "Opening a ccs project's .ccsproject files, it was unable to load that project",
+    // 2026-12-24). One registered in the workspace it sits in opens through <workspace>/<project>.pro, written if it
+    // is not there, and needs no switch; one alone needs "ccs" on, unless named.
     {
-        std::string folder = path::isDirectory(base) ? base : ccs::isProjectFile(base) ? path::parent(base) : std::string();
-        if (!folder.empty() && ccs::isProject(folder) && fileIn(folder).empty()) {
+        const bool named = !path::isDirectory(base) && ccs::isProjectFile(base);
+        std::string folder = path::isDirectory(base) ? base : named ? path::parent(base) : std::string();
+        if (!folder.empty() && ccs::isProject(folder) && (named || fileIn(folder).empty())) {
             std::string workspace = ccs::workspaceOf(folder);
             if (!workspace.empty()) {
                 ccs::Workspace ws;
@@ -598,11 +613,32 @@ bool Project::load(const std::string& dir, std::string& error) {
                 for (size_t i = 0; i < ws.projects.size(); ++i) {
                     if (!path::same(ws.projects[i].location, folder)) continue;
                     std::string pro;
-                    if (!ccs::writePro(workspace, ws.projects[i].name, pro, error)) return false;
-                    return load(pro, error);
+                    if (ccs::writePro(workspace, ws.projects[i].name, pro, error)) return load(pro, error);
+                    // a workspace that cannot be written (2026-12-24): the project read as its member all the same,
+                    // where "cannot write" refused it
+                    const std::string why = error;
+                    error.clear();
+                    if (!loadCcs(folder, error, workspace)) return false;
+                    ccsOpenNote_ = "read as a member of the workspace " + ws.dir + " without " + path::filename(pro) + ", which could not be written there (" + why + ")";
+                    return true;
                 }
             }
-            if (settings::ccsEnabled()) return loadCcs(folder, error);
+            if (named || settings::ccsEnabled()) {
+                if (!loadCcs(folder, error)) return false;
+                const std::string pro = fileIn(folder);
+                if (!pro.empty()) ccsOpenNote_ = besideNote(pro);
+                return true;
+            }
+            error = folder + " is a CCS project, and White reads one by its folder only with \"ccs\": { \"enabled\": true } in "
+                    "%APPDATA%\\GRIDE\\settings.json - Project > Import CCS project, or choosing its .project in Project > Open, reads it";
+            return false;
+        }
+        // Eclipse's .project without CCS's .ccsproject: said, where a .pro was made of the folder's files instead
+        if (!folder.empty() && fileIn(folder).empty() && !ccs::isProject(folder) &&
+            (path::exists(path::join(folder, ".project")) || path::exists(path::join(folder, ".ccsproject")))) {
+            ccs::Reading none;
+            ccs::read(folder, none, error);
+            return false;
         }
     }
 
@@ -641,7 +677,7 @@ bool Project::load(const std::string& dir, std::string& error) {
         base = path::parent(base);
     }
 
-    FILE* in = std::fopen(path.c_str(), "rb");
+    FILE* in = path::open(path, "rb");
     if (!in) return false;
 
     std::string text;
@@ -901,7 +937,7 @@ bool Project::save(std::string& error) {
 
     std::string text = root.document();
 
-    FILE* out = std::fopen(file_.c_str(), "wb");
+    FILE* out = path::open(file_, "wb");
     if (!out) {
         error = "cannot write " + file_;
         return false;
@@ -1530,6 +1566,35 @@ bool Project::loadWorkspacePro(const std::string& pro, const Json& ccs, std::str
     return true;
 }
 
+bool Project::loadCcsProject(const std::string& where, std::string& error) {
+    error.clear();
+    loaded_ = false;
+    ccsOpenNote_.clear();
+    const std::string base = path::absolute(where);
+    std::string folder = !path::isDirectory(base) && ccs::isProjectFile(base) ? path::parent(base) : base;
+    if (!ccs::isProject(folder)) {
+        // a folder chosen a level or two too high: the one CCS project below it is the one meant; more are named
+        const std::vector<std::string> below = path::isDirectory(folder) && !path::exists(path::join(folder, ".project"))
+                                                   ? ccs::projectsBelow(folder) : std::vector<std::string>();
+        if (below.size() == 1) folder = path::join(folder, below[0]);
+        else {
+            ccs::Reading none;
+            ccs::read(folder, none, error);   // which file is missing, or that the folder cannot be read
+            if (!below.empty()) {
+                error += "; it holds the CCS projects ";
+                for (size_t i = 0; i < below.size() && i < 8; ++i) error += (i ? ", " : "") + below[i];
+                if (below.size() > 8) error += " and " + std::to_string(below.size() - 8) + " more";
+                error += " - choose one of their folders";
+            }
+            return false;
+        }
+    }
+    if (!loadCcs(folder, error, ccs::workspaceOf(folder))) return false;
+    const std::string pro = fileIn(folder);
+    if (!pro.empty()) ccsOpenNote_ = besideNote(pro);
+    return true;
+}
+
 bool Project::loadCcs(const std::string& folder, std::string& error, const std::string& workspace) {
     ccs::Reading reading;
     ccs::Workspace ws;
@@ -1591,14 +1656,16 @@ void Project::fillFromCcs() {
     for (size_t i = 0; i < reading.headers.size(); ++i) headers.files.push_back(reading.headers[i]);
     linked.name = "Linked";
     excluded.name = "Excluded";
+    // sets for what is asked of every file: a bigger project's thousands were each looked for in lists of thousands
     std::vector<std::string> built;
+    std::unordered_set<std::string> inBuilt;
+    const std::unordered_set<std::string> isLinkedFile(reading.linked.begin(), reading.linked.end());
     for (size_t c = 0; c < reading.configs.size(); ++c)
         for (size_t i = 0; i < reading.configs[c].sources.size(); ++i)
-            if (std::find(built.begin(), built.end(), reading.configs[c].sources[i]) == built.end())
-                built.push_back(reading.configs[c].sources[i]);
+            if (inBuilt.insert(reading.configs[c].sources[i]).second) built.push_back(reading.configs[c].sources[i]);
     for (size_t i = 0; i < built.size(); ++i) {
         std::string rel = path::relativeTo(built[i], root_);
-        bool isLinked = std::find(reading.linked.begin(), reading.linked.end(), built[i]) != reading.linked.end();
+        bool isLinked = isLinkedFile.count(built[i]) != 0;
         if (isLinked || rel.empty() || rel.compare(0, 2, "..") == 0) linked.files.push_back(withSlashes(built[i]));
         else sources.files.push_back(rel);
     }
@@ -1685,6 +1752,9 @@ std::vector<std::string> Project::ccsReport(Configuration config) const {
     std::vector<std::string> lines;
     if (!ccs_) return lines;
     lines.push_back(ccs::report(ccsReading_, config));
+    // what White refused the project for until 2026-12-24, and what GRIDE builds instead: a line each, at open
+    for (size_t i = 0; i < ccsReading_.readOn.size(); ++i) lines.push_back("CCS project " + name_ + ": " + ccsReading_.readOn[i]);
+    if (!ccsOpenNote_.empty()) lines.push_back("CCS project " + name_ + ": " + ccsOpenNote_);
     std::string sources = ccs::sourceReport(ccsReading_);
     if (!sources.empty()) lines.push_back(sources);
     // a library: said at open, with where its .lib goes (2026-12-17)
@@ -1980,7 +2050,7 @@ namespace {
 bool firstMember(const std::string& file, std::string& name, bool& elf) {
     name.clear();
     elf = false;
-    FILE* in = std::fopen(file.c_str(), "rb");
+    FILE* in = path::open(file, "rb");
     if (!in) return false;
     char magic[8];
     bool ok = std::fread(magic, 1, 8, in) == 8 && std::memcmp(magic, "!<arch>\n", 8) == 0;

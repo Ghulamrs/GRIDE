@@ -146,8 +146,30 @@
 // project's "libraries" names by its file name alone (printf6x.lib) and that is not in the project's folder is taken by
 // its full path from GRIDE's own library folders of the target (on Windows those of the C runtime in force) - it was
 // joined to the project's folder and the link failed; found nowhere, it is as before with where it was looked for said.
-#define GRIDE_COMPILE_MINOR 21
-#define GRIDE_COMPILE_NUMBER "1.21"
+//
+// 1.22 (2026-12-23; Setup 1.10.47's workspace design, the user's shape: a program that uses libraries, which use
+// libraries, with prebuilt libraries beside them): projects reference each other in their .pro. A .pro says its "kind"
+// (program or library; else its template, as before), its "references" (other .pro files, by path; "link": false for
+// build order alone), its "exports" (the include folders it gives its users) and its "prebuilt" libraries (header
+// folders, and files by target and configuration); $(TargetFolder) is the target's folder name. A library project is
+// written on Windows too, by link /LIB (toolchain.json's "archiver" role and "archive" operation), a long line through
+// a response file. Workspace::graph reads a project and all it reaches - or a workspace's list - in build order, with
+// levels, and says a ring, a reference not there, two projects of one name and a linked library not built for the
+// target. A plan takes what its references give: the exports and prebuilt header folders to the compiles, and for a
+// program the libraries of every library it reaches, users first, their prebuilt files and "libraries" after, its own
+// prebuilt files last - each an input of the link, so a child rebuilt relinks the parent and recompiles nothing. A
+// library a reference makes that is not built is an error unless the caller builds the graph (withReferences); a
+// prebuilt file not there is an error, a prebuilt library of the other target's kind a warning, and so is a file the
+// old "libraries" key names that is not there - it was given to the linker in silence. gride-plan plans and builds a
+// .grws, or a .pro with -references, project after project (-order prints the order; a project that failed skips those
+// that reach it); workspaceProjects reads a .grws's list; the CLR bridge gives Block::Graph. Also (2026-12-24, the
+// user: "make it one/two liner ... thread ... index 1, 2, 3, 4 ... like, 1>"): the log hands the screen one line for a
+// compile that ended well - "1> [3/14] compile   main.c       c90 - 0 errors", the compiler's own summary at its end -
+// and one for the assembles of a build that all ended well; the kept log holds every line as before. finished() takes
+// the worker that ran the step (1, 2 ...), whose number begins the step's lines; Black, Grey and White number their
+// workers, gride-plan runs one at a time as worker 1.
+#define GRIDE_COMPILE_MINOR 22
+#define GRIDE_COMPILE_NUMBER "1.22"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -216,7 +238,10 @@ struct Request {
     // holds them now - "{}" for none. "": the block reads them from the project's own folder (ccsEditsFile below), as
     // gride-plan does; a .pro is GRIDE's own and takes none.
     std::string edits;
-    Request() : action(Build), native(false) {}
+    // 1.22: the projects this one references are built in this same run, before it (a caller that builds the graph, a
+    // dry run, the planned log): a library of theirs that is not there yet is no error
+    bool withReferences;
+    Request() : action(Build), native(false), withReferences(false) {}
 };
 
 struct Problem {
@@ -267,6 +292,36 @@ struct Plan {
     }
 };
 
+// ---- the graph of references (1.22, the workspace design of Setup 1.10.47) -----------------------------------
+// What the .pro files say of each other: a project's "references" name the projects it uses, by their .pro. The graph
+// is the projects one or several roots reach, dependencies first. It is read from the files and runs nothing; the
+// outlook builds its projects one after another, each planned by plan() as when it is built alone.
+
+struct Reference {                    // one entry of a .pro's "references"
+    std::string project;              // the .pro it names, full path
+    bool link;                        // false: build order only
+    Reference() : link(true) {}
+};
+
+struct GraphProject {
+    std::string project, name;        // the .pro, full path; its name
+    std::string kind;                 // "program" | "library"
+    std::string output;               // what its build writes for the configuration and target asked, "" for none
+    bool builds;                      // false: it does not build for this target (its "targets", its "arch")
+    std::vector<Reference> references;    // its own, as written - those that are not there too
+    int level;                        // 0: uses nothing; else one more than the highest level it uses
+    GraphProject() : builds(true), level(0) {}
+};
+
+struct Graph {
+    std::vector<GraphProject> order;  // dependencies first; the roots last
+    std::vector<Problem> problems;    // an "error" among them: nothing of it is to be built
+    bool usable() const {
+        for (size_t i = 0; i < problems.size(); ++i) if (problems[i].severity == "error") return false;
+        return true;
+    }
+};
+
 // ---- a project's files as an outlook holds them (the design's 3.4) ---------------------------------------
 // The groups of a project in order, each with its entries as written - names and patterns - and the project's
 // "exclude". An outlook gives them from its own model, which may be ahead of the .pro on disk, asks the block
@@ -309,6 +364,12 @@ public:
     // "warning" - the copy built into the block stands for it - with the reason, its line and its column
     std::vector<Problem> problems() const;
     Plan plan(const Request &) const;
+    // 1.22: the project of the request and every project it reaches by its "references", in build order - a ring, a
+    // reference that is not there, two projects of one name, a linked library that does not build for the target are
+    // its problems. The request's configuration, target and workspaceFolder hold for every project.
+    Graph graph(const Request &root) const;
+    // the same for several roots - a workspace's projects, in the order listed; `common` gives the configuration and target
+    Graph graph(const std::vector<std::string> &projects, const Request &common) const;
     std::vector<Listed> files(const std::string &project) const;         // every group, entry by entry
     // The same from the entries an outlook holds; `project` is still the .pro's path - the folder patterns are
     // read in, and its output and object folders, which no pattern takes from - and need not be written yet.
@@ -375,6 +436,10 @@ public:
     std::vector<std::string> finished(int step, int exitCode, const std::string &output, double seconds);
                                                      // a step ended: the lines now due, in order - none while an
                                                      // earlier step is still running, several once it has ended
+    std::vector<std::string> finished(int step, int exitCode, const std::string &output, double seconds, int lane);
+                                                     // the same, with the runner's worker that ran it, 1, 2, 3 ... -
+                                                     // its lines on the screen begin "1> " (1.22). A compile that ended
+                                                     // well is one line there, and the assembles of a build one
     std::vector<std::string> upToDate(int step);     // a step that did not need to run
     std::vector<std::string> end(double elapsed = -1);   // the closing lines; `elapsed`: the build's seconds by the clock
                                                      // (the block reads none) - without it, the steps' own, added up
@@ -421,6 +486,13 @@ GRIDE_COMPILE_API std::string builtInDefinitions(const std::string &name);
 // argv becomes text. splitCommandLine is its inverse.
 GRIDE_COMPILE_API std::string windowsCommandLine(const std::string &program, const std::vector<std::string> &argv);
 GRIDE_COMPILE_API std::vector<std::string> splitCommandLine(const std::string &line);
+
+// **A workspace's list** (1.22): the projects a .grws lists that the block can plan (.pro, .pjt), full paths, in its
+// order, and its "startup" project's path ("" for none); what it lists besides (Visual Studio's, CCS 7.4's) is named in
+// `skipped`, as written. False, with `problem` said, when the file cannot be read or is no JSON object. For
+// gride-plan and the tests; Black keeps its own reader.
+GRIDE_COMPILE_API bool workspaceProjects(const std::string &grws, std::vector<std::string> &projects, std::string &active,
+                                         std::vector<std::string> &skipped, std::string &problem);
 
 // A project's text as the block reads it (1.9): a .pro's as it is; a Code Composer Studio 3.x project's (.pjt) as the
 // .pro it means, with what GRIDE does not honour of it in `notes`. False, with `problem` said, when it cannot be

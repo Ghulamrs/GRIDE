@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_set>
 
 #include "../block.h"
 #include "../path.h"
@@ -128,10 +129,17 @@ const Stored* stored(const std::vector<Stored>& list, const std::string& tail) {
 
 // The linker tool is the one whose superClass says so; the compiler the same. Names differ
 // between versions ("C6000 Compiler" both, but the ids carry exe./library.) so the id is asked.
+// A project made by hand may leave superClass out: then its id, else its name says it, as Grey's reader
+// asks them (2026-12-24) - without, its options were none, and the project built with GRIDE's defaults.
 const XmlNode* toolNamed(const XmlNode& toolChain, const char* word) {
     std::vector<const XmlNode*> tools = toolChain.all("tool");
     for (size_t i = 0; i < tools.size(); ++i)
         if (tools[i]->attribute("superClass").find(word) != std::string::npos) return tools[i];
+    for (size_t i = 0; i < tools.size(); ++i)
+        if (tools[i]->attribute("superClass").empty() && tools[i]->attribute("id").find(word) != std::string::npos) return tools[i];
+    const std::string bare = path::lower(std::string(word).substr(word[0] == '.' ? 1 : 0));
+    for (size_t i = 0; i < tools.size(); ++i)
+        if (tools[i]->attribute("superClass").empty() && path::lower(tools[i]->attribute("name")).find(bare) != std::string::npos) return tools[i];
     return 0;
 }
 
@@ -145,10 +153,22 @@ void addUnique(std::vector<std::string>& into, const std::string& one) {
     if (std::find(into.begin(), into.end(), one) == into.end()) into.push_back(one);
 }
 
+// A list that takes each name once, asked in constant time: a bigger project's sources were each looked for in
+// the list of all before them, thousands of times thousands (2026-12-24).
+struct UniqueList {
+    std::vector<std::string>& list;
+    std::unordered_set<std::string> held;
+    explicit UniqueList(std::vector<std::string>& into) : list(into), held(into.begin(), into.end()) {}
+    void add(const std::string& one) { if (held.insert(one).second) list.push_back(one); }
+};
+
 // The files under a folder, recursively, in name order; the build directories and the dot
-// directories skipped. Relative to the project, slashes one way.
+// directories skipped. Relative to the project, slashes one way. A junction or a link is not
+// followed - one to a folder above it never ends (a stack overflow) - but named in `passed`, and
+// past 64 folders deep nothing is read.
 void walk(const std::string& dir, const std::string& relative, const std::vector<std::string>& skip,
-          std::vector<std::string>& into) {
+          std::vector<std::string>& into, std::vector<std::string>* passed = 0, int depth = 0) {
+    if (depth > 64) { if (passed) passed->push_back(relative + " (more than 64 folders deep)"); return; }
     std::vector<path::Entry> entries = path::entries(dir);
     std::sort(entries.begin(), entries.end(), [](const path::Entry& a, const path::Entry& b) { return a.name < b.name; });
     for (size_t i = 0; i < entries.size(); ++i) {
@@ -158,21 +178,30 @@ void walk(const std::string& dir, const std::string& relative, const std::vector
         if (entries[i].directory) {
             if (relative.empty() && std::find(skip.begin(), skip.end(), name) != skip.end()) continue;
             if (endsWith(name, ".vm")) continue;
-            walk(path::join(dir, name), rel, skip, into);
+            if (entries[i].link) { if (passed) passed->push_back(rel); continue; }
+            walk(path::join(dir, name), rel, skip, into, passed, depth + 1);
         } else {
             into.push_back(rel);
         }
     }
 }
 
+// A name a list names, or one under a folder it names; in either case, as Windows names a file.
 bool excludedBy(const std::string& relative, const std::vector<std::string>& excluding) {
+    const std::string name = path::lower(relative);
     for (size_t i = 0; i < excluding.size(); ++i) {
-        const std::string& one = excluding[i];
+        const std::string one = path::lower(excluding[i]);
         if (one.empty()) continue;
-        if (relative == one) return true;
-        if (relative.size() > one.size() && relative.compare(0, one.size(), one) == 0 && relative[one.size()] == '/') return true;
+        if (name == one) return true;
+        if (name.size() > one.size() && name.compare(0, one.size(), one) == 0 && name[one.size()] == '/') return true;
     }
     return false;
+}
+
+// What a configuration does not build: what it excludes, and what lies outside its source folders.
+bool leftOut(const std::string& relative, const Config& config) {
+    if (excludedBy(relative, config.excluded)) return true;
+    return !config.sourcePaths.empty() && !excludedBy(relative, config.sourcePaths);
 }
 
 std::vector<std::string> splitOn(const std::string& text, char sep) {
@@ -192,34 +221,114 @@ std::string workspaceDir(const Reading& reading) {
     return reading.workspace.empty() ? path::parent(reading.dir) : reading.workspace;
 }
 
-// Eclipse's locationURI: PROJECT_LOC/x, PARENT-n-PROJECT_LOC/x, WORKSPACE_LOC/x, file:/...
-std::string locationOf(const XmlNode& link, const Reading& reading) {
+bool variableValue(const std::string& name, const Reading& reading, std::string& value, int depth);
+
+// A path variable's value as written - a URI (file:/C:/ti/pdk%20x/packages), a path, or one naming another
+// (${PARENT-1-PROJECT_LOC}/x, $%7BPROJECT_LOC%7D/x) - to a path: decoded, and the names in it filled in.
+std::string variableText(const std::string& raw, const Reading& reading, int depth) {
+    std::string text = raw.compare(0, 5, "file:") == 0 ? pathOfUri(raw) : percentDecoded(raw);
+    std::string out;
+    for (size_t at = 0; at < text.size();) {
+        const size_t open = text.find("${", at), close = open == std::string::npos ? open : text.find('}', open);
+        if (close == std::string::npos) { out += text.substr(at); break; }
+        std::string value;
+        out += text.substr(at, open - at);
+        if (variableValue(text.substr(open + 2, close - open - 2), reading, value, depth + 1)) out += value;
+        else out += text.substr(open, close + 1 - open);
+        at = close + 1;
+    }
+    return path::withSlashes(out);
+}
+
+// **A path variable, as Eclipse looks one up** (2026-12-24): PROJECT_LOC, WORKSPACE_LOC, PARENT_LOC and
+// PARENT-n-NAME (n folders above NAME, any name); then the project's own <variableList>, the workspace's,
+// settings.json's "paths", the environment. Only PARENT-n-PROJECT_LOC and the workspace's were known, and a
+// linked folder under PDK_INSTALL_PATH - an imported projectspec keeps it in .project - was nothing, in silence.
+bool variableValue(const std::string& name, const Reading& reading, std::string& value, int depth) {
+    if (depth > 8 || name.empty()) return false;
+    if (name == "PROJECT_LOC") { value = reading.dir; return true; }
+    if (name == "WORKSPACE_LOC") { value = workspaceDir(reading); return true; }
+    if (name == "PARENT_LOC") { value = path::parent(reading.dir); return true; }
+    if (name.compare(0, 7, "PARENT-") == 0) {
+        const size_t dash = name.find('-', 7);
+        if (dash != std::string::npos && dash > 7) {
+            const long up = std::strtol(name.c_str() + 7, 0, 10);
+            std::string base;
+            if (!variableValue(name.substr(dash + 1), reading, base, depth + 1)) return false;
+            for (long i = 0; i < up; ++i) base = path::parent(base);
+            value = base;
+            return true;
+        }
+    }
+    std::map<std::string, std::string>::const_iterator it = reading.projectVariables.find(name);
+    if (it != reading.projectVariables.end()) { value = variableText(it->second, reading, depth); return true; }
+    it = reading.pathVariables.find(name);
+    if (it != reading.pathVariables.end()) { value = variableText(it->second, reading, depth); return true; }
+    it = reading.userNames.find(name);
+    if (it != reading.userNames.end()) { value = path::withSlashes(it->second); return true; }
+    const std::string set = path::environment(name);
+    if (!set.empty()) { value = path::withSlashes(set); return true; }
+    return false;
+}
+
+// Eclipse's locationURI: PROJECT_LOC/x, PARENT-n-PROJECT_LOC/x, WORKSPACE_LOC/x, NAME/x, ${NAME}/x, file:/...,
+// %20 and the like undone. "" for a virtual folder - its children are links of their own - and for a location
+// that names a variable nobody knows, which `unknown` then names.
+std::string locationOf(const XmlNode& link, const Reading& reading, std::string& unknown) {
+    unknown.clear();
     const XmlNode* location = link.child("location");
     if (location && !location->text.empty()) return path::withSlashes(location->text);
     const XmlNode* uri = link.child("locationURI");
-    if (!uri) return std::string();
-    std::string text = uri->text;
-    if (text.compare(0, 6, "file:/") == 0) {
-        text = text.substr(5);
-        while (text.size() > 1 && text[0] == '/' && text[1] == '/') text.erase(0, 1);
-        if (text.size() > 2 && text[0] == '/' && text[2] == ':') text.erase(0, 1);
-        return path::withSlashes(text);
-    }
-    size_t slash = text.find('/');
-    std::string variable = text.substr(0, slash), rest = slash == std::string::npos ? std::string() : text.substr(slash + 1);
-    std::string base;
-    if (variable == "PROJECT_LOC") base = reading.dir;
-    else if (variable == "WORKSPACE_LOC") base = workspaceDir(reading);
-    else if (variable.compare(0, 7, "PARENT-") == 0 && endsWith(variable, "-PROJECT_LOC")) {
-        long up = std::strtol(variable.c_str() + 7, 0, 10);
-        base = reading.dir;
-        for (long i = 0; i < up; ++i) base = path::parent(base);
+    if (!uri || uri->text.empty()) return std::string();
+    if (uri->text.compare(0, 8, "virtual:") == 0) return std::string();
+    if (uri->text.compare(0, 5, "file:") == 0) return pathOfUri(uri->text);
+    std::string text = percentDecoded(uri->text);
+    if (rooted(text)) return path::withSlashes(text);
+    std::string variable, rest;
+    if (text.compare(0, 2, "${") == 0 && text.find('}') != std::string::npos) {
+        const size_t close = text.find('}');
+        variable = text.substr(2, close - 2);
+        rest = text.substr(close + 1);
+        while (!rest.empty() && (rest[0] == '/' || rest[0] == '\\')) rest.erase(0, 1);
     } else {
-        std::map<std::string, std::string>::const_iterator it = reading.pathVariables.find(variable);
-        if (it == reading.pathVariables.end()) return path::withSlashes(text);
-        base = it->second;
+        const size_t slash = text.find('/');
+        variable = text.substr(0, slash);
+        rest = slash == std::string::npos ? std::string() : text.substr(slash + 1);
     }
-    return rest.empty() ? base : path::join(base, rest);
+    std::string base;
+    if (!variableValue(variable, reading, base, 0)) { unknown = variable; return std::string(); }
+    std::string out = resolveMacros(rest.empty() ? base : path::join(base, rest), reading);
+    const size_t left = out.find("${");
+    if (left != std::string::npos) {
+        const size_t close = out.find('}', left);
+        unknown = out.substr(left + 2, close == std::string::npos ? std::string::npos : close - left - 2);
+        return std::string();
+    }
+    return path::withSlashes(out);
+}
+
+// A C674x by its device's name, case aside: the C6747 and C6748 and their kin, and the OMAP-L13x and DA83x / DA85x
+// parts, whose DSP is one (CCS names them TMS320C67XX.OMAPL137, ...). The user's OMAP-L137 project, 2026-12-23.
+bool c674xNamed(const std::string& device) {
+    std::string upper = device;
+    for (size_t i = 0; i < upper.size(); ++i) if (upper[i] >= 'a' && upper[i] <= 'z') upper[i] = static_cast<char>(upper[i] - 'a' + 'A');
+    const char* const names[] = { "C674", "OMAPL13", "OMAP-L13", "DA83", "DA85" };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) if (upper.find(names[i]) != std::string::npos) return true;
+    return false;
+}
+
+// Which of GRIDE's two a configuration is, by what CCS made it from - parent "...Debug", or "...Debug.123456" for one
+// copied in CCS's Manage Configurations - else by its name ("DSP_Debug", "LCDK_Release"); -1 for neither. Only a
+// parent ending in .Debug or .Release, or the names themselves, were taken, and a project whose two were copies
+// was "no Debug or Release configuration in .cproject" (2026-12-24).
+int kindOfConfiguration(const std::string& name, const std::string& parent) {
+    const std::string from = path::lower(parent), named = path::lower(name);
+    const size_t debug = from.find(".debug"), release = from.find(".release");
+    if (debug != std::string::npos || release != std::string::npos)
+        return release == std::string::npos || (debug != std::string::npos && debug > release) ? ConfigDebug : ConfigRelease;
+    if (named.find("debug") != std::string::npos) return ConfigDebug;
+    if (named.find("release") != std::string::npos) return ConfigRelease;
+    return -1;
 }
 
 const char* const kCgToolRootMacro = "${CG_TOOL_ROOT}";
@@ -234,6 +343,26 @@ const Config* Reading::config(Configuration which) const {
 bool isProject(const std::string& dir) {
     return path::isDirectory(dir) && path::exists(path::join(dir, ".project")) &&
            path::exists(path::join(dir, ".ccsproject"));
+}
+
+namespace {
+void projectsUnder(const std::string& dir, const std::string& relative, int levels, std::vector<std::string>& into) {
+    std::vector<path::Entry> here = path::entries(dir);
+    for (size_t i = 0; i < here.size(); ++i) {
+        const std::string& name = here[i].name;
+        if (!here[i].directory || here[i].link || name.empty() || name[0] == '.' || name == "Debug" || name == "Release") continue;
+        const std::string inside = path::join(dir, name), named = relative.empty() ? name : relative + "/" + name;
+        if (isProject(inside)) into.push_back(named);
+        else if (levels > 1) projectsUnder(inside, named, levels - 1, into);
+    }
+}
+}
+
+std::vector<std::string> projectsBelow(const std::string& dir) {
+    std::vector<std::string> out;
+    projectsUnder(dir, std::string(), 2, out);
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 bool isProjectFile(const std::string& file) {
@@ -355,9 +484,12 @@ std::string resolveMacros(const std::string& text, const Reading& reading, const
             std::map<std::string, std::string>::const_iterator it = reading.macros.find(macro);
             std::map<std::string, std::string>::const_iterator pv = reading.pathVariables.find(macro);
             std::map<std::string, std::string>::const_iterator un = reading.userNames.find(macro);
+            // .project's own variables last (2026-12-24): an imported projectspec names PDK_INSTALL_PATH there
+            std::map<std::string, std::string>::const_iterator own = reading.projectVariables.find(macro);
             if (it != reading.macros.end()) value = it->second;
             else if (pv != reading.pathVariables.end()) value = pv->second;
             else if (un != reading.userNames.end()) value = un->second;
+            else if (own != reading.projectVariables.end()) value = variableText(own->second, reading, 0);
             else known = standardName(macro, reading, value);
         }
         if (!known) { out += "${" + macro + "}"; i = close + 1; continue; }
@@ -548,7 +680,13 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     std::string dir = path::withSlashes(path::absolute(where));
     if (isProjectFile(dir)) dir = path::parent(dir);
     while (!dir.empty() && dir[dir.size() - 1] == '/') dir.resize(dir.size() - 1);
-    if (!isProject(dir)) { error = dir + " is not a CCS project (no .project and .ccsproject)"; return false; }
+    if (!isProject(dir)) {
+        // which of the two is missing, or the folder itself
+        const bool there = path::isDirectory(dir), project = there && path::exists(path::join(dir, ".project"));
+        error = !there ? dir + " cannot be read - is it there?"
+                : dir + " is not a CCS project: it has no " + (project ? ".ccsproject" : path::exists(path::join(dir, ".ccsproject")) ? ".project" : ".project and no .ccsproject");
+        return false;
+    }
     out.dir = dir;
     if (workspace) {
         out.workspace = workspace->dir;
@@ -565,6 +703,15 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     const XmlNode* name = project.child("name");
     out.name = name ? name->text : path::filename(dir);
     if (out.name.empty()) out.name = path::filename(dir);
+    // .project's own path variables, for its linked resources (and a ${NAME} nothing else knows)
+    if (const XmlNode* variables = project.child("variableList")) {
+        std::vector<const XmlNode*> each = variables->all("variable");
+        for (size_t i = 0; i < each.size(); ++i) {
+            const XmlNode* key = each[i]->child("name");
+            const XmlNode* value = each[i]->child("value");
+            if (key && !key->text.empty() && value) out.projectVariables[key->text] = value->text;
+        }
+    }
 
     // .project's referenced projects: CCS builds them first, and GRIDE builds one project only.
     std::vector<const XmlNode*> referenced;
@@ -588,6 +735,8 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     if (!options.empty()) out.ccsVersion = options[0]->attribute("value");
     options.clear(); ccsproject.find("isElfFormat", options);
     if (!options.empty()) out.elf = options[0]->attribute("value") != "false";
+    // a .ccsproject that names no family (hand-made, or an older CCS's) is C6000's where its device says so
+    if (out.family.empty() && (c674xNamed(out.device) || path::lower(out.device).compare(0, 8, "tms320c6") == 0)) out.family = "C6000";
     std::string endianness;
     options.clear(); ccsproject.find("deviceEndianness", options);
     if (!options.empty()) endianness = options[0]->attribute("value");
@@ -595,15 +744,24 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     // Only the C674x: the C6747 is what cpp11, c90, asm6x, lnk6x and vm6747 are built for. A C6000 device is one by
     // its name, or by the core every configuration read stores (the user, 2026-12-23: an OMAP-L137 / OMAP-L138
     // project was refused; CCS names it "TMS320C67XX.OMAPL137", its DSP is a C674x and it stores -mv6740) - so the
-    // refusal of a C6000 device named otherwise waits for the configurations, below.
+    // note for a C6000 device named otherwise waits for the configurations, below.
+    // Named as one, a configuration storing no core is built for -mv6740 with a note: it was refused (2026-12-24).
+    // None of these refuses the project any more (2026-12-24): as Black and Grey, White says each in readOn - with
+    // what is built instead - and reads on. The user's OMAP-L137 project is likely a CCS 5 one built COFF, which was
+    // declined outright here and opened in Black and Grey.
+    const std::string asElf = " - built as ELF here";
+    const std::string asLittle = " - built little-endian here";
     std::string otherDevice;
-    if (out.family != "C6000" || out.device.find("C674") == std::string::npos) {
+    bool everyCore = true;      // every configuration read stores -mv6740: a C6000 device named otherwise is one then
+    if (out.family != "C6000" || !c674xNamed(out.device)) {
         otherDevice = out.name + " is for " + (out.device.empty() ? "an unnamed device" : out.device) +
-                      (out.family.empty() ? "" : " (" + out.family + ")") + ", and GRIDE builds only C6000 C674x/C6747 projects";
-        if (out.family != "C6000") { error = otherDevice; return false; }
+                      (out.family.empty() ? "" : " (" + out.family + ")") + ", and GRIDE builds only C6000 C674x/C6747 projects" +
+                      " - built for the C674x (-mv6740) here";
+        if (out.family != "C6000") { out.readOn.push_back(otherDevice); otherDevice.clear(); }
     }
-    if (!out.elf) { error = out.name + " builds COFF, and GRIDE's C6000 toolchain makes ELF only"; return false; }
-    if (endianness == "big") { error = out.name + " is big-endian, and GRIDE's C6000 toolchain is little-endian only"; return false; }
+    const size_t otherDeviceAt = out.readOn.size();
+    if (!out.elf) out.readOn.push_back(out.name + " builds COFF, and GRIDE's C6000 toolchain makes ELF only" + asElf);
+    if (endianness == "big") out.readOn.push_back(out.name + " is big-endian, and GRIDE's C6000 toolchain is little-endian only" + asLittle);
 
     out.cgToolRoot = path::withSlashes(cgToolRootFor(settings::ccsRoot(), out.cgtVersion));
     out.ccsInstall = ccsInstallFor(settings::ccsRoot(), out.cgToolRoot);
@@ -613,43 +771,53 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
     std::string why;
     if (!defs.load(out.cgtVersion, why)) out.notes.push_back(why + "; options CCS left unstored take GRIDE's defaults");
 
-    // .project: the linked resources - a file, or a folder walked like the project's own.
-    std::vector<const XmlNode*> links;
-    project.find("link", links);
-    std::vector<std::pair<std::string, std::string> > linkedFiles;   // project-relative name, absolute
-    for (size_t i = 0; i < links.size(); ++i) {
-        const XmlNode* linkName = links[i]->child("name");
-        const XmlNode* type = links[i]->child("type");
-        std::string location = locationOf(*links[i], out);
-        if (!linkName || location.empty()) continue;
-        if (type && type->text == "2") {
-            std::vector<std::string> under;
-            walk(location, std::string(), std::vector<std::string>(), under);
-            for (size_t k = 0; k < under.size(); ++k)
-                linkedFiles.push_back(std::make_pair(linkName->text + "/" + under[k], path::join(location, under[k])));
-        } else {
-            linkedFiles.push_back(std::make_pair(linkName->text, location));
-        }
-    }
-    for (size_t i = 0; i < linkedFiles.size(); ++i) out.linked.push_back(linkedFiles[i].second);
-
-    // .cproject: one cconfiguration per build configuration.
+    // .cproject: one cconfiguration per build configuration. Which is GRIDE's Debug and which its Release is decided
+    // first (kindOfConfiguration); a slot none fills takes the first left over, in the file's order, with a note - a
+    // project of copied configurations was refused for having "no Debug or Release" (2026-12-24).
     std::vector<const XmlNode*> cconfigurations;
     cproject.find("cconfiguration", cconfigurations);
     std::vector<std::string> configNames;
+    std::vector<const XmlNode*> configurations;   // per cconfiguration, its configuration (null where there is none)
+    std::vector<int> kinds;
     for (size_t c = 0; c < cconfigurations.size(); ++c) {
         std::vector<const XmlNode*> found;
         cconfigurations[c]->find("configuration", found);
-        if (found.empty()) continue;
-        const XmlNode& configuration = *found[0];
+        configurations.push_back(found.empty() ? 0 : found[0]);
+        kinds.push_back(found.empty() ? -1 : kindOfConfiguration(found[0]->attribute("name"), found[0]->attribute("parent")));
+        if (!found.empty()) configNames.push_back(found[0]->attribute("name"));
+    }
+    const char* const kSlot[2] = { "Debug", "Release" };
+    int taken[2] = { -1, -1 };
+    for (size_t c = 0; c < configurations.size(); ++c)
+        if (configurations[c] && kinds[c] >= 0 && taken[kinds[c]] < 0) taken[kinds[c]] = static_cast<int>(c);
+    for (int k = 0; k < 2; ++k) {
+        if (taken[k] >= 0) continue;
+        for (size_t c = 0; c < configurations.size() && taken[k] < 0; ++c) {
+            if (!configurations[c] || static_cast<int>(c) == taken[0] || static_cast<int>(c) == taken[1]) continue;
+            taken[k] = static_cast<int>(c);
+            const std::string theName = configurations[c]->attribute("name");
+            const std::string slot = kSlot[k];
+            out.notes.push_back("configuration " + theName + " is built as GRIDE's " + slot + ": the project has no " + slot +
+                                " configuration of its own" +
+                                (kinds[c] >= 0 ? " (CCS made " + theName + " from " + kSlot[kinds[c]] + ")" : ""));
+        }
+    }
+    for (size_t c = 0; c < configurations.size(); ++c) {
+        if (!configurations[c] || static_cast<int>(c) == taken[0] || static_cast<int>(c) == taken[1]) continue;
+        const std::string theName = configurations[c]->attribute("name");
+        if (kinds[c] < 0) out.notes.push_back("configuration " + theName + " is neither Debug nor Release, and GRIDE builds those two");
+        else out.notes.push_back("configuration " + theName + " is a second " + kSlot[kinds[c]] + " one, and the first is taken");
+    }
+    for (size_t c = 0; c < cconfigurations.size(); ++c) {
+        if (static_cast<int>(c) != taken[0] && static_cast<int>(c) != taken[1]) continue;
+        std::vector<const XmlNode*> found;
+        const XmlNode& configuration = *configurations[c];
         Config config;
         config.name = configuration.attribute("name");
-        configNames.push_back(config.name);
-        std::string parent = configuration.attribute("parent");
-        if (endsWith(parent, ".Debug") || (parent.empty() && config.name == "Debug")) config.which = ConfigDebug;
-        else if (endsWith(parent, ".Release") || (parent.empty() && config.name == "Release")) config.which = ConfigRelease;
-        else { out.notes.push_back("configuration " + config.name + " is neither Debug nor Release, and GRIDE builds those two"); continue; }
-        if (out.config(config.which)) { out.notes.push_back("configuration " + config.name + " is a second " + configName(config.which) + " one, and the first is taken"); continue; }
+        config.which = static_cast<int>(c) == taken[0] ? ConfigDebug : ConfigRelease;
+        // one named otherwise than plainly - "DSP_Debug", a copy "...Debug.123456" - said which of the two it is
+        if (kinds[c] == config.which && config.name != kSlot[config.which])
+            out.notes.push_back("configuration " + config.name + " is built as GRIDE's " + kSlot[config.which]);
 
         // Build variables: per configuration in the file, one set here, the first's kept.
         std::vector<const XmlNode*> macros;
@@ -686,11 +854,17 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
         if (found.empty()) { out.notes.push_back("configuration " + config.name + " has no toolChain"); continue; }
         const XmlNode& toolChain = *found[0];
         std::vector<Stored> chain = optionsOf(toolChain);
+        bool saidBig = false;     // the configuration says big-endian in its tags: its BIG_ENDIAN adds nothing
         if (const Stored* tags = stored(chain, "core.OPT_TAGS"))
             for (size_t k = 0; k < tags->items.size(); ++k) {
                 const std::string& tag = tags->items[k];
-                if (tag == "OUTPUT_FORMAT=COFF") { error = out.name + " (" + config.name + ") builds COFF, and GRIDE's C6000 toolchain makes ELF only"; return false; }
-                if (tag == "DEVICE_ENDIANNESS=big") { error = out.name + " (" + config.name + ") is big-endian, and GRIDE's C6000 toolchain is little-endian only"; return false; }
+                // said once: where .ccsproject says it for the whole project, the configuration's tag adds nothing
+                if (tag == "OUTPUT_FORMAT=COFF" && out.elf)
+                    out.readOn.push_back(out.name + " (" + config.name + ") builds COFF, and GRIDE's C6000 toolchain makes ELF only" + asElf);
+                if (tag == "DEVICE_ENDIANNESS=big") {
+                    if (endianness != "big") out.readOn.push_back(out.name + " (" + config.name + ") is big-endian, and GRIDE's C6000 toolchain is little-endian only" + asLittle);
+                    saidBig = true;
+                }
                 // a library is built as one (ar6x), so its OUTPUT_TYPE=staticLibrary is no difference worth a note
                 if (tag.compare(0, 12, "OUTPUT_TYPE=") == 0 && tag != "OUTPUT_TYPE=executable" && !config.isLibrary)
                     out.notes.push_back(config.name + " builds " + tag.substr(12) + ", and GRIDE builds an executable of it");
@@ -701,16 +875,24 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
         std::vector<Stored> compiler = compilerTool ? optionsOf(*compilerTool) : std::vector<Stored>();
         std::vector<Stored> linker = linkerTool ? optionsOf(*linkerTool) : std::vector<Stored>();
         const Stored* silicon = stored(compiler, "compilerID.SILICON_VERSION");
-        if (silicon && silicon->value != "6740") {
-            error = out.name + " (" + config.name + ") is built for -mv" + silicon->value + ", and GRIDE's C6000 toolchain is the C674x's (-mv6740)";
-            return false;
-        }
-        // a device not named for the C674x, and a configuration that does not say 6740 itself: the device's refusal
-        if (!silicon && !otherDevice.empty()) { error = otherDevice; return false; }
+        // CCS stores the core as a string; one written enumerated - com.ti...SILICON_VERSION.6740 - means its suffix, as
+        // Grey reads it: compared whole, it was "built for -mvcom.ti..." and refused (2026-12-24)
+        const std::string core = !silicon ? std::string()
+                                 : silicon->value.compare(0, 7, "com.ti.") == 0 ? enumSuffix(std::string(), silicon->value) : silicon->value;
+        if (core != "6740") everyCore = false;
+        if (!core.empty() && core != "6740")
+            out.readOn.push_back(out.name + " (" + config.name + ") is built for -mv" + core +
+                                 ", and GRIDE's C6000 toolchain is the C674x's (-mv6740) - built for -mv6740 here");
+        // one named for the C674x otherwise than C674 (an OMAP-L137, a DA850) and storing no core: built for its DSP, said
+        // (a device not named for the C674x is said once, as another device, after the configurations)
+        if (core.empty() && otherDevice.empty() && out.family == "C6000" && out.device.find("C674") == std::string::npos)
+            out.notes.push_back("configuration " + config.name + " stores no core, and is built for the C674x's -mv6740 - the DSP of " + out.device);
         if (const Stored* abi = stored(compiler, "compilerID.ABI"))
-            if (enumSuffix(std::string(), abi->value) == "coffabi") { error = out.name + " (" + config.name + ") uses the COFF ABI, and GRIDE's C6000 toolchain makes ELF only"; return false; }
+            if (enumSuffix(std::string(), abi->value) == "coffabi")
+                out.readOn.push_back(out.name + " (" + config.name + ") uses the COFF ABI, and GRIDE's C6000 toolchain makes ELF only" + asElf);
         if (const Stored* big = stored(compiler, "compilerID.BIG_ENDIAN"))
-            if (big->value == "true") { error = out.name + " (" + config.name + ") is big-endian, and GRIDE's C6000 toolchain is little-endian only"; return false; }
+            if (big->value == "true" && endianness != "big" && !saidBig)
+                out.readOn.push_back(out.name + " (" + config.name + ") is big-endian, and GRIDE's C6000 toolchain is little-endian only" + asLittle);
 
         mapConfig(toolChain, compiler, linker, defs, out, config);
 
@@ -718,45 +900,130 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
         configuration.find("fileInfo", found);
         for (size_t f = 0; f < found.size(); ++f) perFileOptions(*found[f], compiler, defs, config);
 
+        // The source folders and what each leaves out (2026-12-24): an entry's "excluding" is under the entry's own name
+        // (name="src" excluding="old" is src/old), and with no entry for the whole project (name="") only what lies under
+        // the entries' folders is built. The name was not read: src's exclusions named nothing, and all was built.
         found.clear();
         configuration.find("sourceEntries", found);
+        bool whole = found.empty();
         for (size_t s = 0; s < found.size(); ++s) {
             std::vector<const XmlNode*> entries = found[s]->all("entry");
+            if (entries.empty()) whole = true;
             for (size_t e = 0; e < entries.size(); ++e) {
+                const std::string kind = entries[e]->attribute("kind");
+                if (!kind.empty() && kind != "sourcePath") continue;
+                std::string folder = path::withSlashes(entries[e]->attribute("name"));
+                // a workspace path, /<project>/src, is the project's src
+                if (!folder.empty() && folder[0] == '/') {
+                    folder.erase(0, 1);
+                    if (folder == out.name) folder.clear();
+                    else if (folder.compare(0, out.name.size() + 1, out.name + "/") == 0) folder.erase(0, out.name.size() + 1);
+                }
+                while (!folder.empty() && folder[folder.size() - 1] == '/') folder.erase(folder.size() - 1);
+                if (folder.empty()) whole = true;
+                else config.sourcePaths.push_back(folder);
                 std::vector<std::string> names = splitOn(entries[e]->attribute("excluding"), '|');
-                for (size_t n = 0; n < names.size(); ++n) config.excluded.push_back(path::withSlashes(names[n]));
+                for (size_t n = 0; n < names.size(); ++n)
+                    config.excluded.push_back((folder.empty() ? std::string() : folder + "/") + path::withSlashes(names[n]));
             }
         }
+        if (whole) config.sourcePaths.clear();
         out.configs.push_back(config);
     }
-    if (out.configs.empty()) { error = out.name + ": no Debug or Release configuration in .cproject"; return false; }
+    // a C6000 device named otherwise than for the C674x, where a configuration does not store -mv6740 itself: said
+    // first, before COFF and the rest, as Grey says it
+    if (!otherDevice.empty() && !everyCore) out.readOn.insert(out.readOn.begin() + static_cast<std::ptrdiff_t>(otherDeviceAt), otherDevice);
+    if (out.configs.empty()) {
+        error = out.name + ": no configuration GRIDE can build in .cproject" +
+                (configNames.empty() ? std::string(" - it has none") : " (" + joinedList(configNames) + ": none has a toolChain)");
+        return false;
+    }
     std::sort(out.configs.begin(), out.configs.end(), [](const Config& a, const Config& b) { return a.which < b.which; });
 
     // The sources: every file in the folder by extension, plus the linked ones, minus each
     // configuration's exclusions. The build directories are the configurations' own names.
+    // .project: the linked resources - a file, or a folder walked like the project's own. After the configurations,
+    // so that a linked folder every one of them leaves out - a whole PDK, say - is not walked at all (2026-12-24);
+    // one that is not there, or whose place names a variable nobody knows, is said (it was nothing, in silence).
+    std::vector<const XmlNode*> links;
+    project.find("link", links);
+    std::vector<std::pair<std::string, std::string> > linkedFiles;   // project-relative name, absolute
+    std::vector<std::string> passed;                                 // links in the folders, not followed
+    for (size_t i = 0; i < links.size(); ++i) {
+        const XmlNode* linkName = links[i]->child("name");
+        const XmlNode* type = links[i]->child("type");
+        if (!linkName || linkName->text.empty()) continue;
+        const bool folder = type && type->text == "2";
+        const std::string what = std::string(folder ? "linked folder " : "linked file ") + linkName->text;
+        std::string unknown;
+        const std::string location = locationOf(*links[i], out, unknown);
+        if (!unknown.empty()) {
+            out.notes.push_back(what + " uses ${" + unknown + "}, a name GRIDE does not know - name it under \"paths\" in " +
+                                "%APPDATA%\\GRIDE\\settings.json (\"" + unknown + "\": \"C:/ti/...\"), and open the project again; " +
+                                (folder ? "its files are" : "it is") + " not built");
+            continue;
+        }
+        if (location.empty()) continue;   // a virtual folder: its children are links of their own
+        if (folder) {
+            bool everywhere = true;
+            for (size_t c = 0; c < out.configs.size(); ++c) if (!leftOut(linkName->text, out.configs[c])) everywhere = false;
+            if (everywhere) continue;
+            if (!path::isDirectory(location)) { out.notes.push_back(what + " = " + location + " is not on this machine: its files are not built"); continue; }
+            std::vector<std::string> inside, through;
+            walk(location, std::string(), std::vector<std::string>(), inside, &through);
+            for (size_t k = 0; k < inside.size(); ++k)
+                linkedFiles.push_back(std::make_pair(linkName->text + "/" + inside[k], path::join(location, inside[k])));
+            for (size_t k = 0; k < through.size(); ++k) passed.push_back(linkName->text + "/" + through[k]);
+        } else {
+            linkedFiles.push_back(std::make_pair(linkName->text, location));
+        }
+    }
+    for (size_t i = 0; i < linkedFiles.size(); ++i) out.linked.push_back(linkedFiles[i].second);
+
     std::vector<std::string> under;
-    walk(dir, std::string(), configNames, under);
+    walk(dir, std::string(), configNames, under, &passed);
+    if (!passed.empty())
+        out.notes.push_back("not looked into - a junction or a link to another folder (one into its own parent never ends), or too deep: " +
+                            joinedList(passed) + "; link such a folder in CCS (a linked resource) to have its files built");
     std::vector<std::pair<std::string, std::string> > candidates;   // relative, absolute
     for (size_t i = 0; i < under.size(); ++i) candidates.push_back(std::make_pair(under[i], path::join(dir, under[i])));
     for (size_t i = 0; i < linkedFiles.size(); ++i) candidates.push_back(linkedFiles[i]);
+    UniqueList notBuilt(out.notBuilt), headers(out.headers);
+    std::vector<UniqueList> sources, commands;
+    for (size_t c = 0; c < out.configs.size(); ++c) {
+        sources.push_back(UniqueList(out.configs[c].sources));
+        commands.push_back(UniqueList(out.configs[c].link.cmdFiles));
+    }
+    std::vector<std::string> rtsc;
     for (size_t i = 0; i < candidates.size(); ++i) {
         Kind kind = kindOf(candidates[i].first);
         if (kind == NotBuilt) {
             // a linked resource is known by its name in the project (exclusions name it so) and lies elsewhere
-            addUnique(out.notBuilt, candidates[i].first);
+            notBuilt.add(candidates[i].first);
             if (i >= under.size()) out.places[candidates[i].first] = candidates[i].second;
             continue;
         }
         // A header of the folder's own is listed to be opened; one linked from elsewhere is reached by #include.
-        if (kind == Header) { if (i < under.size()) addUnique(out.headers, candidates[i].first); continue; }
+        if (kind == Header) { if (i < under.size()) headers.add(candidates[i].first); continue; }
+        // an RTSC configuration (app.cfg): XDCtools makes a linker command file and compiler options of it in CCS's
+        // build, and GRIDE does not run XDCtools - said, where it was passed over in silence
+        if (kind == Other && endsWith(candidates[i].first, ".cfg")) {
+            bool built = false;
+            for (size_t c = 0; c < out.configs.size(); ++c) if (!leftOut(candidates[i].first, out.configs[c])) built = true;
+            if (built) rtsc.push_back(candidates[i].first);
+        }
         if (kind == Other) continue;
         for (size_t c = 0; c < out.configs.size(); ++c) {
-            Config& config = out.configs[c];
-            if (excludedBy(candidates[i].first, config.excluded)) continue;
-            if (kind == Command) addUnique(config.link.cmdFiles, candidates[i].second);
-            else addUnique(config.sources, candidates[i].second);
+            if (leftOut(candidates[i].first, out.configs[c])) continue;
+            if (kind == Command) commands[c].add(candidates[i].second);
+            else sources[c].add(candidates[i].second);
         }
     }
+    if (!rtsc.empty())
+        out.notes.push_back(joinedList(rtsc) + (rtsc.size() == 1 ? " is an RTSC configuration" : " are RTSC configurations") +
+                            ", and GRIDE does not run XDCtools: the linker command file and compiler options CCS's build makes of " +
+                            (rtsc.size() == 1 ? "it" : "them") + " (configPkg's linker.cmd, compiler.opt) are missing - SYS/BIOS and the "
+                            "other RTSC packages are not linked");
     // A library or an object lying in the project is linked, as CCS hands every one to its linker: none was, and a project
     // whose code was in its own libraries stopped at lnk6x with their names unresolved (2026-12-16). In the order of the
     // makefile CCS 7.4 generates (read off its link line): the objects, then the .lib files - each kind the folder's own
@@ -777,7 +1044,7 @@ bool read(const std::string& where, Reading& out, std::string& error, const Work
                     if ((ext == "obj" || ext == "o" ? 0 : ext == "lib" ? 1 : 2) != kind) continue;
                     std::map<std::string, std::string>::const_iterator place = out.places.find(name);
                     if ((place != out.places.end() ? 2 : name.find('/') != std::string::npos ? 1 : 0) != where) continue;
-                    if (excludedBy(name, config.excluded)) continue;
+                    if (leftOut(name, config)) continue;
                     bool named = false;
                     for (size_t l = 0; l < config.link.libraries.size(); ++l)
                         if (path::lower(path::filename(config.link.libraries[l])) == path::lower(path::filename(name))) named = true;
@@ -820,7 +1087,7 @@ std::string sourceReport(const Reading& reading) {
         if (!linkable(name)) { notBuilt.push_back(name); continue; }
         std::vector<std::string> without;
         for (size_t c = 0; c < reading.configs.size(); ++c)
-            if (excludedBy(name, reading.configs[c].excluded)) without.push_back(reading.configs[c].name);
+            if (leftOut(name, reading.configs[c])) without.push_back(reading.configs[c].name);
         if (without.empty()) linkedHere.push_back(name);
         else if (without.size() < reading.configs.size()) linkedHere.push_back(name + " (not in " + joinedList(without) + ")");
     }
@@ -842,6 +1109,7 @@ std::string mappingText(const Reading& reading, Configuration which) {
             text += (it == reading.userNames.begin() ? " ${" : ", ${") + it->first + "} = " + it->second;
         text += "\n";
     }
+    for (size_t i = 0; i < reading.readOn.size(); ++i) text += "read on: " + reading.readOn[i] + "\n";
     if (!config) return text + "no " + configName(which) + " configuration\n";
     if (config->isLibrary)
         text += "\n" + config->name + " builds a library, " + config->libraryName + ": GRIDE compiles and assembles its sources and archives the\n"

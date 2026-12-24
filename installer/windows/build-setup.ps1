@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.46",
+    [string]$Version = "1.10.47",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",
@@ -336,6 +336,7 @@ foreach ($t in $MsiSchema.Keys) { foreach ($row in (Get-ValidationRows $t)) { Ro
 $props = [ordered]@{
     ProductCode = $productCode; ProductName = $productName; ProductVersion = $Version; Manufacturer = $manufacturer
     UpgradeCode = $upgradeCode; ProductLanguage = "1033"; ALLUSERS = "2"; ARPNOMODIFY = "1"; ARPCONTACT = $manufacturer; ARPCOMMENTS = $description
+    ARPPRODUCTICON = "GRIDE.ico"                # Apps / Programs and Features show GRIDE's icon (Setup 1.10.47)
     IDE = "Black"
     SecureCustomProperties = "NETFRAMEWORK48;NEWERPRODUCTFOUND;PREVIOUSVERSIONSINSTALLED;IDE"
 }
@@ -378,7 +379,7 @@ foreach ($ide in $ides) {
     Row "RemoveFile" @("RF_MenuDir_$f", "C_Shortcut_$f", $null, "MENUDIR", 2)
     $exe = "$($ide.Folder)/GRIDE.exe"
     if (-not $fileKeyOf.ContainsKey($exe)) { throw "the stage has no $exe" }
-    Row "Shortcut" @("S_$f", "MENUDIR", (Get-ShortName "MENUDIR" $ide.Shortcut), "C_Shortcut_$f", "[#$($fileKeyOf[$exe])]", $null, "GRIDE, the IDE with its own toolchain", $null, $null, $null, 1, (Get-DirKey $ide.Folder))
+    Row "Shortcut" @("S_$f", "MENUDIR", (Get-ShortName "MENUDIR" $ide.Shortcut), "C_Shortcut_$f", "[#$($fileKeyOf[$exe])]", $null, "GRIDE, the IDE with its own toolchain", $null, "GRIDE.ico", 0, 1, (Get-DirKey $ide.Folder))
 }
 
 # The examples' folders, Documents\GRIDE\Examples and below. Each one with files has its component's key path: a value
@@ -432,6 +433,16 @@ foreach ($r in @(@("CostInitialize", $null, 800), @("CostFinalize", $null, 1000)
         @("InstallFinalize", $null, 6600))) { Row "AdvtExecuteSequence" $r }
 if (-not $NoUi) { Add-SetupUi $productName }
 
+# GRIDE's icon (Setup 1.10.47), common\gride.ico: the Start menu's shortcut and Apps' entry take it from the Icon table
+$iconFile = [string](Join-Path $root "common\gride.ico")    # a plain string: COM's SetStream refuses Join-Path's wrapped one
+if (-not (Test-Path $iconFile)) { throw "GRIDE's icon is not there: $iconFile" }
+$iv = Invoke-Msi $db "OpenView" @("INSERT INTO ``Icon`` (``Name``, ``Data``) VALUES (?, ?)")
+$irec = Invoke-Msi $inst "CreateRecord" @(2)
+Set-MsiProp $irec "StringData" @(1, "GRIDE.ico")
+Invoke-Msi $irec "SetStream" @(2, $iconFile) | Out-Null
+Invoke-Msi $iv "Execute" @($irec) | Out-Null
+Invoke-Msi $iv "Close" @() | Out-Null
+
 $v = Invoke-Msi $db "OpenView" @("INSERT INTO ``_Streams`` (``Name``, ``Data``) VALUES (?, ?)")
 $rec = Invoke-Msi $inst "CreateRecord" @(2)
 Set-MsiProp $rec "StringData" @(1, $cabName)
@@ -448,7 +459,7 @@ foreach ($pair in @(@(1, 1252), @(2, "Installation Database"), @(3, $productName
 }
 Invoke-Msi $si "Persist" @() | Out-Null
 Invoke-Msi $db "Commit" @() | Out-Null
-$db = $null; $si = $null; $v = $null; $rec = $null
+$db = $null; $si = $null; $v = $null; $rec = $null; $iv = $null; $irec = $null    # the icon's view and record hold the database open too
 [GC]::Collect(); [GC]::WaitForPendingFinalizers()
 
 Say "[5/5] Read back"

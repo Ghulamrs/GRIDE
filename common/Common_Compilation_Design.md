@@ -252,6 +252,11 @@ ratified as it stands, and only the `.pro` is made common.
   in that order, and the log of each project is the same text as when the project is built alone (D14).
 - The `.grws` reader stays in Black for now and moves into the block with the CCS and Visual Studio readers
   (step 8), so that `gride-plan.exe` can plan a workspace as well.
+- **Projects that use projects** (compile 1.22, Setup 1.10.47's workspace design): what a project uses - other
+  projects by `"references"`, what a library gives its users by `"exports"`, libraries kept as files by `"prebuilt"` -
+  is in its `.pro`, so a project builds the same alone and in any workspace; the `.grws` stays the list. The block
+  reads a `.grws`'s list for `gride-plan` (`workspaceProjects`) and gives the build order (`Workspace::graph`); Black
+  keeps its own reader, and `dependsOn` still orders and links nothing.
 
 ## 4. Choosing the tools of a project
 
@@ -803,6 +808,15 @@ failing on `as`; in Grey, the stamp that misses the Compiler Options, `$(AsmFlag
 first linker command file, `.c++` and `.C`, a Linux or macOS target lost on save; in White, no `-arch` on host
 compiles, one program file for Debug and Release, leaf-name object clashes, a CCS project's sources taken as the
 union of its configurations.
+
+**compile 1.22** (2026-12-23, Setup 1.10.47's workspace design, steps B1 to B6): a project's references, exports and
+prebuilt libraries are read from its `.pro`; a library project is written on Windows by `link /LIB`; `Workspace::graph`
+and `gride-plan`'s `-references`, `-order` and `.grws` build a project and all it reaches, dependencies first. Checked
+by compile-tests (867 checks, every linking case for `x86_64-windows` and `tms6747`) and by the design's example
+built by `gride-plan Signal.grws -build` for both targets: the program run on Windows and in sim6747 prints the same
+line; a second build is up to date; a library's source touched rebuilds that library and relinks the program alone. What
+differs from the study: a referenced library's file that is not there, a prebuilt file that is not there, and a
+file of the old `"libraries"` that is not there are said - the last was given to the linker in silence.
 
 ## 11. The decisions, as taken
 

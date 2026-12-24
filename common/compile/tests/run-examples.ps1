@@ -11,6 +11,10 @@
 # built and run once more; if that fails the same way its row says "blocked (antivirus?)", not a wrong output (the
 # full-scale audit of 2026-12-16, C27). -SelfTest proves it on c-bank's Debug build for Windows, its program locked
 # against execution.
+#
+# A folder with a workspace (.grws, compile 1.22) is one example: its projects are not built one by one, the copy of
+# the whole folder is built by gride-plan <x.grws> -build, and the program it ends with is run; the line it prints is
+# checked against the line in $expected.
 param(
     [Parameter(Mandatory = $true)][string]$Tools,
     [string]$Examples = (Join-Path $env:TEMP "gcensus\examples\projects"),
@@ -27,6 +31,8 @@ $Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })      #
 $plan = Join-Path $PSScriptRoot "..\x64\Release\gride-plan.exe"
 $sim = Join-Path $Tools "sim6747.exe"
 if (-not (Test-Path $plan)) { throw "gride-plan.exe is not built: $plan" }
+# what a workspace's program prints, the same on both targets and in both configurations
+$expected = @{ "ws-signal" = "ws-signal: 5 libraries and 1 prebuilt, checksum 16331" }
 if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
 New-Item -ItemType Directory $Work | Out-Null
 
@@ -72,6 +78,9 @@ if ($SelfTest) { $Only = @("c-bank") }
 
 $rows = @()
 $pros = Get-ChildItem $Examples -Recurse -Filter *.pro | Where-Object { $_.FullName -notmatch '\\(obj|out|build)\\' } | Sort-Object FullName
+# a workspace stands for the projects in and under its folder
+$grws = @(Get-ChildItem $Examples -Recurse -Filter *.grws | Where-Object { $_.FullName -notmatch '\\(obj|out|build)\\' })
+$pros = @($pros | Where-Object { $p = $_.FullName; -not ($grws | Where-Object { $p.StartsWith($_.DirectoryName + "\") }) }) + $grws | Sort-Object FullName
 foreach ($pro in $pros) {
     $json = Get-Content $pro.FullName -Raw | ConvertFrom-Json
     $rel = $pro.DirectoryName.Substring($Examples.Length).TrimStart('\')
@@ -94,11 +103,13 @@ foreach ($pro in $pros) {
             $file = Join-Path $copy $pro.Name
             if ($Patterns) {
                 $tests = Join-Path $PSScriptRoot "..\x64\Release\compile-tests.exe"
-                & $tests rewrite $file (Join-Path $Tools "toolchain.json") | Out-Null
+                $rewrite = if ($pro.Extension -eq ".grws") { Get-ChildItem $copy -Recurse -Filter *.pro | ForEach-Object FullName } else { @($file) }
+                foreach ($r in $rewrite) { & $tests rewrite $r (Join-Path $Tools "toolchain.json") | Out-Null }
             }
             $log = & $plan $file -config $config -target $target -tools $Tools -no-settings -rebuild -build 2>&1
             $built = $LASTEXITCODE
-            $programLine = & $plan $file -config $config -target $target -tools $Tools -no-settings -steps | Where-Object { $_ -like "program`t*" }
+            # a workspace names each project's file; the program is the last that is no library
+            $programLine = & $plan $file -config $config -target $target -tools $Tools -no-settings -steps | Where-Object { $_ -like "program`t*" -and $_ -notlike "*.lib" } | Select-Object -Last 1
             $program = if ($programLine) { ($programLine -split "`t")[1] } else { "" }
             $row = [ordered]@{ Case = $case; Build = $(if ($built -eq 0) { "built" } else { "FAILED" }); Run = ""; Black = "" }
             if ($built -eq 0 -and $program -and -not (Test-Path $program)) {
@@ -110,6 +121,9 @@ foreach ($pro in $pros) {
             if ($built -eq 0 -and $program -and (Test-Path $program)) {
                 $mine = Run-Guarded $program $copy $arguments { & $plan $file -config $config -target $target -tools $Tools -no-settings -build 2>&1 }
                 $row.Run = $(if ($mine.Code -eq -997) { $mine.Text } else { "exit " + $mine.Code })
+                if ($mine.Code -ne -997 -and $expected.ContainsKey($id)) {
+                    $row.Run += $(if ($mine.Text.Trim() -eq $expected[$id]) { ", the line expected" } else { ", OUTPUT DIFFERS from the line expected: " + $mine.Text.Trim() })
+                }
                 $theirs = Join-Path (Join-Path $Black $case) ($pro.Directory.Name + $program.Substring($copy.Length))
                 # a program that was blocked said nothing to compare: its row is "blocked", never "OUTPUT DIFFERS"
                 if ($mine.Code -eq -997) { $row.Black = "(not compared: blocked)" }
@@ -138,3 +152,5 @@ $rows | Format-Table Case, Build, Run, Black -AutoSize | Out-String -Width 250
     @($rows | Where-Object Black -eq "same output").Count, @($rows | Where-Object Black -like "OUTPUT*").Count, @($rows | Where-Object Black -like "(Black*").Count
 $blocked = @($rows | Where-Object { $_.Run -like "blocked*" }).Count
 if ($blocked) { "$blocked program(s) blocked (antivirus?) - not a wrong output; run them again" }
+$lines = @($rows | Where-Object { $_.Run -like "*, the line expected" -or $_.Run -like "*, OUTPUT DIFFERS from the line expected*" })
+if ($lines.Count) { "{0} printed line(s) checked: {1} as expected, {2} that differ" -f $lines.Count, @($lines | Where-Object Run -like "*, the line expected").Count, @($lines | Where-Object Run -like "*OUTPUT DIFFERS from the line*").Count }

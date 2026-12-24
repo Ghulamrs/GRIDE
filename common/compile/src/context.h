@@ -70,6 +70,52 @@ private:
 
 Plan makePlan(const WorkspaceData &w, const Request &r);
 
+// ---- a project's place in a build (1.22): its names, and what its build writes ----
+// Taken out of the planner's head, so that the graph says of a project what its plan will: the folder and file names
+// are the planner's, for every caller.
+
+// the names a project's lists may use as $(NAME): its own "paths", the settings' "paths", then GRIDE's
+Named projectNames(const Context &cx, const Project &p, const std::string &workspaceFolder, const std::string &configName, const TargetDef &t);
+// an entry with its $(NAME)s and %NAME%s filled in; a name not among `names` stays as written and is put in `unknown`
+std::string fillNames(const Context &cx, const Named &names, const std::string &entry, Words *unknown);
+
+struct ProjectOutput {
+    std::string configName, config;   // as asked ("Release-small"), and its kind ("Release")
+    Configuration configuration;      // the .pro's stored one of that name, for the target
+    std::string outDir, objDir;
+    std::string programName;          // the "target", else the configuration's outputName, else the project's name
+    std::string file;                 // what the build writes, the program or the library, as the planner names it
+    bool builds;                      // its "targets" and "arch" let it build for the target
+    bool archived;                    // a library project, and the target's toolchain has an archiver
+    bool refused;                     // a "target" that names a library where no archive is made
+    bool writes;                      // a build of it makes `file`: it builds, is not refused, is no library whose objects
+                                      // are kept, and the target is neither one whose assembly is all that is written nor
+                                      // the emulated one for a project that says emulateOnly
+    ProjectOutput() : builds(true), archived(false), refused(false), writes(false) {}
+};
+ProjectOutput projectOutput(const Context &cx, const Project &p, const std::string &configuration, const TargetDef &t,
+                            const std::string &workspaceFolder);
+
+// ---- the graph of references (1.22, graph.cpp) ----
+// a project read as the planner reads it: a .pjt with GRIDE's changes as given (`edits`), else from the file beside it -
+// one there that cannot be taken is said in `unread`, and CCS's own values stand; false, with `why`, where it cannot be read
+bool readForPlan(const Context &cx, const std::string &file, const std::string &edits, Project &p, std::string &why, std::string *unread);
+
+struct GraphNode {
+    Project project;
+    ProjectOutput output;
+    std::vector<int> uses;            // the node of each of its references, in the order written; -1: not there, or unread
+};
+
+// the graph as Workspace::graph gives it, with each project as read at the same place of `nodes` as in graph.order
+struct ReadGraph {
+    Graph graph;
+    std::vector<GraphNode> nodes;
+};
+ReadGraph readGraph(const WorkspaceData &w, const Words &roots, const Request &common);
+// workspaceProjects on a machine of the caller's (the tests')
+bool workspaceProjectsFrom(FileSystem &fs, const std::string &grws, Words &projects, std::string &active, Words &skipped, std::string &problem);
+
 // **The definitions the block carries** (1.20; the user: "any few character changed, whole file got scratched"):
 // toolchain.json or compatibility.json as it was when the block was built, in the program itself; "" where the
 // program holds none. It stands for a file beside the program that is not there or does not read (host.cpp).

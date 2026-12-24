@@ -23,7 +23,9 @@ namespace Gride { namespace UI {
     // the workspace a build or a run takes: the open one; with none open, the C, C++ or Shalimar file
     // in the editor as a one-file program of its own - built beside it (obj\<Config>\Win, out\<Config>\Win),
     // never written as a .pro, with the installation's Compiler Options (Tools > Options) as they are now,
-    // as White builds a file with no project
+    // as White builds a file with no project - and the Compiler box's word as it is now (1.10.47: it was never given
+    // one, and the project was kept, so a compiler chosen after the first build was not seen): cpp11 chosen compiles
+    // a .c as C++ (-xc++), as a project naming cpp11 does
     Workspace^ MainForm::BuildSpace()
     {
         if (workspace != nullptr) return workspace;
@@ -32,6 +34,7 @@ namespace Gride { namespace UI {
         if (lone != nullptr && lone->StartupProject != nullptr && lone->StartupProject->ContainsFile(d->FilePath))
         {
             lone->StartupProject->Options->CopyFrom(settings->CompilerOptions);
+            lone->StartupProject->Toolchain = loneCompiler;
             return lone;
         }
         GrideProject^ p = gcnew GrideProject();
@@ -40,6 +43,7 @@ namespace Gride { namespace UI {
         p->Lang = d->Lang;
         p->AddNamedFile(d->FilePath, "src");
         p->Options->CopyFrom(settings->CompilerOptions);
+        p->Toolchain = loneCompiler;
         p->IsReadOnly = true;       // nothing of it is saved
         lone = Workspace::ForSingleProject(p);
         return lone;
@@ -136,7 +140,12 @@ namespace Gride { namespace UI {
         if (w != nullptr)
         {
             for each (String^ err in w->LoadErrors) output->Append("Tools", "Workspace: " + err);
-            if (w->LoadErrors->Count > 0) bottomArea->ShowPane(output);
+            // a project the list did not name that one of its projects references, taken in (1.10.47)
+            for each (String^ note in w->LoadNotes) output->Append("Tools", "Workspace: " + note);
+            if (w->LoadErrors->Count > 0 || w->LoadNotes->Count > 0) bottomArea->ShowPane(output);
+            // **a project file that is not there** (4.9): asked, as the Welcome view asks of a missing recent project
+            for each (MissingProject^ m in gcnew List<MissingProject^>(w->Missing))
+                if (m->NotThere) AskMissing(m);
             for each (EditorDocument^ d in docs->Documents)
                 if (!d->IsUntitled) d->Project = w->FindProjectForFile(d->FilePath);
             // share the saved breakpoints with open editors
@@ -259,6 +268,7 @@ namespace Gride { namespace UI {
 
     void MainForm::OnExplorerSelection(Object^ sender, EventArgs^ e)
     {
+        RefreshCompilerBox();       // the Compiler box is the selected project's
         NodeInfo^ n = explorer->Selected;
         if (n == nullptr) return;
         switch (n->Kind)
@@ -990,8 +1000,11 @@ namespace Gride { namespace UI {
     {
         GrideProject^ p = ContextProject();
         if (p == nullptr) return;
-        if (MessageBox::Show(this, "Remove project '" + p->Name + "' from the workspace?\n(Its files stay on disk.)", "GRIDE",
-                             MessageBoxButtons::OKCancel, MessageBoxIcon::Question) != WF::DialogResult::OK) return;
+        // other projects use it (4.9): "filters and report use window. Remove it and their references to it?"
+        List<GrideProject^>^ users = workspace->Graph()->UsersOf(p);
+        String^ question = users->Count == 0 ? "Remove project '" + p->Name + "' from the workspace?\n(Its files stay on disk.)"
+                         : ProjectGraph::NamesAnd(users) + (users->Count == 1 ? " uses " : " use ") + p->Name + ". Remove it and their references to it?";
+        if (MessageBox::Show(this, question, "GRIDE", MessageBoxButtons::OKCancel, MessageBoxIcon::Question) != WF::DialogResult::OK) return;
         for each (EditorDocument^ d in gcnew List<EditorDocument^>(docs->Documents))
             if (d->Project == p && !docs->Close(d)) return;
         workspace->RemoveProject(p);
@@ -1012,23 +1025,156 @@ namespace Gride { namespace UI {
     void MainForm::ProjectDependencies()
     {
         DependenciesDialog^ dlg = gcnew DependenciesDialog(workspace, ContextProject());
-        if (dlg->ShowDialog(this) == WF::DialogResult::OK) RefreshProjectViews();
+        if (dlg->ShowDialog(this) != WF::DialogResult::OK) return;
+        SaveWorkspace();
+        RefreshProjectViews();
+    }
+
+    // "This project of the workspace is no longer there: ... Remove it from the workspace?" Yes: the entry dropped and
+    // the references to it taken out of the projects that had them, which are named in Output; No: kept as read, the
+    // tree shows it in grey. True where it was dropped.
+    bool MainForm::AskMissing(MissingProject^ m)
+    {
+        Workspace^ w = workspace;
+        if (w == nullptr || m == nullptr) return false;
+        if (MessageBox::Show(this, Workspace::MissingQuestion(m), "GRIDE", MessageBoxButtons::YesNo, MessageBoxIcon::Question) != WF::DialogResult::Yes) return false;
+        List<GrideProject^>^ changed = w->DropMissing(m);
+        output->Append("Tools", "Workspace: " + m->Name + " removed" + (changed->Count > 0 ? " - its references taken out of " + ProjectGraph::NamesAnd(changed) : String::Empty));
+        SaveWorkspace();
+        return true;
+    }
+
+    void MainForm::OnExplorerMissing(Object^ sender, EventArgs^ e) { ProjectRemoveMissing(); }
+
+    void MainForm::ProjectRemoveMissing()
+    {
+        NodeInfo^ n = explorer->Selected;
+        if (n == nullptr || n->Kind != NodeKind::MissingProject || n->Missing == nullptr) return;
+        if (AskMissing(n->Missing)) RefreshProjectViews();
+    }
+
+    // the names a prebuilt library's files may use, for the tree: as the active configuration's build would know them
+    NamedPaths^ MainForm::PrebuiltNames(GrideProject^ p)
+    {
+        Workspace^ w = BuildSpace();
+        return engine->NamesFor(p, CurrentConfig(), CurrentTarget(), w == nullptr ? p->ProjectDir : w->Directory);
+    }
+
+    // **Prebuilt libraries** (4.6, 4.9): Project > Add Prebuilt Library, and a prebuilt library's Edit and Remove in
+    // the tree - the .pro written at OK
+    void MainForm::ProjectAddPrebuilt()
+    {
+        GrideProject^ p = ContextProject();
+        if (p != nullptr && CanAddPrebuilt()) ShowPrebuiltDialog(p, nullptr);
+    }
+
+    void MainForm::ProjectEditPrebuilt()
+    {
+        NodeInfo^ n = explorer->Selected;
+        if (n != nullptr && n->Kind == NodeKind::Prebuilt && HasSelectedPrebuilt()) ShowPrebuiltDialog(n->Project, n->Prebuilt);
+    }
+
+    void MainForm::OnExplorerPrebuilt(Object^ sender, EventArgs^ e) { ProjectEditPrebuilt(); }
+
+    void MainForm::ShowPrebuiltDialog(GrideProject^ p, PrebuiltLibrary^ b)
+    {
+        Workspace^ w = BuildSpace();
+        String^ dir = w == nullptr ? p->ProjectDir : w->Directory;
+        PrebuiltLibraryDialog^ dlg = gcnew PrebuiltLibraryDialog(p, b, dir, engine->NamedFolders(p, CurrentConfig(), CurrentTarget(), dir), PrebuiltNames(p));
+        if (dlg->ShowDialog(this) != WF::DialogResult::OK || dlg->Result == nullptr) return;
+        int at = b == nullptr ? -1 : p->Prebuilt->IndexOf(b);
+        if (at >= 0) p->Prebuilt[at] = dlg->Result;
+        else p->Prebuilt->Add(dlg->Result);
+        p->IsDirty = true;
+        SaveWorkspace();
+        RefreshProjectViews();
+    }
+
+    void MainForm::ProjectRemovePrebuilt()
+    {
+        NodeInfo^ n = explorer->Selected;
+        if (n == nullptr || n->Kind != NodeKind::Prebuilt || !HasSelectedPrebuilt()) return;
+        if (MessageBox::Show(this, "Remove the prebuilt library '" + n->Prebuilt->Name + "' from " + n->Project->Name + "?\n(Its files stay on disk.)", "GRIDE",
+                             MessageBoxButtons::OKCancel, MessageBoxIcon::Question) != WF::DialogResult::OK) return;
+        n->Project->Prebuilt->Remove(n->Prebuilt);
+        n->Project->IsDirty = true;
+        SaveWorkspace();
+        RefreshProjectViews();
+    }
+
+    // **A reference in the tree** (4.9): Go to Project; Link / Build Order Only; Remove Reference - the project that holds
+    // it is written at once, as the Dependencies dialog writes it
+    void MainForm::ProjectGoToReference()
+    {
+        NodeInfo^ n = SelectedReference();
+        if (n != nullptr && n->Used != nullptr) explorer->RevealProject(n->Used);
+    }
+
+    void MainForm::ProjectReferenceLink() { SetReferenceLink(true); }
+    void MainForm::ProjectReferenceOrderOnly() { SetReferenceLink(false); }
+
+    void MainForm::SetReferenceLink(bool link)
+    {
+        NodeInfo^ n = SelectedReference();
+        if (n == nullptr || !CanLinkReference()) return;
+        GrideProject^ p = n->Project;
+        if (n->Reference != nullptr) n->Reference->Link = link;
+        else if (n->Used != nullptr)
+        {
+            // a dependsOn name becomes a reference
+            for (int i = p->DependsOn->Count - 1; i >= 0; i--)
+                if (String::Compare(p->DependsOn[i], n->Used->Name, true) == 0) p->DependsOn->RemoveAt(i);
+            p->References->Add(gcnew ProjectReference(ProjectGraph::RelativePath(p, n->Used), link));
+        }
+        p->IsDirty = true;
+        SaveWorkspace();
+        RefreshProjectViews();
+    }
+
+    void MainForm::ProjectRemoveReference()
+    {
+        NodeInfo^ n = SelectedReference();
+        if (n == nullptr) return;
+        GrideProject^ p = n->Project;
+        if (n->Reference != nullptr) p->References->Remove(n->Reference);
+        else if (n->Used != nullptr)
+            for (int i = p->DependsOn->Count - 1; i >= 0; i--)
+                if (String::Compare(p->DependsOn[i], n->Used->Name, true) == 0) p->DependsOn->RemoveAt(i);
+        p->IsDirty = true;
+        // a project Black does not write keeps its order in the workspace's entry
+        if (p->IsImported) workspace->IsDirty = true;
+        SaveWorkspace();
+        RefreshProjectViews();
     }
 
     void MainForm::ProjectBuildOrder()
     {
+        TextDialog^ dlg = gcnew TextDialog("Build Order", BuildOrderText(workspace));
+        dlg->ShowDialog(this);
+    }
+
+    // **Build Order** (4.9): the order with each project's kind and level - "1.  fir  (library)" - and what it uses; a
+    // ring is shown as the error it is
+    String^ MainForm::BuildOrderText(Workspace^ w)
+    {
         StringBuilder^ sb = gcnew StringBuilder();
-        sb->AppendLine("Projects are built in this order (dependencies first):");
+        ProjectGraph^ g = w->Graph();
+        String^ config = w->ActiveConfig;
+        List<String^>^ rings = g->Rings();
+        for each (String^ r in rings) sb->AppendLine("error: " + r + " - none of these is built");
+        if (rings->Count > 0) sb->AppendLine();
+        sb->AppendLine("Projects are built in this order (what each uses first):");
         sb->AppendLine();
         int i = 1;
-        for each (GrideProject^ p in workspace->BuildOrder())
+        for each (GrideProject^ p in g->Order())
         {
-            sb->AppendFormat("{0,3}. {1}", i++, p->Name);
-            if (p->DependsOn->Count > 0) sb->Append("    (depends on " + String::Join(", ", p->DependsOn) + ")");
+            sb->AppendFormat("{0,3}.  {1}  ({2})    level {3}", i++, p->Name, ProjectGraph::KindWord(p, config), g->LevelOf(p));
+            List<String^>^ uses = gcnew List<String^>();
+            for each (ProjectUse^ u in g->UsesOf(p)) uses->Add(u->Project->Name + (ProjectGraph::UseWord(u, config) == "library" ? String::Empty : " - build order only"));
+            if (uses->Count > 0) sb->Append("    uses " + String::Join(", ", uses));
             sb->AppendLine();
         }
-        TextDialog^ dlg = gcnew TextDialog("Build Order", sb->ToString());
-        dlg->ShowDialog(this);
+        return sb->ToString();
     }
 
     void MainForm::ProjectRefreshCcs()
@@ -1047,9 +1193,10 @@ namespace Gride { namespace UI {
                 {
                     again = VsProjectReader::Read(p->FilePath, p->Vs == nullptr ? nullptr : p->Vs->SolutionPath);
                     again->Vs->SolutionFolder = p->Vs == nullptr ? String::Empty : p->Vs->SolutionFolder;
-                    again->DependsOn->AddRange(p->DependsOn);
                 }
                 else again = CcsProjectReader::Read(p->ProjectDir, settings->Env->CcsCompilerRoot());
+                // its order before other projects is the workspace's (its entry's "dependsOn"), not in its files
+                for each (String^ n in p->DependsOn) if (!again->DependsOn->Contains(n)) again->DependsOn->Add(n);
                 // what GRIDE keeps for it (the workspace's entry) is not in the files read again
                 again->Toolchain = p->Toolchain;
                 for each (KeyValuePair<String^, String^> kv in p->FolderToolchains) again->FolderToolchains[kv.Key] = kv.Value;

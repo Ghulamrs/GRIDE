@@ -4,7 +4,8 @@
 //    NewItemDialog             Project > Add New Item
 //    ProjectPropertiesDialog   Project > Properties (per Config|Target)
 //    ConfigurationManagerDialog Build > Configuration Manager
-//    DependenciesDialog        Project > Project Dependencies
+//    DependenciesDialog        Project > Project Dependencies (who uses whom, linked or build order only; 1.10.47)
+//    PrebuiltLibraryDialog     Project > Add Prebuilt Library, a prebuilt library's Edit (1.10.47)
 //    BatchBuildDialog          Build > Batch Build
 // =============================================================================
 #pragma once
@@ -409,6 +410,8 @@ namespace Gride { namespace UI {
             for each (BuildConfiguration^ c in p->Configurations) clones->Add(c->Clone());
             // the project as it would be written now, to tell at OK whether anything was changed (2026-12-16, the audit's I1)
             before = p->IsReadOnly ? nullptr : JsonWriter::Write(p->ToJson());
+            // a .pro's kind and a library's exports (1.10.47): rows of the Configuration page, kept here until OK
+            kindEdit = ProjectGraph::TakesReferences(p) ? gcnew ProjectKindEdit(p) : nullptr;
 
             FlowLayoutPanel^ top = gcnew FlowLayoutPanel();
             top->Dock = DockStyle::Top;
@@ -531,6 +534,8 @@ namespace Gride { namespace UI {
             grid->Dock = DockStyle::Fill;
             grid->ToolbarVisible = false;
             grid->PropertySort = WF::PropertySort::Categorized;
+            // the kind changed: a library's exports row shown, or no longer
+            grid->PropertyValueChanged += gcnew PropertyValueChangedEventHandler(this, &ProjectPropertiesDialog::OnGridValueChanged);
             // the configuration's values, and the Compiler Options of the project (read-only for a CCS project, as in White)
             pages = gcnew TabControl();
             pages->Dock = DockStyle::Fill;
@@ -629,6 +634,7 @@ namespace Gride { namespace UI {
                 bool sameDeps = deps->Count == project->DependsOn->Count;
                 for each (String^ d in deps) if (!project->DependsOn->Contains(d)) sameDeps = false;
                 if (!sameDeps) { project->DependsOn->Clear(); project->DependsOn->AddRange(deps); }
+                if (kindEdit != nullptr) kindEdit->Apply(project);
                 optionsEditor->Commit();
             }
             // the compiler words, the arguments and emulateOnly: a .pro's own, an imported project's kept in
@@ -679,6 +685,7 @@ namespace Gride { namespace UI {
         DataGridView^ folderGrid;
         CheckedListBox^ targetsList;
         CheckedListBox^ depsList;
+        ProjectKindEdit^ kindEdit;         // a .pro's: its kind and a library's exports, as the grid has them
         PropertyGrid^ grid;
         TabControl^ pages;
         CompilerOptionsEditor^ optionsEditor;
@@ -688,7 +695,9 @@ namespace Gride { namespace UI {
         BuildConfiguration^ libsShown;     // a CCS project's: the configuration whose libraries libsBox shows
         bool allBackToCcs;
 
-        // the compilers as the dialog names them (the definitions' names), and the words behind them
+    public:
+        // the compilers as the dialog names them (the definitions' names), and the words behind them - the toolbar's
+        // Compiler box names them so too (1.10.47)
         static String^ ChoiceFor(CompilerKind t)
         {
             if (t == CompilerKind::Auto) return "auto (by language)";
@@ -716,6 +725,7 @@ namespace Gride { namespace UI {
             return "auto";
         }
 
+    private:
         static Label^ MakeLabel(String^ s)
         {
             Label^ l = gcnew Label();
@@ -736,7 +746,9 @@ namespace Gride { namespace UI {
             if (found == nullptr) { found = gcnew BuildConfiguration(cfg, t); clones->Add(found); made->Add(found); }
             BuildConfiguration^ fromCcs = project->TakesCcsEdits && !made->Contains(found) ? CcsEdits::ConfigOf(project->CcsBase, found->Config) : nullptr;
             if (fromCcs != nullptr) grid->SelectedObject = gcnew CcsConfigurationView(project, found, fromCcs);
-            else grid->SelectedObject = gcnew ConfigurationView(found);
+            else if (kindEdit == nullptr) grid->SelectedObject = gcnew ConfigurationView(found);
+            else if (kindEdit->Kind == ProjectKindChoice::Library) grid->SelectedObject = gcnew LibraryConfigurationView(found, kindEdit);
+            else grid->SelectedObject = gcnew KindConfigurationView(found, kindEdit);
             if (project->TakesCcsEdits)
             {
                 KeepLibrariesShown();
@@ -747,6 +759,10 @@ namespace Gride { namespace UI {
         }
 
         void OnSelectionChanged(Object^ sender, EventArgs^ e) { ShowCurrent(); }
+        void OnGridValueChanged(Object^ sender, PropertyValueChangedEventArgs^ e)
+        {
+            if (e->ChangedItem != nullptr && e->ChangedItem->Label == "Project kind") ShowCurrent();
+        }
 
         static List<String^>^ SplitList(String^ text)
         {
@@ -911,25 +927,60 @@ namespace Gride { namespace UI {
     public ref class DependenciesDialog : public ThemedDialog
     {
     public:
-        DependenciesDialog(Workspace^ w, GrideProject^ selected) : ThemedDialog("Project Dependencies", 480, 420)
+        // **Project Dependencies** (Setup 1.10.47, the workspace design's 4.9): the project in the box at the top; a row
+        // for each other project with a checkbox and three columns - Project, Kind (program / library), Use (linked /
+        // build order only); a library ticked is linked, a program ticked is build order only; "Build order only (do
+        // not link)" changes the selected row. No ring can be made: a tick that would make one is undone at once and
+        // the line under the list says why. The last line says what the build of the project in the box does. OK writes
+        // "references" into every .pro that changed and "dependsOn" for a project Black does not write, in memory.
+        DependenciesDialog(Workspace^ w, GrideProject^ selected) : ThemedDialog("Project Dependencies", 560, 470)
         {
             workspace = w;
-            deps = gcnew Dictionary<String^, List<String^>^>();
-            for each (GrideProject^ p in w->Projects) deps[p->Name] = gcnew List<String^>(p->DependsOn);
+            graph = w->Graph();
+            config = w->ActiveConfig;
             TableLayoutPanel^ grid = MakeGrid(80);
             projectBox = gcnew ComboBox();
             projectBox->DropDownStyle = ComboBoxStyle::DropDownList;
             for each (GrideProject^ p in w->Projects) projectBox->Items->Add(p->Name);
-            AddRow(grid, "Projects", projectBox);
-            list = gcnew CheckedListBox();
+            AddRow(grid, "Project", projectBox);
+            list = gcnew ListView();
             list->Dock = DockStyle::Fill;
-            list->CheckOnClick = true;
+            list->View = WF::View::Details;
+            list->CheckBoxes = true;
+            list->FullRowSelect = true;
+            list->HideSelection = false;
+            list->MultiSelect = false;
+            list->Columns->Add("Project", 220);
+            list->Columns->Add("Kind", 110);
+            list->Columns->Add("Use", 150);
             list->ItemCheck += gcnew ItemCheckEventHandler(this, &DependenciesDialog::OnItemCheck);
+            list->ItemChecked += gcnew ItemCheckedEventHandler(this, &DependenciesDialog::OnItemChecked);
+            list->SelectedIndexChanged += gcnew EventHandler(this, &DependenciesDialog::OnRowSelected);
+            orderOnly = gcnew CheckBox();
+            orderOnly->Text = "Build order only (do not link)";
+            orderOnly->AutoSize = true;
+            orderOnly->Dock = DockStyle::Bottom;
+            orderOnly->Padding = WF::Padding(0, 6, 0, 0);
+            orderOnly->CheckedChanged += gcnew EventHandler(this, &DependenciesDialog::OnOrderOnly);
+            why = gcnew Label();
+            why->AutoSize = false;
+            why->Height = 36;
+            why->Dock = DockStyle::Bottom;
+            why->TextAlign = ContentAlignment::MiddleLeft;
+            why->Tag = "muted";
+            orderLine = gcnew Label();
+            orderLine->AutoSize = false;
+            orderLine->Height = 24;
+            orderLine->Dock = DockStyle::Bottom;
+            orderLine->TextAlign = ContentAlignment::MiddleLeft;
             Panel^ host = gcnew Panel();
             host->Dock = DockStyle::Fill;
             host->Padding = WF::Padding(10);
             host->Controls->Add(list);
-            host->Controls->Add(Heading("Depends on:"));
+            host->Controls->Add(orderOnly);
+            host->Controls->Add(why);
+            host->Controls->Add(orderLine);
+            host->Controls->Add(Heading("Uses (built first):"));
             Controls->Add(host);
             Controls->Add(grid);
             host->BringToFront();
@@ -939,43 +990,432 @@ namespace Gride { namespace UI {
             if (projectBox->SelectedIndex < 0 && projectBox->Items->Count > 0) projectBox->SelectedIndex = 0;
         }
 
+        // the projects whose uses OK changed (written, or to be written with the workspace)
+        property List<GrideProject^>^ Changed;
+
+        // ---- what the rows do, for a harness that never shows the dialog -------------------------------------------
+        property GrideProject^ Current { GrideProject^ get() { return projectBox->SelectedIndex < 0 ? nullptr : workspace->Projects[projectBox->SelectedIndex]; } }
+        property String^ WhyText { String^ get() { return why->Text; } }
+        property String^ OrderText { String^ get() { return orderLine->Text; } }
+        property ListView^ Rows { ListView^ get() { return list; } }
+        property CheckBox^ OrderOnlyBox { CheckBox^ get() { return orderOnly; } }
+        void SelectProject(String^ name) { projectBox->SelectedItem = name; }
+        // ticks or unticks the row of a project, as a click would; false where the tick was refused
+        bool Tick(String^ name, bool on)
+        {
+            ListViewItem^ it = Row(name);
+            if (it == nullptr) return false;
+            if (on)
+            {
+                String^ ring = graph->WouldCycle(Current, RowProject(it));
+                if (ring != nullptr) { why->Text = ring; return false; }
+            }
+            filling = true;
+            it->Checked = on;
+            filling = false;
+            RowChanged(it);
+            return true;
+        }
+        // the row selected and the box under the list set, as a click would
+        void SetOrderOnly(String^ name, bool on)
+        {
+            ListViewItem^ it = Row(name);
+            if (it == nullptr) return;
+            filling = true;
+            it->Selected = true;
+            filling = false;
+            ShowBox(it);
+            orderOnly->Checked = on;
+        }
+        ListViewItem^ Row(String^ name)
+        {
+            for each (ListViewItem^ it in list->Items) if (it->Text == name) return it;
+            return nullptr;
+        }
+        bool Accept() { if (!OnAccept()) return false; DialogResult = WF::DialogResult::OK; return true; }
+
     protected:
         virtual bool OnAccept() override
         {
-            for each (GrideProject^ p in workspace->Projects)
-            {
-                if (p->IsReadOnly) continue;
-                p->DependsOn = deps[p->Name];
-                p->IsDirty = true;
-            }
-            workspace->SaveProjects();
+            Changed = graph->Apply();
+            // only the projects whose uses were changed here are written; every other .pro stays as it is
+            for each (GrideProject^ p in Changed) if (p->IsDirty && !p->IsReadOnly) p->Save();
+            // a project Black does not write keeps its order in the workspace's entry
+            for each (GrideProject^ p in Changed) if (p->IsImported || p->IsReadOnly) workspace->IsDirty = true;
             return true;
         }
 
     private:
         Workspace^ workspace;
-        Dictionary<String^, List<String^>^>^ deps;
+        ProjectGraph^ graph;
+        String^ config;
         ComboBox^ projectBox;
-        CheckedListBox^ list;
+        ListView^ list;
+        CheckBox^ orderOnly;
+        Label^ why;
+        Label^ orderLine;
         bool filling;
+
+        GrideProject^ RowProject(ListViewItem^ it) { return safe_cast<GrideProject^>(it->Tag); }
 
         void OnProjectChanged(Object^ sender, EventArgs^ e)
         {
             filling = true;
             list->Items->Clear();
-            String^ cur = safe_cast<String^>(projectBox->SelectedItem);
+            GrideProject^ cur = Current;
             for each (GrideProject^ p in workspace->Projects)
-                if (p->Name != cur) list->Items->Add(p->Name, deps[cur]->Contains(p->Name));
+            {
+                if (p == cur) continue;
+                ListViewItem^ it = gcnew ListViewItem(p->Name);
+                it->Tag = p;
+                it->SubItems->Add(ProjectGraph::KindWord(p, config));
+                it->SubItems->Add(String::Empty);
+                it->Checked = graph->Use(cur, p) != nullptr;
+                list->Items->Add(it);
+                ShowUse(it);
+            }
+            filling = false;
+            why->Text = String::Empty;
+            ShowOrder();
+            ShowBox(nullptr);
+        }
+
+        // Use: linked / build order only, for a ticked row
+        void ShowUse(ListViewItem^ it)
+        {
+            ProjectUse^ u = graph->Use(Current, RowProject(it));
+            String^ word = u == nullptr ? String::Empty : ProjectGraph::UseWord(u, config) == "library" ? "linked" : "build order only";
+            it->SubItems[2]->Text = word;
+        }
+
+        void ShowOrder()
+        {
+            GrideProject^ cur = Current;
+            orderLine->Text = cur == nullptr ? String::Empty : "Build order: " + ProjectGraph::Names(graph->Order(cur), ", ");
+        }
+
+        // a ring is refused before the tick is made: the tick is undone and the line says why
+        void OnItemCheck(Object^ sender, ItemCheckEventArgs^ e)
+        {
+            if (filling || e->NewValue != CheckState::Checked) return;
+            String^ ring = graph->WouldCycle(Current, RowProject(list->Items[e->Index]));
+            if (ring == nullptr) return;
+            e->NewValue = e->CurrentValue;
+            why->Text = ring;
+        }
+
+        void OnItemChecked(Object^ sender, ItemCheckedEventArgs^ e) { if (!filling) RowChanged(e->Item); }
+
+        void RowChanged(ListViewItem^ item)
+        {
+            GrideProject^ cur = Current, ^other = RowProject(item);
+            bool on = item->Checked;
+            if (on && graph->Use(cur, other) == nullptr)
+            {
+                graph->Set(cur, other, true, ProjectGraph::IsLibrary(other, config));
+                why->Text = String::Empty;
+            }
+            else if (!on) { graph->Set(cur, other, false, false); why->Text = String::Empty; }
+            ShowUse(item);
+            ShowOrder();
+            if (item->Selected) ShowBox(item);
+        }
+
+        // the box speaks for the selected row: a ticked library a .pro references by path may be linked or not
+        void OnRowSelected(Object^ sender, EventArgs^ e)
+        {
+            if (filling) return;
+            ShowBox(list->SelectedItems->Count > 0 ? list->SelectedItems[0] : nullptr);
+        }
+
+        void ShowBox(ListViewItem^ it)
+        {
+            filling = true;
+            ProjectUse^ u = it == nullptr ? nullptr : graph->Use(Current, RowProject(it));
+            orderOnly->Enabled = u != nullptr && !u->ByName && ProjectGraph::IsLibrary(u->Project, config);
+            orderOnly->Checked = u != nullptr && ProjectGraph::UseWord(u, config) != "library";
             filling = false;
         }
 
-        void OnItemCheck(Object^ sender, ItemCheckEventArgs^ e)
+        void OnOrderOnly(Object^ sender, EventArgs^ e)
         {
             if (filling) return;
-            String^ cur = safe_cast<String^>(projectBox->SelectedItem);
-            String^ other = safe_cast<String^>(list->Items[e->Index]);
-            deps[cur]->Remove(other);
-            if (e->NewValue == CheckState::Checked) deps[cur]->Add(other);
+            ListViewItem^ it = nullptr;
+            for each (ListViewItem^ x in list->Items) if (x->Selected) { it = x; break; }
+            if (it == nullptr || !it->Checked) return;
+            graph->Set(Current, RowProject(it), true, !orderOnly->Checked);
+            ShowUse(it);
+        }
+    };
+
+    // -------------------------------------------------------------------------
+    // **Add / Edit Prebuilt Library** (Setup 1.10.47, the workspace design's 4.6 and 4.9): a library already compiled,
+    // one file or a set, with its header folders - Name; Header folders (Add Folder / Remove); four rows of files, each
+    // with Browse - Windows Debug, Windows Release, C6747 Debug, C6747 Release, ';' between files; where only one of
+    // Debug and Release is filled the files serve both. A path under the project's or the workspace's folder is written
+    // relative to the .pro; under GRIDE's lib folder as $(GrideLib)/...; under a folder the user's "paths" name as
+    // $(NAME)/...; else as it is. A file that is not there, or is of the other target's kind, is said under the rows.
+    public ref class PrebuiltLibraryDialog : public ThemedDialog
+    {
+    public:
+        // `editing` null: a new library. `folders`: the names a path may be written with ("GrideLib", a "paths" name) and
+        // the folder each stands for; `names` fills a written path in to look for the file
+        PrebuiltLibraryDialog(GrideProject^ p, PrebuiltLibrary^ editing, String^ workspaceDir, Dictionary<String^, String^>^ folders, NamedPaths^ names)
+            : ThemedDialog(editing == nullptr ? "Add Prebuilt Library" : "Edit Prebuilt Library", 640, 520)
+        {
+            project = p;
+            original = editing;
+            this->workspaceDir = workspaceDir;
+            this->folders = folders != nullptr ? folders : gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+            this->names = names;
+            TableLayoutPanel^ grid = MakeGrid(130);
+            nameBox = gcnew TextBox();
+            AddRow(grid, "Name", nameBox);
+            includeList = gcnew ListBox();
+            includeList->Height = 84;
+            includeList->IntegralHeight = false;
+            Panel^ includeRow = gcnew Panel();
+            includeRow->Height = 88;
+            FlowLayoutPanel^ includeButtons = gcnew FlowLayoutPanel();
+            includeButtons->Dock = DockStyle::Right;
+            includeButtons->FlowDirection = FlowDirection::TopDown;
+            includeButtons->Width = 110;
+            addFolder = gcnew Button();
+            addFolder->Text = "Add Folder...";
+            addFolder->Width = 104;
+            addFolder->Click += gcnew EventHandler(this, &PrebuiltLibraryDialog::OnAddFolder);
+            removeFolder = gcnew Button();
+            removeFolder->Text = "Remove";
+            removeFolder->Width = 104;
+            removeFolder->Click += gcnew EventHandler(this, &PrebuiltLibraryDialog::OnRemoveFolder);
+            includeButtons->Controls->Add(addFolder);
+            includeButtons->Controls->Add(removeFolder);
+            includeList->Dock = DockStyle::Fill;
+            includeRow->Controls->Add(includeList);
+            includeRow->Controls->Add(includeButtons);
+            AddRow(grid, "Header folders", includeRow);
+            rows = gcnew array<TextBox^>(4);
+            browse = gcnew array<Button^>(4);
+            for (int i = 0; i < 4; i++)
+            {
+                rows[i] = gcnew TextBox();
+                Button^ b;
+                Panel^ row = BrowseRow(rows[i], b);
+                b->Text = "Browse...";
+                b->Width = 80;
+                b->Tag = i;
+                b->Click += gcnew EventHandler(this, &PrebuiltLibraryDialog::OnBrowse);
+                browse[i] = b;
+                rows[i]->TextChanged += gcnew EventHandler(this, &PrebuiltLibraryDialog::OnFilesChanged);
+                AddRow(grid, RowName(i), row);
+            }
+            notes = gcnew Label();
+            notes->AutoSize = false;
+            notes->Dock = DockStyle::Fill;
+            notes->Padding = WF::Padding(10, 4, 10, 4);
+            Label^ hint = gcnew Label();
+            hint->AutoSize = false;
+            hint->Height = 40;
+            hint->Dock = DockStyle::Top;
+            hint->Padding = WF::Padding(10, 4, 10, 0);
+            hint->Text = "Several files in a row: ';' between them. Where only one of Debug and Release is filled, its files serve both.";
+            hint->Tag = "muted";
+            Controls->Add(notes);
+            Controls->Add(hint);
+            Controls->Add(grid);
+            notes->BringToFront();
+            AddOkCancel("OK");
+            if (editing != nullptr)
+            {
+                nameBox->Text = editing->Name;
+                for each (String^ f in editing->Includes) includeList->Items->Add(f);
+                for (int i = 0; i < 4; i++)
+                {
+                    List<String^>^ files = editing->FilesFor(RowTarget(i), RowConfig(i));
+                    if (files != nullptr) rows[i]->Text = String::Join("; ", files);
+                }
+                // one list for both: shown in Debug's row alone, as it was written
+                for (int t = 0; t < 4; t += 2)
+                    if (rows[t]->Text == rows[t + 1]->Text) rows[t + 1]->Text = String::Empty;
+            }
+            ShowNotes();
+        }
+
+        // the library as OK left it
+        property PrebuiltLibrary^ Result;
+
+        // ---- what the controls hold, for a harness that never shows the dialog ---------------------------------------
+        property TextBox^ NameBox { TextBox^ get() { return nameBox; } }
+        property ListBox^ IncludeList { ListBox^ get() { return includeList; } }
+        property array<TextBox^>^ FileRows { array<TextBox^>^ get() { return rows; } }
+        property String^ NotesText { String^ get() { return notes->Text; } }
+        static String^ RowName(int i)
+        {
+            array<String^>^ n = gcnew array<String^>{ "Windows Debug", "Windows Release", "C6747 Debug", "C6747 Release" };
+            return n[i];
+        }
+        bool Accept() { if (!OnAccept()) return false; DialogResult = WF::DialogResult::OK; return true; }
+
+        // **how a path is written** (4.9): under the project's or the workspace's folder, relative to the .pro; under a
+        // named folder ($(GrideLib), a "paths" name), with the name; else as it is - '/' between folders
+        String^ Written(String^ path)
+        {
+            if (String::IsNullOrWhiteSpace(path)) return String::Empty;
+            String^ full;
+            try { full = Path::GetFullPath(Path::IsPathRooted(path) ? path : Path::Combine(project->ProjectDir, path)); }
+            catch (Exception^) { return path; }
+            if (path->Contains("$(")) return path;
+            if (Under(full, project->ProjectDir) || (!String::IsNullOrEmpty(workspaceDir) && Under(full, workspaceDir)))
+                return PathUtil::MakeRelative(project->ProjectDir, full)->Replace(L'\\', L'/');
+            String^ lib;
+            if (folders->TryGetValue("GrideLib", lib) && !String::IsNullOrEmpty(lib) && Under(full, lib))
+                return "$(GrideLib)/" + full->Substring(PathUtil::WithTrailingSlash(lib)->Length)->Replace(L'\\', L'/');
+            for each (KeyValuePair<String^, String^> kv in folders)
+                if (kv.Key != "GrideLib" && !String::IsNullOrEmpty(kv.Value) && Under(full, kv.Value))
+                    return "$(" + kv.Key + ")/" + full->Substring(PathUtil::WithTrailingSlash(kv.Value)->Length)->Replace(L'\\', L'/');
+            return full;
+        }
+
+        // what is wrong with the rows' files, a line each: not there, or of the other target's kind
+        List<String^>^ Problems()
+        {
+            List<String^>^ r = gcnew List<String^>();
+            for (int i = 0; i < 4; i++)
+                for each (String^ f in Split(rows[i]->Text))
+                {
+                    String^ full = Full(f);
+                    if (full == nullptr) continue;      // a name nothing knows: the build says it
+                    if (!File::Exists(full)) { r->Add(RowName(i) + ": " + f + " is not there"); continue; }
+                    bool elf = IsElfArchive(full);
+                    if (RowTarget(i) == Target::C6747 && !elf && IsArchive(full)) r->Add(RowName(i) + ": " + f + " is not a C6747 library (its objects are not TI ELF)");
+                    if (RowTarget(i) == Target::Windows && elf) r->Add(RowName(i) + ": " + f + " is a C6747 library, not a Windows one");
+                }
+            return r;
+        }
+
+    protected:
+        virtual bool OnAccept() override
+        {
+            String^ name = nameBox->Text->Trim();
+            if (name->Length == 0) { notes->Text = "Give the library a name."; nameBox->Focus(); return false; }
+            for each (PrebuiltLibrary^ other in project->Prebuilt)
+                if (other != original && String::Compare(other->Name, name, true) == 0)
+                { notes->Text = project->Name + " has a prebuilt library named " + name + " already."; return false; }
+            PrebuiltLibrary^ b = original != nullptr ? original->Clone() : gcnew PrebuiltLibrary();
+            b->Name = name;
+            b->Includes = gcnew List<String^>();
+            for each (Object^ o in includeList->Items) b->Includes->Add(safe_cast<String^>(o));
+            List<PrebuiltFiles^>^ kept = gcnew List<PrebuiltFiles^>();
+            for each (PrebuiltFiles^ f in b->Files)
+                if (f != b->ForTarget(Target::Windows) && f != b->ForTarget(Target::C6747)) kept->Add(f);   // other targets' stay
+            for (int t = 0; t < 4; t += 2)
+            {
+                List<String^>^ d = gcnew List<String^>(), ^rel = gcnew List<String^>();
+                for each (String^ f in Split(rows[t]->Text)) d->Add(Written(f));
+                for each (String^ f in Split(rows[t + 1]->Text)) rel->Add(Written(f));
+                if (d->Count == 0 && rel->Count == 0) continue;
+                PrebuiltFiles^ was = original == nullptr ? nullptr : original->ForTarget(RowTarget(t));
+                PrebuiltFiles^ f = gcnew PrebuiltFiles(was != nullptr ? was->Target : (RowTarget(t) == Target::C6747 ? "tms6747" : "x86_64-windows"));
+                f->Debug->AddRange(d->Count > 0 ? d : rel);
+                f->Release->AddRange(rel->Count > 0 ? rel : d);
+                kept->Add(f);
+            }
+            b->Files = kept;
+            Result = b;
+            return true;
+        }
+
+    private:
+        GrideProject^ project;
+        PrebuiltLibrary^ original;
+        String^ workspaceDir;
+        Dictionary<String^, String^>^ folders;
+        NamedPaths^ names;
+        TextBox^ nameBox;
+        ListBox^ includeList;
+        Button^ addFolder;
+        Button^ removeFolder;
+        array<TextBox^>^ rows;
+        array<Button^>^ browse;
+        Label^ notes;
+
+        static Target RowTarget(int i) { return i < 2 ? Target::Windows : Target::C6747; }
+        static String^ RowConfig(int i) { return i % 2 == 0 ? "Debug" : "Release"; }
+
+        static List<String^>^ Split(String^ text)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            for each (String^ s in (text == nullptr ? String::Empty : text)->Split(L';')) if (s->Trim()->Length > 0) r->Add(s->Trim());
+            return r;
+        }
+
+        static bool Under(String^ full, String^ folder)
+        {
+            String^ f = PathUtil::WithTrailingSlash(Path::GetFullPath(folder));
+            return full->StartsWith(f, StringComparison::OrdinalIgnoreCase);
+        }
+
+        // a written path filled in and made full; null where a name in it is not known
+        String^ Full(String^ written)
+        {
+            String^ f = names != nullptr ? names->Expand(written) : Environment::ExpandEnvironmentVariables(written);
+            if (f->Contains("$(")) return nullptr;
+            try { return Path::GetFullPath(Path::IsPathRooted(f) ? f : Path::Combine(project->ProjectDir, f)); }
+            catch (Exception^) { return nullptr; }
+        }
+
+        static bool IsArchive(String^ path)
+        {
+            try
+            {
+                array<unsigned char>^ b = gcnew array<unsigned char>(8);
+                FileStream^ s = File::OpenRead(path);
+                int n;
+                try { n = s->Read(b, 0, 8); }
+                finally { s->Close(); }
+                return n == 8 && System::Text::Encoding::ASCII->GetString(b, 0, 8) == "!<arch>\n";
+            }
+            catch (Exception^) { return false; }
+        }
+        // the archive's first object is TI ELF: a C6747 library
+        static bool IsElfArchive(String^ path) { return IsArchive(path) && LibraryArchive::NotElfMember(path) == nullptr; }
+
+        void ShowNotes()
+        {
+            List<String^>^ p = Problems();
+            notes->Text = String::Join("\r\n", p);
+            notes->ForeColor = p->Count > 0 ? ThemeManager::Current->ErrorText : SD::Color::Empty;
+        }
+
+        void OnFilesChanged(Object^ sender, EventArgs^ e) { ShowNotes(); }
+
+        void OnBrowse(Object^ sender, EventArgs^ e)
+        {
+            int i = (int)safe_cast<Button^>(sender)->Tag;
+            OpenFileDialog^ dlg = gcnew OpenFileDialog();
+            dlg->Title = RowName(i) + " - prebuilt library files";
+            dlg->Filter = "Libraries (*.lib;*.a)|*.lib;*.a|All files (*.*)|*.*";
+            dlg->Multiselect = true;
+            dlg->InitialDirectory = project->ProjectDir;
+            if (dlg->ShowDialog(this) != WF::DialogResult::OK) return;
+            List<String^>^ now = Split(rows[i]->Text);
+            for each (String^ f in dlg->FileNames) { String^ w = Written(f); if (!now->Contains(w)) now->Add(w); }
+            rows[i]->Text = String::Join("; ", now);
+        }
+
+        void OnAddFolder(Object^ sender, EventArgs^ e)
+        {
+            FolderBrowserDialog^ dlg = gcnew FolderBrowserDialog();
+            dlg->Description = "A folder of the library's headers";
+            dlg->SelectedPath = project->ProjectDir;
+            if (dlg->ShowDialog(this) != WF::DialogResult::OK) return;
+            String^ w = Written(dlg->SelectedPath);
+            if (!includeList->Items->Contains(w)) includeList->Items->Add(w);
+        }
+
+        void OnRemoveFolder(Object^ sender, EventArgs^ e)
+        {
+            if (includeList->SelectedIndex >= 0) includeList->Items->RemoveAt(includeList->SelectedIndex);
         }
     };
 

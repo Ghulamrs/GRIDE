@@ -155,7 +155,7 @@ void walk(const FindInFiles& q, const std::string& dir, const std::vector<std::s
         }
         // FILE* and not <fstream>: linked into the C++/CLI window, the iostream library's globals corrupt the heap
         // before main - the trap settings.cpp names, and every other source here reads files this way for it.
-        std::FILE* in = std::fopen(full.c_str(), "rb");
+        std::FILE* in = path::open(full, "rb");
         if (!in) continue;
         std::string body;
         char chunk[65536];

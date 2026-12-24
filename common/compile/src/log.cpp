@@ -15,6 +15,7 @@ namespace {
 struct Item {
     std::vector<int> steps;       // the plan's steps this numbered item holds (the assembles of a build are one)
     std::string head, brief;      // its line in the log; the same without the tool and the reason
+    std::string number, shown;    // "[3/14] "; its line on the screen without the reason (1.22: one line a file)
     bool released;
     Item() : released(false) {}
 };
@@ -24,7 +25,8 @@ struct StepState {
     int exitCode;
     std::string output;
     double seconds;
-    StepState() : done(false), upToDate(false), exitCode(0), seconds(0) {}
+    int lane;                     // which of the runner's workers ran it, 1, 2, 3 ...; 0 not said
+    StepState() : done(false), upToDate(false), exitCode(0), seconds(0), lane(0) {}
 };
 
 // A compiler of GRIDE's own that compiled with nothing wrong says so in three lines: its (c) line, the file it wrote
@@ -60,6 +62,17 @@ bool cleanCompile(Words &lines, std::string &name, Words &files, std::string &re
 }
 
 std::string padded(const std::string &s, size_t width) { return s.size() + 2 > width ? s + "  " : s + std::string(width - s.size(), ' '); }
+
+std::string trimmedRight(std::string s) { while (!s.empty() && s[s.size() - 1] == ' ') s.erase(s.size() - 1); return s; }
+
+// the worker that ran a step, at the line's start: "1> ", "12> " (the user, 2026-12-24: "only index 1, 2, 3, 4,
+// etc be printed in the 0 column - like, 1>"); nothing where the runner did not say
+std::string laneMark(int lane) {
+    if (lane <= 0) return std::string();
+    char b[16];
+    std::snprintf(b, sizeof b, "%d> ", lane);
+    return b;
+}
 
 // provisional until the diagnostics reader of the design's step 7: a line counts when it says "error" or
 // "warning" the way the tools' dialects all do, before a colon or after one
@@ -126,6 +139,70 @@ struct BuildLogData {
         if (!isCommand || screenCommands) into.push_back(line);
         text += line + "\r\n";
     }
+    void kept(const std::string &line) { text += line + "\r\n"; }      // the kept log only, not the screen
+
+    // **One line a file on the screen** (1.22; the user, 2026-12-24: "make it one/two liner, one compiler, one
+    // assembler (may skip assembler, if it could be)"). A compile that ended well and said nothing but its own
+    // "compilation completed successfully" is one line, the worker's mark first and what the compiler said last:
+    // "1> [3/14] compile   main.c       c90 - 0 errors". The kept log holds what it always held - the reason the
+    // compiler was chosen, the file written, the command - under the same mark.
+    bool quietCompile(const Item &item, std::vector<std::string> &into) {
+        if (item.steps.size() != 1) return false;
+        const Step &s = plan.steps[item.steps[0]];
+        const StepState &st = states[item.steps[0]];
+        if (s.kind != "compile" || !st.done || st.upToDate || st.exitCode != 0) return false;
+        Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
+        while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+        std::string compiler, rest;
+        Words written;
+        if (!cleanCompile(lines, compiler, written, rest)) return false;
+        const std::string mark = laneMark(st.lane);
+        into.push_back(mark + item.shown + " - " + rest);
+        kept(mark + item.head);
+        std::string files;
+        for (size_t k = 0; k < written.size(); ++k) files += (k ? ", " : "") + shownPath(written[k]);
+        kept("      " + compiler + ": " + (files.empty() ? "" : files + " - ") + rest);
+        add(into, command(s), true);
+        for (size_t k = 0; k < lines.size(); ++k) {        // a warning stays under its file, on the screen too
+            errors += counts(lines[k], "error");
+            warnings += counts(lines[k], "warning");
+            add(into, "      " + shownPath(lines[k]));
+        }
+        seconds += st.seconds;
+        return true;
+    }
+
+    // The assembles of a build that all ended well and said nothing that counts are one line on the screen -
+    // "[13/14] assemble  12 files     masm - 0 errors" - and whole in the kept log.
+    bool quietAssembles(const Item &item, std::vector<std::string> &into) {
+        const Step &first = plan.steps[item.steps[0]];
+        if (first.kind != "assemble") return false;
+        for (size_t i = 0; i < item.steps.size(); ++i) {
+            const StepState &st = states[item.steps[i]];
+            if (!st.done || st.upToDate || st.exitCode != 0) return false;
+            Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
+            for (size_t k = 0; k < lines.size(); ++k)
+                if (counts(lines[k], "error") || counts(lines[k], "warning")) return false;
+        }
+        char many[32];
+        std::snprintf(many, sizeof many, "%d files", static_cast<int>(item.steps.size()));
+        const std::string what = item.steps.size() == 1 ? first.shown : std::string(many);
+        // one file: its worker's mark, as a compile's line has; the files of many workers: none
+        const std::string mark = item.steps.size() == 1 ? laneMark(states[item.steps[0]].lane) : std::string();
+        into.push_back(trimmedRight(mark + item.number + padded(first.kind, 10) + padded(what, 13) + first.tool) + " - 0 errors");
+        kept(mark + item.head);
+        for (size_t i = 0; i < item.steps.size(); ++i) {
+            const Step &s = plan.steps[item.steps[i]];
+            const StepState &st = states[item.steps[i]];
+            kept((item.steps.size() == 1 ? std::string() : laneMark(st.lane)) + command(s));   // one file: the mark is on its head
+            if (screenCommands) into.push_back(command(s));
+            Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
+            while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+            for (size_t k = 0; k < lines.size(); ++k) kept("      " + shownPath(lines[k]));
+            seconds += st.seconds;
+        }
+        return true;
+    }
 
     void save() { if (fs && opened && !file.empty()) fs->write(file, text); }
 
@@ -135,7 +212,9 @@ struct BuildLogData {
         bool allUpToDate = true;
         for (size_t i = 0; i < item.steps.size(); ++i) if (!states[item.steps[i]].upToDate) allUpToDate = false;
         if (allUpToDate) { add(into, item.brief + " - up to date"); return; }
-        add(into, item.head);
+        if (quietCompile(item, into) || quietAssembles(item, into)) return;
+        // a step of its own shows the worker that ran it; the assembles of a build, run by several, none
+        add(into, (item.steps.size() == 1 ? laneMark(states[item.steps[0]].lane) : std::string()) + item.head);
         for (size_t i = 0; i < item.steps.size(); ++i) {
             const Step &s = plan.steps[item.steps[i]];
             const StepState &st = states[item.steps[i]];
@@ -252,6 +331,8 @@ BuildLog::BuildLog(const Workspace &w, const Request &r, const Plan &plan, const
         std::snprintf(number, sizeof number, "[%d/%d] ", static_cast<int>(i + 1), static_cast<int>(d.items.size()));
         item.head = number + padded(s.kind, 10) + padded(join(shown, ", "), 13) + padded(s.tool, 10) + s.why;
         item.brief = number + padded(s.kind, 10) + join(shown, ", ");
+        item.number = number;
+        item.shown = trimmedRight(number + padded(s.kind, 10) + padded(join(shown, ", "), 13) + s.tool);
         while (!item.head.empty() && item.head[item.head.size() - 1] == ' ') item.head.erase(item.head.size() - 1);
     }
     d.errors = 0;
@@ -323,9 +404,14 @@ std::vector<std::string> BuildLog::begin() {
 }
 
 std::vector<std::string> BuildLog::finished(int step, int exitCode, const std::string &output, double seconds) {
+    return finished(step, exitCode, output, seconds, 0);
+}
+
+std::vector<std::string> BuildLog::finished(int step, int exitCode, const std::string &output, double seconds, int lane) {
     BuildLogData &d = *data_;
     if (step < 0 || static_cast<size_t>(step) >= d.states.size()) return std::vector<std::string>();
     StepState &s = d.states[step];
+    s.lane = lane;
     s.done = true;
     s.exitCode = exitCode;
     s.output = output;

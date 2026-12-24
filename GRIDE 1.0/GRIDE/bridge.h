@@ -71,6 +71,9 @@ void gride_project_free(GRIDEProject* project);
    or is empty when there was no .pro there at all. */
 int gride_project_load(GRIDEProject* project, const char* directory,
                      char* error, int errorSize);
+/* Project > Import CCS project (2026-12-24): the CCS project in a folder, or named by one of its three files, read
+   whatever .pro lies beside it and whatever "ccs" says (Project::loadCcsProject). On failure error always says why. */
+int gride_project_load_ccs(GRIDEProject* project, const char* where, char* error, int errorSize);
 
 const char* gride_project_name(GRIDEProject* project);
 int gride_project_groups(GRIDEProject* project);

@@ -32,6 +32,7 @@ std::string leaf(const std::string &path);
 std::string stem(const std::string &path);                      // the leaf without its extension
 std::string extension(const std::string &path);                 // ".c", lower case; "" for none
 std::string relative(const std::string &folder, const std::string &path);   // path itself when not under folder
+std::string relativeUp(const std::string &folder, const std::string &path); // with ..\ where it is beside it (1.22)
 bool under(const std::string &folder, const std::string &path); // path is folder or below it
 bool samePath(const std::string &a, const std::string &b);
 

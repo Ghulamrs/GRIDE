@@ -92,7 +92,7 @@ bool OptionDefs::load(const std::string& version, std::string& why) {
     }
     long major = std::strtol(version.c_str(), 0, 10);
     std::string file = path::join(dir, major >= 8 ? kFile74 : kFile55);
-    std::FILE* in = std::fopen(file.c_str(), "rb");
+    std::FILE* in = path::open(file, "rb");
     if (!in) { why = "cannot read " + file; return false; }
     std::string text;
     char chunk[4096];

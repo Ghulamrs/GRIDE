@@ -1,0 +1,17 @@
+{
+  "gride": "1.0",
+  "type": "workspace",
+  "name": "Signal",
+  "projects": [
+    { "path": "app/app.pro" },
+    { "path": "filters/filters.pro" },
+    { "path": "filters/fir/fir.pro" },
+    { "path": "filters/iir/iir.pro" },
+    { "path": "filters/window/window.pro" },
+    { "path": "report/report.pro" }
+  ],
+  "startup": "app",
+  "activeConfig": "Debug",
+  "activeTarget": "Windows",
+  "breakpoints": {}
+}

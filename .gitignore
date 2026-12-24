@@ -31,6 +31,8 @@ installer/dist/
 !/toolchain/TI/SIM6747/tests/unaligned/t850.obj
 # The third-party example's prebuilt library is a source of that example, not build output.
 !/examples/projects/thirdparty-mathx/third_party/mathx/libs/**/*.lib
+# So are the workspace example's two prebuilt scale.lib (Windows and C6747).
+!/examples/projects/ws-signal/prebuilt/scale/lib/**/*.lib
 # What the cppparse example's Visual Studio solution builds (sandbox\vs).
 /examples/projects/cppparse/sandbox/
 # The objects cl built for clobjects.ps1 (grt 1.3, C20 of the full-scale audit of 2026-12-16) are its sources.

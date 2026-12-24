@@ -142,6 +142,20 @@ std::string relative(const std::string &folder, const std::string &path) {
     return p.substr(from);
 }
 
+// 1.22: "..\filters\out\Debug\Win\filters.lib" - a path beside the folder, by the folders the two share
+std::string relativeUp(const std::string &folder, const std::string &path) {
+    std::string f = tidy(folder), p = tidy(path);
+    if (under(f, p)) return relative(f, p);
+    Words fa = split(f, "\\"), pa = split(p, "\\");
+    size_t n = 0;
+    while (n < fa.size() && n < pa.size() && same(fa[n], pa[n])) ++n;
+    if (n == 0) return p;                                   // another drive
+    std::string r;
+    for (size_t i = n; i < fa.size(); ++i) r += "..\\";
+    for (size_t i = n; i < pa.size(); ++i) r += pa[i] + (i + 1 < pa.size() ? "\\" : "");
+    return r;
+}
+
 bool samePath(const std::string &a, const std::string &b) { return lower(tidy(a)) == lower(tidy(b)); }
 
 bool wildcard(const std::string &pattern) { return pattern.find_first_of("*?") != std::string::npos; }

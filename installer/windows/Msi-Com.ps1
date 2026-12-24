@@ -21,7 +21,7 @@ function Invoke-MsiSql($db, [string]$sql) {
     } catch { throw "Windows Installer refused the SQL: $sql`n$($_.Exception.Message)" }
 }
 
-# Rows of a query as arrays of strings (a stream column comes back empty).
+# Rows of a query as arrays of strings (a stream column, which StringData refuses, as "[stream, N bytes]").
 function Read-MsiRows($db, [string]$sql) {
     $v = Invoke-Msi $db "OpenView" @($sql)
     Invoke-Msi $v "Execute" @() | Out-Null
@@ -31,7 +31,10 @@ function Read-MsiRows($db, [string]$sql) {
         if ($r -eq $null) { break }
         $n = Get-MsiProp $r "FieldCount"
         $vals = @()
-        for ($i = 1; $i -le $n; $i++) { $vals += [string](Get-MsiProp $r "StringData" @($i)) }
+        for ($i = 1; $i -le $n; $i++) {
+            try { $vals += [string](Get-MsiProp $r "StringData" @($i)) }
+            catch { $vals += "[stream, $(Get-MsiProp $r "DataSize" @($i)) bytes]" }
+        }
         $rows += , $vals
     }
     Invoke-Msi $v "Close" @() | Out-Null

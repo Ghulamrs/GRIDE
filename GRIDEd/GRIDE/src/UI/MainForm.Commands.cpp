@@ -113,11 +113,23 @@ namespace Gride { namespace UI {
         c->CanExecute = WHEN(HasSelectedFile); c->IsChecked = WHEN(IsSelectedExcluded);
         // the file that defines main (wmain, WinMain ...) opened at its line: the tree's mark, as a command
         c = Cmd("Project.GoToMain", "Go To &main()", nullptr, nullptr, DO(ProjectGoToMain)); c->CanExecute = WHEN(HasEntryPoint);
-        Cmd("Project.AddProject", "Add Project to &Workspace...", nullptr, "project", DO(ProjectAddProject));
+        // the ids stay (keys the user set keep working); the words are Setup 1.10.47's (the workspace design's 4.9)
+        Cmd("Project.AddProject", "Add &Existing Project...", nullptr, "project", DO(ProjectAddProject));
         c = Cmd("Project.RemoveProject", "Remove Project from Workspace", nullptr, nullptr, DO(ProjectRemoveProject)); c->CanExecute = WHEN(HasProject);
-        c = Cmd("Project.SetStartup", "Set as &Startup Project", nullptr, nullptr, DO(ProjectSetStartup)); c->CanExecute = WHEN(HasProject);
+        c = Cmd("Project.SetStartup", "Set as &Active Project", nullptr, nullptr, DO(ProjectSetStartup)); c->CanExecute = WHEN(HasProject);
         c = Cmd("Project.Dependencies", "Project &Dependencies...", nullptr, nullptr, DO(ProjectDependencies)); c->CanExecute = WHEN(HasWorkspace);
         c = Cmd("Project.BuildOrder", "Build &Order...", nullptr, nullptr, DO(ProjectBuildOrder)); c->CanExecute = WHEN(HasWorkspace);
+        // a reference in the tree (its context menu): to its project, linked or build order only, taken out
+        c = Cmd("Project.GoToReference", "&Go to Project", nullptr, nullptr, DO(ProjectGoToReference)); c->CanExecute = WHEN(HasReferencedProject);
+        c = Cmd("Project.ReferenceLink", "&Link", nullptr, nullptr, DO(ProjectReferenceLink)); c->CanExecute = WHEN(CanLinkReference); c->IsChecked = WHEN(IsReferenceLinked);
+        c = Cmd("Project.ReferenceOrderOnly", "Build Order &Only", nullptr, nullptr, DO(ProjectReferenceOrderOnly)); c->CanExecute = WHEN(CanLinkReference); c->IsChecked = WHEN(IsReferenceOrderOnly);
+        c = Cmd("Project.RemoveReference", "Remove &Reference", nullptr, "close", DO(ProjectRemoveReference)); c->CanExecute = WHEN(HasSelectedReference);
+        // an entry of the .grws whose project is not there: the question again
+        c = Cmd("Project.RemoveMissing", "Remove Missing Project...", nullptr, nullptr, DO(ProjectRemoveMissing)); c->CanExecute = WHEN(HasSelectedMissing);
+        // a library already compiled, with its header folders (4.6): added to the project, edited, taken out
+        c = Cmd("Project.AddPrebuilt", "Add Pre&built Library...", nullptr, nullptr, DO(ProjectAddPrebuilt)); c->CanExecute = WHEN(CanAddPrebuilt);
+        c = Cmd("Project.EditPrebuilt", "&Edit...", nullptr, "properties", DO(ProjectEditPrebuilt)); c->CanExecute = WHEN(HasSelectedPrebuilt);
+        c = Cmd("Project.RemovePrebuilt", "&Remove", nullptr, "close", DO(ProjectRemovePrebuilt)); c->CanExecute = WHEN(HasSelectedPrebuilt);
         c = Cmd("Project.RefreshCcs", "Refresh Imported Project", nullptr, "refresh", DO(ProjectRefreshCcs)); c->CanExecute = WHEN(HasProject);
         c = Cmd("Project.CcsMapping", "CCS / VS &Mapping...", nullptr, "info", DO(ProjectCcsMapping)); c->CanExecute = WHEN(HasImportedProject);
         c = Cmd("Project.CompilerOptions", "Compiler &Options...", nullptr, "settings", DO(ProjectCompilerOptions)); c->CanExecute = WHEN(HasProject);
@@ -282,7 +294,7 @@ namespace Gride { namespace UI {
         ToolStripMenuItem^ project = TopMenu("&Project");
         AddItems(project, gcnew array<String^>{ "Project.AddNewItem", "Project.AddExisting", "Project.NewFolder", "Project.Remove",
                                                 "Project.Rename", "Project.Exclude", "Project.GoToMain", "-", "Project.AddProject", "Project.RemoveProject",
-                                                "Project.SetStartup", "-", "Project.Dependencies", "Project.BuildOrder", "-",
+                                                "Project.SetStartup", "-", "Project.Dependencies", "Project.BuildOrder", "Project.AddPrebuilt", "-",
                                                 "Project.RefreshCcs", "Project.CcsMapping", "Project.OpenFolder", "-", "Project.CompilerOptions", "Project.Properties" });
 
         // ---- Build
@@ -363,7 +375,15 @@ namespace Gride { namespace UI {
         cbLanguage->SelectedIndex = 0;
         cbLanguage->Width = 90;
         cbLanguage->SelectedIndexChanged += gcnew EventHandler(this, &MainForm::OnLanguageChanged);
+        cbLanguage->ToolTipText = "How the editor reads and colours this file. The build's compiler is the Compiler box beside it";
         tbStandard->Items->Add(cbLanguage);
+        // the project's compiler (1.10.47, the user's report of 2026-12-24): filled by RefreshCompilerBox
+        tbStandard->Items->Add(gcnew ToolStripLabel("Compiler"));
+        cbCompiler = gcnew ToolStripComboBox();
+        cbCompiler->DropDownStyle = ComboBoxStyle::DropDownList;
+        cbCompiler->Width = 150;
+        cbCompiler->SelectedIndexChanged += gcnew EventHandler(this, &MainForm::OnCompilerChanged);
+        tbStandard->Items->Add(cbCompiler);
 
         tbBuild = PaneUtil::MakeBar();
         tbBuild->Name = "Build";
@@ -442,8 +462,13 @@ namespace Gride { namespace UI {
             "Project.Dependencies", "Project.BuildOrder", "-", "Project.OpenFolder" });
         explorer->ProjectMenu = MakeContextMenu(gcnew array<String^>{ "Build.BuildProject", "Build.RebuildProject", "Build.CleanProject", "Build.DryRun",
             "-", "Project.SetStartup", "Project.GoToMain", "-", "Project.AddNewItem", "Project.AddExisting", "Project.NewFolder", "-",
-            "Project.RefreshCcs", "Project.CcsMapping", "Project.Dependencies", "Project.RemoveProject", "-", "Project.OpenFolder", "Project.CompilerOptions", "Project.Properties" });
+            "Project.RefreshCcs", "Project.CcsMapping", "Project.Dependencies", "Project.AddPrebuilt", "Project.RemoveProject", "-", "Project.OpenFolder", "Project.CompilerOptions", "Project.Properties" });
         explorer->FolderMenu = MakeContextMenu(gcnew array<String^>{ "Project.AddNewItem", "Project.AddExisting", "-", "Project.OpenFolder" });
+        explorer->ReferencesMenu = MakeContextMenu(gcnew array<String^>{ "Project.Dependencies", "Project.BuildOrder" });
+        explorer->ReferenceMenu = MakeContextMenu(gcnew array<String^>{ "Project.GoToReference", "-", "Project.ReferenceLink", "Project.ReferenceOrderOnly", "-", "Project.RemoveReference" });
+        explorer->MissingMenu = MakeContextMenu(gcnew array<String^>{ "Project.RemoveMissing" });
+        explorer->PrebuiltFolderMenu = MakeContextMenu(gcnew array<String^>{ "Project.AddPrebuilt" });
+        explorer->PrebuiltMenu = MakeContextMenu(gcnew array<String^>{ "Project.EditPrebuilt", "Project.RemovePrebuilt" });
         explorer->FileMenu = MakeContextMenu(gcnew array<String^>{ "File.OpenSelected", "Project.GoToMain", "Build.Compile", "Build.Preprocess", "-", "Project.Exclude",
             "Project.Rename", "Project.Remove", "-", "Tools.CToShalimar", "Tools.ShalimarToC", "-", "Project.OpenFolder", "View.Properties" });
     }
@@ -627,13 +652,23 @@ namespace Gride { namespace UI {
     {
         if (updatingCombos) return;
         if (workspace != nullptr) { workspace->ActiveConfig = CurrentConfig(); workspace->IsDirty = true; }
+        RefreshForTarget();
         UpdateStatus();
+    }
+    // a prebuilt library's line names the files of the active target and configuration; a reference's kind may change
+    // with the configuration (a CCS or Visual Studio one): the tree drawn again where it shows one
+    void MainForm::RefreshForTarget()
+    {
+        if (workspace == nullptr) return;
+        for each (GrideProject^ p in workspace->Projects)
+            if (p->Prebuilt->Count > 0 || p->References->Count > 0 || p->DependsOn->Count > 0) { explorer->RefreshTree(); return; }
     }
 
     void MainForm::OnTargetChanged(Object^ sender, EventArgs^ e)
     {
         if (updatingCombos) return;
         if (workspace != nullptr) { workspace->ActiveTarget = (Target)cbTarget->SelectedIndex; workspace->IsDirty = true; }
+        RefreshForTarget();
         UpdateStatus();
     }
 
@@ -646,6 +681,137 @@ namespace Gride { namespace UI {
         if (d->Lang == l) return;
         d->Lang = l;
         d->Editor->SetLanguage(l, settings->LanguageOf(l));
+        UpdateStatus();
+    }
+
+    // **The Compiler box** (Setup 1.10.47; the user's report of 2026-12-24: "the other two Outlooks compiler slection is not
+    // working as per demanded. In the top bar, cpp11 in the compilation trail c90 is shown as it is"). The Language box
+    // beside it is the editor's reading of the file - no build ever read it, so C++11 chosen there built with c90. This box
+    // is the project's compiler, written as Project > Properties > Compiler writes it, as White's Compiler menu does: the
+    // first item is Automatic, naming the compiler it gives now (c90 for a project of .c files alone, cpp11 where a C++
+    // file is, the settings' compiler where Tools > Options names one); then the compilers in the dialog's words. The
+    // compiler the user selects wins (the user's decision of 2026-12-23): cpp11 compiles every .c as C++ (-xc++), in a
+    // project of .c files alone too. With no workspace it is the lone file's compiler, for this session alone - the
+    // settings' default is never written. A CCS project is compiled as CCS compiles it: "as CCS", not changed here.
+    CompilerKind MainForm::AutomaticCompiler(GrideProject^ p, Language loneLang)
+    {
+        Language lang = p != nullptr && p->Folders != nullptr ? GrideProject::LanguageOfFiles(p->Folders) : loneLang;
+        if (lang != Language::C90 && lang != Language::Cpp11 && lang != Language::Shalimar) lang = Language::C90;
+        // the settings' word where its compiler takes the project and builds for the target (the block's choose)
+        CompilerKind s = ToolchainRules::FromWord(settings->Env->DefaultCompiler);
+        ToolDefinition^ d = s == CompilerKind::Auto ? nullptr : ToolchainRules::Definition(s);
+        if (d != nullptr && d->ServesTarget(ToolchainRules::Arch(CurrentTarget())) &&
+            (ToolchainRules::CanCompile(s, lang) || (s == CompilerKind::Cpp11 && lang == Language::C90))) return s;
+        return ToolchainRules::Resolve(CompilerKind::Auto, lang);
+    }
+
+    void MainForm::RefreshCompilerBox()
+    {
+        if (cbCompiler == nullptr) return;
+        GrideProject^ p = workspace != nullptr ? ContextProject() : nullptr;
+        EditorDocument^ d = docs->Active;
+        bool open = !engine->IsBuilding;
+        bool ccs = p != nullptr && (p->IsCcs || p->IsCcs3);
+        List<String^>^ items = gcnew List<String^>();
+        int chosen = 0;
+        String^ status = String::Empty;
+        String^ tip;
+        if (ccs)
+        {
+            items->Add("as CCS");
+            open = false;
+            status = "as CCS";
+            tip = p->Name + " is a CCS project: it is compiled as CCS compiles it";
+        }
+        else if (p == nullptr && (workspace != nullptr || d == nullptr || d->IsUntitled || !LanguageInfo::IsCompiled(d->Lang)))
+        {
+            items->Add("Automatic");
+            open = false;
+            tip = "The compiler of the project (or of the C, C++ or Shalimar file built alone)";
+        }
+        else
+        {
+            CompilerKind automatic = AutomaticCompiler(p, d != nullptr ? d->Lang : Language::C90);
+            String^ word = p != nullptr ? p->Toolchain : loneCompiler;
+            CompilerKind named = ToolchainRules::FromWord(word);
+            if (named == CompilerKind::HostCxx) named = CompilerKind::Cl;
+            items->Add("Automatic (" + ToolchainRules::Name(automatic) + ")");
+            array<CompilerKind>^ kinds = ToolchainRules::Compilers();
+            for (int i = 0; i < kinds->Length; i++)
+            {
+                items->Add(ProjectPropertiesDialog::ChoiceFor(kinds[i]));
+                if (kinds[i] == named) chosen = i + 1;
+            }
+            // what the build gives the project: the one chosen - c90 chosen where a C++ file binds the project to cpp11 gives way to it
+            CompilerKind shown = chosen == 0 ? automatic : named;
+            if (shown == CompilerKind::C90 && p != nullptr && p->Folders != nullptr && GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11) shown = CompilerKind::Cpp11;
+            status = ToolchainRules::Name(shown) + (chosen == 0 ? "*" : "");
+            tip = p != nullptr ? "The compiler of " + p->Name + ", kept in its project as Project > Properties > Compiler keeps it"
+                               : "The compiler of " + Path::GetFileName(d->FilePath) + " built alone, for this session";
+            // a folder's own choice stays its own, and is named
+            if (p != nullptr)
+                for each (KeyValuePair<String^, String^> kv in p->FolderToolchains)
+                {
+                    CompilerKind own = ToolchainRules::FromWord(kv.Value);
+                    if (own != CompilerKind::Auto && own != named) tip += "\n" + kv.Key + " keeps " + ToolchainRules::Name(own) + " (Project > Properties > Compiler per folder)";
+                }
+        }
+        compilerStatus = status;
+        String^ key = String::Format("{0}#{1}#{2}#{3}", String::Join("|", items), chosen, open, tip);
+        if (String::Equals(key, compilerBoxShown)) return;
+        compilerBoxShown = key;
+        updatingCombos = true;
+        cbCompiler->Items->Clear();
+        cbCompiler->Items->AddRange(items->ToArray());
+        cbCompiler->SelectedIndex = chosen;
+        cbCompiler->Enabled = open;
+        cbCompiler->ToolTipText = tip;
+        updatingCombos = false;
+    }
+
+    void MainForm::OnCompilerChanged(Object^ sender, EventArgs^ e)
+    {
+        if (updatingCombos || cbCompiler->SelectedIndex < 0) return;
+        array<CompilerKind>^ kinds = ToolchainRules::Compilers();
+        int i = cbCompiler->SelectedIndex;
+        String^ word = i == 0 || i > kinds->Length ? gcnew String("auto") : ToolchainRules::Word(kinds[i - 1]);
+        String^ name = i == 0 || i > kinds->Length ? gcnew String("automatic (by language)") : ToolchainRules::Name(kinds[i - 1]);
+        GrideProject^ p = workspace != nullptr ? ContextProject() : nullptr;
+        if (p == nullptr)
+        {
+            if (workspace != nullptr) return;
+            loneCompiler = word;
+            EditorDocument^ d = docs->Active;
+            SetStatus("Compiler: " + name + (d != nullptr ? " for " + Path::GetFileName(d->FilePath) : String::Empty) + ", built alone - this session only");
+        }
+        else
+        {
+            if (p->IsCcs || p->IsCcs3) { compilerBoxShown = nullptr; RefreshCompilerBox(); return; }
+            // as Project > Properties > Compiler writes it: a word already meaning the compiler chosen is kept as written
+            if (ToolchainRules::FromWord(p->Toolchain) != ToolchainRules::FromWord(word))
+            {
+                p->Toolchain = word;
+                // a .pro at once; an imported project's in the workspace's entry, never in Visual Studio's files
+                if (p->IsImported) { p->IsDirty = false; workspace->IsDirty = true; KeepImportedState(p); }
+                else
+                {
+                    p->IsDirty = true;
+                    try { p->Save(); }
+                    catch (Exception^ ex) { output->Append("Tools", "Could not save " + p->FilePath + ": " + ex->Message); bottomArea->ShowPane(output); }
+                }
+            }
+            String^ said = "Compiler of " + p->Name + ": " + name;
+            List<String^>^ kept = gcnew List<String^>();
+            for each (KeyValuePair<String^, String^> kv in p->FolderToolchains)
+            {
+                CompilerKind own = ToolchainRules::FromWord(kv.Value);
+                if (own != CompilerKind::Auto && own != ToolchainRules::FromWord(word)) kept->Add(kv.Key + " keeps " + ToolchainRules::Name(own));
+            }
+            if (kept->Count > 0) said += " - " + String::Join(", ", kept) + " (Project > Properties > Compiler per folder)";
+            SetStatus(said);
+        }
+        compilerBoxShown = nullptr;
+        RefreshCompilerBox();
         UpdateStatus();
     }
 
@@ -680,4 +846,30 @@ namespace Gride { namespace UI {
         return f != nullptr && p != nullptr && p->IsExcludedIn(f, p->TakesCcsEdits ? CurrentConfig() : nullptr);
     }
     String^ MainForm::CurrentTheme() { return settings->Env->Theme; }
+    NodeInfo^ MainForm::SelectedReference()
+    {
+        NodeInfo^ n = workspace == nullptr ? nullptr : explorer->Selected;
+        return n != nullptr && n->Kind == NodeKind::Reference && n->Project != nullptr ? n : nullptr;
+    }
+    bool MainForm::HasSelectedReference() { return SelectedReference() != nullptr; }
+    bool MainForm::HasReferencedProject() { NodeInfo^ n = SelectedReference(); return n != nullptr && n->Used != nullptr; }
+    // Link / Build Order Only: a reference of a .pro to a library; a program is build order only whatever is said, and a
+    // project Black does not write (CCS, Visual Studio) orders its builds by name alone
+    bool MainForm::CanLinkReference()
+    {
+        NodeInfo^ n = SelectedReference();
+        if (n == nullptr || !ProjectGraph::TakesReferences(n->Project)) return false;
+        if (n->Used == nullptr) return n->Reference != nullptr;
+        return ProjectGraph::Referable(n->Used) && ProjectGraph::IsLibrary(n->Used, CurrentConfig());
+    }
+    bool MainForm::IsReferenceLinked() { NodeInfo^ n = SelectedReference(); return n != nullptr && n->Reference != nullptr && n->Reference->Link; }
+    bool MainForm::IsReferenceOrderOnly() { NodeInfo^ n = SelectedReference(); return n != nullptr && (n->Reference == nullptr || !n->Reference->Link); }
+    // a .pro Black writes takes prebuilt libraries
+    bool MainForm::CanAddPrebuilt() { GrideProject^ p = ContextProject(); return p != nullptr && ProjectGraph::TakesReferences(p); }
+    bool MainForm::HasSelectedPrebuilt()
+    {
+        NodeInfo^ n = workspace == nullptr ? nullptr : explorer->Selected;
+        return n != nullptr && n->Kind == NodeKind::Prebuilt && n->Prebuilt != nullptr && ProjectGraph::TakesReferences(n->Project);
+    }
+    bool MainForm::HasSelectedMissing() { NodeInfo^ n = workspace == nullptr ? nullptr : explorer->Selected; return n != nullptr && n->Kind == NodeKind::MissingProject; }
 }}

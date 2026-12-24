@@ -115,10 +115,12 @@ foreach ($c in $Choices) {
   $more = @(Get-ChildItem -LiteralPath $cp -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($cp.Length + 1) } |
             Where-Object { $_ -notin $cpDirs -and $_ -notin "cppparse.pro", "cppparse.sln", "cppparse\cppparse.vcxproj", "cppparse\cppparse.vcxproj.filters", "sample.cpp" -and $_ -notmatch '^cppparse\\([a-z]+\\)+\w+\.(cpp|hpp)$' })
   Check ($more.Count -eq 0) "examples\projects\cppparse: nothing but the program and its solution - no README, no include, platform, libcpp or runtime, no sandbox$(if ($more) { ' - there: ' + (($more | Select-Object -First 5) -join ', ') })"
-  # 23 .pro projects - the first set, cppparse, the two C6747 timers and c6747-int3mb (in the tree since 2026-12-22; 22
+  # 30 .pro projects - the first set, cppparse, the two C6747 timers and c6747-int3mb (in the tree since 2026-12-22; 22
   # before it, since Setup 1.10.41), the showcase's 3, the classic
-  # Shalimar 6 - and the 5 CCS projects (MathLib, a C6747 library, since 2026-12-17); the 11 single-file programs; the one toolchain demo
-  Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 23) "examples\projects: 23 .pro projects"
+  # Shalimar 6, the workspace ws-signal's 7 (Setup 1.10.47: six and the prebuilt scale's) - and the 5 CCS projects
+  # (MathLib, a C6747 library, since 2026-12-17); the 11 single-file programs; the one toolchain demo
+  Check ((Get-ChildItem "$ex\projects" -Recurse -Filter *.pro -ErrorAction SilentlyContinue).Count -eq 30) "examples\projects: 30 .pro projects"
+  Check ((Test-Path "$ex\projects\ws-signal\Signal.grws") -and (Test-Path "$ex\projects\ws-signal\prebuilt\scale\lib\Win\scale.lib") -and (Test-Path "$ex\projects\ws-signal\prebuilt\scale\lib\C6747\scale.lib")) "the workspace ws-signal, with its two prebuilt scale.lib"
   Check ((Get-ChildItem "$ex\projects\ccs" -Recurse -Filter .project -Force -ErrorAction SilentlyContinue).Count -eq 5) "examples\projects\ccs: the 5 CCS projects"
   Check ((Test-Path "$ex\projects\showcase\solve3-cpp11\solve3-cpp11.pro") -and (Test-Path "$ex\projects\shalimar-classic\factorial\factorial.pro")) "the showcase and the classic Shalimar set"
   Check ((Get-ChildItem "$ex\programs" -File -ErrorAction SilentlyContinue).Count -eq 11) "examples\programs: 11 programs"

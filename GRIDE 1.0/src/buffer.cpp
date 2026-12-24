@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "path.h"
+
 namespace editor {
 
 Buffer::Buffer()
@@ -74,7 +76,7 @@ bool Buffer::redo(size_t& cx, size_t& cy) {
 
 Buffer::LoadResult Buffer::load(const std::string& path, std::string& error) {
 
-    FILE* in = std::fopen(path.c_str(), "rb");
+    FILE* in = path::open(path, "rb");
     if (!in) {
         path_ = path;
         if (errno == ENOENT) return NewFile;
@@ -140,7 +142,7 @@ bool Buffer::save(std::string& error) {
         if (i + 1 < lines_.size() || finalNewline_) text += '\n';
     }
 
-    FILE* out = std::fopen(path_.c_str(), "wb");
+    FILE* out = path::open(path_, "wb");
     if (!out) {
         error = path_ + ": " + std::strerror(errno);
         return false;

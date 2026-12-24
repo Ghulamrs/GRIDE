@@ -496,9 +496,9 @@ std::string unwritable(const std::string& program) {
     std::string dir = path::parent(program);
     if (dir.empty()) dir = ".";
     std::string probe = path::join(dir, std::string(".") + product::kLower + "-writes-here");
-    if (std::FILE* f = std::fopen(probe.c_str(), "wb")) {
+    if (std::FILE* f = path::open(probe, "wb")) {
         std::fclose(f);
-        std::remove(probe.c_str());
+        path::remove(probe);
         return std::string();
     }
     return dir + " cannot be written to, and the program would go there - "
@@ -690,7 +690,7 @@ Build build(const Toolchain& tool, ToolchainKind kind, const std::string& source
 
     if (result.ok) {
 
-        FILE* assembly = std::fopen(recipe.assemblyPath.c_str(), "rb");
+        FILE* assembly = path::open(recipe.assemblyPath, "rb");
         if (assembly) {
             std::string line;
             for (;;) {
@@ -712,9 +712,9 @@ Build build(const Toolchain& tool, ToolchainKind kind, const std::string& source
         }
     }
 
-    std::remove(recipe.assemblyPath.c_str());
+    path::remove(recipe.assemblyPath);
     for (size_t i = 0; i < recipe.leftovers.size(); ++i)
-        std::remove(recipe.leftovers[i].c_str());
+        path::remove(recipe.leftovers[i]);
 
     return result;
 }
@@ -819,7 +819,7 @@ int runRecipe(const Recipe& recipe, std::string& output, LineSink sink, void* co
 }
 
 long bytesOf(const std::string& file) {
-    std::FILE* f = std::fopen(file.c_str(), "rb");
+    std::FILE* f = path::open(file, "rb");
     if (!f) return 0;
     long n = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : 0;
     std::fclose(f);
@@ -1010,9 +1010,9 @@ std::string q(const std::string& s) {
 }
 
 bool copyText(const std::string& from, const std::string& to) {
-    std::FILE* in = std::fopen(from.c_str(), "rb");
+    std::FILE* in = path::open(from, "rb");
     if (!in) return false;
-    std::FILE* out = std::fopen(to.c_str(), "wb");
+    std::FILE* out = path::open(to, "wb");
     if (!out) { std::fclose(in); return false; }
     char buffer[4096];
     size_t got;
@@ -1208,7 +1208,7 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     std::string cmdfile = path::join(dir, "ti-link.cmd");
     // a .pro's own command file (compile 1.21) is in cmdFiles with "given" false: linked as the block links it
     if (given.cmdFiles.empty()) {
-        if (std::FILE* f = std::fopen(cmdfile.c_str(), "wb")) { std::fputs(tiLinkCmd().c_str(), f); std::fclose(f); }
+        if (std::FILE* f = path::open(cmdfile, "wb")) { std::fputs(tiLinkCmd().c_str(), f); std::fclose(f); }
     }
     // the exception-handling build of TI's runtime where there is one (CCS
     // ships the other; the C++ programs need this one), else the shipped one
@@ -1398,7 +1398,7 @@ Built buildTargetOnce(const Toolchain& tool, ToolchainKind kind,
     }
 
     for (size_t i = 0; i < result.leftovers.size(); ++i)
-        std::remove(result.leftovers[i].c_str());
+        path::remove(result.leftovers[i]);
     result.leftovers.clear();
     if (isEmulated(arch)) makeTiProgram(result, tool, program, config, sink, context);
     return result;
@@ -1662,18 +1662,18 @@ void removeProgram(const Built& built) {
     // A program for the emulated target is a .s file or a .vm directory, and the .out linked beside it.
     if (!built.program.empty() && path::isDirectory(built.program)) {
         path::removeTree(built.program);
-        std::remove(tiProgramOf(built.program).c_str());
+        path::remove(tiProgramOf(built.program));
     }
     else if (!built.program.empty()) {
-        std::remove(built.program.c_str());
+        path::remove(built.program);
         // a single file's .s, and what its TI link left beside it: the object and the .out (5.0)
         if (isEmulatedProgram(built.program)) {
-            std::remove(tiProgramOf(built.program).c_str());
-            std::remove((built.program.substr(0, built.program.size() - 2) + ".obj").c_str());
+            path::remove(tiProgramOf(built.program));
+            path::remove(built.program.substr(0, built.program.size() - 2) + ".obj");
         }
     }
     for (size_t i = 0; i < built.leftovers.size(); ++i)
-        std::remove(built.leftovers[i].c_str());
+        path::remove(built.leftovers[i]);
 #ifdef __APPLE__
     // The .dSYM a debug build leaves beside the program - the compiler's driver makes one for a
     // single file, buildParts for a project - is a directory, and std::remove does not take those.
@@ -1792,7 +1792,7 @@ std::vector<std::string> cleanBuilt(const std::string& program, bool itsFolder) 
     auto gone = [&removed](const std::string& p, bool directory) {
         if (p.empty() || !path::exists(p) || path::isDirectory(p) != directory) return;
         if (directory) path::removeTree(p);
-        else std::remove(p.c_str());
+        else path::remove(p);
         if (!path::exists(p)) removed.push_back(p);
     };
     if (!program.empty()) {

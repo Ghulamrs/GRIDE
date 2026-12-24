@@ -23,6 +23,7 @@
 
 #include "Editors.h"
 #include "SetupVersion.h"
+#include "AboutEmblem.h"
 
 namespace GrideAbout {
 
@@ -204,7 +205,7 @@ namespace GrideAbout {
     public:
         System::String^ Outlook;        // "Black", "Grey" or "White": the editor that is running
         ProgramFinder^ Find;            // nullptr: beside this program
-        System::Drawing::Icon^ Icon;    // the outlook's own; nullptr: none shown
+        System::Drawing::Icon^ Icon;    // the outlook's own; nullptr: none shown (1.10.47: About shows GRIDE's emblem in its place)
         // The box's colours come from the outlook itself: its window's background, the text on it, and the colour it
         // marks things with (the button that closes the box wears it). Each may be left empty: the system's
         // background, text by the background's brightness, a plain button.
@@ -438,15 +439,14 @@ namespace GrideAbout {
             // the head: the outlook's icon, the product, which outlook and which Setup, whose it is
             System::Windows::Forms::TableLayoutPanel^ head = Grid(2);
             head->Padding = System::Windows::Forms::Padding(20, 16, 28, 0);
+            // GRIDE's emblem (AboutEmblem.h, Setup 1.10.47) where the outlook's icon was: its orbit turns as the box
+            // opens and comes to rest in two seconds
             if (info->Icon != nullptr)
             {
-                System::Windows::Forms::PictureBox^ logo = gcnew System::Windows::Forms::PictureBox();
-                logo->Image = (gcnew System::Drawing::Icon(info->Icon, 48, 48))->ToBitmap();
-                logo->SizeMode = System::Windows::Forms::PictureBoxSizeMode::CenterImage;
-                logo->Size = System::Drawing::Size(56, 56);
-                logo->Margin = System::Windows::Forms::Padding(0, 4, 16, 0);
-                head->Controls->Add(logo, 0, 0);
-                head->SetRowSpan(logo, 3);
+                emblem = gcnew EmblemView(64);
+                emblem->Margin = System::Windows::Forms::Padding(0, 0, 16, 0);
+                head->Controls->Add(emblem, 0, 0);
+                head->SetRowSpan(emblem, 3);
             }
             System::Windows::Forms::Label^ product = Line(said->Product);
             product->Font = gcnew System::Drawing::Font("Segoe UI Semibold", 20.0f);
@@ -503,6 +503,9 @@ namespace GrideAbout {
             buttons->Anchor = System::Windows::Forms::AnchorStyles::Right;
             buttons->Padding = System::Windows::Forms::Padding(0);
             buttons->Margin = System::Windows::Forms::Padding(0);
+            // OK and Copy side by side always: with the Setup's day at the strip's left the panel wrapped Copy onto a
+            // line of its own below OK, which the strip had no room for, and it went off the box (the user, 2026-12-24)
+            buttons->WrapContents = false;
             // the strip the buttons stand on, a shade off the background: the Setup's day at its left, the buttons at its right
             System::Windows::Forms::TableLayoutPanel^ strip = Grid(2);
             strip->Dock = System::Windows::Forms::DockStyle::Fill;
@@ -543,6 +546,7 @@ namespace GrideAbout {
         virtual void OnShown(System::EventArgs^ e) override
         {
             System::Windows::Forms::Form::OnShown(e);
+            if (emblem != nullptr) emblem->Start();
             for each (AboutSlot^ s in said->Slots)
             {
                 s->Box = this;
@@ -556,6 +560,7 @@ namespace GrideAbout {
 
     private:
         AboutText^ said;
+        EmblemView^ emblem;                                     // nullptr: the outlook gave no icon
         array<array<System::Windows::Forms::Label^>^>^ lines;   // each group's line labels, as said->Parts holds them
 
         // a slot's answer, on the box's own thread: its dots give way to its line

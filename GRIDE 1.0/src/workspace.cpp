@@ -1,10 +1,12 @@
 #include "workspace.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <vector>
 
 #include "path.h"
+#include "ccs/ccsproject.h"
 
 namespace editor {
 
@@ -74,7 +76,7 @@ Outcome createFile(Project& project, const std::string& asked,
     std::string parent = path::parent(where);
     if (!parent.empty()) path::makeDirectories(parent);
 
-    FILE* made = std::fopen(where.c_str(), "wb");
+    FILE* made = path::open(where, "wb");
     if (!made) return no("could not make " + relative);
     std::fclose(made);
 
@@ -153,8 +155,31 @@ bool worthDescending(const std::string& name) {
 
 std::string groupForFile(const std::string& name) { return groupForNamed(name); }
 
+namespace {
+
+std::string joinedNames(const std::vector<std::string>& names) {
+    std::string out;
+    for (size_t i = 0; i < names.size() && i < 5; ++i) out += (i ? ", " : "") + names[i];
+    return names.size() > 5 ? out + " and " + std::to_string(names.size() - 5) + " more" : out;
+}
+
+}
+
 Outcome beginFromWhatIsThere(Project& project, const std::string& directory) {
     std::string root = path::absolute(directory);
+    // **Never a .pro where a CCS project is** (2026-12-24): one made beside the CCS files won every later open of
+    // the folder over them - Open and Import alike - and one made a folder above held some of its files and none of
+    // its settings. The CCS project is named instead, with how to open it.
+    if (ccs::isProject(root))
+        return no(path::filename(root) + " is a CCS project that could not be read as one - no .pro was made of its files; "
+                  "Project > Import CCS project reads it and says why, if it cannot");
+    {
+        const std::vector<std::string> below = ccs::projectsBelow(root);
+        if (!below.empty())
+            return no(path::filename(root) + " is no project, and holds " + (below.size() == 1 ? "the CCS project " : "the CCS projects ") +
+                      joinedNames(below) + " - no .pro was made here; open " + (below.size() == 1 ? "its" : "one's") +
+                      " folder, or its .project, or use Project > Import CCS project");
+    }
     project.begin(root, path::filename(root));
 
     project.addGroup("Headers");
@@ -234,7 +259,7 @@ std::string demoDirectory() {
 
     if (!path::makeDirectories(path::join(dir, "src"))) return std::string();
 
-    FILE* out = std::fopen(file.c_str(), "wb");
+    FILE* out = path::open(file, "wb");
     if (!out) return std::string();
     std::fwrite(kDemoProgram, 1, std::strlen(kDemoProgram), out);
     std::fclose(out);

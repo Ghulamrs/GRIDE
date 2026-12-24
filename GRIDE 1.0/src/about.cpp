@@ -198,7 +198,7 @@ namespace {
 
 // CRC-32 as zip and PNG take it (reflected, polynomial EDB88320), over the file's bytes as they are on disk.
 bool crc32Of(const std::string& file, unsigned long& crc) {
-    FILE* f = std::fopen(file.c_str(), "rb");
+    FILE* f = path::open(file, "rb");
     if (!f) return false;
     unsigned long table[256];
     for (unsigned long n = 0; n < 256; ++n) {
@@ -270,9 +270,9 @@ const char* kRecord = "release.crc";
 // The entry for `leaf` in release.crc beside this program - or, for the macOS window, whose bundle a file
 // added after signing would break, in the console's bin - its CRC and size, and the line, or "".
 std::string recordedFor(const std::string& leaf, unsigned long& crc, long long& size) {
-    FILE* f = std::fopen(path::join(path::programDirectory(), kRecord).c_str(), "r");
+    FILE* f = path::open(path::join(path::programDirectory(), kRecord), "r");
 #ifdef __APPLE__
-    if (!f) f = std::fopen((std::string("/usr/local/gride-") + version() + "/bin/" + kRecord).c_str(), "r");
+    if (!f) f = path::open((std::string("/usr/local/gride-") + version() + "/bin/" + kRecord), "r");
 #endif
     if (!f) return std::string();
     char line[1024];
@@ -312,7 +312,7 @@ int writeReleaseRecord(const std::string& directory, const std::vector<std::stri
     }
     std::sort(all.begin(), all.end());
     const std::string target = path::join(directory, kRecord);
-    FILE* out = std::fopen(target.c_str(), "w");
+    FILE* out = path::open(target, "w");
     if (!out) return -1;
     std::fprintf(out, "# %s %s - the programs as released: CRC-32, size, name. About compares its own with this.\n",
                  name(), version());

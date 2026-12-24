@@ -110,7 +110,7 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="GRIDE.rc" />
-    <None Include="gride.ico" />
+    <None Include="..\..\common\gride.ico" />
   </ItemGroup>
 
   <ItemGroup>

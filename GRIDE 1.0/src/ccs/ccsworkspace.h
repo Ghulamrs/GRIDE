@@ -31,6 +31,11 @@ struct Workspace {
     const Member* project(const std::string& name) const;
 };
 
+// %20 and the like undone, as an Eclipse URI writes a blank or a letter past ASCII (UTF-8 bytes).
+std::string percentDecoded(const std::string& text);
+// A file: URI as Eclipse writes it - file:/C:/x%20y or file:/home/x - to a path; anything else as it is.
+std::string pathOfUri(const std::string& uri);
+
 // Whether a folder is a CCS (Eclipse) workspace: it holds .metadata/.plugins/org.eclipse.core.resources.
 bool isWorkspace(const std::string& dir);
 

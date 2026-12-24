@@ -140,7 +140,7 @@ public static class CensusWin {
 function Get-ProjectInfo([string]$rel) {
     $src = Join-Path (Join-Path $Root "examples\projects") $rel
     if (-not (Test-Path $src)) { throw "no such project: $src" }
-    $info = @{ Rel = $rel; IsCcs = $false; Arch = ""; ProFile = "" }
+    $info = @{ Rel = $rel; IsCcs = $false; IsWorkspace = $false; Arch = ""; ProFile = "" }
     if (Test-Path $src -PathType Container) {
         if (-not (Test-Path (Join-Path $src ".project"))) { throw "$src is a folder with no .project: name the .pro" }
         $info.IsCcs = $true
@@ -152,6 +152,7 @@ function Get-ProjectInfo([string]$rel) {
     } else {
         $info.Dir = Split-Path (Resolve-Path $src).Path
         $info.ProFile = Split-Path $src -Leaf
+        $info.IsWorkspace = $info.ProFile -like "*.grws"
         $folder = (Split-Path $rel) -replace '[\\/]', '_'
         $base = [IO.Path]::GetFileNameWithoutExtension($src)
         # the folder names the project, with the .pro's own name after it where the folder holds more than one
@@ -169,7 +170,15 @@ function Get-ProjectInfo([string]$rel) {
 function Get-Projects {
     $base = Join-Path $Root "examples\projects"
     $all = @()
-    foreach ($f in Get-ChildItem $base -Recurse -Filter *.pro) { $all += Get-ProjectInfo $f.FullName.Substring($base.Length + 1) }
+    # a folder with a workspace (.grws, compile 1.22) is one case, the workspace: the projects in and under its folder
+    # are built through it, as Black opens it, not one by one (a library alone, a program without its references)
+    $spaces = @(Get-ChildItem $base -Recurse -Filter *.grws)
+    foreach ($f in Get-ChildItem $base -Recurse -Filter *.pro) {
+        $p = $f.FullName
+        if (@($spaces | Where-Object { $p.StartsWith($_.DirectoryName + "\", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { continue }
+        $all += Get-ProjectInfo $p.Substring($base.Length + 1)
+    }
+    foreach ($f in $spaces) { $all += Get-ProjectInfo $f.FullName.Substring($base.Length + 1) }
     foreach ($f in Get-ChildItem $base -Recurse -Force -Filter .project) { $all += Get-ProjectInfo (Split-Path $f.FullName).Substring($base.Length + 1) }
     $all = @($all | Where-Object { $Skipped -notcontains $_.Id })
     $ordered = @()
@@ -392,7 +401,13 @@ function Invoke-Run([string]$o, $info, [string]$cfg, [string]$tgt) {
             $blackTarget = "Windows"; if ($tgt -eq "tms6747") { $blackTarget = "TMS320C6747" }
             $text = "{`r`n  `"gride`": `"1.0`",`r`n  `"type`": `"workspace`",`r`n  `"name`": `"$($info.Name)`",`r`n  `"projects`": [ $entry ],`r`n" +
                     "  `"startup`": `"$($info.Name)`",`r`n  `"activeConfig`": `"$cfg`",`r`n  `"activeTarget`": `"$blackTarget`",`r`n  `"breakpoints`": { }`r`n}`r`n"
-            if ($isSolution) { $arg = Join-Path $proj $info.ProFile } else { Write-Utf8 $ws $text; $arg = $ws }
+            if ($isSolution) { $arg = Join-Path $proj $info.ProFile }
+            elseif ($info.IsWorkspace) {
+                # the example's own workspace: Black opens it with the configuration and the target set in it
+                $arg = Join-Path $proj $info.ProFile
+                Write-Utf8 $arg (Set-JsonString (Set-JsonString ([IO.File]::ReadAllText($arg)) "activeConfig" $cfg) "activeTarget" $blackTarget)
+            }
+            else { Write-Utf8 $ws $text; $arg = $ws }
             $item = '^Rebuild Workspace$'
         } elseif ($o -eq "Grey") {
             if ($info.IsCcs) {
@@ -753,6 +768,7 @@ if ($All) {
     foreach ($info in Get-Projects) {
         if ($Only.Count -gt 0 -and @($Only | Where-Object { $info.Id -like $_ }).Count -eq 0) { continue }
         foreach ($o in $outlooks) {
+            if ($info.IsWorkspace -and $o -ne "Black") { continue }     # Grey and White do not open a .grws
             foreach ($tgt in Get-Targets $info) {
                 foreach ($cfg in @("Debug", "Release")) {
                     $run = "$($info.Id).$cfg.$tgt"
@@ -770,6 +786,7 @@ if ($All) {
 if (-not $Outlook -or -not $Project) { throw "name -Outlook and -Project, or say -All" }
 if ($OutlookNames -notcontains $Outlook) { throw "the outlooks are Black, Grey and White" }
 $info = Get-ProjectInfo $Project
+if ($info.IsWorkspace -and $Outlook -ne "Black") { throw "$($info.Rel) is a workspace: Grey and White do not open a .grws" }
 if ((Get-Targets $info) -notcontains $Target) { throw "$($info.Id) is not built for $Target (its arch is '$($info.Arch)')" }
 $row = Start-Case $Outlook $info $Config $Target
 $row | Format-List | Out-String

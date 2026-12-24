@@ -34,8 +34,41 @@ struct Configuration {
     Configuration() : stored(false) {}
 };
 
+// **What a project uses, and what it gives** (1.22, the workspace of Setup 1.10.47). One entry of "references": the
+// .pro it names as written - relative to this one's folder, '/' between folders, $(NAME)s allowed - and whether the
+// library it makes is linked ("link": false is build order alone). A bare string is an entry with "link" true.
+struct ProjectReference {
+    std::string written;
+    bool link;
+    ProjectReference() : link(true) {}
+};
+
+// one target's files of a prebuilt library: the key as written (x86_64-windows, Windows or Win) and the files for
+// Debug and for Release - a list for both is the same files in each, and an object of one of the two serves both
+struct PrebuiltFiles {
+    std::string target;
+    Words debug, release;
+};
+
+// one entry of "prebuilt": libraries already compiled, with their header folders
+struct PrebuiltLibrary {
+    std::string name;
+    Words include;
+    std::vector<PrebuiltFiles> files;
+    // the entry for a target, by its arch, its IDE name or its folder's name; null where it names none
+    const PrebuiltFiles *forTarget(const std::string &arch, const std::string &ideTarget, const std::string &folder) const;
+};
+
 struct Project {
-    std::string file, folder, name, toolchain, arch, target, language, kind;
+    std::string file, folder, name, toolchain, arch, target, language;
+    // "program" or "library" (1.22): the .pro's "kind", else a library where its "template" holds Library, as before;
+    // `kindWritten` is a "kind" that is neither, which the build says
+    std::string kind, templateName, kindWritten;
+    std::vector<ProjectReference> references;
+    bool exportsSaid;                 // the .pro has "exports" - an empty "include" then gives nothing
+    Words exports;                    // its "exports"."include": folders relative to the project
+    std::vector<PrebuiltLibrary> prebuilt;
+    bool library() const { return kind == "library"; }
     Words targets;                    // Black's "targets": the ide names a project lists; with arch, what it builds for
     std::vector<Group> groups;
     Words buildGroups;                // "build.groups"; none: every group
@@ -50,7 +83,7 @@ struct Project {
     Words cAsCpp;                     // the C++ extensions where "Treat .c as .cpp" holds for this project, else none
     Words readNotes;                  // what reading it found to say: a CCS 3.x project's options GRIDE does not honour
     bool foreign;                     // read from another IDE's file (a CCS 3.x .pjt), which GRIDE never writes
-    Project() : namesBuildGroups(false), emulateOnly(false), foreign(false) {}
+    Project() : exportsSaid(false), namesBuildGroups(false), emulateOnly(false), foreign(false) {}
 
     std::string programName() const { return target.empty() ? name : target; }
     const Group *group(const std::string &name) const;

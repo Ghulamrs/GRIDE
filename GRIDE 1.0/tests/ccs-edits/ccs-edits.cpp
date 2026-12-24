@@ -5,7 +5,11 @@
 // carried over the reload before a build, and written by the next change once the folder can be written; a file
 // there that cannot be taken is said at open, CCS's own values stand, and the next write keeps it as edits.json.bad.
 // Which devices are read (2026-12-23): copies of Hello named for an OMAP-L137 and an OMAP-L138, whose DSP is a C674x,
-// load where each configuration stores the core 6740 and are refused where one stores another or none.
+// load where each configuration stores the core 6740, and where one stores none (built for -mv6740, with a note -
+// 2026-12-24: such a project was refused). Read on (2026-12-24, as Black and Grey): another core, another C6000
+// device, another family, COFF (.ccsproject's or a configuration's), the COFF ABI and big endian were refusals; each
+// project now loads, says each in a line of its own with what is built instead, and is built with GRIDE's flags -
+// the same as the plain copy's. Only a .cproject with no configuration at all is still refused.
 // run.cmd builds this against White's sources and runs it on a copy of examples\projects\ccs\Hello with APPDATA and
 // USERPROFILE in a folder under %TEMP%, so the user's own settings.json is neither read nor written.
 //   ccs-edits.exe <the copy of Hello> <that folder's settings.json>
@@ -64,6 +68,25 @@ static std::string copyFor(const std::string& folder, const std::string& name, c
     spill(to + "\\.cproject", text);
     return to;
 }
+// `from` replaced by `to` wherever it stands in one file of a copy
+static void replaced(const std::string& file, const std::string& from, const std::string& to) {
+    std::string text = slurp(file);
+    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) text.replace(at, from.size(), to);
+    spill(file, text);
+}
+// `option` put before each configuration's SILICON_VERSION option - one per configuration, in the compiler
+static void beforeCore(const std::string& file, const std::string& option) {
+    std::string text = slurp(file);
+    for (size_t at = text.find("compilerID.SILICON_VERSION."); at != std::string::npos; at = text.find("compilerID.SILICON_VERSION.", at + option.size() + 1)) {
+        const size_t open = text.rfind("<option", at);
+        text.insert(open, option);
+        at += option.size();
+    }
+    spill(file, text);
+}
+// what GRIDE reads on past - in the reading, and as the Console's lines at open
+static std::string readOn(const Project& p) { return p.isCcs() ? joined(p.ccsReading().readOn) : std::string(); }
+static std::string flags(const Project& p, Configuration c) { return options::flags(p.compilerOptions(), ToolCxx1, c, "tms6747"); }
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::string folder = argv[1], settingsFile = argv[2];
@@ -159,26 +182,110 @@ int main(int argc, char** argv) {
               "another project's file: not taken, said: " + r.ccsEditsProblem());
     }
     DeleteFileA(file.c_str());
-    // the devices: a C6000 project is GRIDE's by its name (C674) or by the core every configuration read stores (6740)
+    // the devices: a C6000 project is GRIDE's by its name (C674) or by the core every configuration read stores (6740);
+    // any other loads all the same (2026-12-24), each thing White refused it for said with what is built instead
+    Project plain;
     {
-        const std::string other = "is for TMS320C67XX.OMAPL137 (C6000), and GRIDE builds only C6000 C674x/C6747 projects";
-        Project l137, l138, mv, none, c66, c6748, unstored, arm;
-        check(l137.load(copyFor(folder, "L137", "TMS320C67XX.OMAPL137", "6740", "6740"), error) && l137.isCcs(), "an OMAP-L137 project storing 6740 in Debug and Release loads: " + error);
+        Project l137, l138, mv, none, c64none, c66, c6748, unstored, arm;
+        check(plain.load(copyFor(folder, "Plain", "TMS320C67XX.TMS320C6747", "6740", "6740"), error) && plain.isCcs() && readOn(plain).empty(),
+              "a plain copy of Hello loads, nothing read on past: " + error + readOn(plain));
+        check(l137.load(copyFor(folder, "L137", "TMS320C67XX.OMAPL137", "6740", "6740"), error) && l137.isCcs() && readOn(l137).empty(),
+              "an OMAP-L137 project storing 6740 in Debug and Release loads, nothing read on past: " + error + readOn(l137));
         check(l138.load(copyFor(folder, "L138", "TMS320C67XX.OMAPL138", "6740", "6740"), error) && l138.isCcs(), "an OMAP-L138 one too: " + error);
         error.clear();
-        check(!mv.load(copyFor(folder, "L137-mv", "TMS320C67XX.OMAPL137", "6740", "6700"), error) && has(error, "(Release) is built for -mv6700"), "OMAP-L137 with Release at -mv6700: refused for the core: " + error);
+        check(mv.load(copyFor(folder, "L137-mv", "TMS320C67XX.OMAPL137", "6740", "6700"), error) && mv.isCcs() &&
+                  readOn(mv) == "Hello (Release) is built for -mv6700, and GRIDE's C6000 toolchain is the C674x's (-mv6740) - built for -mv6740 here",
+              "OMAP-L137 with Release at -mv6700: loads, the core said: " + error + readOn(mv));
+        check(has(joined(mv.ccsReport(ConfigRelease)), "CCS project Hello: Hello (Release) is built for -mv6700"), "and said on the Console at open: " + joined(mv.ccsReport(ConfigRelease)));
+        check(flags(mv, ConfigRelease) == flags(plain, ConfigRelease), "and Release is built with GRIDE's flags, the plain copy's: " + flags(mv, ConfigRelease));
         error.clear();
-        check(!none.load(copyFor(folder, "L137-none", "TMS320C67XX.OMAPL137", "", "6740"), error) && has(error, other), "OMAP-L137 with no core stored in Debug: refused for the device: " + error);
+        check(none.load(copyFor(folder, "L137-none", "TMS320C67XX.OMAPL137", "", "6740"), error) && none.isCcs() && readOn(none).empty() &&
+                  has(joined(none.ccsReport(ConfigDebug)), "stores no core, and is built for the C674x's -mv6740 - the DSP of TMS320C67XX.OMAPL137"),
+              "OMAP-L137 with no core stored in Debug: loads, with a note: " + error + joined(none.ccsReport(ConfigDebug)));
         error.clear();
-        check(!c66.load(copyFor(folder, "C6678", "TMS320C66XX.TMS320C6678", "6600", "6600"), error) && !error.empty(), "a C6678 project at -mv6600 is refused: " + error);
-        check(c6748.load(copyFor(folder, "C6748", "TMS320C67XX.TMS320C6748", "6740", "6740"), error) && c6748.isCcs(), "a C6748 project loads, as it did: " + error);
-        check(unstored.load(copyFor(folder, "C6747-none", "TMS320C67XX.TMS320C6747", "", ""), error) && unstored.isCcs(), "a C6747 project storing no core loads, as it did: " + error);
-        const std::string tms470 = copyFor(folder, "TMS470", "Cortex R.TMS570LS3137", "6740", "6740"), family = "<deviceFamily value=\"C6000\"/>";
-        std::string text = slurp(tms470 + "\\.ccsproject");
-        if (has(text, family)) text.replace(text.find(family), family.size(), "<deviceFamily value=\"TMS470\"/>");
-        spill(tms470 + "\\.ccsproject", text);
+        check(c64none.load(copyFor(folder, "C6455-none", "TMS320C64XX.TMS320C6455", "", "6740"), error) && c64none.isCcs() &&
+                  readOn(c64none) == "Hello is for TMS320C64XX.TMS320C6455 (C6000), and GRIDE builds only C6000 C674x/C6747 projects - built for the C674x (-mv6740) here" &&
+                  !has(joined(c64none.ccsReport(ConfigDebug)), "the DSP of"),
+              "a C6455 project with no core stored in Debug: loads, the device said: " + error + readOn(c64none));
         error.clear();
-        check(!arm.load(tms470, error) && has(error, "(TMS470), and GRIDE builds only C6000 C674x/C6747 projects"), "another family is refused whatever core is stored: " + error);
+        check(c66.load(copyFor(folder, "C6678", "TMS320C66XX.TMS320C6678", "6600", "6600"), error) && c66.isCcs() &&
+                  c66.ccsReading().readOn.size() == 3 && has(c66.ccsReading().readOn[0], "is for TMS320C66XX.TMS320C6678 (C6000)") &&
+                  has(readOn(c66), "Hello (Debug) is built for -mv6600") && has(readOn(c66), "Hello (Release) is built for -mv6600"),
+              "a C6678 project at -mv6600: loads, the device first, then each configuration's core: " + error + readOn(c66));
+        check(flags(c66, ConfigDebug) == flags(plain, ConfigDebug), "and is built with GRIDE's flags, the plain copy's: " + flags(c66, ConfigDebug));
+        check(c6748.load(copyFor(folder, "C6748", "TMS320C67XX.TMS320C6748", "6740", "6740"), error) && c6748.isCcs() && readOn(c6748).empty(), "a C6748 project loads, as it did: " + error);
+        check(unstored.load(copyFor(folder, "C6747-none", "TMS320C67XX.TMS320C6747", "", ""), error) && unstored.isCcs() && readOn(unstored).empty(), "a C6747 project storing no core loads, as it did: " + error);
+        const std::string tms470 = copyFor(folder, "TMS470", "Cortex R.TMS570LS3137", "6740", "6740");
+        replaced(tms470 + "\\.ccsproject", "<deviceFamily value=\"C6000\"/>", "<deviceFamily value=\"TMS470\"/>");
+        error.clear();
+        check(arm.load(tms470, error) && arm.isCcs() &&
+                  readOn(arm) == "Hello is for Cortex R.TMS570LS3137 (TMS470), and GRIDE builds only C6000 C674x/C6747 projects - built for the C674x (-mv6740) here",
+              "another family: loads, said whatever core is stored: " + error + readOn(arm));
+    }
+    // COFF, the COFF ABI, big endian: refused until 2026-12-24, now read on - one line each, with what is built
+    {
+        // a CCS 5 project built COFF, as the user's OMAP-L137 one likely is: .ccsproject's isElfFormat false, and
+        // OUTPUT_FORMAT=COFF in each configuration's tags - said once, for the project
+        const std::string coff = copyFor(folder, "COFF", "TMS320C67XX.OMAPL137", "6740", "6740");
+        replaced(coff + "\\.ccsproject", "<isElfFormat value=\"true\"/>", "<isElfFormat value=\"false\"/>");
+        replaced(coff + "\\.cproject", "OUTPUT_FORMAT=ELF", "OUTPUT_FORMAT=COFF");
+        Project c;
+        error.clear();
+        check(c.load(coff, error) && c.isCcs() && readOn(c) == "Hello builds COFF, and GRIDE's C6000 toolchain makes ELF only - built as ELF here",
+              "a COFF project loads, COFF said once: " + error + readOn(c));
+        check(has(joined(c.ccsReport(ConfigDebug)), "CCS project Hello: Hello builds COFF, and GRIDE's C6000 toolchain makes ELF only - built as ELF here"),
+              "and said on the Console at open: " + joined(c.ccsReport(ConfigDebug)));
+        check(flags(c, ConfigDebug) == flags(plain, ConfigDebug) && flags(c, ConfigRelease) == flags(plain, ConfigRelease),
+              "and built with GRIDE's flags, the plain copy's: " + flags(c, ConfigDebug));
+        // COFF in the configurations' tags alone: said for each
+        const std::string tags = copyFor(folder, "COFF-tags", "TMS320C67XX.OMAPL137", "6740", "6740");
+        replaced(tags + "\\.cproject", "OUTPUT_FORMAT=ELF", "OUTPUT_FORMAT=COFF");
+        Project t;
+        error.clear();
+        check(t.load(tags, error) && t.isCcs() && t.ccsReading().readOn.size() == 2 &&
+                  has(readOn(t), "Hello (Debug) builds COFF, and GRIDE's C6000 toolchain makes ELF only - built as ELF here") && has(readOn(t), "Hello (Release) builds COFF"),
+              "COFF in the tags alone: loads, said for Debug and Release: " + error + readOn(t));
+        // the COFF ABI stored in each configuration's compiler
+        const std::string abi = copyFor(folder, "COFF-ABI", "TMS320C67XX.OMAPL137", "6740", "6740");
+        beforeCore(abi + "\\.cproject", "<option id=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.compilerID.ABI.1\" superClass=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.compilerID.ABI\" "
+                                        "value=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.compilerID.ABI.coffabi\" valueType=\"enumerated\"/>");
+        Project a;
+        error.clear();
+        check(a.load(abi, error) && a.isCcs() && a.ccsReading().readOn.size() == 2 &&
+                  has(readOn(a), "Hello (Debug) uses the COFF ABI, and GRIDE's C6000 toolchain makes ELF only - built as ELF here") && has(readOn(a), "Hello (Release) uses the COFF ABI"),
+              "a COFF-ABI project loads, the ABI said for Debug and Release: " + error + readOn(a));
+        const ccs::Config* debug = a.isCcs() ? a.ccsReading().config(ConfigDebug) : 0;
+        check(debug && has(joined(debug->ownInstead), "ABI") && flags(a, ConfigDebug) == flags(plain, ConfigDebug),
+              "and its ABI is GRIDE's own, the flags the plain copy's: " + (debug ? joined(debug->ownInstead) : std::string("-")));
+        // big-endian: .ccsproject's deviceEndianness and the tags say it, and the compiler's BIG_ENDIAN - said once
+        const std::string big = copyFor(folder, "Big", "TMS320C67XX.OMAPL137", "6740", "6740");
+        replaced(big + "\\.ccsproject", "<deviceEndianness value=\"little\"/>", "<deviceEndianness value=\"big\"/>");
+        replaced(big + "\\.cproject", "DEVICE_ENDIANNESS=little", "DEVICE_ENDIANNESS=big");
+        beforeCore(big + "\\.cproject", "<option id=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.compilerID.BIG_ENDIAN.1\" superClass=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.compilerID.BIG_ENDIAN\" "
+                                        "value=\"true\" valueType=\"boolean\"/>");
+        Project b;
+        error.clear();
+        check(b.load(big, error) && b.isCcs() && readOn(b) == "Hello is big-endian, and GRIDE's C6000 toolchain is little-endian only - built little-endian here",
+              "a big-endian project loads, said once: " + error + readOn(b));
+        check(has(joined(b.ccsReport(ConfigDebug)), "CCS project Hello: Hello is big-endian"), "and said on the Console at open: " + joined(b.ccsReport(ConfigDebug)));
+        // the compiler's BIG_ENDIAN alone: said for each configuration
+        const std::string option = copyFor(folder, "Big-option", "TMS320C67XX.OMAPL137", "6740", "6740");
+        beforeCore(option + "\\.cproject", "<option id=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.compilerID.BIG_ENDIAN.1\" superClass=\"com.ti.ccstudio.buildDefinitions.C6000_8.2.compilerID.BIG_ENDIAN\" "
+                                           "value=\"true\" valueType=\"boolean\"/>");
+        Project o;
+        error.clear();
+        check(o.load(option, error) && o.isCcs() && o.ccsReading().readOn.size() == 2 &&
+                  has(readOn(o), "Hello (Debug) is big-endian, and GRIDE's C6000 toolchain is little-endian only - built little-endian here"),
+              "BIG_ENDIAN alone: loads, said for Debug and Release: " + error + readOn(o));
+        // nothing to read: a .cproject with no configuration at all is still refused, with the reason
+        const std::string empty = copyFor(folder, "No-configuration", "TMS320C67XX.OMAPL137", "6740", "6740");
+        std::string text = slurp(empty + "\\.cproject");
+        const size_t first = text.find("<cconfiguration"), last = text.rfind("</cconfiguration>");
+        if (first != std::string::npos && last != std::string::npos) text.erase(first, last + 17 - first);
+        spill(empty + "\\.cproject", text);
+        Project n;
+        error.clear();
+        check(!n.load(empty, error) && has(error, "no configuration GRIDE can build in .cproject - it has none"), "no configuration at all: still refused: " + error);
     }
     // the linker's --define=: CCS gives an OMAP-L137 project --define=DSP_CORE=1, and its OMAPL137.cmd keeps the DSP's
     // own memory under #ifdef DSP_CORE - the name is lnk6x's too, so it is the link's and not an option left out

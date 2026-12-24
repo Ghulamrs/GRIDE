@@ -1,6 +1,7 @@
 #ifndef EDITOR_PATH_H
 #define EDITOR_PATH_H
 
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -8,6 +9,18 @@
 namespace editor {
 
 namespace path {
+
+// **Every name here is UTF-8** (the window hands its names over so, Marshal.h): on Windows each is turned to UTF-16
+// for the system's W functions, and an absolute name too long for MAX_PATH is handed over as \\?\C:\... A name
+// that is not UTF-8 - the ANSI one getenv or GetModuleFileNameA gives - is taken in the ANSI code page, as before.
+// The ANSI functions read a folder named in Urdu as nothing there, and a CCS project in it as no project (the
+// user's "White could not open the ccs project", 2026-12-23).
+
+// A file opened as fopen opens it, by its UTF-8 name; null where it cannot be.
+std::FILE* open(const std::string& path, const char* mode);
+
+// An environment variable's value in UTF-8; "" where it is not set.
+std::string environment(const std::string& name);
 
 std::string withSlashes(const std::string& path);
 
@@ -54,8 +67,11 @@ std::string homeDir();
 struct Entry {
     std::string name;
     bool directory;
+    // a junction or a symbolic link (on Windows a reparse point that names another place - a OneDrive folder is a
+    // reparse point too, and is not this): a walk that follows one into its own parent never ends
+    bool link;
 
-    Entry() : directory(false) {}
+    Entry() : directory(false), link(false) {}
 };
 
 std::vector<Entry> entries(const std::string& directory, bool* ok = 0);

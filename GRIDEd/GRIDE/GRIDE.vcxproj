@@ -161,6 +161,10 @@
     <ClCompile Include="src\UI\MainForm.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="GRIDE.rc" />
+    <None Include="..\..\common\gride.ico" />
+  </ItemGroup>
+  <ItemGroup>
     <ClInclude Include="src\Core\Json.h" />
     <ClInclude Include="src\Core\LanguageTarget.h" />
     <ClInclude Include="src\Core\NativeMethods.h" />
@@ -171,6 +175,7 @@
     <ClInclude Include="src\Model\CcsEdits.h" />
     <ClInclude Include="src\Model\CcsReading.h" />
     <ClInclude Include="src\Model\GrideProject.h" />
+    <ClInclude Include="src\Model\ProjectGraph.h" />
     <ClInclude Include="src\Model\VsProjectReader.h" />
     <ClInclude Include="src\Model\VsSolution.h" />
     <ClInclude Include="src\Model\Workspace.h" />

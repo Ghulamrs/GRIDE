@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <set>
 
@@ -111,6 +112,121 @@ bool namesMicrosoftRuntime(FileSystem &fs, const std::string &path, const Words 
     return false;
 }
 
+// **What a library holds, by its first object** (1.22; Black's check of a CCS project's libraries, LibraryArchive, taken
+// into the block): "elf" for TI ELF, "x64" for a Windows x86-64 COFF object, "coff" for another machine's; "" for a file
+// that is no archive or holds no object. The linker members, the long names and import members are passed over.
+std::string archiveKind(FileSystem &fs, const std::string &path) {
+    std::string b;
+    if (!fs.read(path, b) || b.size() < 8 || b.compare(0, 8, "!<arch>\n") != 0) return std::string();
+    size_t at = 8;
+    while (at + 60 <= b.size()) {
+        const std::string name = trim(b.substr(at, 16));
+        const long size = std::atol(b.substr(at + 48, 10).c_str());
+        const size_t data = at + 60;
+        if (size < 0 || data + static_cast<size_t>(size) > b.size()) return std::string();
+        const bool special = name == "/" || name == "//" || name == "/SYM64/" || startsWith(name, "__.SYMDEF");
+        if (!special && size >= 4) {
+            const unsigned char *m = reinterpret_cast<const unsigned char *>(b.data() + data);
+            if (m[0] == 0x7F && m[1] == 'E' && m[2] == 'L' && m[3] == 'F') return "elf";
+            const unsigned machine = m[0] | (m[1] << 8), second = m[2] | (m[3] << 8);
+            if (!(machine == 0 && second == 0xFFFF)) return machine == 0x8664 ? "x64" : "coff";      // not an import member
+        }
+        at = data + static_cast<size_t>(size) + (size & 1);
+    }
+    return std::string();
+}
+
+}
+
+// ---- a project's names and what its build writes (1.22: out of the planner's head, for the graph as well) ----
+
+Named projectNames(const Context &cx, const Project &p, const std::string &workspaceFolder, const std::string &configName, const TargetDef &t) {
+    struct Add {
+        static void to(Named &n, const std::string &key, const std::string &value) {
+            if (!value.empty() && !n.count(key)) n[key] = value;
+        }
+        static std::string folder(const std::string &f) { return f.empty() ? f : tidy(f) + "\\"; }
+    };
+    const Definitions &d = cx.defs;
+    Named names;
+    for (Named::const_iterator it = p.paths.begin(); it != p.paths.end(); ++it) Add::to(names, it->first, it->second);
+    for (Named::const_iterator it = cx.settings.paths.begin(); it != cx.settings.paths.end(); ++it) Add::to(names, it->first, it->second);
+    Add::to(names, "ProjectDir", Add::folder(p.folder));
+    Add::to(names, "WorkspaceDir", Add::folder(workspaceFolder.empty() ? p.folder : workspaceFolder));
+    Add::to(names, "Config", configName);
+    Add::to(names, "Arch", t.arch);
+    Add::to(names, "TargetFolder", t.folder);                  // 1.22: Win, C6747 - the output folders' own name
+    Add::to(names, "GrideRoot", Add::folder(cx.installRoot()));
+    Add::to(names, "GrideRoot", Add::folder(cx.programFolder));
+    Add::to(names, "GrideInclude", Add::folder(cx.installDir(d.installInclude, cx.settings.include)));
+    Add::to(names, "GrideInclude", Add::folder(combine(cx.programFolder, d.installInclude)));
+    Add::to(names, "GrideLib", Add::folder(cx.installDir(d.installLib, cx.settings.lib)));
+    Add::to(names, "GrideLib", Add::folder(combine(cx.programFolder, d.installLib)));
+    for (size_t i = 0; i < d.libraries.size(); ++i) Add::to(names, d.libraries[i].id, Add::folder(cx.findLibraryDir(d.libraries[i])));
+    return names;
+}
+
+std::string fillNames(const Context &cx, const Named &names, const std::string &entry, Words *unknown) {
+    std::string s = entry;
+    for (int round = 0; round < 8; ++round) {
+        Words used = namesIn(s);
+        if (used.empty()) break;
+        bool changed = false;
+        for (size_t i = 0; i < used.size(); ++i) {
+            Named::const_iterator it = names.find(used[i]);
+            if (it == names.end()) {
+                if (unknown) unknown->push_back(used[i]);
+                return s;
+            }
+            s = replaceAll(s, "$(" + used[i] + ")", it->second);
+            changed = true;
+        }
+        if (!changed) break;
+    }
+    return cx.expand(s);
+}
+
+ProjectOutput projectOutput(const Context &cx, const Project &p, const std::string &configuration, const TargetDef &t,
+                            const std::string &workspaceFolder) {
+    const Definitions &d = cx.defs;
+    ProjectOutput o;
+    // A configuration has a name and a kind. The kind is Debug unless the name says Release (Grey's rule, which
+    // lets a project name its own - "Release-small"); the Compiler Options, the libraries and the linker's flags
+    // go by the kind, the folders and the project's stored configuration by the name.
+    o.configName = trim(configuration).empty() ? std::string("Debug") : trim(configuration);
+    o.config = lower(o.configName).find("release") != std::string::npos ? "Release" : "Debug";
+    // rule 1: a project that names what it builds for builds for nothing else
+    Words allowed = p.targets;
+    if (!p.arch.empty()) allowed.push_back(p.arch);
+    o.builds = allowed.empty() || contains(allowed, t.arch) || contains(allowed, t.ideTarget);
+    o.configuration = p.configuration(o.configName, t, cx.fs.isFile(combine(p.folder, "c6747.cmd")));
+    std::string folders[2] = { d.outputFolder, d.objectFolder };
+    for (int i = 0; i < 2; ++i)
+        folders[i] = replaceAll(replaceAll(replaceAll(folders[i], "$(Config)", o.configName), "$(TargetFolder)", t.folder), "$(Arch)", t.arch);
+    o.outDir = combine(p.folder, o.configuration.outDir.empty() ? folders[0] : o.configuration.outDir);
+    o.objDir = combine(p.folder, o.configuration.objDir.empty() ? folders[1] : o.configuration.objDir);
+    o.programName = o.configuration.outputName.empty() ? p.programName() : o.configuration.outputName;
+    o.archived = p.library() && d.toolFor(t, "archiver") != 0;
+    if (!o.archived) {
+        const std::string low = lower(o.programName);
+        const char *const libs[] = { ".lib", ".a", ".dll", ".so", ".dylib" };
+        for (size_t i = 0; i < sizeof libs / sizeof *libs; ++i) {
+            const std::string e = libs[i];
+            if (low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0) o.refused = true;
+        }
+        o.file = combine(o.outDir, o.programName + t.programExtension);
+    } else {
+        const std::string e = extension(o.programName);
+        o.file = e == ".lib" || e == ".a" ? combine(p.folder, fillNames(cx, projectNames(cx, p, workspaceFolder, o.configName, t), o.programName, 0))
+                                          : combine(o.outDir, o.programName + ".lib");
+    }
+    const bool cross = !t.host && !t.emulated;
+    o.writes = o.builds && !o.refused && (o.archived || !p.library()) && !cross && !(t.emulated && p.emulateOnly);
+    return o;
+}
+
+namespace {
+
 class Planner {
 public:
     Planner(const WorkspaceData &w, const Request &r) : w_(w), r_(r), cx_(w), d_(w.defs), t_(0), debug_(true) {}
@@ -138,6 +254,19 @@ private:
     Table table_;
     std::set<std::string> said_;
     std::string runtime_;              // the runtime the link takes, for its line in the log
+    // 1.22: what the project's references and prebuilt libraries give it - include folders for its compiles, after its
+    // own; and for a program files for its link, users first, before its own libraries, each an input of the link
+    struct Use {
+        std::string file;
+        std::string missing;           // what to say where the file is not there, "" for nothing
+        bool error;                    // that is an error (a library not built, a prebuilt file); else a warning
+        Use() : error(false) {}
+    };
+    Words useIncludes_;
+    std::vector<Use> uses_;
+    void references();
+    void prebuiltOf(const Project &q, const Named &names, bool links);
+    void useLibrary(const std::string &file, const std::string &missing, bool isError);
 
     void error(const std::string &text, const std::string &file = std::string()) { say(plan_, "error", file, text); }
     void warn(const std::string &text) { if (said_.insert(text).second) say(plan_, "warning", std::string(), text); }
@@ -244,6 +373,7 @@ private:
     std::string locate(const ToolDef &tool, const std::string &forFile);
     Step make(const std::string &kind, const ToolDef &tool, const std::string &operation, const std::string &forFile, bool &ok);
     void finish(Step &step, const ToolDef &tool);
+    void responseFile(Step &step, const ToolDef &tool, const std::string &file);
 
     void link(const std::vector<Source> &sources, const Words &objects, const std::string &unit, bool clang, bool native);
     bool hostLibraries(const std::vector<Source> &sources, const std::string &unit, const ToolDef &linker, Step &step);
@@ -252,48 +382,15 @@ private:
 
 // ---- names a project's lists may use ----
 
-void Planner::makeNames() {
-    struct Add {
-        static void to(Named &n, const std::string &key, const std::string &value) {
-            if (!value.empty() && !n.count(key)) n[key] = value;
-        }
-        static std::string folder(const std::string &f) { return f.empty() ? f : tidy(f) + "\\"; }
-    };
-    for (Named::const_iterator it = p_.paths.begin(); it != p_.paths.end(); ++it) Add::to(names_, it->first, it->second);
-    for (Named::const_iterator it = cx_.settings.paths.begin(); it != cx_.settings.paths.end(); ++it) Add::to(names_, it->first, it->second);
-    Add::to(names_, "ProjectDir", Add::folder(p_.folder));
-    Add::to(names_, "WorkspaceDir", Add::folder(r_.workspaceFolder.empty() ? p_.folder : r_.workspaceFolder));
-    Add::to(names_, "Config", configName_);
-    Add::to(names_, "Arch", t_->arch);
-    Add::to(names_, "GrideRoot", Add::folder(cx_.installRoot()));
-    Add::to(names_, "GrideRoot", Add::folder(cx_.programFolder));
-    Add::to(names_, "GrideInclude", Add::folder(cx_.installDir(d_.installInclude, cx_.settings.include)));
-    Add::to(names_, "GrideInclude", Add::folder(combine(cx_.programFolder, d_.installInclude)));
-    Add::to(names_, "GrideLib", Add::folder(cx_.installDir(d_.installLib, cx_.settings.lib)));
-    Add::to(names_, "GrideLib", Add::folder(combine(cx_.programFolder, d_.installLib)));
-    for (size_t i = 0; i < d_.libraries.size(); ++i) Add::to(names_, d_.libraries[i].id, Add::folder(cx_.findLibraryDir(d_.libraries[i])));
-}
+void Planner::makeNames() { names_ = projectNames(cx_, p_, r_.workspaceFolder, configName_, *t_); }
 
 // an entry of a project or of the settings with its $(NAME)s and %NAME%s filled in; a name nobody knows is an
 // error that names it and the entry - a compiler given a $(NAME) says something far stranger
 std::string Planner::filled(const std::string &entry) {
-    std::string s = entry;
-    for (int round = 0; round < 8; ++round) {
-        Words used = namesIn(s);
-        if (used.empty()) break;
-        bool changed = false;
-        for (size_t i = 0; i < used.size(); ++i) {
-            Named::const_iterator it = names_.find(used[i]);
-            if (it == names_.end()) {
-                error("$(" + used[i] + ") in \"" + entry + "\" is not a known name: name it under \"paths\" in the .pro or in settings.json", p_.file);
-                return s;
-            }
-            s = replaceAll(s, "$(" + used[i] + ")", it->second);
-            changed = true;
-        }
-        if (!changed) break;
-    }
-    return cx_.expand(s);
+    Words unknown;
+    const std::string s = fillNames(cx_, names_, entry, &unknown);
+    if (!unknown.empty()) error("$(" + unknown[0] + ") in \"" + entry + "\" is not a known name: name it under \"paths\" in the .pro or in settings.json", p_.file);
+    return s;
 }
 
 Words Planner::filled(const Words &entries) {
@@ -428,6 +525,8 @@ Words Planner::includeFlags(const ToolDef &tool) {
     if (tool.includeFlag.empty()) return r;
     for (size_t i = 0; i < c_.includeDirs.size(); ++i) dirs.push_back(inProject(c_.includeDirs[i]));
     for (size_t i = 0; i < p_.include.size(); ++i) if (!trim(p_.include[i]).empty()) dirs.push_back(inProject(trim(p_.include[i])));
+    // 1.22: what the libraries the project reaches export, and the header folders of its prebuilt libraries
+    for (size_t i = 0; i < useIncludes_.size(); ++i) addOnce(dirs, useIncludes_[i]);
     Words shared = filled(cx_.settings.includes);
     for (size_t i = 0; i < shared.size(); ++i) dirs.push_back(shared[i]);
     Words own;
@@ -536,6 +635,17 @@ void Planner::finish(Step &step, const ToolDef &tool) {
     if (when) step.stamp = stampHash(step.stamp + "@" + std::to_string(when));
 }
 
+// a line Windows would refuse goes into a file of arguments, where the tool takes one: the link's, and the archive's (1.22)
+void Planner::responseFile(Step &step, const ToolDef &tool, const std::string &file) {
+    if (commandLine(step.program, step.argv).size() <= 30000 || tool.responseFile.empty()) return;
+    std::string text;
+    for (size_t i = 0; i < step.argv.size(); ++i) text += commandLine(step.argv[i], Words()) + "\r\n";
+    plan_.files.push_back(std::make_pair(file, text));
+    Table t;
+    t["File"] = one(file);
+    step.argv = fill(tool.responseFile, t);
+}
+
 Step Planner::make(const std::string &kind, const ToolDef &tool, const std::string &operation, const std::string &forFile, bool &ok) {
     Step step;
     step.kind = kind;
@@ -620,6 +730,161 @@ void Planner::unlisted(const ProjectFiles &all, const Words &never) {
         warn(names + " are in the project's folders and no group takes them, so they are not built - add them to a group (Add to Project)");
 }
 
+// ---- what a project's references and prebuilt libraries give it (1.22, the workspace design's 4.4 to 4.7) ----
+
+void Planner::useLibrary(const std::string &file, const std::string &missing, bool isError) {
+    for (size_t i = 0; i < uses_.size(); ++i) if (samePath(uses_[i].file, file)) return;
+    Use u;
+    u.file = file;
+    u.missing = missing;
+    u.error = isError;
+    uses_.push_back(u);
+}
+
+// **Prebuilt libraries** (4.6): a project's "prebuilt" entries - its own, and those of the libraries it reaches, which
+// go up to the program that links them. The header folders go to the compiles; where `links`, the files of the target
+// and configuration go to the link, each checked: a file not there is an error when the link would run, no entry for
+// the target and a file of the other target's kind are warnings.
+void Planner::prebuiltOf(const Project &q, const Named &names, bool links) {
+    const std::string whose = leaf(q.file);
+    for (size_t i = 0; i < q.prebuilt.size(); ++i) {
+        const PrebuiltLibrary &pb = q.prebuilt[i];
+        for (size_t k = 0; k < pb.include.size(); ++k) {
+            if (trim(pb.include[k]).empty()) continue;
+            Words unknown;
+            const std::string dir = combine(q.folder, fillNames(cx_, names, trim(pb.include[k]), &unknown));
+            if (!unknown.empty()) { error("$(" + unknown[0] + ") in prebuilt library " + pb.name + "'s \"" + pb.include[k] + "\" is not a known name: name it under \"paths\" in the .pro or in settings.json", q.file); continue; }
+            if (!cx_.fs.isDirectory(dir)) warn("prebuilt library " + pb.name + ": its header folder " + relativeUp(p_.folder, dir) + " is not there (" + whose + ")");
+            addOnce(useIncludes_, dir);
+        }
+        if (!links) continue;
+        const PrebuiltFiles *by = pb.forTarget(t_->arch, t_->ideTarget, t_->folder);
+        const Words files = !by ? Words() : config_ == "Release" ? by->release : by->debug;
+        if (files.empty()) {
+            warn("prebuilt library " + pb.name + " names no file for " + t_->arch + (by ? " " + configName_ : std::string()) + " - nothing of it is linked (" + whose + ")");
+            continue;
+        }
+        for (size_t k = 0; k < files.size(); ++k) {
+            if (trim(files[k]).empty()) continue;
+            Words unknown;
+            const std::string file = combine(q.folder, fillNames(cx_, names, trim(files[k]), &unknown));
+            if (!unknown.empty()) { error("$(" + unknown[0] + ") in prebuilt library " + pb.name + "'s \"" + files[k] + "\" is not a known name: name it under \"paths\" in the .pro or in settings.json", q.file); continue; }
+            useLibrary(file, "prebuilt library " + pb.name + ": " + relativeUp(p_.folder, file) + " is not there (" + whose + ", \"prebuilt\", " + t_->arch + " " + configName_ + ")", true);
+            // the other target's kind, by the first object: lnk6x refuses a COFF one, link an ELF one
+            const std::string kind = cx_.fs.isFile(file) ? archiveKind(cx_.fs, file) : std::string();
+            const bool windows = t_->host && t_->arch.find("windows") != std::string::npos;
+            if (windows && kind == "elf")
+                warn("prebuilt library " + pb.name + ": " + relativeUp(p_.folder, file) + " is a TI ELF library, of the C6747 - it cannot be linked for " + t_->arch);
+            else if (t_->emulated && (kind == "x64" || kind == "coff"))
+                warn("prebuilt library " + pb.name + ": " + relativeUp(p_.folder, file) + " holds COFF objects" + (kind == "x64" ? ", a Windows library" : std::string()) +
+                     " - " + (d_.toolFor(*t_, "linker") ? d_.toolFor(*t_, "linker")->name : std::string("the linker")) + " links TI ELF alone (rebuild it with --abi=eabi, or from its sources)");
+        }
+    }
+}
+
+// **A reference gives the parent three things** (4.4): the library is built first (the outlook's, by the graph); its
+// file goes to the parent's link; its exports go to the parent's compiles - through any depth, every library the
+// project reaches by linked references, users before the libraries they use. A library parent takes the include folders
+// alone, and its archive holds its own objects. A program referenced, or a reference with "link": false, is build order.
+void Planner::references() {
+    useIncludes_.clear();
+    uses_.clear();
+    const bool program = !p_.library();
+    std::vector<GraphNode> nodes;
+    std::vector<GraphProject> order;
+    int root = -1;
+    if (!p_.references.empty()) {
+        ReadGraph g = readGraph(w_, Words(1, p_.file), r_);
+        for (size_t i = 0; i < g.graph.problems.size(); ++i) {
+            const Problem &pr = g.graph.problems[i];
+            if (pr.severity == "error") error(pr.text, pr.file);
+            else if (pr.severity == "warning") warn(pr.text);
+            else note(pr.text);
+        }
+        if (!g.graph.usable()) return;
+        nodes = g.nodes;
+        order = g.graph.order;
+        for (size_t i = 0; i < order.size(); ++i) if (samePath(order[i].project, p_.file)) root = static_cast<int>(i);
+    }
+    if (root >= 0) {
+        // the direct references that give nothing: a program, and build order alone
+        for (size_t k = 0; k < order[root].references.size() && k < nodes[root].uses.size(); ++k) {
+            const int j = nodes[root].uses[k];
+            if (j < 0) continue;
+            if (order[j].kind != "library") note(order[j].name + " is a program: it is built first, and nothing of it is linked");
+            else if (!order[root].references[k].link) note(order[j].name + " is build order only (\"link\": false): nothing of it is linked");
+        }
+        // the libraries reached by linked references, users first: depth first with each project's references taken
+        // from the last, the reverse of the order they end in - app, filters, fir, iir, window, report
+        std::vector<int> seen(order.size(), 0), ended;
+        std::vector<std::pair<int, size_t> > stack(1, std::make_pair(root, nodes[root].uses.size()));
+        while (!stack.empty()) {
+            const int i = stack.back().first;
+            size_t &k = stack.back().second;
+            if (k == 0) { if (i != root) ended.push_back(i); stack.pop_back(); continue; }
+            --k;
+            const int j = nodes[i].uses[k];
+            if (j < 0 || seen[j] || !order[i].references[k].link || order[j].kind != "library") continue;
+            seen[j] = 1;
+            stack.push_back(std::make_pair(j, nodes[j].uses.size()));
+        }
+        for (size_t e = ended.size(); e-- > 0;) {
+            const GraphNode &n = nodes[ended[e]];
+            const Project &q = n.project;
+            const Named names = projectNames(cx_, q, r_.workspaceFolder, configName_, *t_);
+            // its exports; none said - the folders of the headers it lists, which its own compiles search (1.8)
+            Words given;
+            if (q.exportsSaid) {
+                for (size_t x = 0; x < q.exports.size(); ++x) if (!trim(q.exports[x]).empty()) addOnce(given, combine(q.folder, fillNames(cx_, names, trim(q.exports[x]), 0)));
+            } else {
+                ProjectFiles files = resolveFiles(q, cx_.fs, neverMatched(q));
+                for (size_t f = 0; f < files.files.size(); ++f)
+                    if (!files.files[f].missing && d_.header(files.files[f].path)) addOnce(given, parent(files.files[f].path));
+            }
+            for (size_t x = 0; x < given.size(); ++x) addOnce(useIncludes_, given[x]);
+            Words shownDirs;
+            for (size_t x = 0; x < given.size(); ++x) shownDirs.push_back(relativeUp(p_.folder, given[x]));
+            const std::string include = "include " + (shownDirs.empty() ? std::string("nothing") : join(shownDirs, ", ")) +
+                                        (q.exportsSaid || given.empty() ? std::string() : " (the folders of its headers: it says no \"exports\")");
+            if (!program) {
+                note("uses " + q.name + " (library): " + include + " - its library goes to the program that links this one");
+                prebuiltOf(q, names, false);
+                continue;
+            }
+            if (!n.output.writes) {
+                note("uses " + q.name + " (library): " + include + " - it makes no library for " + t_->arch + ", so nothing of it is linked");
+                continue;
+            }
+            note("uses " + q.name + " (library): " + relativeUp(p_.folder, n.output.file) + "; " + include);
+            // the library of a project this run builds first is not there yet in a dry run: no error then
+            useLibrary(n.output.file, r_.withReferences ? std::string() :
+                       p_.name + " links " + q.name + "'s library " + relativeUp(p_.folder, n.output.file) + ", which is not built - build " + q.name +
+                       " first (Black builds it with " + p_.name + "; gride-plan -references)", true);
+        }
+        // then what the libraries reached link but cannot hold - their prebuilt files and their "libraries" - in that
+        // order, which goes up to the program
+        for (size_t e = ended.size(); program && e-- > 0;) {
+            const GraphNode &n = nodes[ended[e]];
+            if (!n.output.writes) continue;
+            const Project &q = n.project;
+            const Named names = projectNames(cx_, q, r_.workspaceFolder, configName_, *t_);
+            prebuiltOf(q, names, true);
+            const Words gride = ownLibraryDirs(std::string());
+            for (size_t l = 0; l < q.libraries.size(); ++l) {
+                const std::string name = trim(q.libraries[l]);
+                if (name.empty()) continue;
+                std::string file = combine(q.folder, fillNames(cx_, names, name, 0));
+                const bool bare = name.find_first_of("\\/:") == std::string::npos && name.find("$(") == std::string::npos;
+                for (size_t g = 0; bare && !cx_.fs.isFile(file) && g < gride.size(); ++g)
+                    if (cx_.fs.isFile(combine(gride[g], name))) file = combine(gride[g], name);
+                useLibrary(file, q.name + "'s library " + name + " is not there (" + file + ") - the link will miss it", false);
+            }
+        }
+    }
+    // the project's own prebuilt libraries, last
+    prebuiltOf(p_, names_, program);
+}
+
 // ---- the build ----
 
 Plan Planner::run() {
@@ -630,38 +895,30 @@ Plan Planner::run() {
     if (!t_) { error("toolchain.json knows no target \"" + r_.target + "\""); return plan_; }
     std::string why;
     // a .pjt's changes made in GRIDE: as the outlook gives them, else from the file beside the project (ccsEditsFile)
-    std::string edits = r_.edits;
-    if (edits.empty() && isCcs3Project(r_.project)) {
-        std::string unread;
-        if (!readCcsEditsFrom(cx_.fs, r_.project, stem(r_.project), "ccs3", edits, unread)) { edits.clear(); note(unread); }
-    }
-    if (!readProject(r_.project, cx_.fs, p_, why, edits)) { error(why, r_.project); return plan_; }
+    std::string unread;
+    if (!readForPlan(cx_, r_.project, r_.edits, p_, why, &unread)) { error(why, r_.project); return plan_; }
+    if (!unread.empty()) note(unread);           // the edits beside a .pjt could not be taken: CCS's own values stand
     treatCAsCpp(p_, cx_.settings, d_);
-    // A configuration has a name and a kind. The kind is Debug unless the name says Release (Grey's rule, which
-    // lets a project name its own - "Release-small"); the Compiler Options, the libraries and the linker's flags
-    // go by the kind, the folders and the project's stored configuration by the name.
-    configName_ = trim(r_.configuration).empty() ? std::string("Debug") : trim(r_.configuration);
-    config_ = lower(configName_).find("release") != std::string::npos ? "Release" : "Debug";
+    // the configuration, the folders and what the build writes: one function, which the graph asks too (1.22)
+    const ProjectOutput out = projectOutput(cx_, p_, r_.configuration, *t_, r_.workspaceFolder);
+    configName_ = out.configName;
+    config_ = out.config;
     debug_ = config_ == "Debug";
 
     // rule 1: a project that names what it builds for builds for nothing else
-    Words allowed = p_.targets;
-    if (!p_.arch.empty()) allowed.push_back(p_.arch);
-    if (!allowed.empty() && !contains(allowed, t_->arch) && !contains(allowed, t_->ideTarget)) {
+    if (!out.builds) {
+        Words allowed = p_.targets;
+        if (!p_.arch.empty()) allowed.push_back(p_.arch);
         say(plan_, "note", p_.file, p_.name + " builds for " + join(allowed, ", ") + " only - nothing to do for " + t_->arch);
         return plan_;
     }
 
-    c_ = p_.configuration(configName_, *t_, cx_.fs.isFile(combine(p_.folder, "c6747.cmd")));
-    std::string folders[2] = { d_.outputFolder, d_.objectFolder };
-    for (int i = 0; i < 2; ++i) {
-        folders[i] = replaceAll(replaceAll(replaceAll(folders[i], "$(Config)", configName_), "$(TargetFolder)", t_->folder), "$(Arch)", t_->arch);
-    }
-    outDir_ = combine(p_.folder, c_.outDir.empty() ? folders[0] : c_.outDir);
-    objDir_ = combine(p_.folder, c_.objDir.empty() ? folders[1] : c_.objDir);
+    c_ = out.configuration;
+    outDir_ = out.outDir;
+    objDir_ = out.objDir;
     plan_.outputFolder = outDir_;
     plan_.objectFolder = objDir_;
-    std::string programName = c_.outputName.empty() ? p_.programName() : c_.outputName;
+    const std::string programName = out.programName;
     for (size_t i = 0; i < p_.readNotes.size(); ++i) note(leaf(p_.file) + ": " + p_.readNotes[i]);
     // 1.15: a configuration stored in both forms says which fields each gave (the audit's I1), and Black's "optimise",
     // which no command ever took, is said once (I3)
@@ -671,34 +928,31 @@ Plan Planner::run() {
              (c_.fromGrey.empty() ? std::string("nothing") : join(c_.fromGrey, ", ")));
     if (!c_.optimise.empty())
         note(leaf(p_.file) + "'s \"optimise\": \"" + c_.optimise + "\" of " + c_.blackEntry + " is not read - use Compiler Options");
+    if (!p_.kindWritten.empty())
+        warn(leaf(p_.file) + "'s \"kind\": \"" + p_.kindWritten + "\" is neither \"program\" nor \"library\" - it is built as a " + p_.kind +
+             (p_.templateName.empty() ? std::string() : ", by its \"template\""));
     for (size_t i = 0; i < p_.unknownKeys.size(); ++i)
         warn(leaf(p_.file) + "'s \"" + p_.unknownKeys[i] + "\" is not a key GRIDE reads - it is left out of this build");
-    // A library project (its template says Library) on a target whose toolchain names an archiver (the C6747's ar6x,
-    // compile 1.10) packs its objects into a library: "target" names it - a file with .lib or .a where the project
-    // says, as CCS's archiver's -o; else <name>.lib among the outputs.
-    const bool library = p_.kind.find("Library") != std::string::npos;
-    const ToolDef *archiver = library ? d_.toolFor(*t_, "archiver") : 0;
+    // A library project (its "kind" says library, or its template Library: 1.22) on a target whose toolchain names an
+    // archiver (the C6747's ar6x, compile 1.10; Windows' link /LIB, 1.22) packs its objects into a library: "target"
+    // names it - a file with .lib or .a where the project says, as CCS's archiver's -o; else <name>.lib among the outputs.
+    const bool library = p_.library();
+    const ToolDef *archiver = out.archived ? d_.toolFor(*t_, "archiver") : 0;
     // **A project builds a program**: `"target": "x.lib"` was planned as x.lib.exe without a
     // word (the user trial of Setup 1.10.5, G3), and is refused by name.
-    if (!archiver) {
-        const std::string low = lower(programName);
-        const char *const libs[] = { ".lib", ".a", ".dll", ".so", ".dylib" };
-        for (const char *ext : libs) {
-            const std::string e = ext;
-            if (low.size() > e.size() && low.compare(low.size() - e.size(), e.size(), e) == 0) {
-                error("\"target\": \"" + programName + "\" names a library, and a project builds a program - a library project (\"template\": \"Library\") "
-                      "makes one where the target's toolchain has an archiver, as the C6747's; else name the program, and give "
-                      "the library's sources to the projects that use it", p_.file);
-                return plan_;
-            }
-        }
-        plan_.program = combine(outDir_, programName + t_->programExtension);
+    if (out.refused) {
+        // 1.22: Windows has an archiver too, so a program project is told to be a library one
+        if (!library)
+            error("\"target\": \"" + programName + "\" names a library, and a project builds a program - make it a library project (\"kind\": \"library\")", p_.file);
+        else
+            error("\"target\": \"" + programName + "\" names a library, and a project builds a program here - toolchain.json names no archiver "
+                  "for " + t_->arch + "; name the program, or give the library's sources to the projects that use it", p_.file);
+        return plan_;
     }
     makeNames();
-    if (archiver) {
-        const std::string e = extension(programName);
-        plan_.program = e == ".lib" || e == ".a" ? combine(p_.folder, filled(programName)) : combine(outDir_, programName + ".lib");
-    }
+    // the library the "target" names: its $(NAME)s said where they are unknown
+    if (archiver && (extension(programName) == ".lib" || extension(programName) == ".a")) filled(programName);
+    plan_.program = out.file;
 
     if (r_.action == Clean || r_.action == Rebuild) {
         // Clean empties a folder, so the folder must lie strictly inside the project's
@@ -714,6 +968,10 @@ Plan Planner::run() {
         error("the block does not plan this action yet (run, emulate, simulate, debug and convert are the design's step 7)");
         return plan_;
     }
+
+    // what the references and the prebuilt libraries give (1.22)
+    references();
+    if (!plan_.runnable()) return plan_;
 
     // ---- the files (3.4), and of them the sources of this build ----
     Words never;
@@ -854,7 +1112,12 @@ Plan Planner::run() {
         for (size_t i = 0; i < sources.size(); ++i) if (d_.compiledAsOne(*sources[i].language)) unit.push_back(i);
     std::string unitLanguage = unit.empty() ? std::string() : sources[unit[0]].language->name;
     bool asUnit = unit.size() > 1;
-    if (!unit.empty()) projectLibs_.clear();       // a Shalimar program links as it did: no library of the project's files
+    if (!unit.empty()) {
+        projectLibs_.clear();                      // a Shalimar program links as it did: no library of the project's files
+        // and none its references give (1.22): they are built first, as build order
+        if (!uses_.empty()) note("a Shalimar program links as it does: what its references and prebuilt libraries give is not linked - they are build order");
+        uses_.clear();
+    }
     else if (!projectLibs_.empty()) {
         Words names;
         for (size_t i = 0; i < projectLibs_.size(); ++i) names.push_back(forward(relative(p_.folder, projectLibs_[i])));
@@ -1030,6 +1293,7 @@ Plan Planner::run() {
         step.outputs = one(plan_.program);
         step.wave = 2;
         machineEnvironment(*archiver, step);
+        responseFile(step, *archiver, combine(objDir_, stem(plan_.program) + ".archive.rsp"));
         finish(step, *archiver);
         plan_.steps.push_back(step);
         note("a library project: its objects are packed into " + relative(p_.folder, plan_.program) + (cx_.fs.isFile(plan_.program) ? ", written afresh over the file there" : std::string()));
@@ -1060,6 +1324,8 @@ Words Planner::ownLibraryDirs(const std::string &crt) const {
 std::string Planner::projectLibrary(const std::string &entry, const Words &gride, bool say) {
     std::string name = trim(entry), own = inProject(name);
     bool bare = name.find_first_of("\\/:") == std::string::npos && name.find("$(") == std::string::npos;
+    // 1.22: a file the entry names that is not there is said; it was given to the linker in silence
+    if (!bare && say && !cx_.fs.isFile(own)) warn("the project's library " + name + " is not there (" + own + ") - the link will miss it");
     if (!bare || cx_.fs.isFile(own)) return own;
     for (size_t i = 0; i < gride.size(); ++i) {
         std::string there = combine(gride[i], name);
@@ -1083,7 +1349,11 @@ bool Planner::hostLibraries(const std::vector<Source> &sources, const std::strin
     for (size_t i = 0; i < c_.libDirs.size(); ++i) flagged(dirs, t_->libraryDirFlag, inProject(c_.libDirs[i]));
     table_["LibDirFlags"] = dirs;
 
-    Words libs = filled(c_.libs);
+    // 1.22: what the references and prebuilt libraries give, after the objects and before everything else
+    Words libs;
+    for (size_t i = 0; i < uses_.size(); ++i) addOnce(libs, uses_[i].file);
+    const Words configured = filled(c_.libs);
+    for (size_t i = 0; i < configured.size(); ++i) libs.push_back(configured[i]);
     // the project's "libraries", a bare name found in GRIDE's folders too (1.21) - below, in those of the C runtime the
     // link takes. GRIDE's own library follows the runtime and does not choose it: here, where a library that names
     // Microsoft's runtime is looked for, the project's folder alone, as before (msvc\shmrt.lib names libcmt, and a bare
@@ -1194,6 +1464,7 @@ bool Planner::emulatedLibraries(const std::string &unit) {
     plan_.notes.push_back("runtime: " + runtime_ + ", from " + runtimeDir);
 
     Words libs;
+    for (size_t i = 0; i < uses_.size(); ++i) addOnce(libs, uses_[i].file);       // 1.22: first, users before the libraries they use
     Words named = filled(c_.libs);
     bool runtimeNamed = false;
     for (size_t i = 0; i < named.size(); ++i) {
@@ -1294,8 +1565,17 @@ void Planner::link(const std::vector<Source> &sources, const Words &objects, con
     Words own = cutWords(get(ld->linkFlags, config_));
     for (size_t i = 0; i < own.size(); ++i) addOnce(linkFlags, own[i]);
     table_["LinkFlags"] = linkFlags;
+    // 1.22: a library a reference makes that is not built, a prebuilt file that is not there - said before any tool runs
+    bool missing = false;
+    for (size_t i = 0; i < uses_.size(); ++i) {
+        if (uses_[i].missing.empty() || cx_.fs.isFile(uses_[i].file)) continue;
+        if (uses_[i].error) { error(uses_[i].missing, p_.file); missing = true; }
+        else warn(uses_[i].missing);
+    }
+    if (missing) return;
     if (t_->emulated ? !emulatedLibraries(unit) : !hostLibraries(sources, unit, *ld, step)) return;
     for (size_t i = 0; i < projectLibs_.size(); ++i) addOnce(linkReads_, projectLibs_[i]);     // a library rebuilt links again
+    for (size_t i = 0; i < uses_.size(); ++i) addOnce(linkReads_, uses_[i].file);              // and a child's, a prebuilt one replaced
 
     bool ok;
     step = make("link", *ld, "link", std::string(), ok);
@@ -1308,16 +1588,7 @@ void Planner::link(const std::vector<Source> &sources, const Words &objects, con
     step.wave = 2;
     machineEnvironment(*ld, step);
 
-    // a line Windows would refuse goes into a file of arguments, where the tool takes one
-    if (commandLine(step.program, step.argv).size() > 30000 && !ld->responseFile.empty()) {
-        std::string file = combine(objDir_, stem(plan_.program) + ".link.rsp");
-        std::string text;
-        for (size_t i = 0; i < step.argv.size(); ++i) text += commandLine(step.argv[i], Words()) + "\r\n";
-        plan_.files.push_back(std::make_pair(file, text));
-        Table t;
-        t["File"] = one(file);
-        step.argv = fill(ld->responseFile, t);
-    }
+    responseFile(step, *ld, combine(objDir_, stem(plan_.program) + ".link.rsp"));
     finish(step, *ld);
     plan_.steps.push_back(step);
 }

@@ -18,7 +18,7 @@ const char* const kResources = ".metadata/.plugins/org.eclipse.core.resources";
 const char* const kRuntimeSettings = ".metadata/.plugins/org.eclipse.core.runtime/.settings";
 
 bool slurp(const std::string& file, std::string& text) {
-    FILE* in = std::fopen(file.c_str(), "rb");
+    FILE* in = path::open(file, "rb");
     if (!in) return false;
     char chunk[4096];
     size_t got;
@@ -41,20 +41,28 @@ void appendUtf8(std::string& out, unsigned code) {
     else { out += static_cast<char>(0xE0 | (code >> 12)); out += static_cast<char>(0x80 | ((code >> 6) & 0x3F)); out += static_cast<char>(0x80 | (code & 0x3F)); }
 }
 
-// A file: URI as Eclipse writes it - file:/C:/x%20y or file:/home/x - to a path; anything else as it is.
-std::string pathOfUri(const std::string& uri) {
-    if (uri.compare(0, 5, "file:") != 0) return uri;
-    std::string text = uri.substr(5), out;
+}
+
+std::string percentDecoded(const std::string& text) {
+    std::string out;
     for (size_t i = 0; i < text.size(); ++i) {
         if (text[i] == '%' && i + 2 < text.size() && hexDigit(text[i + 1]) >= 0 && hexDigit(text[i + 2]) >= 0) {
             out += static_cast<char>(hexDigit(text[i + 1]) * 16 + hexDigit(text[i + 2]));
             i += 2;
         } else out += text[i];
     }
+    return out;
+}
+
+std::string pathOfUri(const std::string& uri) {
+    if (uri.compare(0, 5, "file:") != 0) return uri;
+    std::string out = percentDecoded(uri.substr(5));
     while (out.size() > 1 && out[0] == '/' && out[1] == '/') out.erase(0, 1);
     if (out.size() > 2 && out[0] == '/' && out[2] == ':') out.erase(0, 1);
     return path::withSlashes(out);
 }
+
+namespace {
 
 // .location: a 16-byte chunk marker, then Java's writeUTF of the location - a big-endian length
 // and the bytes - "URI//file:/C:/Users/GRA/ws47src/Sample" from CCS 7.4, a bare path from older Eclipse.
@@ -200,7 +208,7 @@ bool writePro(const std::string& workspaceDir, const std::string& project, std::
     Json root = Json::object();
     root.set("ccs", ccs);
     std::string text = root.document();
-    FILE* out = std::fopen(file.c_str(), "wb");
+    FILE* out = path::open(file, "wb");
     if (!out) { error = "cannot write " + file; return false; }
     bool trouble = std::fwrite(text.data(), 1, text.size(), out) != text.size();
     if (std::fclose(out) != 0) trouble = true;

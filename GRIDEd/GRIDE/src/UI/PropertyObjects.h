@@ -83,6 +83,12 @@ namespace Gride { namespace UI {
         GR_CAT("Project") GR_RO GR_NAME("Project File")
         property String^ FilePath { String^ get() { return project->FilePath; } }
 
+        GR_CAT("Project") GR_RO GR_NAME("Project kind") GR_DESC("A program links and runs; a library is archived into <name>.lib for the projects that reference it.")
+        property String^ Kind { String^ get() { return ProjectGraph::IsLibrary(project, nullptr) ? "Library" : "Program"; } }
+
+        GR_CAT("Project") GR_RO GR_NAME("Exported include folders") GR_DESC("A library's: the folders the projects that reference it compile with.")
+        property String^ Exports { String^ get() { return project->IsLibrary ? String::Join(";", project->ExportIncludes) : String::Empty; } }
+
         GR_CAT("Project") GR_RO
         property String^ Targets
         {
@@ -142,6 +148,39 @@ namespace Gride { namespace UI {
         GrideProject^ project;
     };
 
+    // ---- a project's kind and a library's exports, as Project > Properties edits them (Setup 1.10.47) ------------
+    public enum class ProjectKindChoice { Program, Library };
+
+    public ref class ProjectKindEdit
+    {
+    public:
+        ProjectKindEdit(GrideProject^ p)
+        {
+            Kind = p->IsLibrary ? ProjectKindChoice::Library : ProjectKindChoice::Program;
+            WasKind = Kind;
+            Exports = String::Join(";", p->ExportIncludes);
+            WasExports = Exports;
+        }
+        property ProjectKindChoice Kind;
+        property ProjectKindChoice WasKind;
+        property String^ Exports;
+        property String^ WasExports;
+
+        // into the project where changed: "kind" written; "exports" written, or taken out when emptied (then the library
+        // gives the folders of the headers it lists)
+        void Apply(GrideProject^ p)
+        {
+            if (Kind != WasKind) p->ProjectKind = Kind == ProjectKindChoice::Library ? "library" : "program";
+            if (Kind == ProjectKindChoice::Library && !String::Equals(Exports, WasExports))
+            {
+                p->ExportIncludes->Clear();
+                for each (String^ s in (Exports == nullptr ? String::Empty : Exports)->Split(L';'))
+                    if (s->Trim()->Length > 0) p->ExportIncludes->Add(s->Trim()->Replace(L'\\', L'/'));
+                p->ExportsSaid = p->ExportIncludes->Count > 0;
+            }
+        }
+    };
+
     // ---- editable view of one BuildConfiguration (Project > Properties) ----------
     public ref class ConfigurationView
     {
@@ -184,6 +223,9 @@ namespace Gride { namespace UI {
         GR_CAT("Linker") GR_NAME("Additional Options")
         property String^ LinkFlags { String^ get() { return cfg->ExtraLinkFlags; } void set(String^ v) { cfg->ExtraLinkFlags = v; } }
 
+    protected:
+        static List<String^>^ SplitList(String^ v) { return Split(v); }
+
     private:
         BuildConfiguration^ cfg;
         static String^ Join(List<String^>^ l) { return String::Join(";", l); }
@@ -195,6 +237,29 @@ namespace Gride { namespace UI {
                 if (s->Trim()->Length > 0) r->Add(s->Trim());
             return r;
         }
+    };
+
+    // ---- a .pro's configuration with the project's kind (Project > Properties, 1.10.47) ------------------------------
+    public ref class KindConfigurationView : public ConfigurationView
+    {
+    public:
+        KindConfigurationView(BuildConfiguration^ c, ProjectKindEdit^ k) : ConfigurationView(c) { kind = k; }
+
+        GR_CAT("Project") GR_NAME("Project kind") GR_DESC("Program: linked into a program that runs. Library: archived into <name>.lib, which the projects that reference it link.")
+        property ProjectKindChoice Kind { ProjectKindChoice get() { return kind->Kind; } void set(ProjectKindChoice v) { kind->Kind = v; } }
+
+    protected:
+        ProjectKindEdit^ kind;
+    };
+
+    public ref class LibraryConfigurationView : public KindConfigurationView
+    {
+    public:
+        LibraryConfigurationView(BuildConfiguration^ c, ProjectKindEdit^ k) : KindConfigurationView(c, k) {}
+
+        GR_CAT("Project") GR_NAME("Exported include folders")
+        GR_DESC("Separate with ';'. Relative to the project folder. The projects that reference this library compile with them. Empty: the folders of the headers the library lists.")
+        property String^ Exports { String^ get() { return kind->Exports; } void set(String^ v) { kind->Exports = v; } }
     };
 
     // ---- a CCS project's configuration (Project > Properties, 2026-12-17) ----------
@@ -267,7 +332,7 @@ namespace Gride { namespace UI {
         GR_CAT("Workspace") GR_RO property String^ Name { String^ get() { return ws->Name; } }
         GR_CAT("Workspace") GR_RO GR_NAME("Workspace File") property String^ FilePath { String^ get() { return ws->FilePath; } }
         GR_CAT("Workspace") GR_RO property int Projects { int get() { return ws->Projects->Count; } }
-        GR_CAT("Workspace") GR_RO GR_NAME("Startup Project") property String^ Startup { String^ get() { return ws->StartupName; } }
+        GR_CAT("Workspace") GR_RO GR_NAME("Active Project") property String^ Startup { String^ get() { return ws->StartupName; } }
         GR_CAT("Build") GR_RO GR_NAME("Active Configuration") property String^ Config { String^ get() { return ws->ActiveConfig; } }
         GR_CAT("Build") GR_RO GR_NAME("Active Target") property String^ TargetName { String^ get() { return TargetInfo::Name(ws->ActiveTarget); } }
     private:

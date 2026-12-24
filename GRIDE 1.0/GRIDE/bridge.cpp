@@ -322,7 +322,7 @@ void ownFiles(const editor::Project& p, const std::string& arch, editor::Toolcha
                 else if (ends(".lib") || (ends(".a") && !windows)) { if (groups[g].toolchain != editor::ToolShc) libs.push_back(file); }
                 else if (ends(".cmd") && emulated && tool.tiLink.cmdFiles.empty()) {
                     std::string text;
-                    if (std::FILE* in = std::fopen(file.c_str(), "rb")) {
+                    if (std::FILE* in = editor::path::open(file, "rb")) {
                         char buffer[4096];
                         size_t n;
                         while ((n = std::fread(buffer, 1, sizeof buffer, in)) > 0) text.append(buffer, n);
@@ -399,7 +399,7 @@ std::string unlistedSources(const editor::Project& p, const std::string& arch, c
     for (size_t g = 0; g < groups.size(); ++g)
         for (size_t f = 0; f < groups[g].files.size(); ++f) taken.push_back(editor::path::lower(editor::path::absolute(p.absolute(groups[g].files[f]))));
     std::string text, error;
-    if (std::FILE* in = std::fopen(p.file().c_str(), "rb")) {
+    if (std::FILE* in = editor::path::open(p.file(), "rb")) {
         char buffer[4096];
         size_t n;
         while ((n = std::fread(buffer, 1, sizeof buffer, in)) > 0) text.append(buffer, n);
@@ -434,7 +434,7 @@ std::string unlistedSources(const editor::Project& p, const std::string& arch, c
             bool source = ends(".c") || ends(".cpp") || ends(".cc") || ends(".cxx") || ends(".c++") || ends(".s") || ends(".asm");
             if (!source && ends(".cmd") && editor::isEmulated(arch)) {
                 std::string cmd;
-                if (std::FILE* in = std::fopen(file.c_str(), "rb")) {
+                if (std::FILE* in = editor::path::open(file, "rb")) {
                     char buffer[4096];
                     size_t n;
                     while ((n = std::fread(buffer, 1, sizeof buffer, in)) > 0) cmd.append(buffer, n);
@@ -838,6 +838,15 @@ int gride_project_load(GRIDEProject* project, const char* directory,
     if (error && errorSize > 0) {
         copyOut(error, errorSize, why);
     }
+    return loaded ? 1 : 0;
+}
+
+int gride_project_load_ccs(GRIDEProject* project, const char* where, char* error, int errorSize) {
+    if (!project) return 0;
+    std::string why;
+    const bool loaded = project->project.loadCcsProject(where ? where : ".", why);
+    if (!loaded && why.empty()) why = std::string(where ? where : ".") + " could not be read as a CCS project";
+    if (error && errorSize > 0) copyOut(error, errorSize, loaded ? std::string() : why);
     return loaded ? 1 : 0;
 }
 

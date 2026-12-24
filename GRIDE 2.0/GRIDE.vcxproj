@@ -152,6 +152,10 @@
     <!-- the bridge to the block, compile.dll, which Black and Grey share: the one file that includes its header -->
     <ClCompile Include="..\common\compile\clr\Block.cpp" />
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="GRIDE.rc" />
+    <None Include="..\common\gride.ico" />
+  </ItemGroup>
   <!-- The block, compile.dll (common\compile): built with Grey, by the same compiler and against the same runtime,
        and never mixed from two releases. Its import library is linked; the DLL is delay-loaded, so that Grey
        starts without it and says what is missing instead of failing to start. gride-plan.exe, the block's

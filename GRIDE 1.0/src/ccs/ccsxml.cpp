@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "../path.h"
+
 namespace editor {
 namespace ccs {
 
@@ -40,6 +42,41 @@ void XmlNode::find(const std::string& wanted, std::vector<const XmlNode*>& into)
 
 namespace {
 
+void appendUtf8(std::string& out, unsigned long code) {
+    if (code < 0x80) out += static_cast<char>(code);
+    else if (code < 0x800) { out += static_cast<char>(0xC0 | (code >> 6)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+    else if (code < 0x10000) { out += static_cast<char>(0xE0 | (code >> 12)); out += static_cast<char>(0x80 | ((code >> 6) & 0x3F)); out += static_cast<char>(0x80 | (code & 0x3F)); }
+    else if (code < 0x110000) {
+        out += static_cast<char>(0xF0 | (code >> 18)); out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((code >> 6) & 0x3F)); out += static_cast<char>(0x80 | (code & 0x3F));
+    }
+}
+
+// **The file's text as UTF-8**, whatever Eclipse or an editor saved it as: a UTF-8 byte-order mark taken off, and
+// UTF-16 (FF FE or FE FF first) turned to UTF-8. Either was "line 1: expected '<'", and the project refused - a
+// .project saved again in Notepad has the mark.
+std::string asUtf8(const std::string& raw) {
+    if (raw.size() >= 3 && static_cast<unsigned char>(raw[0]) == 0xEF && static_cast<unsigned char>(raw[1]) == 0xBB &&
+        static_cast<unsigned char>(raw[2]) == 0xBF)
+        return raw.substr(3);
+    if (raw.size() < 2) return raw;
+    const unsigned char a = static_cast<unsigned char>(raw[0]), b = static_cast<unsigned char>(raw[1]);
+    const bool little = a == 0xFF && b == 0xFE, big = a == 0xFE && b == 0xFF;
+    if (!little && !big) return raw;
+    std::string out;
+    for (size_t i = 2; i + 1 < raw.size(); i += 2) {
+        unsigned long unit = little ? static_cast<unsigned char>(raw[i]) | (static_cast<unsigned char>(raw[i + 1]) << 8)
+                                    : (static_cast<unsigned char>(raw[i]) << 8) | static_cast<unsigned char>(raw[i + 1]);
+        if (unit >= 0xD800 && unit < 0xDC00 && i + 3 < raw.size()) {
+            const unsigned long low = little ? static_cast<unsigned char>(raw[i + 2]) | (static_cast<unsigned char>(raw[i + 3]) << 8)
+                                             : (static_cast<unsigned char>(raw[i + 2]) << 8) | static_cast<unsigned char>(raw[i + 3]);
+            if (low >= 0xDC00 && low < 0xE000) { unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00); i += 2; }
+        }
+        appendUtf8(out, unit);
+    }
+    return out;
+}
+
 struct Reader {
     const std::string& text;
     size_t at;
@@ -61,7 +98,17 @@ struct Reader {
             skipSpace();
             if (startsWith("<?")) { size_t end = text.find("?>", at); if (end == std::string::npos) return fail("unterminated <?"); while (at < end + 2) take(); }
             else if (startsWith("<!--")) { size_t end = text.find("-->", at); if (end == std::string::npos) return fail("unterminated comment"); while (at < end + 3) take(); }
-            else if (startsWith("<!")) { size_t end = text.find('>', at); if (end == std::string::npos) return fail("unterminated <!"); while (at < end + 1) take(); }
+            else if (startsWith("<!")) {
+                // <!DOCTYPE x [ <!ENTITY ...> ]>: its subset holds '>'s of its own, so the end is the '>' after the ']'
+                size_t end = text.find('>', at);
+                const size_t open = text.find('[', at);
+                if (open != std::string::npos && end != std::string::npos && open < end) {
+                    const size_t close = text.find(']', open);
+                    end = close == std::string::npos ? std::string::npos : text.find('>', close);
+                }
+                if (end == std::string::npos) return fail("unterminated <!");
+                while (at < end + 1) take();
+            }
             else return true;
         }
     }
@@ -90,7 +137,8 @@ struct Reader {
             else if (entity == "apos") out += '\'';
             else if (entity.size() > 1 && entity[0] == '#') {
                 long code = entity[1] == 'x' ? std::strtol(entity.c_str() + 2, 0, 16) : std::strtol(entity.c_str() + 1, 0, 10);
-                if (code > 0 && code < 128) out += static_cast<char>(code);
+                // past ASCII too: &#xFC; is a letter of a name, and was dropped
+                if (code > 0) appendUtf8(out, static_cast<unsigned long>(code));
             } else { out += raw[i]; continue; }
             i = semi;
         }
@@ -140,7 +188,14 @@ struct Reader {
                 return true;
             }
             if (startsWith("<!--")) { if (!skipNoise()) return false; continue; }
-            if (startsWith("<![CDATA[")) return fail("CDATA is not read here");
+            if (startsWith("<![CDATA[")) {
+                // its text as it is, no entities in it (decoded() below would read a & of it as one: kept apart)
+                const size_t end = text.find("]]>", at);
+                if (end == std::string::npos) return fail("unterminated CDATA");
+                for (size_t k = at + 9; k < end; ++k) body += text[k] == '&' ? std::string("&amp;") : std::string(1, text[k]);
+                while (at < end + 3) take();
+                continue;
+            }
             if (peek() == '<') {
                 node.children.push_back(XmlNode());
                 if (!element(node.children.back())) return false;
@@ -156,7 +211,8 @@ struct Reader {
 
 bool parseXml(const std::string& text, XmlNode& root, std::string& error) {
     root = XmlNode();
-    Reader in(text);
+    const std::string utf8 = asUtf8(text);
+    Reader in(utf8);
     if (!in.skipNoise()) { error = in.error; return false; }
     if (in.done()) { error = "the file is empty"; return false; }
     if (!in.element(root)) { error = in.error; return false; }
@@ -166,7 +222,7 @@ bool parseXml(const std::string& text, XmlNode& root, std::string& error) {
 }
 
 bool readXmlFile(const std::string& file, XmlNode& root, std::string& error) {
-    std::FILE* in = std::fopen(file.c_str(), "rb");
+    std::FILE* in = path::open(file, "rb");
     if (!in) { error = "cannot read " + file; return false; }
     std::string text;
     char chunk[4096];

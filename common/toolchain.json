@@ -151,7 +151,7 @@
       "emulatedProgramExtension": "",
       "libraryDirFlag": "/LIBPATH:",
       "libraryFlag": "",
-      "roles": { "cCompiler": "c90", "cppCompiler": "cpp11", "shalimarCompiler": "shalimar", "hostCompiler": "cl", "assembler": "masm", "linker": "link", "debugAssembler": "clang", "debugLinker": "mslink", "nativeAssembler": "ml64", "nativeLinker": "mslink", "ownDebugger": "grideDbg", "debugger": "cdb", "fallbackDebugger": "lldbWindows" },
+      "roles": { "cCompiler": "c90", "cppCompiler": "cpp11", "shalimarCompiler": "shalimar", "hostCompiler": "cl", "assembler": "masm", "linker": "link", "archiver": "link", "debugAssembler": "clang", "debugLinker": "mslink", "nativeAssembler": "ml64", "nativeLinker": "mslink", "ownDebugger": "grideDbg", "debugger": "cdb", "fallbackDebugger": "lldbWindows" },
       "runtime": "hostCrt",
       "run": "program",
       "debug": "debugger",
@@ -568,6 +568,12 @@
           "args": "/nologo /subsystem:console /stack:8388608 /out:\"$(Output)\" $(Objects) $(LibDirFlags) $(LibFlags) $(CrtLibs) $(LinkFlags)",
           "output": "$(Output)",
           "arguments": { "/nologo": "no banner", "/subsystem:console": "a console program", "/out:": "the program to write", "/LIBPATH:": "a library directory", "/DEBUG": "write a PDB (the Debug linker)" }
+        },
+        "archive": {
+          "description": "a library project's objects into one library, written afresh",
+          "args": "/LIB /nologo /out:\"$(Output)\" $(Objects)",
+          "output": "$(Output)",
+          "arguments": { "/LIB": "the librarian", "/out:": "the library to write" }
         }
       }
     },

@@ -13,17 +13,43 @@
 //  emulateOnly - is kept in its entry here.
 //  "breakpoints" keeps each file's breakpoint lines, "breakpointConditions" (WP3.3, written only when there is one)
 //  the conditions some of them have: { "main.c": { "22": "i == 7" } }.
+//
+//  **The workspace of Setup 1.10.47** (the workspace design's 4.1, 4.8, 4.9): the graph is not stored here - it is
+//  what the .pro files' "references" say (ProjectGraph.h). The list always holds the whole graph: a .pro a project
+//  references that the list does not name is taken in when the workspace opens, and said. An entry whose project is
+//  not there, or does not read, is kept as it was read (Missing) - the window asks whether to remove it - where it was
+//  lost at the next save. An imported project's "dependsOn" is kept in its entry, and a Visual Studio solution's
+//  ProjectReference orders its projects as its ProjectDependencies do.
 // =============================================================================
 #pragma once
 #include "GrideProject.h"
 #include "CcsProjectReader.h"
 #include "CcsEdits.h"
 #include "VsProjectReader.h"
+#include "ProjectGraph.h"
 #include "../Services/SessionText.h"
 
 namespace Gride { namespace Model {
 
     using namespace Gride::Core;
+
+    // an entry of the .grws whose project is not there, or does not read: kept as it was read, written back where it
+    // stood, shown in the tree as "(missing)"
+    public ref class MissingProject
+    {
+    public:
+        MissingProject(JsonValue^ entry, String^ path, String^ written, String^ why, bool notThere, int index)
+        {
+            Entry = entry; FilePath = path; Written = written; Why = why; NotThere = notThere; Index = index;
+        }
+        property JsonValue^ Entry;      // the entry as read
+        property String^ FilePath;      // its project file, full path
+        property String^ Written;       // its "path" as written
+        property String^ Why;           // why it did not load
+        property bool NotThere;         // the file is not there (else it does not read)
+        property int Index;             // its place in the list as read
+        property String^ Name { String^ get() { return Path::GetFileNameWithoutExtension(FilePath->TrimEnd(L'\\', L'/')); } }
+    };
 
     public ref class Workspace
     {
@@ -33,6 +59,8 @@ namespace Gride { namespace Model {
             Name = "Workspace";
             Projects = gcnew List<GrideProject^>();
             LoadErrors = gcnew List<String^>();
+            LoadNotes = gcnew List<String^>();
+            Missing = gcnew List<MissingProject^>();
             StartupName = String::Empty;
             ActiveConfig = "Debug";
             ActiveTarget = Target::Windows;
@@ -92,6 +120,14 @@ namespace Gride { namespace Model {
                     GrideProject^ d;
                     if (byGuid->TryGetValue(dep, d) && d != p && !p->DependsOn->Contains(d->Name)) p->DependsOn->Add(d->Name);
                 }
+                // a ProjectReference of the .vcxproj orders the builds as the solution's ProjectDependencies do (1.10.47):
+                // build order only - its library is not linked through GRIDE's model (the design's 4.10)
+                if (p->Vs != nullptr && p->Vs->Reading != nullptr)
+                    for each (String^ rel in p->Vs->Reading->ProjectReferences)
+                    {
+                        GrideProject^ d = ProjectGraph::FindByPath(w->Projects, PathUtil::MakeAbsolute(p->ProjectDir, rel));
+                        if (d != nullptr && d != p && !p->DependsOn->Contains(d->Name)) p->DependsOn->Add(d->Name);
+                    }
             }
             for each (String^ n in s->Notes) w->LoadErrors->Add(n);
             w->StartupName = w->Projects->Count > 0 ? w->Projects[0]->Name : String::Empty;
@@ -103,6 +139,10 @@ namespace Gride { namespace Model {
         property String^ Name;
         property List<GrideProject^>^ Projects;
         property List<String^>^ LoadErrors;
+        // what opening it did besides, for the Output pane: "fir added - filters uses it"
+        property List<String^>^ LoadNotes;
+        // the entries whose project is not there or does not read, kept as they were read (4.9)
+        property List<MissingProject^>^ Missing;
         property String^ StartupName;
         property String^ ActiveConfig;
         property Target ActiveTarget;
@@ -137,6 +177,12 @@ namespace Gride { namespace Model {
             return nullptr;
         }
 
+        // a project by its file, whatever the case of the path
+        GrideProject^ FindProjectByPath(String^ path) { return ProjectGraph::FindByPath(Projects, path); }
+
+        // the graph of the projects as the model holds them now
+        ProjectGraph^ Graph() { return gcnew ProjectGraph(Projects); }
+
         GrideProject^ FindProjectForFile(String^ abs)
         {
             for each (GrideProject^ p in Projects)
@@ -154,30 +200,85 @@ namespace Gride { namespace Model {
             return true;
         }
 
-        void RemoveProject(GrideProject^ p)
+        // the project out of the list, and the references to it out of the projects that had them (the window asks
+        // first when there are any: ProjectGraph::UsersOf); returns those projects
+        List<GrideProject^>^ RemoveProject(GrideProject^ p)
         {
+            ProjectGraph^ g = Graph();
+            List<GrideProject^>^ users = g->UsersOf(p);
+            for each (GrideProject^ u in users) g->Set(u, p, false, false);
+            g->Apply();
+            // a reference by path to it that the graph did not hold (two entries of one file) goes too
+            for each (GrideProject^ x in Projects)
+                if (x != p && ProjectGraph::TakesReferences(x))
+                    for (int i = x->References->Count - 1; i >= 0; i--)
+                        if (PathUtil::SamePath(x->ReferencedPath(x->References[i]), p->FilePath)) { x->References->RemoveAt(i); x->IsDirty = true; }
             Projects->Remove(p);
             for each (GrideProject^ x in Projects) x->DependsOn->Remove(p->Name);
             if (String::Compare(StartupName, p->Name, true) == 0)
                 StartupName = Projects->Count > 0 ? Projects[0]->Name : String::Empty;
             IsDirty = true;
+            return users;
         }
 
-        // projects ordered so that dependencies are built first
-        List<GrideProject^>^ BuildOrder()
+        // projects ordered so that dependencies are built first: references by path and dependsOn names, the
+        // block's order (ProjectGraph.h)
+        List<GrideProject^>^ BuildOrder() { return Graph()->Order(); }
+
+        // what one project reaches (recursively) followed by the project itself
+        List<GrideProject^>^ BuildOrderFor(GrideProject^ root) { return Graph()->Order(root); }
+
+        // **The list holds the whole graph** (4.8): a .pro that a project of the list references and the list does not
+        // name is read and taken in, and said ("fir added - filters uses it"); one that is not there or does not read is
+        // left to the build, which says so. True when one was taken in.
+        bool TakeInReferences()
         {
-            List<GrideProject^>^ result = gcnew List<GrideProject^>();
-            HashSet<GrideProject^>^ visiting = gcnew HashSet<GrideProject^>();
-            for each (GrideProject^ p in Projects) Visit(p, result, visiting);
-            return result;
+            bool added = false;
+            for (int i = 0; i < Projects->Count; i++)
+            {
+                GrideProject^ p = Projects[i];
+                for each (ProjectReference^ r in ProjectGraph::Unresolved(Projects, p))
+                {
+                    String^ path = p->ReferencedPath(r);
+                    if (String::IsNullOrEmpty(path) || !File::Exists(path) || FindProjectByPath(path) != nullptr) continue;
+                    try
+                    {
+                        GrideProject^ q = GrideProject::Load(path);
+                        Projects->Add(q);
+                        LoadNotes->Add(q->Name + " added - " + p->Name + " uses it");
+                        added = true;
+                    }
+                    catch (Exception^ ex) { LoadErrors->Add(r->Path + " (" + p->Name + " uses it): " + ex->Message); }
+                }
+            }
+            if (added) IsDirty = true;
+            return added;
         }
 
-        // dependencies of one project (recursively) followed by the project itself
-        List<GrideProject^>^ BuildOrderFor(GrideProject^ root)
+        // **The question's Yes** (4.9): a missing project's entry dropped, and the references to it taken out of the
+        // projects that had them; returns those projects. No leaves the entry as it was read.
+        List<GrideProject^>^ DropMissing(MissingProject^ m)
         {
-            List<GrideProject^>^ result = gcnew List<GrideProject^>();
-            Visit(root, result, gcnew HashSet<GrideProject^>());
-            return result;
+            List<GrideProject^>^ changed = gcnew List<GrideProject^>();
+            if (m == nullptr || !Missing->Remove(m)) return changed;
+            for each (GrideProject^ x in Projects)
+            {
+                if (!ProjectGraph::TakesReferences(x)) continue;
+                bool had = false;
+                for (int i = x->References->Count - 1; i >= 0; i--)
+                    if (PathUtil::SamePath(x->ReferencedPath(x->References[i]), m->FilePath)) { x->References->RemoveAt(i); had = true; }
+                if (x->DependsOn->Remove(m->Name)) had = true;
+                if (had) { x->IsDirty = true; changed->Add(x); }
+            }
+            IsDirty = true;
+            return changed;
+        }
+
+        // the question asked of each missing project when the workspace opens, as the Welcome view asks of a missing
+        // recent one
+        static String^ MissingQuestion(MissingProject^ m)
+        {
+            return "This project of the workspace is no longer there:\n" + m->FilePath + "\nRemove it from the workspace?";
         }
 
         // ---- load / save --------------------------------------------------------
@@ -208,8 +309,9 @@ namespace Gride { namespace Model {
                 for (int i = 0; i < list->Count; i++)
                 {
                     JsonValue^ e = list->At(i);
-                    String^ rel = e->GetString("path", String::Empty);
-                    String^ kind = e->GetString("kind", "gride");
+                    String^ rel = e->IsObject ? e->GetString("path", String::Empty) : e->AsString();
+                    String^ kind = e->IsObject ? e->GetString("kind", "gride") : "gride";
+                    if (String::IsNullOrWhiteSpace(rel)) continue;
                     String^ abs = PathUtil::MakeAbsolute(w->Directory, rel);
                     try
                     {
@@ -227,7 +329,10 @@ namespace Gride { namespace Model {
                     }
                     catch (Exception^ ex)
                     {
-                        w->LoadErrors->Add(rel + ": " + ex->Message);
+                        // kept as it was read: the next save writes it back (1.10.46 and before dropped it)
+                        bool notThere = !File::Exists(abs) && !System::IO::Directory::Exists(abs);
+                        w->Missing->Add(gcnew MissingProject(e, abs, rel, ex->Message, notThere, i));
+                        if (!notThere) w->LoadErrors->Add(rel + ": " + ex->Message + " - its entry is kept");
                     }
                 }
             JsonValue^ bps = j->GetObject("breakpoints");
@@ -257,6 +362,8 @@ namespace Gride { namespace Model {
             Gride::Services::BreakConditions::Prune(w->BreakpointConditions, w->Breakpoints);
             w->IsDirty = false;
             w->savedText = JsonWriter::Write(w->ToJson());
+            // after the text as read: a project taken in is a change the next save writes
+            w->TakeInReferences();
             return w;
         }
 
@@ -270,6 +377,9 @@ namespace Gride { namespace Model {
             w->StartupName = p->Name;
             if (p->Targets->Count > 0) w->ActiveTarget = p->Targets[0];
             w->IsTemporary = true;
+            // a lone .pro with references opens with its whole graph, itself active (4.8); nothing is written until saved
+            w->TakeInReferences();
+            w->IsDirty = false;
             return w;
         }
 
@@ -317,6 +427,20 @@ namespace Gride { namespace Model {
                 else e->SetString("path", PathUtil::MakeRelative(Directory, p->FilePath));
                 if (p->IsImported) WriteImportedState(e, p);
                 list->Add(e);
+            }
+            // an entry whose project is not there is written back as it was read, where it stood
+            if (Missing->Count > 0)
+            {
+                JsonValue^ all = JsonValue::MakeArray();
+                int next = 0, m = 0;
+                List<MissingProject^>^ kept = gcnew List<MissingProject^>(Missing);
+                kept->Sort(gcnew Comparison<MissingProject^>(&Workspace::ByIndex));
+                for (int at = 0; next < list->Count || m < kept->Count; at++)
+                {
+                    if (m < kept->Count && (kept[m]->Index <= at || next >= list->Count)) all->Add(kept[m++]->Entry);
+                    else all->Add(list->At(next++));
+                }
+                list = all;
             }
             j->SetValue("projects", list);
             if (SolutionPath->Length > 0) j->SetString("solution", PathUtil::MakeRelative(Directory, SolutionPath));
@@ -383,6 +507,8 @@ namespace Gride { namespace Model {
             }
             if (p->ProgramArgs->Count > 0) e->SetList("programArgs", p->ProgramArgs);
             if (p->EmulateOnly) e->SetBool("emulateOnly", true);
+            // its order before other projects, which its own files cannot say (a solution's, or the dialog's)
+            if (p->DependsOn->Count > 0) e->SetList("dependsOn", p->DependsOn);
             // a CCS project's changes made in GRIDE are not here: they are in the file beside it (CcsEdits.h)
         }
 
@@ -398,18 +524,16 @@ namespace Gride { namespace Model {
                 }
             if (e->Has("programArgs")) p->ProgramArgs = e->GetStringList("programArgs");
             p->EmulateOnly = e->GetBool("emulateOnly", false);
+            // a solution's ProjectDependencies are read again from it; the entry's are what was kept beside them
+            if (e->Has("dependsOn"))
+                for each (String^ n in e->GetStringList("dependsOn"))
+                    if (!p->DependsOn->Contains(n)) p->DependsOn->Add(n);
             p->IsDirty = false;
         }
 
     private:
         String^ savedText;      // JSON of the file as loaded / last saved
 
-        void Visit(GrideProject^ p, List<GrideProject^>^ result, HashSet<GrideProject^>^ visiting)
-        {
-            if (p == nullptr || result->Contains(p) || visiting->Contains(p)) return;
-            visiting->Add(p);
-            for each (String^ dep in p->DependsOn) Visit(FindProject(dep), result, visiting);
-            result->Add(p);
-        }
+        static int ByIndex(MissingProject^ a, MissingProject^ b) { return a->Index.CompareTo(b->Index); }
     };
 }}

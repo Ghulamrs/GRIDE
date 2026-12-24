@@ -35,7 +35,7 @@ namespace Gride { namespace Services {
         {
             if (t == "Console Application") return "Host program for Windows / Linux / macOS.";
             if (t == "DSP Application (C6747)") return "Bare-metal main + RTS6747 and a C6747 linker command file.";
-            if (t == "Static Library") return "Reusable library; objects are kept, no link step.";
+            if (t == "Static Library") return "A library other projects reference; built into <name>.lib.";
             if (t == "Shalimar Program") return "Shalimar micro-compiler program for any target.";
             if (t == "Shalimar Module") return "Reusable Shalimar unit.";
             if (t == "From C Source") return "Start empty, then use Tools > Convert > C to Shalimar.";

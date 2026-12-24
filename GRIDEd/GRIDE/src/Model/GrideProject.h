@@ -18,6 +18,12 @@
 //  dependsOn, language, template, targets), which White leaves alone. A .pro
 //  GRIDEd wrote before ("folders", "folderToolchains", "programArgs") is read
 //  and saved in the one format.
+//  **What a project uses and gives** (Setup 1.10.47, the workspace design's 4.2):
+//  "kind" (program | library), "references" (other .pro files, by relative
+//  path; "link": false is build order alone), "exports" (the include folders a
+//  library gives its users) and "prebuilt" (libraries already compiled, by
+//  target and configuration). The three outlooks' block reads them; a key not
+//  changed here is written back as the file had it.
 // =============================================================================
 #pragma once
 #include "../Core/Json.h"
@@ -147,6 +153,120 @@ namespace Gride { namespace Model {
         }
     };
 
+    // **What a project uses, what it is and what it gives** (Setup 1.10.47, the workspace design's 4.2): one entry of a
+    // .pro's "references" - the .pro it names as written, relative to this project's folder, '/' between folders - and
+    // whether the library that project makes is linked here ("link": false is "build it before me, take nothing from it")
+    public ref class ProjectReference
+    {
+    public:
+        ProjectReference(String^ path, bool link) { Path = path; Link = link; }
+        property String^ Path;
+        property bool Link;
+    };
+
+    // one target's files of a prebuilt library: the key as written (x86_64-windows, Windows or Win) and the files of
+    // Debug and of Release - a list for both is the same files in each, as the block reads it (src\project.cpp)
+    public ref class PrebuiltFiles
+    {
+    public:
+        PrebuiltFiles(String^ target) { Target = target; Debug = gcnew List<String^>(); Release = gcnew List<String^>(); }
+        property String^ Target;
+        property List<String^>^ Debug;
+        property List<String^>^ Release;
+    };
+
+    // one entry of a .pro's "prebuilt": libraries already compiled, with their header folders (the design's 4.6)
+    public ref class PrebuiltLibrary
+    {
+    public:
+        PrebuiltLibrary() { Name = String::Empty; Includes = gcnew List<String^>(); Files = gcnew List<PrebuiltFiles^>(); }
+        property String^ Name;
+        property List<String^>^ Includes;
+        property List<PrebuiltFiles^>^ Files;
+
+        // a configuration is Release when its name says so ("Release-small"), else Debug - the block's rule
+        static bool IsRelease(String^ config) { return config != nullptr && config->IndexOf("release", StringComparison::OrdinalIgnoreCase) >= 0; }
+
+        // the entry for a target, by its arch, its IDE name or its folder's name; null where it names none
+        PrebuiltFiles^ ForTarget(Target t)
+        {
+            String^ arch = t == Target::C6747 ? "tms6747" : t == Target::Linux ? "x86_64-linux" : t == Target::MacOS ? "arm64-darwin" : "x86_64-windows";
+            for each (PrebuiltFiles^ f in Files)
+                if (String::Compare(f->Target, arch, true) == 0 || String::Compare(f->Target, TargetInfo::Name(t), true) == 0 ||
+                    String::Compare(f->Target, TargetInfo::FolderName(t), true) == 0) return f;
+            return nullptr;
+        }
+
+        // the files a configuration of a target takes, as written; null where the library names none for the target
+        List<String^>^ FilesFor(Target t, String^ config)
+        {
+            PrebuiltFiles^ f = ForTarget(t);
+            if (f == nullptr) return nullptr;
+            return IsRelease(config) ? f->Release : f->Debug;
+        }
+
+        static PrebuiltLibrary^ FromJson(JsonValue^ e)
+        {
+            PrebuiltLibrary^ b = gcnew PrebuiltLibrary();
+            b->Name = e->GetString("name", String::Empty)->Trim();
+            b->Includes = e->GetStringList("include");
+            JsonValue^ by = e->GetObject("libraries");
+            if (by != nullptr)
+                for each (String^ key in by->KeyNames)
+                {
+                    PrebuiltFiles^ f = gcnew PrebuiltFiles(key);
+                    JsonValue^ v = by->Get(key);
+                    if (v != nullptr && v->IsObject)
+                    {
+                        bool d = v->Has("Debug"), r = v->Has("Release");
+                        if (d) f->Debug = ListOf(v->Get("Debug"));
+                        if (r) f->Release = ListOf(v->Get("Release"));
+                        if (!d) f->Debug = gcnew List<String^>(f->Release);       // one of the two serves both
+                        if (!r) f->Release = gcnew List<String^>(f->Debug);
+                    }
+                    else { f->Debug = ListOf(v); f->Release = gcnew List<String^>(f->Debug); }
+                    b->Files->Add(f);
+                }
+            return b;
+        }
+
+        // a target whose Debug and Release are the same files is written as one list
+        JsonValue^ ToJson()
+        {
+            JsonValue^ e = JsonValue::MakeObject();
+            e->SetString("name", Name);
+            if (Includes->Count > 0) e->SetList("include", Includes);
+            JsonValue^ by = JsonValue::MakeObject();
+            for each (PrebuiltFiles^ f in Files)
+            {
+                bool same = f->Debug->Count == f->Release->Count;
+                for (int i = 0; same && i < f->Debug->Count; i++) same = String::Equals(f->Debug[i], f->Release[i]);
+                if (same) by->SetList(f->Target, f->Debug);
+                else if (f->Release->Count == 0) by->SetList(f->Target, f->Debug);
+                else if (f->Debug->Count == 0) by->SetList(f->Target, f->Release);
+                else
+                {
+                    JsonValue^ both = JsonValue::MakeObject();
+                    both->SetList("Debug", f->Debug);
+                    both->SetList("Release", f->Release);
+                    by->SetValue(f->Target, both);
+                }
+            }
+            e->SetValue("libraries", by);
+            return e;
+        }
+
+        PrebuiltLibrary^ Clone() { return FromJson(ToJson()); }
+
+    private:
+        static List<String^>^ ListOf(JsonValue^ v)
+        {
+            if (v == nullptr) return gcnew List<String^>();
+            if (v->Kind == JsonKind::String) { List<String^>^ one = gcnew List<String^>(); one->Add(v->AsString()); return one; }
+            return v->ToStringList();
+        }
+    };
+
     public ref class GrideProject
     {
     public:
@@ -171,6 +291,12 @@ namespace Gride { namespace Model {
             Includes = gcnew List<String^>();
             Libraries = gcnew List<String^>();
             Paths = gcnew Dictionary<String^, String^>();
+            ProjectKind = String::Empty;
+            References = gcnew List<ProjectReference^>();
+            ExportIncludes = gcnew List<String^>();
+            ExportsSaid = false;
+            Prebuilt = gcnew List<PrebuiltLibrary^>();
+            loadedKeys = gcnew Dictionary<String^, String^>();
             Names = nullptr;
             BuildGroups = nullptr;
             TargetName = String::Empty;
@@ -230,6 +356,34 @@ namespace Gride { namespace Model {
         property List<String^>^ BuildGroups;
         property String^ TargetName;
 
+        // ---- the workspace design's four keys (Setup 1.10.47, 4.2) ------------------------------------------------
+        // "kind" as written: "program", "library" or "" (not said - the template decides, as the block reads it)
+        property String^ ProjectKind;
+        // "references": the projects this one uses, by their .pro, in the order written
+        property List<ProjectReference^>^ References;
+        // "exports" "include": the folders a library gives whoever references it; ExportsSaid false - no "exports",
+        // and the block gives the folders of the headers the library lists
+        property List<String^>^ ExportIncludes;
+        property bool ExportsSaid;
+        // "prebuilt": libraries already compiled, by target and configuration, with their header folders
+        property List<PrebuiltLibrary^>^ Prebuilt;
+
+        // **A library or a program, in one place**: the .pro's "kind", else a library where its template says
+        // Library ("Static Library", a CCS 3.x "Library") - the block's rule (src\project.cpp)
+        property bool IsLibrary
+        {
+            bool get()
+            {
+                String^ k = ProjectKind == nullptr ? String::Empty : ProjectKind->Trim();
+                if (String::Compare(k, "library", true) == 0) return true;
+                if (String::Compare(k, "program", true) == 0) return false;
+                return Template != nullptr && Template->IndexOf("Library", StringComparison::Ordinal) >= 0;
+            }
+        }
+
+        // a reference's .pro as a full path: the written path from this project's folder
+        String^ ReferencedPath(ProjectReference^ r) { return r == nullptr ? nullptr : ToAbsolute(r->Path); }
+
         // the program's name when the configuration does not give one
         String^ ProgramName() { return String::IsNullOrWhiteSpace(TargetName) ? Name : TargetName; }
 
@@ -248,7 +402,10 @@ namespace Gride { namespace Model {
         String^ ToolchainFor(String^ folderName)
         {
             String^ w;
-            if (folderName != nullptr && FolderToolchains->TryGetValue(folderName, w) && !String::IsNullOrWhiteSpace(w)) return w;
+            // a folder's "auto" is no choice of its own: the project's word is its (1.10.47 - the toolbar's Compiler box writes
+            // the project's word, which a .pro's old "folderToolchains": { "src": "auto" } hid)
+            if (folderName != nullptr && FolderToolchains->TryGetValue(folderName, w) && !String::IsNullOrWhiteSpace(w) &&
+                String::Compare(w->Trim(), "auto", true) != 0) return w;
             return String::IsNullOrWhiteSpace(Toolchain) ? "auto" : Toolchain;
         }
 
@@ -752,6 +909,7 @@ namespace Gride { namespace Model {
             p->Libraries = j->GetStringList("libraries");
             JsonValue^ named = j->GetObject("paths");
             if (named != nullptr) for each (String^ k in named->KeyNames) p->Paths[k] = named->GetString(k, String::Empty);
+            p->ReadWorkspaceKeys(j);
 
             // an entry the Properties dialog of Setup 1.10.36 and before wrote unasked is not the project's: it is dropped,
             // and the next save takes it out of the file (BuildConfiguration::IsUnasked)
@@ -804,6 +962,70 @@ namespace Gride { namespace Model {
             p->IsDirty = false;
             p->FilesEdited = false;
             return p;
+        }
+
+        // the four keys of 4.2 as the .pro has them; an entry of "references" may be the bare path
+        void ReadWorkspaceKeys(JsonValue^ j)
+        {
+            String^ kind = j->GetString("kind", String::Empty)->Trim();
+            ProjectKind = String::Compare(kind, "program", true) == 0 ? "program" : String::Compare(kind, "library", true) == 0 ? "library" : kind;
+            References->Clear();
+            JsonValue^ refs = j->Get("references");
+            if (refs != nullptr && refs->IsArray)
+                for (int i = 0; i < refs->Count; i++)
+                {
+                    JsonValue^ e = refs->At(i);
+                    String^ path = e->IsObject ? e->GetString("project", String::Empty) : e->AsString();
+                    bool link = !e->IsObject || !e->Has("link") || e->Get("link")->Kind != JsonKind::Bool || e->GetBool("link", true);
+                    if (!String::IsNullOrWhiteSpace(path)) References->Add(gcnew ProjectReference(path->Trim(), link));
+                }
+            ExportsSaid = j->Has("exports");
+            JsonValue^ exports = j->GetObject("exports");
+            ExportIncludes = exports == nullptr ? gcnew List<String^>() : exports->GetStringList("include");
+            Prebuilt->Clear();
+            JsonValue^ pre = j->Get("prebuilt");
+            if (pre != nullptr && pre->IsArray)
+                for (int i = 0; i < pre->Count; i++)
+                    if (pre->At(i)->IsObject) Prebuilt->Add(PrebuiltLibrary::FromJson(pre->At(i)));
+            for each (String^ k in WorkspaceKeys()) loadedKeys[k] = WorkspaceKeyText(k);
+        }
+
+        static array<String^>^ WorkspaceKeys() { return gcnew array<String^>{ "kind", "references", "exports", "prebuilt" }; }
+
+        // a key of 4.2 as this model would write it, null for none - to tell whether it changed since it was read
+        String^ WorkspaceKeyText(String^ key)
+        {
+            JsonValue^ v = WorkspaceKeyValue(key);
+            return v == nullptr ? nullptr : JsonWriter::Write(v);
+        }
+
+        JsonValue^ WorkspaceKeyValue(String^ key)
+        {
+            if (key == "kind") return String::IsNullOrWhiteSpace(ProjectKind) ? nullptr : JsonValue::FromString(ProjectKind);
+            if (key == "references")
+            {
+                if (References->Count == 0) return nullptr;
+                JsonValue^ a = JsonValue::MakeArray();
+                for each (ProjectReference^ r in References)
+                {
+                    JsonValue^ e = JsonValue::MakeObject();
+                    e->SetString("project", r->Path->Replace(L'\\', L'/'));
+                    if (!r->Link) e->SetBool("link", false);
+                    a->Add(e);
+                }
+                return a;
+            }
+            if (key == "exports")
+            {
+                if (!ExportsSaid) return nullptr;
+                JsonValue^ e = JsonValue::MakeObject();
+                e->SetList("include", ExportIncludes);
+                return e;
+            }
+            if (Prebuilt->Count == 0) return nullptr;
+            JsonValue^ a = JsonValue::MakeArray();
+            for each (PrebuiltLibrary^ b in Prebuilt) a->Add(b->ToJson());
+            return a;
         }
 
     public:
@@ -867,6 +1089,15 @@ namespace Gride { namespace Model {
             else j->Remove("configurations");
             if (ExcludedFiles->Count > 0) j->SetList("excludeFromBuild", ExcludedFiles); else j->Remove("excludeFromBuild");
             if (DependsOn->Count > 0) j->SetList("dependsOn", DependsOn); else j->Remove("dependsOn");
+            // the workspace design's four keys: a key not changed since it was read is left as the file has it (a bare
+            // path in "references", the key's own spelling, keys of it Black does not know), one changed is written
+            for each (String^ k in WorkspaceKeys())
+            {
+                String^ now = WorkspaceKeyText(k), ^was;
+                if (j == raw && loadedKeys->TryGetValue(k, was) && String::Equals(now, was)) continue;
+                JsonValue^ v = WorkspaceKeyValue(k);
+                if (v == nullptr) j->Remove(k); else j->SetValue(k, v);
+            }
             return j;
         }
 
@@ -952,6 +1183,7 @@ namespace Gride { namespace Model {
             JsonValue^ j = ToJson();
             JsonWriter::WriteFile(FilePath, j);
             raw = j;
+            for each (String^ k in WorkspaceKeys()) loadedKeys[k] = WorkspaceKeyText(k);
             IsDirty = false;
             FilesEdited = false;
         }
@@ -969,6 +1201,8 @@ namespace Gride { namespace Model {
             p->Name = name;
             p->Lang = lang;
             p->Template = templ;
+            // New Project's "Static Library" is a library by its "kind" too (1.10.47), which the block reads first
+            if (templ == "Static Library") p->ProjectKind = "library";
             p->Targets->AddRange(targets);
             // no configuration is stored for it: the defaults are what a project without one has (2026-12-16)
             return p;
@@ -976,5 +1210,6 @@ namespace Gride { namespace Model {
 
     private:
         JsonValue^ raw;
+        Dictionary<String^, String^>^ loadedKeys;   // each key of 4.2 as it was read (or last saved), null for none
     };
 }}

@@ -101,6 +101,9 @@
     <ClInclude Include="src\Model\Workspace.h">
       <Filter>Source\Model</Filter>
     </ClInclude>
+    <ClInclude Include="src\Model\ProjectGraph.h">
+      <Filter>Source\Model</Filter>
+    </ClInclude>
     <ClInclude Include="src\Services\BuildEngine.h">
       <Filter>Source\Services</Filter>
     </ClInclude>

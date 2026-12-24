@@ -77,7 +77,7 @@ they are answered, so the words are written once, in the tool.
 | vm6747 | 1.13 | TI\VM6747\src\main.cpp | `vm6747 1.13 - TMS320C6000 emulator, runs assembly` |
 | RTS6x, printf6x | 1.13 | TI\RTS6x\src\boot\version.s, `__rts6x_version` and `__printf6x_version` (a member of both libraries) | `RTS6x 1.13 - TMS320C6747 run-time support library`, `printf6x 1.13 - RTS6x's formatted output library` |
 | ar6x (installed since compile 1.10) | 1.0 | TI\RTS6x\tools\ar6x\ar6x.cpp | `ar6x 1.0 - TMS320C6000 archiver, TI libraries` |
-| compile (the build block, compile.dll and gride-plan) | 1.21 | ..\common\compile\gride_compile.h, `GRIDE_COMPILE_NUMBER` | `compile 1.21 - plans GRIDE's build commands` |
+| compile (the build block, compile.dll and gride-plan) | 1.22 | ..\common\compile\gride_compile.h, `GRIDE_COMPILE_NUMBER` | `compile 1.22 - plans GRIDE's build commands` |
 
 How a number is given: a part built from another's sources is numbered with it and moves with it - shmrt with
 shalimar, printf6x with RTS6x - and a part with a source tree of its own has a number of its own. masm, link and grt

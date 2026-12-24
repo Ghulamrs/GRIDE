@@ -20,6 +20,11 @@
 //  pane when Tools > Options asks for it, and always to the project build's log
 //  (<obj folder>\<project>.build.log) with the folder, variables, output and exit code.
 //  Missing tools give a clear error in the Output pane instead of a crash.
+//  **Several projects** (Setup 1.10.47, the workspace design's 4.3 and 4.8): the request's projects come in the
+//  graph's order; one "Build order:" line says it first; the block's check of the graph (a ring, a reference not
+//  there, two projects of one name, a library not built for the target) goes to the Error List and stops the build;
+//  a project one of whose references failed is skipped by name; each project the block plans is planned knowing
+//  that the projects it references are built in this run before it (withReferences).
 // =============================================================================
 #pragma once
 #include "MacroExpander.h"
@@ -56,6 +61,18 @@ namespace Gride { namespace Services {
         property BuildAction Action;
         property String^ SingleFile;               // for CompileFile
         property String^ WorkspaceDir;
+        // the workspace the projects are of: who uses whom (ProjectGraph); null - each project alone, as before
+        property Workspace^ Space;
+        // Rebuild Project (4.3): this project is rebuilt from nothing, the projects it references only brought up to date
+        property GrideProject^ RebuildOnly;
+
+        BuildRequest^ With(BuildAction action)
+        {
+            BuildRequest^ r = gcnew BuildRequest();
+            r->Projects = Projects; r->Config = Config; r->TargetKind = TargetKind; r->Action = action; r->SingleFile = SingleFile;
+            r->WorkspaceDir = WorkspaceDir; r->DryRun = DryRun; r->Space = Space; r->RebuildOnly = RebuildOnly;
+            return r;
+        }
     };
 
     public ref class BuildSummary
@@ -398,6 +415,7 @@ namespace Gride { namespace Services {
         List<BuildRequest^>^ pending;
         BuildSummary^ summary;
         GrideProject^ currentProject;
+        bool currentWithReferences;  // the projects the current one references are built in this run, before it
         String^ currentWorkDir;
         Regex^ currentPattern;      // custom error pattern of the current toolchain (compiled before tools start)
         DiagnosticReader^ reader;   // reads the running tool's lines; one per tool run
@@ -430,6 +448,7 @@ namespace Gride { namespace Services {
         bool crtSaid;                // the Windows C runtime of the link was named (once a project build)
         bool busy;
         bool dry;                    // a dry run is being written: no tool runs, nothing is cleaned, written or logged
+        Target planTarget;           // the target of the project Black's own planner is building: whether the settings' compiler builds for it
         List<String^>^ dryEnvironment;      // the variables the command before was given, so each is written once
         String^ logPath;             // the project build's log, opened when its first tool runs; null: none
         StreamWriter^ logWriter;
@@ -920,10 +939,39 @@ namespace Gride { namespace Services {
             try
             {
                 for each (BuildRequest^ r in requests)
+                {
+                    dry = r->DryRun;
+                    if (r->Projects->Count > 1 && (r->Action == BuildAction::Build || r->Action == BuildAction::Rebuild || r->Action == BuildAction::Clean))
+                    {
+                        List<String^>^ names = gcnew List<String^>();
+                        for each (GrideProject^ p in r->Projects) names->Add(p->Name);
+                        Say("Build order: " + String::Join(", ", names));
+                    }
+                    if (!GraphUsable(r)) continue;
+                    ProjectGraph^ graph = r->Space == nullptr ? nullptr : r->Space->Graph();
+                    HashSet<GrideProject^>^ failedHere = gcnew HashSet<GrideProject^>();
+                    Dictionary<GrideProject^, String^>^ blame = gcnew Dictionary<GrideProject^, String^>();
                     for each (GrideProject^ p in r->Projects)
                     {
                         if (runner->Cancelled) break;
+                        // **a failure stops what depends on it** (4.3): a project whose reference failed, or was skipped for
+                        // one that failed, is not started
+                        String^ who = nullptr;
+                        if (graph != nullptr && !r->DryRun)
+                            for each (ProjectUse^ u in graph->UsesOf(p))
+                            {
+                                if (failedHere->Contains(u->Project)) { who = u->Project->Name; break; }
+                                if (blame->TryGetValue(u->Project, who)) break;
+                            }
+                        if (who != nullptr)
+                        {
+                            Say("------ Skipped: Project " + p->Name + " - " + who + " failed ------");
+                            blame[p] = who;
+                            summary->Skipped++;
+                            continue;
+                        }
                         currentProject = p;
+                        currentWithReferences = WithReferences(p, r);
                         projectLines->Clear();
                         failedStep = String::Empty;
                         placedError = false;
@@ -932,14 +980,17 @@ namespace Gride { namespace Services {
                         installHeadersSaid = false;
                         crtSaid = false;
                         dry = r->DryRun;
-                        int result = dry ? DryOne(p, r) : BuildOne(p, r, false);
-                        if (result == -1 && !runner->Cancelled && !dry) result = NativeFallback(p, r);
+                        // Rebuild Project: the project itself from nothing, what it references brought up to date
+                        BuildRequest^ own = r->RebuildOnly != nullptr && r->Action == BuildAction::Rebuild && p != r->RebuildOnly ? r->With(BuildAction::Build) : r;
+                        int result = dry ? DryOne(p, own) : BuildOne(p, own, false);
+                        if (result == -1 && !runner->Cancelled && !dry) result = NativeFallback(p, own);
                         EndLog(result);
                         if (result > 0) summary->Succeeded++;
                         else if (result == 0) summary->UpToDate++;
                         else if (result == -2) summary->Skipped++;
-                        else summary->Failed++;
+                        else { summary->Failed++; failedHere->Add(p); }
                     }
+                }
             }
             catch (Exception^ ex)
             {
@@ -1200,7 +1251,82 @@ namespace Gride { namespace Services {
             String^ why = WhyNotBlock(p, r);
             if (why == nullptr) return BuildByBlock(p, r, native);
             if (why->Length > 0) Say("[" + why + " - this build is planned by Black's own planner, not by compile.dll]");
+            // a reference's library is linked by the block's plan alone: Black's own planner says so and goes on
+            String^ unlinked = UnlinkedReferences(p, r);
+            if (unlinked != nullptr) Report(Severity::Warning, nullptr, unlinked);
             return BuildProject(p, r, native);
+        }
+
+        // "app's references are linked only when compile.dll plans the build - filters is not linked"; null where the
+        // project links no project's library (a library links nothing: the program that uses it links what it uses)
+        String^ UnlinkedReferences(GrideProject^ p, BuildRequest^ r)
+        {
+            if (r->Space == nullptr || (r->Action != BuildAction::Build && r->Action != BuildAction::Rebuild)) return nullptr;
+            if (ProjectGraph::IsLibrary(p, r->Config)) return nullptr;
+            List<GrideProject^>^ libraries = gcnew List<GrideProject^>();
+            for each (ProjectUse^ u in r->Space->Graph()->UsesOf(p))
+                if (!u->ByName && u->Link && ProjectGraph::IsLibrary(u->Project, r->Config)) libraries->Add(u->Project);
+            if (libraries->Count == 0) return nullptr;
+            return p->Name + "'s references are linked only when compile.dll plans the build - " + ProjectGraph::NamesAnd(libraries) +
+                   (libraries->Count == 1 ? " is" : " are") + " not linked";
+        }
+
+        // the projects a project reaches are all built in this run, before it: the block plans it knowing their libraries
+        // are not there yet in a dry run (compile 1.22's withReferences); else a library not built is the block's error
+        bool WithReferences(GrideProject^ p, BuildRequest^ r)
+        {
+            if (r->Space == nullptr || p->References->Count == 0) return false;
+            List<GrideProject^>^ reached = r->Space->Graph()->Order(p);
+            int at = r->Projects->IndexOf(p);
+            for each (GrideProject^ q in reached)
+            {
+                if (q == p) continue;
+                int i = r->Projects->IndexOf(q);
+                if (i < 0 || i > at) return false;
+            }
+            // and every reference names a project of the workspace: one that is not there is the block's error to say
+            return ProjectGraph::Unresolved(r->Space->Projects, p)->Count == 0;
+        }
+
+        // **The graph checked before anything is built** (4.3, 4.8): the block reads the .pro files of the request's
+        // projects it plans; a ring, a reference that is not there, two projects of one name, a library linked that
+        // does not build for the target go to the Error List under the project whose .pro holds them, and nothing of
+        // the request is built - those projects count as failed, the others as skipped. False then.
+        bool GraphUsable(BuildRequest^ r)
+        {
+            if (r->Action != BuildAction::Build && r->Action != BuildAction::Rebuild) return true;
+            if (Block::Problem != nullptr) return true;
+            List<String^>^ roots = gcnew List<String^>();
+            bool references = false;
+            for each (GrideProject^ p in r->Projects)
+            {
+                if (WhyNotBlock(p, r) != nullptr) continue;
+                roots->Add(p->FilePath);
+                if (p->References->Count > 0) references = true;
+            }
+            if (!references) return true;
+            BlockGraph^ g = Block::Graph(roots, r->Config, ToolchainRules::Arch(r->TargetKind), r->WorkspaceDir);
+            if (g == nullptr) return true;
+            HashSet<GrideProject^>^ named = gcnew HashSet<GrideProject^>();
+            for each (BlockProblem^ pr in g->Problems)
+            {
+                if (pr->Severity == "note") continue;
+                GrideProject^ owner = ProjectGraph::FindByPath(r->Projects, pr->File);
+                if (owner == nullptr && r->Space != nullptr) owner = r->Space->FindProjectByPath(pr->File);
+                currentProject = owner;
+                Report(pr->Severity == "error" ? Severity::Error : Severity::Warning, String::IsNullOrEmpty(pr->File) ? nullptr : pr->File, pr->Text);
+                if (pr->Severity == "error" && owner != nullptr) named->Add(owner);
+            }
+            currentProject = nullptr;
+            if (g->Usable) return true;
+            Say("------ The references of these projects do not make a graph that can be built: nothing is built ------");
+            for each (GrideProject^ p in r->Projects)
+            {
+                if (named->Contains(p)) summary->Failed = summary->Failed + 1;
+                else summary->Skipped = summary->Skipped + 1;
+            }
+            if (named->Count == 0) summary->Failed = summary->Failed + 1;
+            return false;
         }
 
         // null when the block plans this build; else why not ("" for what needs no saying)
@@ -1230,7 +1356,8 @@ namespace Gride { namespace Services {
                                : r->Action == BuildAction::CompileFile ? BlockAction::CompileFile : BlockAction::Build;
             return Block::Plan(p->FilePath, r->Config, ToolchainRules::Arch(r->TargetKind), action,
                                r->SingleFile == nullptr ? String::Empty : Path::GetFullPath(r->SingleFile), native,
-                               r->WorkspaceDir, settings->Env->ShowCommandLines, OutlookWord(), CcsEdits::Text(p)->Length > 0 ? CcsEdits::Text(p) : "{}");   // a .pjt's changes as this model holds them ("{}" none: not the file's)
+                               r->WorkspaceDir, settings->Env->ShowCommandLines, OutlookWord(), CcsEdits::Text(p)->Length > 0 ? CcsEdits::Text(p) : "{}",   // a .pjt's changes as this model holds them ("{}" none: not the file's)
+                               currentWithReferences && p == currentProject);
         }
 
         // one step of a plan on a worker: its tool run, everything it wrote kept
@@ -1241,6 +1368,7 @@ namespace Gride { namespace Services {
             property int Code;
             property double Seconds;
             property bool Started;
+            property int Lane;          // the worker it was given, 1 .. Jobs(): its lines begin "1> " (compile 1.22)
             volatile bool Done;
             property String^ Text { String^ get() { return text->ToString(); } }
             void Run()
@@ -1357,6 +1485,7 @@ namespace Gride { namespace Services {
         int RunBlockSteps(BlockPlan^ plan)
         {
             int n = plan->Steps->Count, jobs = Jobs(), at = 0;
+            array<bool>^ busy = gcnew array<bool>(jobs + 2);      // the workers' numbers in use, 1 .. jobs
             bool anyRan = false;
             while (at < n)
             {
@@ -1391,7 +1520,7 @@ namespace Gride { namespace Services {
                                        step->Tool + " could not be run: " + step->Program);
                             }
                             plan->Ran(read, w->Code == 0);
-                            SayLog(plan->Finished(read, w->Code, text, w->Seconds));
+                            SayLog(plan->Finished(read, w->Code, text, w->Seconds, w->Lane));
                             if (w->Code != 0)
                             {
                                 failed = true;
@@ -1404,6 +1533,8 @@ namespace Gride { namespace Services {
                     }
                     int running = 0;
                     for each (BlockWorker^ w in workers) if (w != nullptr && w->Started && !w->Done) running++;
+                    for (int b = 1; b < busy->Length; b++) busy[b] = false;
+                    for each (BlockWorker^ w in workers) if (w != nullptr && w->Started && !w->Done && w->Lane > 0 && w->Lane < busy->Length) busy[w->Lane] = true;
                     if (failed || runner->Cancelled)
                     {
                         if (running == 0) return -1;
@@ -1416,6 +1547,10 @@ namespace Gride { namespace Services {
                             BlockWorker^ next = workers[started++ - at];
                             if (next == nullptr) continue;
                             next->Started = true;
+                            int lane = 1;
+                            while (lane < busy->Length - 1 && busy[lane]) lane++;
+                            busy[lane] = true;
+                            next->Lane = lane;
                             System::Threading::Thread^ th = gcnew System::Threading::Thread(gcnew System::Threading::ThreadStart(next, &BlockWorker::Run));
                             th->IsBackground = true;
                             th->Name = "GRIDE build step";
@@ -1514,11 +1649,45 @@ namespace Gride { namespace Services {
             finally { delete plan; }
         }
 
+        // the names a project's lists may use - $(GrideLib), a "paths" name ... - as a build of it would know them: the
+        // tree's and the Prebuilt Library dialog's look for a prebuilt library's files (1.10.47)
+        NamedPaths^ NamesFor(GrideProject^ p, String^ config, Target target, String^ workspaceDir)
+        {
+            BuildRequest^ r = gcnew BuildRequest();
+            r->Config = config; r->TargetKind = target; r->Action = BuildAction::Build; r->WorkspaceDir = workspaceDir;
+            return NamesOf(p, gcnew BuildConfiguration(config, target), settings->Toolchain(target), r);
+        }
+
+        // the folders a prebuilt library's path may be written under by name (the Prebuilt Library dialog): GRIDE's lib
+        // folder as GrideLib, then each name of the .pro's "paths" and of settings.json's, filled in
+        Dictionary<String^, String^>^ NamedFolders(GrideProject^ p, String^ config, Target target, String^ workspaceDir)
+        {
+            NamedPaths^ n = NamesFor(p, config, target, workspaceDir);
+            Dictionary<String^, String^>^ r = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+            String^ lib = n->Expand("$(GrideLib)");
+            if (!lib->Contains("$(")) r["GrideLib"] = lib;
+            for each (KeyValuePair<String^, String^> kv in p->Paths)
+                if (!r->ContainsKey(kv.Key)) r[kv.Key] = n->Expand(kv.Value);
+            try
+            {
+                JsonValue^ doc = File::Exists(settings->FilePath) ? JsonParser::ParseFile(settings->FilePath) : nullptr;
+                JsonValue^ named = doc == nullptr ? nullptr : doc->GetObject("paths");
+                if (named != nullptr)
+                    for each (String^ k in named->KeyNames)
+                        if (!r->ContainsKey(k)) r[k] = n->Expand(named->GetString(k, String::Empty));
+            }
+            catch (Exception^) { }
+            for each (String^ k in gcnew List<String^>(r->Keys))
+                if (r[k] == nullptr || r[k]->Contains("$(") || !Path::IsPathRooted(r[k])) r->Remove(k);
+            return r;
+        }
+
     private:
         // returns 1 = built, 0 = up to date, -1 = failed, -2 = skipped
         int BuildProject(GrideProject^ p, BuildRequest^ r, bool native)
         {
             Target t = r->TargetKind;
+            planTarget = t;
             String^ actionName = "Build";
             if (r->Action == BuildAction::Clean) actionName = "Clean";
             else if (r->Action == BuildAction::Rebuild) actionName = "Rebuild All";
@@ -1687,7 +1856,7 @@ namespace Gride { namespace Services {
                     // which compiler takes the file: the folder's word, else the project's, else the language (White's resolve);
                     // c90 named in a project a C++ file binds to cpp11 gives way to it, and the build says so once (compile 1.21)
                     CompilerKind tool = CompilerOf(p, src, lang);
-                    CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
+                    CompilerKind named = NamedCompiler(p, src);
                     if (lang != Language::Assembly && named != CompilerKind::Auto && tool != named && !ToolchainRules::CanCompile(named, lang) && !boundSaid)
                     {
                         boundSaid = true;
@@ -1867,7 +2036,7 @@ namespace Gride { namespace Services {
                 Report(Severity::Warning, nullptr, "project " + p->Name + " has no source files to build");
                 return 1;
             }
-            if (p->Template != nullptr && p->Template->Contains("Library"))
+            if (p->IsLibrary)
             {
                 Say("Library project: objects are kept in " + PathUtil::MakeRelative(p->ProjectDir, objDir));
                 return anyWork ? 1 : 0;
@@ -2236,7 +2405,7 @@ namespace Gride { namespace Services {
         {
             Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
             const bool c = PathUtil::HasExtension(src, ".c"), cppProject = CppProject(p);
-            const CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
+            const CompilerKind named = NamedCompiler(p, src);
             // one compiler to a project (compile 1.12, the user's rule of 2026-12-10): a C++ file in it makes its .c files C++;
             // not a CCS project, which is compiled as CCS compiles it - its .c files C unless its --cpp_default says C++
             if (lang == Language::C90 && c && cppProject) lang = Language::Cpp11;
@@ -2251,11 +2420,35 @@ namespace Gride { namespace Services {
             return !p->IsCcs && !p->IsCcs3 && p->Folders != nullptr && GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11;
         }
 
-        // which compiler takes a file: the folder's word, else the project's, else the language (White's resolve) - except
-        // that a compiler of C alone named in a project a C++ file binds to cpp11 gives way to it (compile 1.21)
-        static CompilerKind CompilerOf(GrideProject^ p, String^ src, Language lang)
+        // The compiler named for a file: its folder's word, else the project's, else the settings' (Tools > Options >
+        // Environment's compiler) - the block's wordFor (1.10.47: Black's own planner never read the settings' word, so a
+        // lone file and an imported project built otherwise than the block builds a .pro). The settings' word is the
+        // compiler of a project that names none where it can be, not a rule over every project: one that does not build
+        // for the target, or does not take the file - cpp11 takes a .c as C++, but not in a CCS project, which is compiled
+        // as CCS compiles it - leaves the file to its own compiler (the block's choose).
+        CompilerKind NamedCompiler(GrideProject^ p, String^ src)
         {
             CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
+            if (named != CompilerKind::Auto) return named;
+            CompilerKind s = ToolchainRules::FromWord(settings->Env->DefaultCompiler);
+            ToolDefinition^ d = s == CompilerKind::Auto ? nullptr : ToolchainRules::Definition(s);
+            if (d == nullptr || !d->ServesTarget(ToolchainRules::Arch(planTarget))) return CompilerKind::Auto;
+            // the file's language as the settings' word would have it: a .c is C++ in a project a C++ file binds, and to cpp11
+            // outside a CCS project; to a compiler of C it is C, Treat .c as .cpp aside (the block's asCpp)
+            Language lang = settings->DetectLanguage(src, p->Lang, p->CAsCpp);
+            if (PathUtil::HasExtension(src, ".c"))
+            {
+                if (CppProject(p) || (s == CompilerKind::Cpp11 && !p->IsCcs && !p->IsCcs3)) lang = Language::Cpp11;
+                else if (ToolchainRules::CanCompile(s, Language::C90)) lang = Language::C90;
+            }
+            return ToolchainRules::CanCompile(s, lang) || (s == CompilerKind::C90 && lang == Language::Cpp11 && CppProject(p)) ? s : CompilerKind::Auto;
+        }
+
+        // which compiler takes a file: the folder's word, else the project's, else the settings', else the language (White's
+        // resolve) - except that a compiler of C alone named in a project a C++ file binds to cpp11 gives way to it (compile 1.21)
+        CompilerKind CompilerOf(GrideProject^ p, String^ src, Language lang)
+        {
+            CompilerKind named = NamedCompiler(p, src);
             if (lang == Language::Cpp11 && named != CompilerKind::Auto && !ToolchainRules::CanCompile(named, lang) &&
                 ToolchainRules::CanCompile(named, Language::C90) && CppProject(p)) return ToolchainRules::Resolve(CompilerKind::Auto, lang);
             return ToolchainRules::Resolve(named, lang);
