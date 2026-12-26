@@ -82,7 +82,10 @@ size_t stackRoom(size_t) { return reinterpret_cast<size_t>(&__TI_STACK_SIZE); }
 #else
 size_t stackRoom(size_t expected) {
     rlimit limit;
-    return getrlimit(RLIMIT_STACK, &limit) != 0 || limit.rlim_cur == RLIM_INFINITY ? expected : static_cast<size_t>(limit.rlim_cur);
+    if (getrlimit(RLIMIT_STACK, &limit) != 0 || limit.rlim_cur == RLIM_INFINITY) return expected;
+    // The limit covers the arguments and the environment too, and the dynamic linker's calls are deep.
+    const size_t room = static_cast<size_t>(limit.rlim_cur), system = 16 * 1024;
+    return room > system ? room - system : 1;
 }
 #endif
 
