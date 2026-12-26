@@ -200,6 +200,18 @@ std::string crossing(const ForeignFunction& f) {
            ", \"something that is no std::exception\"); }" + (output ? " return 0;" : "") + " }\n";
 }
 
+// Every line of the views stands for the declaration's line: what a view refuses is a fault of that line.
+std::string placedAt(const std::string& mark, const std::string& text) {
+    std::string placed;
+    for (std::string::size_type at = 0; at < text.size();) {
+        const std::string::size_type end = text.find('\n', at);
+        const std::string::size_type next = end == std::string::npos ? text.size() : end + 1;
+        placed += mark + text.substr(at, next - at);
+        at = next;
+    }
+    return placed;
+}
+
 }
 
 std::string bridgeSymbol(const std::string& name) { return "shmx_" + name; }
@@ -209,13 +221,14 @@ std::vector<Bridge> writeBridges(const std::vector<ForeignFunction>& functions, 
     for (const ForeignFunction& f : functions) {
         const SourceLine& line = source.at(f.line);
         const std::string file = source.files[line.file];
-        const std::string mark = "#line " + decimal(line.number) + " \"" + Source::leaf(file) + "\"\n";
+        // the file by the name the compiler's own messages give it, so that a refusal is found where they are
+        const std::string mark = "#line " + decimal(line.number) + " \"" + file + "\"\n";
         const bool isC = f.language == Prototype::C90;
         // Both lines of a crossing answer for the one line of its declaration.
         const std::string text = crossing(f);
         const std::string::size_type second = text.find('\n') + 1;
         bridges.push_back(Bridge{folderOf(file), f.name,
-                                 kViews + mark + (isC ? "extern \"C\" {\n" + mark : "") + includeLine(f) + (isC ? "}\n" : "") +
+                                 placedAt(mark, kViews) + mark + (isC ? "extern \"C\" {\n" + mark : "") + includeLine(f) + (isC ? "}\n" : "") +
                                      "#if " + kWordsChanged + "\n" + mark +
                                      "#error the header gives a word of C++ another meaning, so nothing can be checked\n#endif\n" +
                                      mark + text.substr(0, second) + mark + text.substr(second),
