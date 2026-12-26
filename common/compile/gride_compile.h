@@ -203,6 +203,9 @@ struct Environment {
     // 1.18: the first line `program` prints for `arguments` ("--version"); "" where it cannot be asked. This machine's
     // starts the tool, waits three seconds at most, and remembers the answer while the file stays as it is.
     virtual std::string versionLine(const std::string &, const std::string &) { return std::string(); }
+    // what `program` prints on its standard output for `arguments`, run in `folder`; false where it could not be
+    // started, failed, or took more than ten seconds. The Shalimar compiler is asked for a program's bridges so.
+    virtual bool output(const std::string &, const std::vector<std::string> &, const std::string &, std::string &) { return false; }
 };
 
 GRIDE_COMPILE_API FileSystem &systemFileSystem();
@@ -392,7 +395,8 @@ public:
     // settings.json's "paths" (or "build"."paths"), each value with the others' $(NAME)s and %NAME%s filled in (1.13)
     std::map<std::string, std::string> userNames() const;
     // the first of `files` that makes a project C++ - a C++ source by toolchain.json, or a .hpp .hh .hxx .h++ header -
-    // or "" (1.14): the one rule the outlooks' own planners ask, as the block's plan does
+    // or "" (1.14): the one rule the outlooks' own planners ask, as the block's plan does. "" too where a file is
+    // Shalimar: its program's C stays C beside its C++
     std::string cppFileOf(const std::vector<std::string> &files) const;
     // the version of a tool toolchain.json defines, by its program's path; "" where it says none or none is asked. `said`:
     // that it is outside the versions toolchain.json takes, or "" (1.18: Black's Toolchain Check)

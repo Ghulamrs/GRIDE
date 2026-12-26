@@ -58,10 +58,10 @@
       "cxx.undefines": { "tab": "C++ (cpp11)", "label": "Undefines (-U)", "control": "text", "default": "", "flagEach": "-U$(Item)", "hint": "one per line: NAME" },
       "cxx.declines": { "tab": "C++ (cpp11)", "label": "Report what the optimizer declined (CPP11_DECLINES)", "control": "check", "default": "0", "environment": "CPP11_DECLINES", "hint": "one line on stderr per function or call not optimized" },
       "asm.compress": { "tab": "C++ (cpp11)", "label": "Compact 16-bit instructions (off: --no_compress)", "control": "check", "default": "1", "flagOff": "--no_compress", "needs": "emulated", "unavailable": "compact instructions are the C6000's; tms6747 only", "hint": "tms6747 only; the C674x runs them natively, and TI's cl6x writes them by default" },
-      "shc.opt": { "tab": "Shalimar", "label": "Optimization", "control": "choice", "choices": ["-O0", "-O1", "-O2"], "default": "-O0", "flag": "$(Value)", "silent": "-O0", "hint": "x86_64 targets only; -O2 is -O1 today" },
+      "shc.opt": { "tab": "Shalimar", "label": "Optimization", "control": "choice", "choices": ["-O0", "-O1", "-O2"], "default": "-O0", "flag": "$(Value)", "silent": "-O0", "hint": "taken and changes nothing: the compiler has one way to compile" },
       "shc.debugrt": { "tab": "Shalimar", "label": "Debug runtime (--debug)", "control": "check", "default": { "Debug": "1", "Release": "0" }, "flagOn": "--debug", "needs": "notEmulated", "unavailable": "tms6747 takes the Debug runtime from the configuration - a Debug build links shmrt6xd.lib", "hint": "" },
       "shc.g": { "tab": "Shalimar", "label": "Debug information (-g)", "control": "check", "default": { "Debug": "1", "Release": "0" }, "flagOn": "-g", "needs": "lineTable", "unavailable": "no line table for $(Arch) (x86_64-linux and arm64-darwin have one)", "hint": "DWARF on x86_64-linux and arm64-darwin, CodeView on x86_64-windows, .dwpsn on tms6747 (D1 to D5)" },
-      "shc.search": { "tab": "Shalimar", "label": "Compile sibling .shl and .shm files", "control": "check", "default": "1", "flagOff": "--no-search", "hint": "off passes --no-search" }
+      "shc.search": { "tab": "Shalimar", "label": "Compile sibling .shl and .shm files", "control": "check", "default": "1", "flagOff": "--no-search", "hint": "no longer has an effect: a program is the files of its project, and those it includes" }
     }
   },
 
@@ -347,7 +347,7 @@
     },
     "shalimar": {
       "name": "shalimar",
-      "description": "The Shalimar 1.3 compiler",
+      "description": "The Shalimar compiler",
       "role": "shalimarCompiler",
       "languages": ["Shalimar"],
       "targets": ["x86_64-windows", "x86_64-linux", "arm64-darwin", "tms6747"],
@@ -357,9 +357,9 @@
       "lookup": { "env": "SHALIMAR", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "tested": "1.4" },
+      "version": { "args": "--version", "tested": "2.0" },
       "outputEncoding": "utf-8",
-      "diagnostics": "shalimar",
+      "diagnostics": "gnu",
       "environment": {
         "SHALIMAR_AS": "the assembler shalimar runs for a build without -S",
         "SHALIMAR_LD": "the linker shalimar runs for a build without -S",
@@ -396,16 +396,22 @@
             "--target=": "the target: x86_64-windows, x86_64-linux, arm64-darwin or tms6747",
             "--debug": "the debugging runtime (Debug on a host target; tms6747 takes it from the configuration's shmrt6xd.lib)",
             "-g": "line table and debug information (Debug)",
-            "--no-search": "no search of the runtime's library (Compiler Options)",
+            "--no-search": "taken and changes nothing: the program's files are those named",
             "-nologo": "no banner line"
           }
+        },
+        "listBridges": {
+          "description": "the bridges of the C and C++ functions a program calls: each is written by compileToAssembly beside its assembly, as <name>.bridge<N>",
+          "args": "--bridge $(ArchFlag) $(Sources)",
+          "output": "",
+          "arguments": { "--bridge": "print each bridge after a line // ---- <function>, and stop" }
         },
         "compileAndLink": {
           "description": "Shalimar to a host program with its runtime",
           "args": "\"$(Source)\" -o \"$(Program)\" $(ConfigFlags) $(LibFlags)",
           "output": "$(Program)",
           "shown": "$(Source) -o gride-run $(ConfigFlags)",
-          "arguments": { "-o": "the program to write", "--with=": "a library linked with the program" }
+          "arguments": { "-o": "the program to write", "--with=": "a C or C++ source, an object or a library linked with the program" }
         }
       }
     },

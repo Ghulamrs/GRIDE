@@ -43,6 +43,10 @@
     "win-debug": {
       "what": "the debug information of a Windows program that gride-dbg reads",
       "levels": { "1": "as first released", "2": "a local kept in a register at -O1 and -O2" }
+    },
+    "shalimar-bridge": {
+      "what": "the C++ shalimar writes for a program's calls to C and C++, which cpp11 compiles and so checks",
+      "levels": { "1": "an unnamed enum is no int, a std::vector beside three parameters or more, a function named as a template of the standard library" }
     }
   },
 
@@ -61,12 +65,16 @@
         "win-asm":     { "1.0": 1 },
         "win-runtime": { "1.0": 1, "1.86": 2 },
         "win-debug":   { "1.0": 1, "2.8": 2 }
+      },
+      "has": {
+        "shalimar-bridge": { "2.14": 1 }
       }
     },
     "shalimar": {
       "needs": {
         "c6x-asm": { "1.0": 1 },
-        "win-asm": { "1.0": 1 }
+        "win-asm": { "1.0": 1 },
+        "shalimar-bridge": { "2.0": 1 }
       }
     },
     "masm": {

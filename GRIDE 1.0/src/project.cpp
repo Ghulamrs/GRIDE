@@ -1357,7 +1357,8 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
             byLanguage[lang].push_back(full);
         }
 
-        if (sawShalimar && sawOther) {
+        // compile.dll plans a Shalimar program with the C and C++ it calls; White's own planner takes Shalimar alone
+        if (sawShalimar && sawOther && !block::problem().empty()) {
             why = target_.groups[i] + " holds Shalimar and C or C++ in one group";
             if (detail)
                 *detail = "No compiler takes both, so this is not a matter of naming one: "
@@ -1427,7 +1428,14 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
     for (size_t i = 0; i < parts.size(); ++i)
         if (parts[i].lang == LangShalimar) shalimar = true;
 
-    if (shalimar && parts.size() > 1) {
+    if (shalimar && parts.size() > 1 && block::problem().empty()) {
+        // the program first: what the window calls this target, and how it is debugged, is the Shalimar's
+        std::stable_partition(parts.begin(), parts.end(), [](const Part& part) { return part.lang == LangShalimar; });
+        // the project names shalimar: the C and the C++ its program calls go to their own compilers, as compile.dll plans them
+        for (size_t i = 0; i < parts.size(); ++i)
+            if (toolchain_ == ToolShc && parts[i].toolchain == ToolAuto && (parts[i].lang == LangC || parts[i].lang == LangCpp))
+                parts[i].toolchain = parts[i].lang == LangCpp ? ToolCxx1 : ToolCc1;
+    } else if (shalimar && parts.size() > 1) {
         why = "Shalimar makes a whole program, so it cannot be part of one";
         if (detail)
             *detail = "shc compiles, assembles and links in one step, and a Shalimar "

@@ -875,6 +875,21 @@ namespace Gride { namespace Services {
 
         static bool Empty(CompileStep^ s) { return s->Passes->Count == 0; }
 
+        // shalimar -S begins a program's assembly with a line "; bridge <file>" for each C or C++ function it calls
+        static bool NamesBridges(String^ assembly)
+        {
+            String^ first = nullptr;
+            try
+            {
+                if (assembly == nullptr || !File::Exists(assembly)) return false;
+                StreamReader^ reader = gcnew StreamReader(assembly);
+                try { first = reader->ReadLine(); }
+                finally { delete reader; }
+            }
+            catch (Exception^) { }
+            return first != nullptr && first->StartsWith("; bridge ", StringComparison::Ordinal);
+        }
+
         static void RemoveFile(String^ path)
         {
             try { if (!String::IsNullOrEmpty(path) && File::Exists(path)) File::Delete(path); } catch (Exception^) { }
@@ -2103,6 +2118,8 @@ namespace Gride { namespace Services {
             List<String^>^ unit = r->Action == BuildAction::CompileFile ? gcnew List<String^>() : ShalimarUnit(p, sources);
             bool unitDone = false;
             bool shalimarProgram = false;
+            String^ shalimarSource = nullptr;       // the Shalimar program's file, and the assembly its compiler writes
+            String^ shalimarAssembly = nullptr;
             bool boundSaid = false;         // c90 selected, and a C++ file binds the project to cpp11: said once (compile 1.21)
             bool crossTarget = false;
             CompilerKind crossTool = CompilerKind::C90;
@@ -2175,7 +2192,7 @@ namespace Gride { namespace Services {
                         Report(Severity::Error, src, ToolchainRules::Refusal(tool, lang));
                         return -1;
                     }
-                    if (lang == Language::Shalimar) shalimarProgram = true;
+                    if (lang == Language::Shalimar) { shalimarProgram = true; shalimarSource = src; shalimarAssembly = asmFile; }
                     // a cross host target only reaches assembly on this machine (whyNotRun)
                     bool crossOnly = lang != Language::Assembly && !ToolchainRules::RunsHere(tool, t);
                     if (crossOnly) { crossTarget = true; crossTool = tool; }
@@ -2297,6 +2314,14 @@ namespace Gride { namespace Services {
                 return 1;
             }
             if (r->Action == BuildAction::CompileFile || r->Action == BuildAction::AssembleOnly) return 1;
+            // A Shalimar program that calls C or C++ has a bridge for each function, written beside its assembly: the
+            // block's plan assembles and links them with the C and C++, and this planner has no step for them
+            if (NamesBridges(shalimarAssembly))
+            {
+                Report(Severity::Error, shalimarSource, Path::GetFileName(shalimarSource) + " calls C or C++ functions (uses <...> = name(...)): such a program is built " +
+                       "from a project, by compile.dll's plan - Black's own planner, which builds this, does not link them");
+                return -1;
+            }
             // **A CCS library** (2026-12-17): its objects archived with ar6x into the configuration's .lib, written afresh -
             // no link, no linker command file, nothing to run
             String^ libraryName = p->CcsLibraryName(cfg->Config);

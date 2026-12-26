@@ -884,13 +884,16 @@ A prebuilt library compiled by cl (the third-party example's `mathx.lib`) names 
 ### 14.1 How Shalimar reaches its runtime
 - shalimar emits calls to `shm_*` functions (`shm_print_int`, `shm_line`, `shm_array_make`, ...): plain C
   names, `extern "C"` in `runtime\shmrt.h`.
-- For its built-ins it calls C library names (`Compiler-Si\src\Library.inc`, section 14.3: `sqrt`, `sin`, `pow`,
+- For its built-ins it calls C library names (`NewShalimar\shalimar\sema\Library.inc`, section 14.3: `sqrt`, `sin`, `pow`,
   `fmod`, `trunc`, `hypot`, `log2`, `cbrt`, `fabs`, ...), and `shm_c_<name>` where the C signature is not Shalimar's.
 - The program defines `shm_user_main`, `shm_init_globals` and `shm_name_files`; the runtime's `main` calls
   them.
 - A name not in the table is refused. Where its C signature needs a type Shalimar has no form for, the
-  refusal says why (`Builtin.cpp`'s unborrowable list: pointers written through or into an argument, varargs).
-- Shalimar has no headers, and toolchain.json gives it no include or define flag.
+  refusal says why (the list of what cannot be borrowed in `sema\Library.cpp`: pointers written through or into an
+  argument, varargs).
+- Shalimar has no headers of its own, and toolchain.json gives it no include or define flag. A function of the user's
+  in C or C++, declared `uses <real> = mean(v[n]: real)`, is checked against the header of its name beside the file
+  that declares it (the design document's Part II, in `NewShalimar\docs`).
 
 ### 14.2 A stable public C ABI, and one catalogue
 - Every public runtime function:
@@ -922,6 +925,10 @@ A prebuilt library compiled by cl (the third-party example's `mathx.lib`) names 
     Toolchain.targets' ShalimarLibrary in shc's build. All of it is committed, since the macOS build compiles what is
     committed, so a file behind the catalogue is rewritten, or removed where the catalogue no longer asks for it, and
     fails the build once.
+  - **Since 2026-12-26 shalimar is NewShalimar's compiler** (`toolchain\Compilers\NewShalimar`), whose table,
+    `shalimar\sema\Library.inc`, and wrappers are its own files: no build runs ShalimarLibrary for it, and a function
+    added to the catalogue for Shalimar is added to that table by hand. grt's CatalogueCheck still holds every entry to
+    its library and header.
   - No new syntax, and no file to find at compile time.
   - The compiler can never disagree with the runtime it ships with.
 - **Names:** a program's own definition shadows a runtime built-in of the same name, so a program with its

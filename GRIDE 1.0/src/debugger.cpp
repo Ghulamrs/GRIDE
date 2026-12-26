@@ -739,14 +739,15 @@ size_t dbg_mainLineIn(const std::string& file) {
 
 // **A Shalimar program on the emulator needs its runtime beside it** - the directory of C6000 text
 // cpp11 wrote from runtime/, as a run on vm6747 is given it (toolchain.cpp). The assembly says what
-// it is: shc opens it with `; <source>.shl` (or .shm), and nothing else does.
+// it is: shalimar opens it with `; <source>.shl` (or .shm), after a line `; bridge <file>` for each bridge, and nothing else does.
 std::string dbg_shalimarRuntime(const std::string& assembly) {
     // <cstdio> and not <fstream>: the window compiles this file mixed-mode, and an iostream there
     // killed it before main with STATUS_HEAP_CORRUPTION (2026-10-13), as a native global does.
     std::FILE* in = path::open(assembly, "rb");
     if (!in) return std::string();
     char head[512];
-    const bool got = std::fgets(head, sizeof head, in) != 0;
+    bool got = std::fgets(head, sizeof head, in) != 0;
+    while (got && std::strncmp(head, "; bridge ", 9) == 0) got = std::fgets(head, sizeof head, in) != 0;
     std::fclose(in);
     if (!got) return std::string();
     std::string first(head);

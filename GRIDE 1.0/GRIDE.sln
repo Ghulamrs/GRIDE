@@ -24,7 +24,7 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "c90", "..\toolchain\Compile
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "cpp11", "..\toolchain\Compilers\C++Optimize\ide\cxx1.vcxproj", "{9CCC91A3-EF5C-130A-8C1D-A127C1300F62}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "shalimar", "..\toolchain\Compilers\Compiler-Si\ide\shc.vcxproj", "{5BC0DB40-BD9A-72C2-1130-8E762F9DB1F7}"
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "shalimar", "..\toolchain\Compilers\NewShalimar\ide\shalimar.vcxproj", "{5BC0DB40-BD9A-72C2-1130-8E762F9DB1F7}"
 	ProjectSection(ProjectDependencies) = postProject
 		{9CCC91A3-EF5C-130A-8C1D-A127C1300F62} = {9CCC91A3-EF5C-130A-8C1D-A127C1300F62}
 	EndProjectSection

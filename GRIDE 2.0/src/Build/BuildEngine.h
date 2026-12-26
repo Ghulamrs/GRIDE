@@ -2310,6 +2310,16 @@ namespace Gride
                 return true;
             }
 
+            // A Shalimar program that calls C or C++ has a bridge for each function, written beside its assembly: the
+            // block's plan assembles and links them with the C and C++, and this planner has no step for them
+            for each (Unit^ u in units)
+                if (String::Equals(u->CompilerId, ToolIds::CompilerShalimar) && NamesBridges(u->AsmFile))
+                {
+                    AddMessage("error", String::Concat(Path::GetFileName(u->Sources[0]), " calls C or C++ functions (uses <...> = name(...)): such a program is built ",
+                                                       "from a project, by compile.dll's plan - Grey's own planner, which builds this, does not link them"), u->Sources[0], 0);
+                    return false;
+                }
+
             List<String^>^ objs = gcnew List<String^>();
             bool clObjects = false, otherObjects = false, ownObjects = false;
             for each (Unit^ u in units)
@@ -2331,6 +2341,21 @@ namespace Gride
             else if (target->Host && !ChooseCrt(clObjects)) return false;
             return target->Emulated ? TiLink(linker, objs, cmdFiles, shalimarProgram, forceAll || anyBuilt)
                                     : HostLink(linker, objs, shalimarProgram, forceAll || anyBuilt);
+        }
+
+        // shalimar -S begins a program's assembly with a line "; bridge <file>" for each C or C++ function it calls
+        static bool NamesBridges(String^ assembly)
+        {
+            String^ first = nullptr;
+            try
+            {
+                if (assembly == nullptr || !File::Exists(assembly)) return false;
+                System::IO::StreamReader^ reader = gcnew System::IO::StreamReader(assembly);
+                try { first = reader->ReadLine(); }
+                finally { delete reader; }
+            }
+            catch (Exception^) { }
+            return first != nullptr && first->StartsWith("; bridge ", StringComparison::Ordinal);
         }
 
         // ---------------------------------------------------------------- cl (R12)

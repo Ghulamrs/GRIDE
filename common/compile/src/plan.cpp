@@ -229,7 +229,7 @@ namespace {
 
 class Planner {
 public:
-    Planner(const WorkspaceData &w, const Request &r) : w_(w), r_(r), cx_(w), d_(w.defs), t_(0), debug_(true) {}
+    Planner(const WorkspaceData &w, const Request &r) : w_(w), r_(r), cx_(w), d_(w.defs), t_(0), debug_(true), shalimar_(false) {}
 
     Plan run();
 
@@ -248,6 +248,7 @@ private:
     Words projectCmds_;                // linker command files among the project's own files (1.5)
     Words projectLibs_;                // libraries among the project's own files, which go to the linker (1.21)
     Words fileDirs_;                  // the folders of the project's sources and headers, in its order (1.8)
+    bool shalimar_;                    // a file of the build is of a language compiled as one program
     std::string cppFile_;              // the project's first C++ file, which makes it a C++ project; empty in a C one (1.12)
     std::string outDir_, objDir_;
     Named names_;                      // what a project's lists may use as $(NAME)
@@ -292,15 +293,18 @@ private:
     }
     // the group's or the project's word names Shalimar's compiler - one whose language is compiled as one program: a
     // Shalimar build, which takes no library of the project's files (as before 1.21)
+    bool compilesAsOne(const ToolDef &tool) const {
+        for (size_t i = 0; i < tool.languages.size(); ++i) {
+            const LanguageDef *l = d_.language(tool.languages[i]);
+            if (l && d_.compiledAsOne(*l)) return true;
+        }
+        return false;
+    }
     bool namesShalimar(const std::string &group) const {
         const Group *g = p_.group(group);
         std::string word = g && !g->toolchain.empty() && !same(g->toolchain, "auto") ? g->toolchain : same(p_.toolchain, "auto") ? std::string() : p_.toolchain;
         const ToolDef *named = word.empty() ? 0 : d_.toolOfWord(word);
-        for (size_t i = 0; named && i < named->languages.size(); ++i) {
-            const LanguageDef *l = d_.language(named->languages[i]);
-            if (l && d_.compiledAsOne(*l)) return true;
-        }
-        return false;
+        return named && compilesAsOne(*named);
     }
     void unlisted(const ProjectFiles &all, const Words &never);
     void makeNames();
@@ -318,7 +322,7 @@ private:
     // And without the option, in a C++ project (1.12): one C++ file among its sources and headers makes every .c of it
     // C++, where its C++ compiler can be told so (cpp11's -xc++) - one compiler to a project, the user's rule.
     bool cppProject() const {
-        if (cppFile_.empty() || !t_) return false;
+        if (cppFile_.empty() || !t_ || shalimar_) return false;        // Shalimar's "uses" says C or C++ of each function it calls
         const ToolDef *cpp = d_.toolFor(*t_, "cppCompiler");
         return cpp && !get(cpp->asLanguageFlags, "C++").empty();
     }
@@ -370,6 +374,11 @@ private:
     Words includeFlags(const ToolDef &tool);
 
     const ToolDef *choose(Source &s);
+    static std::string bridgeFile(const std::string &file, size_t number) {
+        return combine(parent(file), stem(file) + ".bridge" + std::to_string(number) + extension(file));
+    }
+    Words withIncluded(const Words &files);
+    Words bridgesOf(const ToolDef &compiler, const Words &files);
     std::string locate(const ToolDef &tool, const std::string &forFile);
     Step make(const std::string &kind, const ToolDef &tool, const std::string &operation, const std::string &forFile, bool &ok);
     void finish(Step &step, const ToolDef &tool);
@@ -595,7 +604,9 @@ const ToolDef *Planner::choose(Source &s) {
             if (s.asCpp && !get(named->asLanguageFlags, lang.name).empty()) s.why += ", which reads " + ext + " files as " + lang.name;
             return named;
         }
-        if (named->languages.size() < 2 && boundToCpp(*named, lang)) {
+        if (shalimar_ && !d_.compiledAsOne(lang) && compilesAsOne(*named)) {
+            s.why = "by extension (" + ext + " is " + lang.name + "): the program is Shalimar, and calls it";
+        } else if (named->languages.size() < 2 && boundToCpp(*named, lang)) {
             saidBound(*named, from, own);
             s.why = "a C++ project (" + cppFile_ + " is C++), bound to its C++ compiler: " + named->name + ", which " + from.substr(0, from.find(" names ")) +
                     " names, compiles C alone";
@@ -611,6 +622,51 @@ const ToolDef *Planner::choose(Source &s) {
     }
     if (!own) error("toolchain.json names no " + lang.role + " for " + t_->arch + ": nothing compiles " + s.file.relative, s.file.path);
     return own;
+}
+
+// Shalimar files and those they take in with a line include "file", its path from the including file's folder
+Words Planner::withIncluded(const Words &files) {
+    Words all = files;
+    for (size_t i = 0; i < all.size(); ++i) {
+        std::string text;
+        if (!cx_.fs.read(all[i], text)) continue;
+        const Words lines = split(text, "\r\n");
+        for (size_t k = 0; k < lines.size(); ++k) {
+            const std::string line = trim(lines[k]);
+            const size_t open = line.find('"'), close = line.find('"', open + 1);
+            if (!startsWith(line, "include") || close == std::string::npos || trim(line.substr(7, open - 7)) != "") continue;
+            const std::string file = combine(parent(all[i]), line.substr(open + 1, close - open - 1));
+            bool known = false;
+            for (size_t n = 0; n < all.size(); ++n) if (samePath(all[n], file)) known = true;
+            if (!known && cx_.fs.isFile(file)) all.push_back(file);
+        }
+    }
+    return all;
+}
+
+// **A Shalimar program's calls to C and C++** go through bridges, one for each function it declares with "uses": -S writes
+// their assembly beside the program's, as <name>.bridge<N> with its ending. Which there are, the compiler alone knows, so
+// it is asked: a line "// ---- <function>" for each, in order. A program it refuses has none, and its compile says why.
+Words Planner::bridgesOf(const ToolDef &compiler, const Words &files) {
+    Words functions;
+    const OperationDef *op = compiler.operation("listBridges");
+    const std::string program = op ? cx_.findTool(compiler, t_, 0) : std::string();
+    if (program.empty()) return functions;
+    // "uses <real> = mean(v[n]: real)" declares one; "uses sqrt" borrows a function of the library, which has no bridge
+    bool may = false;
+    std::string text, said;
+    for (size_t i = 0; i < files.size() && !may; ++i) {
+        if (!cx_.fs.read(files[i], text)) continue;
+        for (size_t at = text.find("uses"); at != std::string::npos && !may; at = text.find("uses", at + 4)) {
+            const size_t next = text.find_first_not_of(" \t", at + 4);
+            may = next != std::string::npos && text[next] == '<';
+        }
+    }
+    if (!may || !cx_.env.output(program, fill(op->args, table_), p_.folder, said)) return functions;
+    const std::string mark = "// ---- ";
+    const Words lines = split(said, "\r\n");
+    for (size_t i = 0; i < lines.size(); ++i) if (startsWith(lines[i], mark)) functions.push_back(trim(lines[i].substr(mark.size())));
+    return functions;
 }
 
 // rule 7: where a tool is; not found, it stays in the plan under its file name with every place looked in said
@@ -1027,6 +1083,12 @@ Plan Planner::run() {
     // A CCS 3.x project (.pjt) is compiled as CCS compiled it, each file by its own name (1.14, the review of
     // 2026-12-14): its .c files are C, for c90, beside its .cpp files' cpp11.
     cppFile_.clear();
+    shalimar_ = false;
+    for (size_t i = 0; i < all.files.size() && !shalimar_; ++i) {
+        const LanguageDef *lang = d_.languageOf(all.files[i].path);
+        shalimar_ = lang && d_.compiledAsOne(*lang) && p_.builds(all.files[i].group) && !leftOut(all.files[i].relative);
+    }
+    Words shalimarLibs;                // of a group that names Shalimar's compiler: the link's where the program calls C or C++
     for (size_t i = 0; !same(extension(p_.file), ".pjt") && cppFile_.empty() && i < all.files.size(); ++i) {
         const ProjectFile &f = all.files[i];
         if (!d_.makesCpp(f.path)) continue;
@@ -1051,7 +1113,7 @@ Plan Planner::run() {
         // with a .lib file going directly to linker"): whatever compiler is selected - its objects are the link's, as a
         // CCS project's .lib is (ccs3.cpp). A group could hold one, and the link never took it. A Shalimar build as before.
         if (linkable(f.path)) {
-            if (namesShalimar(f.group)) continue;
+            if (namesShalimar(f.group)) { if (!f.missing) addOnce(shalimarLibs, f.path); continue; }
             if (f.missing) { error("the build names " + f.relative + ", and it is not there: put it back, or take it out of the group " + f.group, f.path); continue; }
             addOnce(projectLibs_, f.path);
             continue;
@@ -1112,8 +1174,21 @@ Plan Planner::run() {
         for (size_t i = 0; i < sources.size(); ++i) if (d_.compiledAsOne(*sources[i].language)) unit.push_back(i);
     std::string unitLanguage = unit.empty() ? std::string() : sources[unit[0]].language->name;
     bool asUnit = unit.size() > 1;
-    if (!unit.empty()) {
-        projectLibs_.clear();                      // a Shalimar program links as it did: no library of the project's files
+    // the program's calls to C and C++: its bridges, and the libraries its functions may be in
+    Words bridges;
+    const ToolDef *whole = unit.empty() ? 0 : d_.toolFor(*t_, sources[unit[0]].language->role);
+    if (whole) {
+        table_["Sources"] = Words();
+        for (size_t k = 0; k < unit.size(); ++k) table_["Sources"].push_back(sources[unit[k]].file.path);
+        table_["ArchFlag"] = cutWords(replaceAll(whole->archFlag, "$(Arch)", t_->arch));
+        bridges = bridgesOf(*whole, withIncluded(table_["Sources"]));
+    }
+    if (!unit.empty() && !bridges.empty()) {
+        note("the Shalimar program calls " + join(bridges, ", ") + ": the bridges are assembled and linked with it");
+        for (size_t i = 0; i < shalimarLibs.size(); ++i) addOnce(projectLibs_, shalimarLibs[i]);
+    }
+    else if (!unit.empty()) {
+        projectLibs_.clear();                      // a Shalimar program that calls no C or C++: no library of the project's files
         // and none its references give (1.22): they are built first, as build order
         if (!uses_.empty()) note("a Shalimar program links as it does: what its references and prebuilt libraries give is not linked - they are build order");
         uses_.clear();
@@ -1213,6 +1288,19 @@ Plan Planner::run() {
             step.inputs = inUnit ? unitFiles : one(s.file.path);
             for (size_t k = 0; k < headers.size(); ++k) step.inputs.push_back(headers[k]);
             step.outputs = one(writesObject ? objFile : asmFile);
+            if (d_.compiledAsOne(*s.language)) {
+                const Words read = withIncluded(inUnit ? unitFiles : one(s.file.path));
+                for (size_t u = inUnit ? unitFiles.size() : 1; u < read.size(); ++u) addOnce(step.inputs, read[u]);
+                if (r_.action == CompileFile) bridges = bridgesOf(*compiler, read);
+                for (size_t k = 0; k < bridges.size(); ++k) {
+                    step.outputs.push_back(bridgeFile(asmFile, k));
+                    // the header each function is checked against, beside the file that declares it
+                    for (size_t u = 0; u < read.size(); ++u) {
+                        const std::string header = combine(parent(read[u]), bridges[k] + ".h");
+                        if (cx_.fs.isFile(header)) addOnce(step.inputs, header);
+                    }
+                }
+            }
             // 1.7, "Preprocess File": the outlook has set GRIDE_PREPROCESS_DIR for the compiler, which writes <name>.pp
             // there and compiles on. The file is one more thing this step makes - and is not there yet - so the
             // compile runs although what it compiled before is up to date.
@@ -1229,7 +1317,13 @@ Plan Planner::run() {
 
         if (cross) continue;
         if (t_->emulated && p_.emulateOnly) continue;       // the assembly is the program: the emulator runs it
-        objects.push_back(objFile);
+        // the file's own assembly, and that of each bridge written beside it
+        Words texts = one(asmFile), made = one(objFile);
+        for (size_t k = 0; compiler && d_.compiledAsOne(*s.language) && k < bridges.size(); ++k) {
+            texts.push_back(bridgeFile(asmFile, k));
+            made.push_back(bridgeFile(objFile, k));
+        }
+        objects.insert(objects.end(), made.begin(), made.end());
         if (writesObject) continue;
 
         const ToolDef *as = 0;
@@ -1238,24 +1332,28 @@ Plan Planner::run() {
         else if (viaClang) { as = d_.toolFor(*t_, "debugAssembler"); asWhy = "the Debug assembler: " + compiler->name + " writes no CodeView of its own"; }
         else { as = d_.toolFor(*t_, "assembler"); asWhy = "the target's assembler"; }
         if (!as) { error("toolchain.json names no assembler for " + t_->arch, asmFile); continue; }
-        bool ok;
-        Step step = make("assemble", *as, "assemble", asmFile, ok);
-        if (!ok) continue;
-        // "Compact 16-bit instructions" off is the assembler's to honour: cpp11 -S passes the word on only when it runs
-        // asm6x itself, so in a planned build the option changed nothing (the review of 2026-12-02). The whole program.
-        // Which options are an assembler's, toolchain.json's entry says (1.18); the code named cpp11's.
-        if (!as->options.empty()) {
-            Words given = configFlags(*as, true);
-            step.argv.insert(step.argv.begin(), given.begin(), given.end());
+        for (size_t k = 0; k < texts.size(); ++k) {
+            table_["AsmFile"] = one(texts[k]);
+            table_["ObjFile"] = one(made[k]);
+            bool ok;
+            Step step = make("assemble", *as, "assemble", texts[k], ok);
+            if (!ok) continue;
+            // "Compact 16-bit instructions" off is the assembler's to honour: cpp11 -S passes the word on only when it runs
+            // asm6x itself, so in a planned build the option changed nothing (the review of 2026-12-02). The whole program.
+            // Which options are an assembler's, toolchain.json's entry says (1.18); the code named cpp11's.
+            if (!as->options.empty()) {
+                Words given = configFlags(*as, true);
+                step.argv.insert(step.argv.begin(), given.begin(), given.end());
+            }
+            step.shown = leaf(texts[k]);
+            step.why = asWhy;
+            step.inputs = one(texts[k]);
+            step.outputs = one(made[k]);
+            step.wave = 1;
+            machineEnvironment(*as, step);
+            finish(step, *as);
+            assembles.push_back(step);
         }
-        step.shown = leaf(asmFile);
-        step.why = asWhy;
-        step.inputs = one(asmFile);
-        step.outputs = one(objFile);
-        step.wave = 1;
-        machineEnvironment(*as, step);
-        finish(step, *as);
-        assembles.push_back(step);
     }
 
     for (size_t i = 0; i < compiles.size(); ++i) plan_.steps.push_back(compiles[i]);

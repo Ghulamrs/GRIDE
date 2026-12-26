@@ -2299,6 +2299,15 @@ GRIDEBuild* gride_build_target(GRIDEProject* project, const char* cc1, const cha
         return out;
     }
 
+    // White's own planner has no part for a Shalimar program's calls to C and C++
+    if (project->parts.size() > 1 && project->parts[0].lang == editor::LangShalimar) {
+        GRIDEBuild* out = new GRIDEBuild();
+        out->built.ok = false;
+        out->built.output = "error: a Shalimar program with C or C++ is built by compile.dll alone, and it does not plan this build: " +
+                            whyNotBlock(project, arch) + "\n";
+        return out;
+    }
+
     editor::Toolchain tool = toolFrom(project, cc1, cl, shc, cxx1, arch, config, true);
 
     tool.kind = static_cast<editor::ToolchainKind>(kind);

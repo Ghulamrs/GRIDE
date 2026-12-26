@@ -119,6 +119,42 @@ std::string firstLineOf(const std::string &program, const std::string &arguments
     return end == std::string::npos ? text : text.substr(0, end);
 }
 
+// All that a tool prints, read as it is printed: more than a pipe holds would stop the tool otherwise.
+bool outputOf(const std::string &program, const std::vector<std::string> &arguments, const std::string &folder, std::string &text) {
+    SECURITY_ATTRIBUTES inherit = { sizeof inherit, 0, TRUE };
+    HANDLE out = 0, in = 0;
+    if (!CreatePipe(&out, &in, &inherit, 1 << 16)) return false;
+    SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nothing = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, 0);
+    STARTUPINFOW s = { sizeof s };
+    s.dwFlags = STARTF_USESTDHANDLES;
+    s.hStdInput = nothing;
+    s.hStdOutput = in;
+    s.hStdError = nothing;
+    PROCESS_INFORMATION p;
+    std::wstring line = wide(commandLine(program, arguments)), where = wide(folder);
+    bool done = false;
+    if (CreateProcessW(wide(program).c_str(), &line[0], 0, 0, TRUE, CREATE_NO_WINDOW, 0, where.empty() ? 0 : where.c_str(), &s, &p)) {
+        const ULONGLONG began = GetTickCount64();
+        for (bool ended = false;;) {
+            char buffer[65536];
+            DWORD there = 0, got = 0;
+            while (PeekNamedPipe(out, 0, 0, 0, &there, 0) && there > 0 && ReadFile(out, buffer, sizeof buffer, &got, 0) && got > 0) text.append(buffer, got);
+            if (ended) break;
+            ended = WaitForSingleObject(p.hProcess, 10) == WAIT_OBJECT_0;
+            if (!ended && GetTickCount64() - began > 10000) { TerminateProcess(p.hProcess, 1); break; }
+        }
+        DWORD status = 1;
+        done = GetExitCodeProcess(p.hProcess, &status) && status == 0;
+        CloseHandle(p.hThread);
+        CloseHandle(p.hProcess);
+    }
+    if (nothing != INVALID_HANDLE_VALUE) CloseHandle(nothing);
+    CloseHandle(in);
+    CloseHandle(out);
+    return done;
+}
+
 struct SystemEnvironment : Environment {
     SRWLOCK lock;
     std::map<std::string, std::pair<long long, std::string> > versions;      // program and arguments -> the file's time, its line
@@ -132,6 +168,9 @@ struct SystemEnvironment : Environment {
         std::string line = known.second;
         ReleaseSRWLockExclusive(&lock);
         return line;
+    }
+    bool output(const std::string &program, const std::vector<std::string> &arguments, const std::string &folder, std::string &text) {
+        return outputOf(program, arguments, folder, text);
     }
     std::string variable(const std::string &name) {
         std::wstring n = wide(name);

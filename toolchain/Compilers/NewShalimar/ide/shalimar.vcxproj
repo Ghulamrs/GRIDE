@@ -1,0 +1,190 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{5BC0DB40-BD9A-72C2-1130-8E762F9DB1F7}</ProjectGuid>
+    <RootNamespace>shalimar</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <!-- **The output is the solution's**, GRIDE3.sln or an outlook's own: the post-build step
+       wants cpp11.exe beside shalimar.exe, and both solutions build cpp11 into the same place. Built
+       alone, with no solution, it goes to build\<config>\. The objects stay here. -->
+  <PropertyGroup>
+    <OutDir Condition="'$(SolutionDir)'=='' Or '$(SolutionDir)'=='*Undefined*'">$(ProjectDir)build\$(Configuration)\</OutDir>
+    <OutDir Condition="'$(SolutionDir)'!='' And '$(SolutionDir)'!='*Undefined*'">$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)build\$(Configuration)\obj\</IntDir>
+    <TargetName>shalimar</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp14</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\shalimar;$(ProjectDir)..\shalimar\parser;$(ProjectDir)..\shalimar\sema;$(ProjectDir)..\shalimar\irgen;$(ProjectDir)..\shalimar\interface;$(ProjectDir)..\shalimar\backend;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+    <Link><SubSystem>Console</SubSystem><StackReserveSize>8388608</StackReserveSize></Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link><GenerateDebugInformation>true</GenerateDebugInformation></Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link><GenerateDebugInformation>true</GenerateDebugInformation></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\shalimar\Ast.cpp" />
+    <ClCompile Include="..\shalimar\Build.cpp" />
+    <ClCompile Include="..\shalimar\Diag.cpp" />
+    <ClCompile Include="..\shalimar\Ir.cpp" />
+    <ClCompile Include="..\shalimar\Prelude.cpp" />
+    <ClCompile Include="..\shalimar\Source.cpp" />
+    <ClCompile Include="..\shalimar\Target.cpp" />
+    <ClCompile Include="..\shalimar\Text.cpp" />
+    <ClCompile Include="..\shalimar\Toolchain.cpp" />
+    <ClCompile Include="..\shalimar\Tools.cpp" />
+    <ClCompile Include="..\shalimar\Types.cpp" />
+    <ClCompile Include="..\shalimar\WorkFolder.cpp" />
+    <ClCompile Include="..\shalimar\backend\Arm64Darwin.cpp" />
+    <ClCompile Include="..\shalimar\backend\BackEnd.cpp" />
+    <ClCompile Include="..\shalimar\backend\CodeView.cpp" />
+    <ClCompile Include="..\shalimar\backend\Dwarf.cpp" />
+    <ClCompile Include="..\shalimar\backend\Lower.cpp" />
+    <ClCompile Include="..\shalimar\backend\Tms6747.cpp" />
+    <ClCompile Include="..\shalimar\backend\X64Linux.cpp" />
+    <ClCompile Include="..\shalimar\backend\X64Windows.cpp" />
+    <ClCompile Include="..\shalimar\interface\Bridge.cpp" />
+    <ClCompile Include="..\shalimar\interface\Declarations.cpp" />
+    <ClCompile Include="..\shalimar\interface\Foreign.cpp" />
+    <ClCompile Include="..\shalimar\interface\Views.cpp" />
+    <ClCompile Include="..\shalimar\irgen\IrGen.cpp" />
+    <ClCompile Include="..\shalimar\irgen\IrGenExpr.cpp" />
+    <ClCompile Include="..\shalimar\irgen\IrGenStmt.cpp" />
+    <ClCompile Include="..\shalimar\main.cpp" />
+    <ClCompile Include="..\shalimar\parser\Include.cpp" />
+    <ClCompile Include="..\shalimar\parser\Lexer.cpp" />
+    <ClCompile Include="..\shalimar\parser\Parser.cpp" />
+    <ClCompile Include="..\shalimar\sema\Libraries.cpp" />
+    <ClCompile Include="..\shalimar\sema\Library.cpp" />
+    <ClCompile Include="..\shalimar\sema\Sema.cpp" />
+    <ClCompile Include="..\shalimar\sema\SemaExpr.cpp" />
+    <ClCompile Include="..\shalimar\sema\SemaStmt.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\shalimar\Ast.h" />
+    <ClInclude Include="..\shalimar\Build.h" />
+    <ClInclude Include="..\shalimar\Diag.h" />
+    <ClInclude Include="..\shalimar\Ir.h" />
+    <ClInclude Include="..\shalimar\Prelude.h" />
+    <ClInclude Include="..\shalimar\Source.h" />
+    <ClInclude Include="..\shalimar\Target.h" />
+    <ClInclude Include="..\shalimar\Text.h" />
+    <ClInclude Include="..\shalimar\Toolchain.h" />
+    <ClInclude Include="..\shalimar\Tools.h" />
+    <ClInclude Include="..\shalimar\Types.h" />
+    <ClInclude Include="..\shalimar\WorkFolder.h" />
+    <ClInclude Include="..\shalimar\backend\BackEnd.h" />
+    <ClInclude Include="..\shalimar\backend\Debug.h" />
+    <ClInclude Include="..\shalimar\backend\Lower.h" />
+    <ClInclude Include="..\shalimar\interface\Bridge.h" />
+    <ClInclude Include="..\shalimar\interface\Declarations.h" />
+    <ClInclude Include="..\shalimar\interface\Foreign.h" />
+    <ClInclude Include="..\shalimar\interface\Views.h" />
+    <ClInclude Include="..\shalimar\irgen\IrGen.h" />
+    <ClInclude Include="..\shalimar\parser\Include.h" />
+    <ClInclude Include="..\shalimar\parser\Parser.h" />
+    <ClInclude Include="..\shalimar\parser\Token.h" />
+    <ClInclude Include="..\shalimar\sema\Libraries.h" />
+    <ClInclude Include="..\shalimar\sema\Library.h" />
+    <None Include="..\shalimar\sema\Library.inc" />
+    <ClInclude Include="..\shalimar\sema\Sema.h" />
+    <ClInclude Include="..\runtime\Borrow.h" />
+    <ClInclude Include="..\runtime\Debug.h" />
+    <ClInclude Include="..\runtime\Internal.h" />
+    <ClInclude Include="..\runtime\ShalimarVersion.h" />
+    <ClInclude Include="..\runtime\shmrt.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The Shalimar runtime beside shalimar.exe, as the post-build event built it, as MSBuild steps (nothing through
+       cmd.exe; ..\..\..\msbuild\Toolchain.targets): the Windows libraries over Microsoft's CRT with Visual Studio's cl
+       and lib (lib\x86_64-windows\msvc\shmrt[d].lib), and the C6747 runtime as assembly with the solution's own cpp11
+       (built first; lib\tms6747\shmrt and shmrt-debug), which rts6x packs into shmrt6x[d].lib. The layout is
+       docs\Runtime_Design.md 5.3's; grt's project builds the Windows libraries over GRIDE's runtime. -->
+  <Import Project="..\..\..\msbuild\Toolchain.targets" />
+  <PropertyGroup>
+    <!-- Visual Studio's own up-to-date check knows shalimar.exe's inputs only, so it would skip the project - and
+         the runtimes with it - once shalimar.exe is built; the target's Inputs/Outputs decide instead -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+    <ShmRuntimeDir>$(ProjectDir)..\runtime\</ShmRuntimeDir>
+    <ShmCl>/nologo /std:c++14 /W4 /WX /EHsc /permissive- /D_CRT_SECURE_NO_WARNINGS</ShmCl>
+    <ShmCpp11>$(OutDir)cpp11.exe</ShmCpp11>
+    <ShmWinDir>$(OutDir)lib\x86_64-windows\msvc\</ShmWinDir>
+    <!-- RTS6x's shortest formatting (docs\Runtime_Design.md 14.4), which the build over Microsoft's CRT carries itself -->
+    <ShmShortest>$(ProjectDir)..\..\..\TI\RTS6x\src\stdio\_gride_shortest_double.cpp</ShmShortest>
+    <Shm6xDir>$(OutDir)lib\tms6747\</Shm6xDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ShmWrapper Include="$(ShmRuntimeDir)wrappers\*.cpp" />
+    <ShmRuntime Include="Failure;Numbers;Array;Console;Runtime;Borrow;Bridge;@(ShmWrapper->'wrappers\%(Filename)')" />
+    <ShmRuntimeDebug Include="@(ShmRuntime);Debug" />
+    <ShmRuntimeSource Include="$(ProjectDir)..\runtime\*.cpp;$(ProjectDir)..\runtime\*.h;@(ShmWrapper);$(ShmShortest)" />
+  </ItemGroup>
+  <Target Name="ShalimarRuntimes" AfterTargets="Build"
+          Inputs="@(ShmRuntimeSource);$(ShmCpp11)"
+          Outputs="$(ShmWinDir)shmrt.lib;$(ShmWinDir)shmrtd.lib;$(Shm6xDir)shmrt\Runtime.s;$(Shm6xDir)shmrt-debug\Debug.s">
+    <!-- the C6747's assembly folders whole again: rts6x packs every .s in them -->
+    <RemoveDir Directories="$(Shm6xDir)shmrt;$(Shm6xDir)shmrt-debug" />
+    <MakeDir Directories="$(ShmWinDir);$(IntDir)rt;$(IntDir)rtd;$(Shm6xDir)shmrt;$(Shm6xDir)shmrt-debug" />
+    <!-- an earlier build's runtimes in the layout before stage 3, so that nothing finds them there -->
+    <RemoveDir Directories="$(OutDir)lib\shmrt-tms6747;$(OutDir)lib\shmrt-tms6747-debug" />
+    <Delete Files="$(OutDir)lib\shmrt-x86_64-windows.lib;$(OutDir)lib\shmrt-x86_64-windows-debug.lib" />
+    <RunTool Exe="$(ToolchainCl)" WorkingDirectory="$(IntDir)rt" IncludePath="$(IncludePath)" LibPath="$(LibraryPath)" ExePath="$(ExecutablePath)" Quiet="true"
+             Arguments="$(ShmCl) /O2 /MT /Fo&quot;$(IntDir)rt\\&quot; /c @(ShmRuntime->'&quot;$(ShmRuntimeDir)%(Identity).cpp&quot;', ' ') &quot;$(ShmShortest)&quot;" />
+    <RunTool Exe="$(ToolchainLib)" IncludePath="$(IncludePath)" LibPath="$(LibraryPath)" ExePath="$(ExecutablePath)" Quiet="true"
+             Arguments="/nologo /out:&quot;$(ShmWinDir)shmrt.lib&quot; @(ShmRuntime->'&quot;$(IntDir)rt\%(Filename).obj&quot;', ' ') &quot;$(IntDir)rt\_gride_shortest_double.obj&quot;" />
+    <RunTool Exe="$(ToolchainCl)" WorkingDirectory="$(IntDir)rtd" IncludePath="$(IncludePath)" LibPath="$(LibraryPath)" ExePath="$(ExecutablePath)" Quiet="true"
+             Arguments="$(ShmCl) /Od /Z7 /MTd /DSHM_DEBUG=1 /Fo&quot;$(IntDir)rtd\\&quot; /c @(ShmRuntimeDebug->'&quot;$(ShmRuntimeDir)%(Identity).cpp&quot;', ' ') &quot;$(ShmShortest)&quot;" />
+    <RunTool Exe="$(ToolchainLib)" IncludePath="$(IncludePath)" LibPath="$(LibraryPath)" ExePath="$(ExecutablePath)" Quiet="true"
+             Arguments="/nologo /out:&quot;$(ShmWinDir)shmrtd.lib&quot; @(ShmRuntimeDebug->'&quot;$(IntDir)rtd\%(Filename).obj&quot;', ' ') &quot;$(IntDir)rtd\_gride_shortest_double.obj&quot;" />
+    <Error Condition="!Exists('$(ShmCpp11)')" Text="shalimar.vcxproj: no cpp11.exe in $(OutDir) - the C6000 runtime is its output; cpp11 is built first in the solution" />
+    <!-- each file one cpp11 run, $(ToolchainJobs) at a time (Toolchain.targets' note: 0 one per processor) -->
+    <ItemGroup>
+      <ShmCpp11Run Include="@(ShmRuntime->'-S -arch tms6747 -nologo -O2 &quot;$(ShmRuntimeDir)%(Identity).cpp&quot; -o &quot;$(Shm6xDir)shmrt\%(Filename).s&quot;')" />
+      <ShmCpp11Run Include="@(ShmRuntimeDebug->'-S -arch tms6747 -nologo -O0 -g -DSHM_DEBUG=1 &quot;$(ShmRuntimeDir)%(Identity).cpp&quot; -o &quot;$(Shm6xDir)shmrt-debug\%(Filename).s&quot;')" />
+    </ItemGroup>
+    <RunTools Exe="$(ShmCpp11)" Runs="@(ShmCpp11Run)" Jobs="$(ToolchainJobs)" Quiet="true" />
+  </Target>
+  <Target Name="ShalimarRuntimesClean" AfterTargets="Clean">
+    <RemoveDir Directories="$(IntDir)rt;$(IntDir)rtd;$(Shm6xDir)shmrt;$(Shm6xDir)shmrt-debug" />
+    <Delete Files="$(ShmWinDir)shmrt.lib;$(ShmWinDir)shmrtd.lib" />
+  </Target>
+</Project>

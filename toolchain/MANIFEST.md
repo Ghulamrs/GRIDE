@@ -9,7 +9,7 @@ the project files stay inside the tool trees.
 |---|---|---|---|
 | c90 | Compilers\Compiler-Ci | ide\cc1.vcxproj (+filters), src\, msvc\, lib\ | msvc\compat is an include directory; lib\ is c90's headers, compiled in as CC1_INCLUDE_DIR ($(ProjectDir)..\lib) |
 | cpp11 | Compilers\C++Optimize | ide\cxx1.vcxproj (+filters), src\, msvc\, include\, lib\ | msvc\compat; lib\ and include\ are its headers (CXX1_INCLUDE_DIR, CXX1_CXX_INCLUDE_DIR) |
-| shalimar | Compilers\Compiler-Si | ide\shc.vcxproj (+filters), src\, runtime\ | runtime\ is an include directory and the Shalimar runtime's source |
+| shalimar | Compilers\NewShalimar | ide\shalimar.vcxproj (+filters), shalimar\, runtime\, docs\ | the compiler of github.com/Ghulamrs/NewShalimar and its runtime, in place of Compiler-Si since 2026-12-26; docs\ is its design document: the language, the C and C++ interface, the compiler |
 | c2s | Compilers\Converter-C2S | c2s.vcxproj, src\ | |
 | asm6x | TI\ASM6x | asm6x.vcxproj, src\ | |
 | lnk6x | TI\LNK6x | lnk6x.vcxproj, src\ | |
@@ -22,7 +22,7 @@ the project files stay inside the tool trees.
 | grt | Windows\RT | grt.vcxproj, rts6x-c.sources, rts6x-cxx.sources, kernel32.def, catalogue.json, start\, compat\, cxx\, c\, win\, internal\, tests\, bench\ | GRIDE's own runtime for Windows, GRIDE's (not copied; docs\Runtime_Design.md): RTS6x's C library (the files rts6x-c.sources names) and the runtime's own layers, built by c90, cpp11, masm and link into five layered libraries - lib\grtstart.lib, grtcompat.lib, grtcxx.lib, grtc.lib, grtwin.lib - with lib\kernel32.lib and the Shalimar runtime over them; catalogue.json is its public C ABI |
 
 `msbuild\Toolchain.targets` holds the build steps the tool trees did with batch files, as MSBuild tasks:
-shalimar's runtimes (shc.vcxproj, target ShalimarRuntimes), the rts6x libraries (rts6x.vcxproj, target
+shalimar's runtimes (shalimar.vcxproj, target ShalimarRuntimes), the rts6x libraries (rts6x.vcxproj, target
 Rts6xLibraries) and grt's (grt.vcxproj, target GrtLibraries: WindowsLibrary, LibraryClosed). No step runs through
 cmd.exe, so Build Solution in Visual Studio runs the same steps as a command-line build. The three projects set
 DisableFastUpToDateCheck, so Visual Studio always lets their targets decide what is out of date.
@@ -32,7 +32,7 @@ needs the VC++ runtime DLLs Setup puts beside it. RTS6x's sources carry `#if def
 FILE, abort's status, the Microsoft runtime's spellings of NaN, %p and %a, and two fixes - log's order of evaluation,
 pow(-1, y) for a huge y); the C6747 build compiles the other branch, as before.
 
-The tree's own files: rts6x.vcxproj, ar6x.vcxproj and shc.vcxproj were changed or written for this solution, and
+The tree's own files: rts6x.vcxproj, ar6x.vcxproj and shalimar.vcxproj were changed or written for this solution, and
 Windows\LINK\src\image.cpp starts two locals at 0, so a Debug build passes /WX (C4701). Five of cpp11's sources -
 Compilers\C++Optimize\src\Type.h, Type.cpp, Mangle.cpp, parser\ParserType.cpp, parser\ParserTemplate.cpp - carry the
 fix for reference-to-array parameters on the C6747 (`T (&)[N]`, 2026-10-16, as GRIDEd's copy). copy-toolchain.py keeps
@@ -65,7 +65,7 @@ they are answered, so the words are written once, in the tool.
 |---|---|---|---|
 | cpp11 | 2.14 | Compilers\C++Optimize\src\Version.h | `cpp11 2.14 - C++03 with C++11 extensions` |
 | c90 | 1.33 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.33 - ISO C 90 compiler` |
-| shalimar, shmrt | 1.4 | Compilers\Compiler-Si\runtime\ShalimarVersion.h | `shalimar 1.4 - the Shalimar language compiler`, `shmrt 1.4 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
+| shalimar, shmrt | 2.0 | Compilers\NewShalimar\runtime\ShalimarVersion.h | `shalimar 2.0 - the Shalimar language compiler`, `shmrt 2.0 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.3 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.3 - C and Shalimar converter` |
 | masm | 1.2 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.2 - x64 assembler, MASM syntax` |
 | link | 1.2 | Windows\LINK\src\main.cpp, `LINK_VERSION` | `link 1.2 - x64 linker and librarian` |

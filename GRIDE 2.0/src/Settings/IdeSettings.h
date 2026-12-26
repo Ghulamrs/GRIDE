@@ -1324,12 +1324,11 @@ namespace Gride
 
         static List<String^>^ DefaultShalimarKeywords()
         {
-            // Placeholder set - edit in Tools > Options > Languages to match the Shalimar grammar.
+            // the language's own words (the design document's section 20); more in Tools > Options > Languages
             List<String^>^ k = gcnew List<String^>();
             k->AddRange(gcnew array<String^>{
-                "if", "else", "while", "for", "do", "return", "break", "continue",
-                "int", "char", "void", "const", "var", "func", "proc", "begin", "end",
-                "true", "false" });
+                "if", "else", "while", "for", "to", "step", "fun", "return", "break", "continue", "uses", "include",
+                "int", "real", "char" });
             return k;
         }
 

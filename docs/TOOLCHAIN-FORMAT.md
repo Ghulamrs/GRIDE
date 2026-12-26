@@ -237,6 +237,7 @@ The operations and what the IDE uses them for:
 | operation | tools | use |
 |---|---|---|
 | `compileToAssembly` | the compilers | every build's first step; also the Compile File command and the Generated assembly pane (the Disassembly pane before WP2.8). shalimar's takes `$(Sources)`: a Shalimar program is one compilation of every `.shl` of the build, the assembly named after the program |
+| `listBridges` | shalimar | asked while a build is planned, of a program that declares a C or C++ function (`uses <real> = mean(v[n]: real)`): the compiler prints a line `// ---- <function>` for each, and the plan makes `<name>.bridge<N>` beside the program's assembly an output of the compile, a file for the assembler and an object of the link |
 | `compileToObject` | the compilers | a project of several compilers, objects for the host link |
 | `compileAndLink` | the compilers | a single file to a program (the compiler links itself) |
 | `assemble` | assembler, debugAssembler, nativeAssembler | one assembly file to one object |

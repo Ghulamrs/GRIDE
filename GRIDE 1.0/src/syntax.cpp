@@ -215,14 +215,29 @@ void markJson(const std::string& line, std::vector<unsigned char>& kind) {
     }
 }
 
-void markShalimar(const std::string& line, std::vector<unsigned char>& kind) {
+// A text of several lines: """ opens it where a line ends, and """ on a line of its own closes it.
+const char* const kShalimarText = "\"\"\"";
+
+void markShalimar(const std::string& line, std::vector<unsigned char>& kind, SyntaxState& state) {
     size_t i = 0;
 
     while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+    if (state.string) {
+        for (size_t j = 0; j < line.size(); ++j) kind[j] = KindString;
+        size_t end = line.size();
+        while (end > i && (line[end - 1] == ' ' || line[end - 1] == '\t' || line[end - 1] == '\r')) --end;
+        state.string = line.compare(i, end - i, kShalimarText) != 0;
+        return;
+    }
     if (i < line.size() && line[i] == '?') {
         kind[i] = KindPreproc;
         if (i + 1 < line.size() && line[i + 1] == '?') kind[++i] = KindPreproc;
         ++i;
+    }
+    // include "file" stands alone on its line
+    if (line.compare(i, 7, "include") == 0 && i + 7 < line.size() && (line[i + 7] == ' ' || line[i + 7] == '\t' || line[i + 7] == '"')) {
+        for (size_t j = i; j < i + 7; ++j) kind[j] = KindPreproc;
+        i += 7;
     }
 
     for (; i < line.size(); ++i) {
@@ -233,12 +248,21 @@ void markShalimar(const std::string& line, std::vector<unsigned char>& kind) {
             return;
         }
 
-        if (c == '"') {
+        if (line.compare(i, 3, kShalimarText) == 0) {
+            for (size_t j = i; j < line.size(); ++j) kind[j] = KindString;
+            state.string = true;
+            return;
+        }
+
+        // a text, or a character in single quotes: \" and \' do not end one
+        if (c == '"' || c == '\'') {
+            const unsigned char what = c == '"' ? KindString : KindChar;
             size_t j = i;
-            kind[j] = KindString;
+            kind[j] = what;
             for (++j; j < line.size(); ++j) {
-                kind[j] = KindString;
-                if (line[j] == '"') break;
+                kind[j] = what;
+                if (line[j] == '\\' && j + 1 < line.size()) kind[++j] = what;
+                else if (line[j] == c) break;
             }
             i = (j < line.size()) ? j : line.size() - 1;
             continue;
@@ -348,8 +372,13 @@ const char* colourFor(unsigned char kind) {
 
 void advanceState(const std::string& line, Language lang, SyntaxState& state) {
 
-    if (lang == LangPlain || lang == LangAsm || lang == LangShalimar ||
-        lang == LangJson) {
+    if (lang == LangShalimar) {
+        std::vector<unsigned char> unused(line.size(), KindNormal);
+        state.comment = false;
+        markShalimar(line, unused, state);
+        return;
+    }
+    if (lang == LangPlain || lang == LangAsm || lang == LangJson) {
         state.comment = false;
         return;
     }
@@ -383,7 +412,8 @@ void advanceState(const std::string& line, Language lang, SyntaxState& state) {
 std::vector<unsigned char> highlight(const std::string& line, Language lang,
                                      SyntaxState& state) {
     std::vector<unsigned char> kind(line.size(), KindNormal);
-    if (lang == LangPlain || line.empty()) {
+    // an empty line inside a Shalimar text of several lines is a row of it
+    if (lang == LangPlain || (line.empty() && lang != LangShalimar)) {
         state.string = false;
         return kind;
     }
@@ -392,7 +422,7 @@ std::vector<unsigned char> highlight(const std::string& line, Language lang,
         return kind;
     }
     if (lang == LangShalimar) {
-        markShalimar(line, kind);
+        markShalimar(line, kind, state);
         return kind;
     }
     if (lang == LangJson) {

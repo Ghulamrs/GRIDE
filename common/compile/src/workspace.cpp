@@ -243,7 +243,13 @@ std::map<std::string, std::string> Workspace::userNames() const {
 }
 
 std::string Workspace::cppFileOf(const std::vector<std::string> &files) const {
-    for (size_t i = 0; i < files.size(); ++i) if (data_->defs.makesCpp(files[i])) return files[i];
+    const Definitions &d = data_->defs;
+    // a Shalimar program's C stays C beside its C++, as the plan compiles it: "uses" says which of the two a function is
+    for (size_t i = 0; i < files.size(); ++i) {
+        const LanguageDef *language = d.languageOf(files[i]);
+        if (language && d.compiledAsOne(*language)) return std::string();
+    }
+    for (size_t i = 0; i < files.size(); ++i) if (d.makesCpp(files[i])) return files[i];
     return std::string();
 }
 

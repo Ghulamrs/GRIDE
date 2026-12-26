@@ -291,10 +291,10 @@ namespace Gride { namespace Settings {
             }
             case Language::Shalimar:
             {
-                // Placeholder word list - edit it in Tools > Options > Languages > Shalimar
+                // the language's own words (the design document's section 20); more in Tools > Options > Languages > Shalimar
                 Extensions->Add(".shl");
-                Keywords->AddRange(c90kw);
-                Types->AddRange(c90ty);
+                Keywords->AddRange(gcnew array<String^>{ "if", "else", "while", "for", "to", "step", "fun", "return", "break", "continue", "uses", "include" });
+                Types->AddRange(gcnew array<String^>{ "int", "real", "char" });
                 break;
             }
             case Language::Assembly:

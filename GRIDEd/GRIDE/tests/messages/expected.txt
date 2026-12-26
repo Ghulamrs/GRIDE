@@ -32,3 +32,8 @@ Error   C:/p/C6747.cmd(30,0) | program will not fit into available memory
 Warning C:\Program Files (x86)\Windows Kits\10\Include\ucrt\stdio.h(12,0) | 'X': macro redefinition
 Error   C:\p\main.c(4,9) | 'y': undeclared identifier
 Error   -(0,0) | cannot open file 'x.lib'
+== shalimar
+Error   C:\p\prog.shl(6,5) | Unexpected '=' use ':'
+Error   C:\p\sub\calls.shl(2,34) | static assertion failed: the function takes a pointer: say w
+Info    C:\p\sub\calls.shl(2,211) | in the instantiation of 'List<double,0>' asked for here
+Error   -(0,0) | a build step failed - the command was:

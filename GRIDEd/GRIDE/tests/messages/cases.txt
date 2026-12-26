@@ -50,3 +50,15 @@ error: errors encountered during linking;
 C:\Program Files (x86)\Windows Kits\10\Include\ucrt\stdio.h(12): warning C4005: 'X': macro redefinition
 main.c(4,9): error C2065: 'y': undeclared identifier
 LINK : fatal error LNK1104: cannot open file 'x.lib'
+@tool shalimar | C:\p | C:\p\prog.shl
+C:\p\prog.shl:6:5: error: Unexpected '=' use ':'
+    y = 5
+      ^
+C:\p\sub\calls.shl:2:34: error: static assertion failed: the function takes a pointer: say what counts it, as v[n]
+        operator const T *() const { static_assert(Counted, "the function takes a pointer: say what counts it, as v[n]"); return at; }
+                                     ^
+C:\p\sub\calls.shl:2:211: note: in the instantiation of 'List<double,0>' asked for here
+    extern "C" double shmx_mean(const ShmArray *shm_a0, int shm_a1) { try { double *shm_p0 = reinterpret_cast<double *>(shm_lend(shm_a0)); return 0; }
+shalimar: a build step failed - the command was:
+  C:\gride\cpp11.exe -S -nologo -O2 -arch tms6747 -IC:\p\sub C:\Temp\shalimar-0\foreign0.cpp -o C:\Temp\shalimar-0\foreign0.s
+shalimar: also compiled calls.shl

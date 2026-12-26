@@ -61,6 +61,14 @@ struct Fake : FileSystem, Environment {
     std::map<std::string, std::string> answers;        // a tool's path -> the line it prints for --version
     int askedFor = 0;
     std::string versionLine(const std::string &program, const std::string &) { ++askedFor; return answers[key(program)]; }
+    std::map<std::string, std::string> outputs;        // a tool's path -> what it prints when it is asked
+    std::string askedLast;                             // the words it was asked with
+    bool output(const std::string &program, const Words &arguments, const std::string &, std::string &text) {
+        if (!outputs.count(key(program))) return false;
+        askedLast = join(arguments, " ");
+        text = outputs[key(program)];
+        return true;
+    }
     bool readOnly = false;                             // a folder that cannot be written (1.17's edits file)
     bool write(const std::string &path, const std::string &bytes) { if (readOnly) return false; put(path, bytes); return true; }
     bool remove(const std::string &path) { if (readOnly || !isFile(path)) return false; files.erase(key(path)); spelled.erase(key(path)); times.erase(key(path)); return true; }
@@ -772,6 +780,64 @@ void testAnyCompilerTakesAssembly() {
     check(win.runnable() && Of::links(win, "m.lib") && !Of::links(win, "n.a"), "asm/lib: Windows links .lib and not .a: " + problemsOf(win));
 }
 
+// **A Shalimar program that calls C and C++**: the compiler is asked which bridges it writes, and each is an output of the
+// compile, a file for the assembler and an object of the link. The project's C stays C and its C++ is C++, whatever
+// the project names, and its libraries are linked.
+void testShalimarCallsC() {
+    Bench b;
+    b.fs.put(b.paths.shippedToolchain, replaceAll(toolchainForTests, "\"uc\":{\"role\":\"unitCompiler\",\"languages\":[\"Unit\"],\"exe\":\"uc.exe\",\"lookup\":{\"installDir\":\"bin\"},",
+             "\"uc\":{\"role\":\"unitCompiler\",\"languages\":[\"Unit\"],\"exe\":\"uc.exe\",\"lookup\":{\"installDir\":\"bin\"},\"archFlag\":\"--target=$(Arch)\","));
+    std::string tools;
+    b.fs.read(b.paths.shippedToolchain, tools);
+    const size_t uc = tools.find("\"uc\":{"), ops = tools.find("\"operations\":{", uc);
+    b.fs.put(b.paths.shippedToolchain, tools.substr(0, ops) + "\"operations\":{\"listBridges\":{\"args\":\"--bridge $(ArchFlag) $(Sources)\"}," + tools.substr(ops + 14));
+    b.fs.put("C:\\p\\a.u", "include \"sub/more.u\"\nfun <> = main() {\n}\n");
+    b.fs.put("C:\\p\\sub\\more.u", "uses <real> = mean(v[n]: real)\nuses <> = geo::spread(v[n]: real)\n");
+    b.fs.put("C:\\p\\sub\\mean.h"); b.fs.put("C:\\p\\sub\\spread.h");
+    b.fs.put("C:\\p\\mean.c"); b.fs.put("C:\\p\\spread.cpp"); b.fs.put("C:\\p\\m.lib");
+    const std::string sources = "\"groups\":{\"Sources\":[\"a.u\",\"mean.c\",\"spread.cpp\",\"m.lib\"]}}";
+    b.fs.outputs[Fake::key("C:\\gride\\uc.exe")] = "// ---- mean\n#include <mean.h>\r\n// ---- spread\r\nint x;\n";
+    const char *names[] = { "auto", "uc" };
+    for (int n = 0; n < 2; ++n) {
+        Plan p = b.plan(std::string("{\"name\":\"demo\",\"toolchain\":\"") + names[n] + "\"," + sources);
+        const std::string what = std::string("shalimar calls C, the project says ") + names[n] + ": ";
+        check(p.runnable(), what + "built: " + problemsOf(p));
+        std::string compiled, assembled, objects, inputs, outputs;
+        for (size_t i = 0; i < p.steps.size(); ++i) {
+            const Step &s = p.steps[i];
+            if (s.kind == "compile") compiled += s.tool + ":" + s.shown + " ";
+            if (s.kind == "assemble") assembled += s.shown + " ";
+            if (s.kind == "compile" && s.tool == "uc") for (size_t k = 0; k < s.inputs.size(); ++k) inputs += leaf(s.inputs[k]) + " ";
+            if (s.kind == "compile" && s.tool == "uc") for (size_t k = 0; k < s.outputs.size(); ++k) outputs += leaf(s.outputs[k]) + " ";
+            if (s.kind == "link") for (size_t k = 0; k < s.inputs.size(); ++k) objects += leaf(s.inputs[k]) + " ";
+        }
+        equal(compiled, "uc:a.u cc:mean.c cxx:spread.cpp ", what + "each file by its own compiler, the C as C beside a C++ file");
+        check(assembled.find("a.bridge0.") != std::string::npos && assembled.find("a.bridge1.") != std::string::npos, what + "the bridges assembled: " + assembled);
+        check(objects.find("a.bridge0.") != std::string::npos && objects.find("a.bridge1.") != std::string::npos && objects.find("m.lib") != std::string::npos,
+              what + "the bridges and the library linked: " + objects);
+        check(outputs.find("a.bridge1.") != std::string::npos, what + "the bridges are outputs of the compile: " + outputs);
+        check(inputs.find("more.u") != std::string::npos && inputs.find("mean.h") != std::string::npos && inputs.find("spread.h") != std::string::npos,
+              what + "an included file and the functions' headers are inputs: " + inputs);
+        check(b.fs.askedLast.find("--bridge --target=") == 0 && b.fs.askedLast.find("a.u") != std::string::npos, what + "asked: " + b.fs.askedLast);
+    }
+    // one file compiled alone has its bridges too
+    Plan alone = b.plan("{\"name\":\"demo\"," + sources, "Debug", "box", CompileFile, "C:\\p\\a.u");
+    std::string shown;
+    for (size_t i = 0; i < alone.steps.size(); ++i) shown += alone.steps[i].shown + " ";
+    check(shown.find("a.bridge1.") != std::string::npos, "shalimar calls C, Compile File: the bridges: " + shown);
+    // refused by its compiler, or calling nothing: planned as before, and a program with no "uses" is not asked about
+    b.fs.outputs.clear();
+    Plan none = b.plan("{\"name\":\"demo\"," + sources);
+    std::string steps;
+    for (size_t i = 0; i < none.steps.size(); ++i) steps += none.steps[i].shown + " ";
+    check(none.runnable() && steps.find("bridge") == std::string::npos, "shalimar calls C, the compiler lists nothing: " + steps);
+    b.fs.outputs[Fake::key("C:\\gride\\uc.exe")] = "// ---- mean\n";
+    b.fs.askedLast.clear();
+    b.fs.put("C:\\p\\a.u", "uses sqrt, abs\nfun <> = main() {\n}\n");
+    Plan pure = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"a.u\",\"m.lib\"]}}");
+    check(pure.runnable() && b.fs.askedLast.empty(), "shalimar, borrowing from the library alone: its compiler is not asked: " + b.fs.askedLast);
+}
+
 // **A library the project names by its file name alone is found in GRIDE's own library folders** (1.21, the user's
 // report of 2026-12-23: "In 1.10.45, I'd to give the project the complete/absolute library path of GRIDE/lib").
 // "libraries": ["printf6x.lib"] was linked as <project>\printf6x.lib. Now the project's folder first, then the folders
@@ -920,6 +986,8 @@ void testNamesAndCppRule() {
         std::vector<std::string> c3; c3.push_back("main.c"); c3.push_back(headers[i]);
         equal(w.cppFileOf(c3), headers[i], std::string("cppFileOf: a header of C++'s own spelling - ") + headers[i]);
     }
+    c2.push_back("prog.u");
+    equal(w.cppFileOf(c2), "", "cppFileOf: a program compiled as one keeps its C as C beside a C++ file");
 }
 
 void testPlan() {
@@ -1352,7 +1420,7 @@ void testBuiltIn() {
     const Json tc = Json::parse(builtIn("toolchain.json"), error);
     check(error.empty() && tc.get("tools").size() > 10, "built in: toolchain.json is in the program and reads - " + error);
     const Json rules = Json::parse(builtIn("compatibility.json"), error);
-    check(error.empty() && rules.get("interfaces").size() == 8, "built in: compatibility.json is in the program and reads - " + error);
+    check(error.empty() && rules.get("interfaces").size() == 9, "built in: compatibility.json is in the program and reads - " + error);
     check(builtIn("nothing.json").empty(), "built in: a name the program does not hold is nothing");
     check(builtInDefinitions("toolchain.json") == builtIn("toolchain.json") && builtInDefinitions("compatibility.json").find("\"interfaces\"") != std::string::npos,
           "built in: a caller with its own reader is given the same bytes");
@@ -1372,6 +1440,10 @@ void testBuiltIn() {
     check(masm && masm->has.size() == 1 && masm->has[0].at("1.1") == 1 && masm->has[0].at("1.2") == 2 && masm->needs.size() == 1, "the rules: masm has level 2 of win-asm from 1.2 on");
     check(lnk && lnk->needs.size() == 2 && lnk->needs[1].id == "c6x-runtime" && lnk->needs[1].at("1.16") == 4 && lnk->has.size() == 1, "the rules: lnk6x's levels");
     check(real.library("rts6x")->has.size() == 1 && real.library("rts6x")->has[0].at("1.13") == 4 && real.library("grt")->has[0].at("1.3") == 2, "the rules: the two libraries' levels");
+    // shalimar's bridges to C and C++ are checked by cpp11, and one before 2.14 lets unsafe calls through
+    const ToolDef *shalimar = real.tool("shalimar");
+    check(shalimar && shalimar->needs.size() == 3 && shalimar->needs[2].id == "shalimar-bridge" && shalimar->needs[2].at("1.4") == 0 && shalimar->needs[2].at("2.0") == 1 &&
+          cpp11 && cpp11->has.size() == 1 && cpp11->has[0].at("2.13") == 0 && cpp11->has[0].at("2.14") == 1, "the rules: shalimar 2.0 needs the cpp11 of 2.14 for its bridges");
 
     {
         // a comma lost from toolchain.json: the built-in copy, a warning with the line and the column, and a plan
@@ -2772,6 +2844,7 @@ int main(int argc, char **argv) {
     testOneCompiler();
     testSelectedCompiler();
     testAnyCompilerTakesAssembly();
+    testShalimarCallsC();
     testBareLibraries();
     testUnlisted();
     testNamesAndCppRule();

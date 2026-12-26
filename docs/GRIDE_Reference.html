@@ -146,7 +146,42 @@
 
 <section id="shalimar">
 <h1>Shalimar</h1>
-<p><code>shalimar</code> compiles Shalimar, a small numeric language. This chapter is the language's specification - the 3.0 language.</p>
+<p><code>shalimar</code> compiles Shalimar, a small numeric language. This chapter is the language's specification - the 3.0 language. Since 2026-12-26 the compiler is shalimar 2.0 (NewShalimar), which takes that language with the additions and changes of the next section; where a later section says otherwise, the next section holds.</p>
+<h2 id="shalimar-2">What shalimar 2.0 adds and changes</h2>
+<p>The compiler's own document, <code>SHALIMAR_DESIGN_DOCUMENT.md</code> (in the sources, <code>toolchain\Compilers\NewShalimar\docs</code>), has all of it with examples. In short:</p>
+<ul>
+<li><strong><code>=</code> only compares.</strong> A value is given with <code>:</code>. <code>y = 5</code> as a statement is refused: <code>Unexpected '=' use ':'</code>.</li>
+<li><strong>Characters</strong> in single quotes, <code>'a'</code>, and the escapes <code>\n \t \" \' \\</code> in characters and text. A character is joined to text with <code>+</code>.</li>
+<li><strong>Constants</strong>: <code>int N :: 256</code>. Nothing can change one.</li>
+<li><strong>Tables of text</strong>, <code>char day[7][10]</code>, and <strong>text of several lines</strong> between <code>"""</code> and a <code>"""</code> on a line of its own.</li>
+<li><strong>Files</strong>, a character or a whole text at a time; not on the C6747, where the calls answer -1.</li>
+<li><strong><code>include "file"</code></strong>, alone on its line, takes another Shalimar file into this one. The name is looked for from the folder of the file that includes it, and a file is taken once.</li>
+<li><strong>A program is the files given to the compiler</strong>: the first is the program, and from each of the others come the functions the program calls. GRIDE gives a project's Shalimar files in the project's order, so the file with <code>main()</code> is listed first. The compiler no longer looks through a folder's other files for a function.</li>
+<li>The same name may be declared in blocks side by side; a whole row may be left out of a list; every borrowable C function can be borrowed with <code>uses</code>.</li>
+<li><strong>Messages</strong> name the file, the line and the column, <code>prog.shl:6:3: error: ...</code>, and show the line with a caret under the place. <code>Error: line 6: ...</code>, as in section 13, is now what a running program says when it stops.</li>
+<li>Three programs print otherwise than before, without a word from the compiler: <code>n -: 0.5</code> for an int <code>n</code> is worked out in real and then cut (6 becomes 5); <code>for t : 0.0 to 0.3 step 0.05</code> counts seven times, 0.3 included; <code>a[tick()] +: 1</code> works its index out once.</li>
+<li><code>-O0</code>, <code>-O1</code>, <code>-O2</code> and <code>--no-search</code> are taken and change nothing.</li>
+</ul>
+<h3 id="shalimar-calls-c">Calling C and C++</h3>
+<p>A function written in C90 or C++11 is declared with <code>uses</code> and its heading, and then called as any other:</p>
+<pre><code>uses &lt;real&gt; = mean(v[n]: real)
+uses &lt;&gt; = stats::spread(v[n]: real, &amp;low: real, &amp;high: real)
+
+fun &lt;&gt; = main() {
+  real v[4] : {1.0, 2.0, 3.0, 10.0}
+  real low
+  real high
+  spread(v, low, high)
+  ? mean(v) low high
+}</code></pre>
+<ul>
+<li><strong>One function, one header, and the header has the function's name</strong>: <code>mean</code> is declared in <code>mean.h</code> and <code>spread</code> in <code>spread.h</code>, beside the Shalimar file that holds the <code>uses</code> line. For a function whose header has another name, write a header of one line that includes it.</li>
+<li><strong><code>::</code> says that the function is C++</strong>; one outside every namespace is written <code>::name</code>. Without <code>::</code> the function is C.</li>
+<li><strong><code>v[n]</code> is an array and then its count.</strong> The call gives only the array, <code>mean(v)</code>, and the count is read off it. <code>&amp;</code> is a variable the function sets.</li>
+<li><code>int</code>, <code>real</code> and <code>char</code> cross, and arrays of them of one or two dimensions. Nothing else does.</li>
+<li><strong>A call that could be unsafe does not compile.</strong> For each function the compiler writes a small piece of C++, its bridge, which cpp11 compiles against the real header: the types, the number of inputs, what is answered, and that every array the function may write has its count. A refusal names the <code>uses</code> line and says why - <code>the function takes a pointer: say what counts it, as v[n]</code>.</li>
+</ul>
+<p><strong>In GRIDE</strong> such a program is a project that holds the Shalimar files, the C and C++ sources and the headers. The build compiles the Shalimar program with <code>shalimar</code>, each <code>.c</code> with <code>c90</code> and each <code>.cpp</code> with <code>cpp11</code> - whatever compiler the project names - assembles the program, its bridges and the rest, and links them with the project's libraries, for Windows and for the C6747 alike. The plan notes <code>the Shalimar program calls mean, spread: the bridges are assembled and linked with it</code>. It is compile.dll's plan that builds it, from a project: where an outlook plans a build by itself - a file opened on its own, a toolchain page changed from its defaults - the program is not built, and the build says that it calls C or C++. The cpp11 beside shalimar 2.0 must be 2.14 or later, which <code>compatibility.json</code> holds them to.</p>
 <p><a href="#1-overview">1. Overview</a> &middot; <a href="#2-lexical-structure">2. Lexical structure</a> &middot; <a href="#3-grammar-ebnf">3. Grammar (EBNF)</a> &middot; <a href="#4-operator-precedence">4. Operator precedence</a> &middot; <a href="#5-types">5. Types</a> &middot; <a href="#6-declarations">6. Declarations</a> &middot; <a href="#7-statements">7. Statements</a> &middot; <a href="#8-functions">8. Functions</a> &middot; <a href="#9-arrays">9. Arrays</a> &middot; <a href="#10-strings">10. Strings</a> &middot; <a href="#11-statement-boundaries-why-there-are-no-semicolons">11. Statement boundaries &#x2014; why there are no semicolons</a> &middot; <a href="#12-library-functions-and-constants">12. Library functions and constants</a> &middot; <a href="#13-diagnostics">13. Diagnostics</a> &middot; <a href="#14-limits">14. Limits</a> &middot; <a href="#15-known-limitations-maintainer-notes">15. Known limitations</a></p>
 <h2 id="1-overview">1. Overview</h2>
 <ul>
@@ -1044,6 +1079,7 @@ links in and is called as one of GRIDE's own.</p>
   <tr><td><code>tools.shalimar.version</code></td><td>prints the banner line with the version</td></tr>
   <tr><td><code>tools.shalimar.session</code></td><td>the Shalimar session, White&#x27;s shalimar::Session: a Debug build stops itself. The compiler calls shm_line before every statement, and the debugging runtime (--debug on a host; shmrt6xd.lib on tms6747), started with SHM_DEBUG=1, talks on its standard error while the program prints on its standard output: a protocol line for every source (file &lt;unit&gt; &lt;leaf&gt;), one when it is ready, one at every stop (stop &lt;unit&gt; &lt;line&gt; &lt;depth&gt;), one to a where (at &lt;unit&gt; &lt;line&gt; &lt;depth&gt;) and one at the end (exit &lt;status&gt;). The commands are a letter each: b and d take a unit and a line, c / n / s / o move, w asks where, q quits. afterReady names the command sent first: the shipped runtime reads and discards the first line after its ready line, and a where costs nothing either way. On tms6747 the .out runs under the simulator&#x27;s session operation where no emulator debugs it.</td></tr>
   <tr><td><code>tools.shalimar.operations.compileToAssembly</code></td><td>Shalimar to assembly: a program is one compilation - the file with main() and the files it calls into, which shalimar compiles as one - so every file of the build goes in one command ($(Sources)) and one assembly file comes out, named after the program</td></tr>
+  <tr><td><code>tools.shalimar.operations.listBridges</code></td><td>the bridges of the C and C++ functions a program calls: compile.dll asks while it plans, the compiler prints a line // ---- &lt;function&gt; for each, and compileToAssembly writes each beside the program&#x27;s assembly as &lt;name&gt;.bridge&lt;N&gt;, which the build assembles and links</td></tr>
   <tr><td><code>tools.shalimar.operations.compileAndLink</code></td><td>Shalimar to a host program with its runtime</td></tr>
   <tr><td><code>tools.cl</code></td><td>Microsoft&#x27;s C/C++ compiler, the machine&#x27;s own: builds for the machine it is on whatever the target says, found in Visual Studio&#x27;s folders (the visualStudio section) with INCLUDE / LIB / PATH from there, or through vcvars64.bat (Tools &gt; Options &gt; Toolchains &gt; Setup script). It writes the object itself; Microsoft&#x27;s link.exe (the debugLinker / nativeLinker) links cl&#x27;s objects. A project read from Visual Studio gives it its own ClCompile settings through projectSettings.</td></tr>
   <tr><td><code>tools.cl.lookup</code></td><td>Visual Studio&#x27;s VC\Tools\MSVC\&lt;version&gt;\bin\Hostx64\x64, or PATH after vcvars64.bat</td></tr>
