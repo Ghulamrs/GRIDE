@@ -271,7 +271,8 @@ std::string codeView(const IrModule& module, const std::vector<Placed>& function
     Types types;
     std::string out = "\n.debug$S\tSEGMENT\n\tALIGN\t4\n\tDD\t" + decimal(kSignature) + "\n" + compiler(module.source);
     for (const Placed& placed : functions) out += procedure(placed, types);
-    return out + globals(module, types) + ".debug$S\tENDS\n" + types.text();
+    out += globals(module, types);   // before text(): the globals name types too
+    return out + ".debug$S\tENDS\n" + types.text();
 }
 
 }
