@@ -447,6 +447,12 @@ void Runtime::numPut(Cpu &c, const std::string &text, bool hexPrefixed) {
 // scope in the tables asks for, and what the hosts' pads do.
 void Runtime::terminate(Cpu &cpu, const char *why) {
     std::fflush(stdout);
+    // the program's own handler first, once: one that ends the program has said why, and ends it with its status
+    if (const uint32_t handler = terminateHandler_) {
+        terminateHandler_ = 0;
+        cpu.callback(handler, 0, 0);
+        if (!cpu.running()) { std::fflush(stdout); std::exit(cpu.exitCode()); }
+    }
     if (why != nullptr) std::fprintf(stderr, "vm6747: terminate called: %s\n", why);
     // Under --debug the machine stops here instead, as gdb does at the SIGABRT abort raises.
     if (cpu.debugging()) cpu.fault(why != nullptr ? std::string("std::terminate was called: ") + why : "std::terminate was called", "SIGABRT");
@@ -760,6 +766,7 @@ std::vector<std::string> Runtime::names() {
         "__cxa_allocate_exception", "__cxa_free_exception", "__cxa_throw", "__cxa_rethrow",
         "__cxa_begin_catch", "__cxa_end_catch", "__cxa_get_exception_ptr", "_Unwind_Resume", "__cxa_end_cleanup",
         "__gxx_personality_v0", "__cxa_bad_cast", "__cxa_bad_typeid", "_ZSt9terminatev",
+        "_ZSt13set_terminatePFvvE", "_ZSt13get_terminatev",
         "_ZSt18uncaught_exceptionv",
         // RTS6x's TI interrupt intrinsics as functions (src\misc\interrupts.cpp)
         "_disable_interrupts", "_enable_interrupts", "_restore_interrupts",
@@ -1507,6 +1514,8 @@ bool Runtime::call(const std::string &n, Cpu &c) {
     if (n == "__cxa_bad_cast") terminate(c, "bad dynamic_cast to a reference");
     if (n == "__cxa_bad_typeid") terminate(c, "typeid of a null pointer");
     if (n == "_ZSt9terminatev") terminate(c, "std::terminate()");
+    if (n == "_ZSt13set_terminatePFvvE") { const uint32_t former = terminateHandler_; terminateHandler_ = arg(c, 0); ret(c, former); return true; }
+    if (n == "_ZSt13get_terminatev") { ret(c, terminateHandler_); return true; }
     if (n == "_ZSt18uncaught_exceptionv") {
         // Thrown and not yet caught: a cleanup pad running, or rethrown and not caught again.
         bool any = false;

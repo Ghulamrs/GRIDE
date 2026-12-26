@@ -52,6 +52,7 @@ private:
     File *streamFile(uint32_t stream);
     uint32_t streamNumber(Cpu &cpu, uint32_t stream);   // &_ftable[n] -> 1, 2, 3
     uint32_t handlers_[32] = { 0 };
+    uint32_t terminateHandler_ = 0;              // std::set_terminate's; 0 is the run-time's own, which ends as abort does
     uint32_t errno_ = 0;
     // rand / srand: RTS6x's generator (C's own example, 7.20.2.2/5) and its state, so a program's series is
     // the same run as an .out (RTS6x's rand) or here, and the same on any host - not the host library's

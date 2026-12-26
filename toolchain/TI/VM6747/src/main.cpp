@@ -112,7 +112,10 @@ int main(int argc, char **argv) {
     }
     if (files.empty()) { std::fprintf(stderr, "vm6747: no input\n"); return 2; }
 
-    layout.prelude = Runtime::prelude();
+    // the heap ends before the interrupt controller's registers where a large -m would run it into them
+    const uint32_t heapEnd = layout.memoryBytes / 2 < C6747Devices::IntcBase ? layout.memoryBytes / 2 : C6747Devices::IntcBase;
+    // the stack is what lies above the heap: its size under the name a linker gives it, which a run-time may ask for
+    layout.prelude = Runtime::prelude() + "\t.global __TI_STACK_SIZE\n__TI_STACK_SIZE\t.set " + std::to_string(layout.memoryBytes - heapEnd) + "\n";
 
     Program prog;
     std::string error;
@@ -150,8 +153,7 @@ int main(int argc, char **argv) {
     cpu.setReg(Cpu::B3, 0xFC);
     cpu.setReg(Cpu::A4, static_cast<uint32_t>(argPtrs.size()));
     cpu.setReg(Cpu::B4, argvAt);
-    // the heap ends before the interrupt controller's registers where a large -m would run it into them
-    rt.setHeap(prog.dataEnd, layout.memoryBytes / 2 < C6747Devices::IntcBase ? layout.memoryBytes / 2 : C6747Devices::IntcBase);
+    rt.setHeap(prog.dataEnd, heapEnd);
 
     // Dynamic initialisation before main: every .init_array entry, in order.
     for (size_t i = 0; i < prog.initArray.size(); i++)
