@@ -662,7 +662,7 @@
       </div>
       <div class="note">Reads the C headers of <code>include\</code> (c, win). Also compiles the C parts of grt.</div>
     </div>
-    <div class="lane" style="border-color:#1b5e20"><div class="t" style="color:#1b5e20">shalimar.exe · Compilers\NewShalimar · the Shalimar language</div>
+    <div class="lane" style="border-color:#1b5e20"><div class="t" style="color:#1b5e20">shalimar.exe · Compilers\Compiler-Sn · the Shalimar language</div>
       <div class="col">
         <div class="c lshl"><b>parser\ Include → Lexer → Parser → Ast</b></div><div class="a v">▼</div>
         <div class="c lshl"><b>sema\ Sema</b><span>names, the language's rules, types; Libraries and <code>Library.inc</code>, the C library as Shalimar sees it</span></div><div class="a v">▼</div>
@@ -670,7 +670,7 @@
         <div class="c lshl"><b>irgen\ IrGen → Ir → backend\ Lower</b><span>X64Windows · X64Linux · Arm64Darwin · Tms6747</span></div><div class="a v">▼</div>
         <div class="c lshl"><b>CodeView · Dwarf</b><span>→ <code>.s</code> for <code>--target=</code> any of the four, and a <code>.bridge&lt;N&gt;</code> beside it for each bridge</span></div>
       </div>
-      <h3>Its runtime, NewShalimar\runtime → shmrt</h3>
+      <h3>Its runtime, Compiler-Sn\runtime → shmrt</h3>
       <div class="row"><div class="c src grow"><b>Runtime, Array, Borrow, Bridge, Console, Debug, Failure, Numbers</b><span>and <code>wrappers\</code>: 33 <code>shm_c_*</code> files, one a C function each</span></div></div>
       <div class="row" style="margin-top:5px"><div class="c lib grow"><b>shmrt.lib</b><span>Windows over grt</span></div><div class="c lib grow"><b>msvc\shmrt.lib</b><span>Windows over MSVC's</span></div><div class="c lib grow"><b>shmrt6x.lib</b><span>the C6747</span></div></div>
       <div class="note">The runtime owns the program's entry point. A Shalimar program is debugged in a session of its own (ShalimarSession, channel).</div>
@@ -693,7 +693,7 @@
       <div class="col grow"><div class="c hdr"><b>the C headers</b></div><div class="c src"><b>Library.inc · wrappers\</b><span>Shalimar's view</span></div><div class="c data"><b>CatalogueCheck · completeness</b><span>242 names linked on the C6747</span></div></div></div>
     </div>
   </div>
-  <div class="foot"><span>Sheet 10 · the other compilers</span><span>projects: Compiler-Ci\ide\cc1.vcxproj, NewShalimar\ide\shalimar.vcxproj, Converter-C2S\c2s.vcxproj</span></div>
+  <div class="foot"><span>Sheet 10 · the other compilers</span><span>projects: Compiler-Ci\ide\cc1.vcxproj, Compiler-Sn\ide\shalimar.vcxproj, Converter-C2S\c2s.vcxproj</span></div>
 </div>
 
 <!-- ============================================================ sheet 11 -->
@@ -843,7 +843,7 @@
       <tr class="g"><td colspan="6">The compilers</td></tr>
       <tr><td class="k">cpp11.exe</td><td>2.10</td><td>5,393</td><td>C++ → assembly, 4 targets</td><td>Compilers\C++Optimize</td><td>a compile step; grt's and RTS6x's builds</td></tr>
       <tr><td class="k">c90.exe</td><td>1.30</td><td>3,842</td><td>C 90 → assembly, 4 targets</td><td>Compilers\Compiler-Ci</td><td>a compile step; grt's build</td></tr>
-      <tr><td class="k">shalimar.exe</td><td>1.4</td><td>2,142</td><td>Shalimar → assembly, 4 targets</td><td>Compilers\NewShalimar</td><td>a compile step</td></tr>
+      <tr><td class="k">shalimar.exe</td><td>1.4</td><td>2,142</td><td>Shalimar → assembly, 4 targets</td><td>Compilers\Compiler-Sn</td><td>a compile step</td></tr>
       <tr><td class="k">c2s.exe</td><td>1.3</td><td>2,233</td><td>C ⇄ Shalimar, source to source</td><td>Compilers\Converter-C2S</td><td>Convert in the outlooks</td></tr>
       <tr class="g"><td colspan="6">Windows</td></tr>
       <tr><td class="k">masm.exe</td><td>1.1</td><td>1,614</td><td>x64 assembler, MASM syntax → COFF</td><td>Windows\MASM</td><td>an assemble step</td></tr>

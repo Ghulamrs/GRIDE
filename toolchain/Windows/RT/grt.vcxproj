@@ -18,7 +18,7 @@
                               storage, the environment and argv, the clock and time zone, locks, the TLS
                               directory, structured exceptions, the end
     kernel32.lib              the import library kernel32.def names, written by link /LIB /DEF
-    shmrt.lib       the Shalimar runtime (NewShalimar\runtime) over them, by cpp11 -O2 -g
+    shmrt.lib       the Shalimar runtime (Compiler-Sn\runtime) over them, by cpp11 -O2 -g
     shmrtd.lib      and its debugging build (-O0 -g -DSHM_DEBUG=1, the session in Debug.cpp, lines for gride-dbg)
   Each is checked as it is built: every name defined once across the layers, each library's undefined names
   defined in itself or below it, only grtwin reaching kernel32, nothing left undefined but the program's own entry
@@ -68,7 +68,7 @@
     <GrtLink>$(OutDir)link.exe</GrtLink>
     <GrtLibDir>$(OutDir)lib\x86_64-windows\</GrtLibDir>
     <GrtRts6x>$(ProjectDir)..\..\TI\RTS6x\src\</GrtRts6x>
-    <GrtShalimar>$(ProjectDir)..\..\Compilers\NewShalimar\runtime\</GrtShalimar>
+    <GrtShalimar>$(ProjectDir)..\..\Compilers\Compiler-Sn\runtime\</GrtShalimar>
     <GrtFlags>-O2 -g -DNDEBUG=1</GrtFlags>
     <GrtDebugFlags>-O0 -g -DGRT_DEBUG=1</GrtDebugFlags>
     <GrtIncludes>$(ProjectDir)internal;$(GrtRts6x)</GrtIncludes>

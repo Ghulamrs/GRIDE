@@ -9,7 +9,7 @@ SRC = r"D:\GRA\My Documents\GRIDEdworking"
 MANIFEST = {
     r"Compilers\Compiler-Ci":   [r"ide\cc1.vcxproj", r"ide\cc1.vcxproj.filters", "src", "msvc", "lib"],
     r"Compilers\C++Optimize":   [r"ide\cxx1.vcxproj", r"ide\cxx1.vcxproj.filters", "src", "msvc", "include", "lib"],
-    r"Compilers\NewShalimar":   [r"ide\shalimar.vcxproj", r"ide\shalimar.vcxproj.filters", "shalimar", "runtime"],
+    r"Compilers\Compiler-Sn":   [r"ide\shalimar.vcxproj", r"ide\shalimar.vcxproj.filters", "shalimar", "runtime"],
     r"Compilers\Converter-C2S": ["c2s.vcxproj", "src"],
     r"TI\ASM6x":                ["asm6x.vcxproj", "src"],
     r"TI\LNK6x":                ["lnk6x.vcxproj", "src"],
@@ -24,7 +24,7 @@ SKIP_DIRS = {"build", "x64", "obj", ".vs", "Debug", "Release"}
 OURS = {
     os.path.join("TI", "RTS6x", "rts6x.vcxproj"),
     os.path.join("TI", "RTS6x", "tools", "ar6x", "ar6x.vcxproj"),
-    os.path.join("Compilers", "NewShalimar", "ide", "shalimar.vcxproj"),
+    os.path.join("Compilers", "Compiler-Sn", "ide", "shalimar.vcxproj"),
     os.path.join("Windows", "LINK", "src", "image.cpp"),          # lc and tls start at 0 (Debug's C4701 under /WX)
     # cpp11's reference-to-array parameters on the C6747 (T (&)[N]; 2026-10-16, as GRIDEd's copy)
     os.path.join("Compilers", "C++Optimize", "src", "Type.h"),

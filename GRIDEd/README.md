@@ -56,7 +56,7 @@ GRIDE depends on every tool, so building GRIDE (or F5 on it) builds the whole to
 GRIDE  (the startup project; depends on all eleven tools)
 ├── cc1        toolchain\Compilers\Compiler-Ci\ide\cc1.vcxproj
 ├── cxx1       toolchain\Compilers\C++Optimize\ide\cxx1.vcxproj
-├── shalimar   toolchain\Compilers\NewShalimar\ide\shalimar.vcxproj
+├── shalimar   toolchain\Compilers\Compiler-Sn\ide\shalimar.vcxproj
 │   └── cxx1           its ShalimarRuntimes step compiles the Shalimar run-time with cpp11.exe
 ├── c2s        toolchain\Compilers\Converter-C2S\c2s.vcxproj
 ├── asm6x      toolchain\TI\ASM6x\asm6x.vcxproj

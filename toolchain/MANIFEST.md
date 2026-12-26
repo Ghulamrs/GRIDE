@@ -9,7 +9,7 @@ the project files stay inside the tool trees.
 |---|---|---|---|
 | c90 | Compilers\Compiler-Ci | ide\cc1.vcxproj (+filters), src\, msvc\, lib\ | msvc\compat is an include directory; lib\ is c90's headers, compiled in as CC1_INCLUDE_DIR ($(ProjectDir)..\lib) |
 | cpp11 | Compilers\C++Optimize | ide\cxx1.vcxproj (+filters), src\, msvc\, include\, lib\ | msvc\compat; lib\ and include\ are its headers (CXX1_INCLUDE_DIR, CXX1_CXX_INCLUDE_DIR) |
-| shalimar | Compilers\NewShalimar | ide\shalimar.vcxproj (+filters), shalimar\, runtime\, docs\ | the compiler of github.com/Ghulamrs/NewShalimar and its runtime, in place of Compiler-Si since 2026-12-26; docs\ is its design document: the language, the C and C++ interface, the compiler |
+| shalimar | Compilers\Compiler-Sn | ide\shalimar.vcxproj (+filters), shalimar\, runtime\, docs\ | the compiler of github.com/Ghulamrs/NewShalimar and its runtime, in place of Compiler-Si since 2026-12-26; docs\ is its design document: the language, the C and C++ interface, the compiler |
 | c2s | Compilers\Converter-C2S | c2s.vcxproj, src\ | |
 | asm6x | TI\ASM6x | asm6x.vcxproj, src\ | |
 | lnk6x | TI\LNK6x | lnk6x.vcxproj, src\ | |
@@ -65,7 +65,7 @@ they are answered, so the words are written once, in the tool.
 |---|---|---|---|
 | cpp11 | 2.14 | Compilers\C++Optimize\src\Version.h | `cpp11 2.14 - C++03 with C++11 extensions` |
 | c90 | 1.33 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.33 - ISO C 90 compiler` |
-| shalimar, shmrt | 2.0 | Compilers\NewShalimar\runtime\ShalimarVersion.h | `shalimar 2.0 - the Shalimar language compiler`, `shmrt 2.0 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
+| shalimar, shmrt | 2.0 | Compilers\Compiler-Sn\runtime\ShalimarVersion.h | `shalimar 2.0 - the Shalimar language compiler`, `shmrt 2.0 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.3 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.3 - C and Shalimar converter` |
 | masm | 1.2 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.2 - x64 assembler, MASM syntax` |
 | link | 1.2 | Windows\LINK\src\main.cpp, `LINK_VERSION` | `link 1.2 - x64 linker and librarian` |
