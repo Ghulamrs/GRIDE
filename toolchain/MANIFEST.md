@@ -86,9 +86,7 @@ written here from 2026-10-23) and start at 1.0. The banner a compiler prints bef
 
 ## A compiler's release
 
-Before a new version of c90 or cpp11 goes into a Setup it passes the one gate, `tools\gate-compiler.ps1 -Compiler cpp11`
-(or `c90`; `-Exe` for a candidate built elsewhere): the contract, the runtimes built anew by it, its own suite, the
-examples, RTS6x's and grt's checks, the volatile check and the random check, side by side. The verdict is kept in
-`gate-results\<compiler>-<version>.json`, and `version.tested` of its entry in `common\toolchain.json` is then set to that
-version. When any other tool's version moves, its `tested` moves with it, or every build log says the tool is newer than
+Before a new version of c90 or cpp11 goes into a Setup it passes its own suite, the examples, RTS6x's and grt's checks,
+the volatile check and the random check with the runtimes built anew by it, and `version.tested` of its entry in
+`common\toolchain.json` is then set to that version. When any other tool's version moves, its `tested` moves with it, or every build log says the tool is newer than
 the one this GRIDE was tested with.

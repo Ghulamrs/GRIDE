@@ -84,8 +84,7 @@ the program's own.
 
 `-compat` takes no project: it prints every interface with the level each tool and library of the folder needs and
 has, and then one line for each thing wrong. Its exit code is 0 only when the folder was checked and everything goes
-together; the Setup build (`installer\windows\build-setup.ps1`) and the compilers' gate (`tools\gate-compiler.ps1`)
-stop on anything else.
+together; the Setup build (`installer\windows\build-setup.ps1`) stops on anything else.
 
 | line | means | exit code |
 |---|---|---|
