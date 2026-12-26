@@ -193,6 +193,7 @@ private:
             line("leave");
             out_ += "\t.cfi_def_cfa\t%rsp, 8\n";
             line("ret");
+            out_ += "\t.cfi_def_cfa\t%rbp, 16\n";   // what is written after it still has the frame
             break;
         }
     }
