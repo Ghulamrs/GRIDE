@@ -9,7 +9,7 @@ namespace shm {
 namespace {
 
 void *zeroed(size_t bytes) {
-    void *memory = std::calloc(bytes ? bytes : 1, 1);
+    void *memory = std::calloc(bytes, 1);
     if (!memory) fail("Out of memory");
     return memory;
 }
@@ -23,7 +23,13 @@ size_t elementBytes(int32_t element) {
     }
 }
 
+// An array is one block: the header, filled up to where a real may stand, the elements, and the guard.
+const size_t headerBytes = (sizeof(Array) + 7) & ~static_cast<size_t>(7);
 const size_t guardBytes = 8;
+
+size_t bytesOf(int32_t element, int32_t count) {
+    return headerBytes + static_cast<size_t>(count) * elementBytes(element) + guardBytes;
+}
 
 unsigned char guardByte(const Array *array, size_t i) { return array->element == KindChar && i == 0 ? 0 : 0xA5; }
 
@@ -32,10 +38,10 @@ unsigned char *guardOf(const Array *array) {
 }
 
 Array *allocate(int32_t element, int32_t count) {
-    Array *array = static_cast<Array *>(zeroed(sizeof(Array)));
+    Array *array = static_cast<Array *>(zeroed(bytesOf(element, count)));
     array->count = count;
     array->element = element;
-    array->data = zeroed(static_cast<size_t>(count) * elementBytes(element) + guardBytes);
+    array->data = reinterpret_cast<char *>(array) + headerBytes;
     for (size_t i = 0; i < guardBytes; ++i) guardOf(array)[i] = guardByte(array, i);
     return array;
 }
@@ -89,17 +95,14 @@ void fit(Array *destination, const Array *source) {
                                   : destination->count;
     const int32_t n = capacity < source->count ? capacity : source->count;
 
-    for (int32_t i = 0; i < n; ++i) {
-        switch (destination->element) {
-        case KindInt:  destination->ints()[i]  = source->element == KindReal
-                           ? static_cast<int32_t>(source->reals()[i]) : source->ints()[i];
-                       break;
-        case KindReal: destination->reals()[i] = source->element == KindInt
-                           ? static_cast<double>(source->ints()[i]) : source->reals()[i];
-                       break;
-        case KindChar: destination->chars()[i] = source->chars()[i]; break;
-        default:       fit(destination->refs()[i], source->refs()[i]); break;
-        }
+    if (destination->element == KindRef) {
+        for (int32_t i = 0; i < n; ++i) fit(destination->refs()[i], source->refs()[i]);
+    } else if (destination->element == source->element) {
+        std::memcpy(destination->data, source->data, static_cast<size_t>(n) * elementBytes(source->element));
+    } else if (destination->element == KindInt) {
+        for (int32_t i = 0; i < n; ++i) destination->ints()[i] = static_cast<int32_t>(source->reals()[i]);
+    } else {
+        for (int32_t i = 0; i < n; ++i) destination->reals()[i] = static_cast<double>(source->ints()[i]);
     }
     if (destination->element == KindRef) {
         for (int32_t i = n; i < destination->count; ++i) {
@@ -152,7 +155,6 @@ void release(Array *array) {
     if (array->element == KindRef) {
         for (int32_t i = 0; i < array->count; ++i) release(array->refs()[i]);
     }
-    std::free(array->data);
     std::free(array);
 }
 
@@ -166,10 +168,8 @@ bool guardIsWhole(const Array *array) {
 
 int32_t textLength(const Array *array) {
     if (!array || array->element != KindChar) return 0;
-    for (int32_t i = 0; i < array->count; ++i) {
-        if (array->chars()[i] == 0) return i;
-    }
-    return array->count;
+    const void *end = std::memchr(array->chars(), 0, static_cast<size_t>(array->count));
+    return end ? static_cast<int32_t>(static_cast<const unsigned char *>(end) - array->chars()) : array->count;
 }
 
 }
