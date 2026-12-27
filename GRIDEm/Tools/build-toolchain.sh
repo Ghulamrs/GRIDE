@@ -7,7 +7,7 @@
 #      included - its copy there (1.97) is newer than any repository on this Mac -
 #      copied into $OUT/src with the same Compilers/ TI/ Windows/ include/ layout;
 #    - GRIDE1's copy leaves out the tools' Makefiles, so each comes from the tool's
-#      own repository under Developer/Claude (C++Optimize/, Compilers/, TI/, Windows/);
+#      own repository under Developer/Claude (C++Optimize/, newshalimar/, Compilers/, TI/, Windows/);
 #    - the programs land in $OUT/bin, the headers in $OUT/include and the runtimes in
 #      $OUT/lib, laid out as GRIDE's installation is (GRIDE1/docs/Runtime_Design.md 5.3):
 #        include/c  include/c++  include/win
@@ -56,7 +56,7 @@ mkdir -p "$SRC" "$BIN" "$LIB" "$INC"
 tree_of() {
   case "$1" in
     c90) echo Compilers/Compiler-Ci ;;      cpp11) echo Compilers/C++Optimize ;;
-    shalimar) echo Compilers/Compiler-Si ;; c2s) echo Compilers/Converter-C2S ;;
+    shalimar) echo Compilers/Compiler-Sn ;; c2s) echo Compilers/Converter-C2S ;;
     asm6x) echo TI/ASM6x ;;  lnk6x) echo TI/LNK6x ;;  rts6x) echo TI/RTS6x ;;
     sim6747) echo TI/SIM6747 ;;  vm6747) echo TI/VM6747 ;;
     masm) echo Windows/MASM ;;  link) echo Windows/LINK ;;
@@ -64,11 +64,12 @@ tree_of() {
   esac
 }
 
-# where a tool's own repository is: C++Optimize sits in Developer/Claude itself (moved there from
-# Compilers/), the others under Compilers/, TI/ and Windows/. Only its Makefile is taken from it.
+# where a tool's own repository is: C++Optimize and newshalimar, shalimar's, sit in Developer/Claude
+# itself, the others under Compilers/, TI/ and Windows/. Only its Makefile is taken from it.
 repo_of() {
   local t; t="$(tree_of "$1")"
   if [ "$1" = cpp11 ] && [ -f "$TOOL_REPOS/C++Optimize/Makefile" ]; then echo "$TOOL_REPOS/C++Optimize"
+  elif [ "$1" = shalimar ]; then echo "$TOOL_REPOS/newshalimar"
   else echo "$TOOL_REPOS/$t"; fi
 }
 
@@ -153,41 +154,29 @@ build_compiler() {
 
 build_shalimar() {
   local t; t="$(tree_of shalimar)"
-  say "shalimar (compiler, host runtimes, C6747 runtime assembly)"
-  # Compiler-Si's Makefile now compiles RTS6x's shortest-double file where it stands
-  # (../../TI/RTS6x/src/stdio), as vm6747's does, so RTS6x's sources are staged first
-  stage_rts6x_once
-  stage shalimar
-  # The runtime's shortest-double printer moved to RTS6x (docs/Runtime_Design.md 14.4): GRIDE1's copy
-  # has no runtime/Shortest.cpp, and shc.vcxproj compiles RTS6x's file into the runtime in its place
-  # (ShmShortest). The repository's Makefile still lists runtime/Shortest.cpp, so that file stands in.
   local tree="$SRC/$t"
-  if [ ! -f "$tree/runtime/Shortest.cpp" ]; then
-    local shortest="$TC_SRC/TI/RTS6x/src/stdio/_gride_shortest_double.cpp"
-    [ -f "$shortest" ] || die "shalimar: no runtime/Shortest.cpp and no $shortest"
-    cp "$shortest" "$tree/runtime/Shortest.cpp"
-  fi
-  # The repository's Makefile also predates the runtime's Borrow.cpp and wrappers/ (shc.vcxproj's
-  # ShmRuntime items: Failure Numbers Array Console Runtime Borrow wrappers\*), so the staged copy's
-  # host runtime list takes them. The staged Makefile alone is changed, never the repository's.
-  sed 's#^  runtime/Runtime.cpp$#  runtime/Runtime.cpp runtime/Borrow.cpp $(wildcard runtime/wrappers/*.cpp)#' \
-      "$tree/Makefile" > "$tree/Makefile.staged" && mv "$tree/Makefile.staged" "$tree/Makefile"
-  grep -q 'runtime/Borrow.cpp' "$tree/Makefile" || die "shalimar: the Makefile's RUNTIME_SOURCES list is not where this script expects it"
-  make -C "$tree" -j"$JOBS" BINDIR="$BIN" BUILD="$OUT/obj/Compiler-S" all
+  say "shalimar (compiler, host runtimes, C6747 runtime assembly)"
+  # The Makefile takes every source in the tree, so the tree starts empty: a file left by an earlier
+  # version would be built too. RTS6x's shortest-double file goes into the host runtimes.
+  stage_rts6x_once
+  rm -rf "${tree:?}"; stage shalimar
+  make -C "$tree" -j"$JOBS" BUILD="$OUT/obj/Compiler-Sn" RTS6X="$SRC/$(tree_of rts6x)" all
+  mkdir -p "$BIN/lib"
+  cp -p "$tree/shalimar.exe" "$BIN/"
+  cp -p "$tree"/lib/*.a "$BIN/lib/"
   [ -x "$BIN/cpp11.exe" ] || die "shalimar's C6747 runtime needs cpp11 first"
-  # The C6747 runtime is assembly cpp11 writes, one flat folder per configuration as shc.vcxproj
-  # writes it (lib\tms6747\shmrt, shmrt-debug with Debug.cpp): the ShmRuntime items above, without
-  # the shortest-double file, which rts6x.lib carries on that target. Not the Makefile's tms6747
-  # target, whose list is the host one and whose folders are the layout before stage 3. The two
-  # folders are made whole again first, as the vcxproj does: rts6x packs every .s in them.
-  local rt="$LIB/tms6747/shmrt" rtd="$LIB/tms6747/shmrt-debug" f names="Failure Numbers Array Console Runtime Borrow"
+  # The C6747 runtime is assembly cpp11 writes, a flat folder for each configuration as shalimar.vcxproj
+  # writes it (its ShmRuntime items), without the shortest-double file, which rts6x.lib carries on that
+  # target. The two folders are made whole again first: rts6x packs every .s in them.
+  local rt="$LIB/tms6747/shmrt" rtd="$LIB/tms6747/shmrt-debug" f names="Failure Numbers Array Console Runtime Borrow Bridge"
   for f in "$tree"/runtime/wrappers/*.cpp; do names="$names wrappers/$(basename "${f%.cpp}")"; done
   rm -rf "$rt" "$rtd"; mkdir -p "$rt" "$rtd"
   for f in $names; do
     "$BIN/cpp11.exe" -S -arch tms6747 -nologo -O2 "$tree/runtime/$f.cpp" -o "$rt/$(basename "$f").s"
-    "$BIN/cpp11.exe" -S -arch tms6747 -nologo -O0 -DSHM_DEBUG=1 "$tree/runtime/$f.cpp" -o "$rtd/$(basename "$f").s"
   done
-  "$BIN/cpp11.exe" -S -arch tms6747 -nologo -O0 -DSHM_DEBUG=1 "$tree/runtime/Debug.cpp" -o "$rtd/Debug.s"
+  for f in $names Debug; do
+    "$BIN/cpp11.exe" -S -arch tms6747 -nologo -O0 -g -DSHM_DEBUG=1 "$tree/runtime/$f.cpp" -o "$rtd/$(basename "$f").s"
+  done
   echo "shalimar: $(ls "$rt" | wc -l | tr -d ' ') C6747 runtime files in $rt, $(ls "$rtd" | wc -l | tr -d ' ') in $rtd"
 }
 
