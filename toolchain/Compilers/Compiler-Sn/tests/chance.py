@@ -253,6 +253,8 @@ class Program:
             self.put("%s +: 1" % name)
             self.depth -= 1
             self.put("}")
+        elif pick < 0.88 and level < 3 and self.loops < 5 and self.known("int[]"):
+            self.search(level)
         elif pick < 0.92:
             voids = [f for f in self.functions if f[2] == "" and self.has(f[1]) and (self.inside == 0 or f[0] in self.light)]
             if voids:
@@ -273,6 +275,30 @@ class Program:
             if self.known("int[]"):
                 first = r.choice(self.known("int[]"))
                 self.put("%s : %s" % (first, r.choice(self.known("int[]"))))
+
+    def search(self, level):
+        """A loop whose test reads an element: it stops at a value put there or, in a program that may fail, past the end."""
+        r = self.r
+        self.loops += 1
+        name, values, sought = self.fresh("w"), r.choice(self.known("int[]")), r.randint(-5, 30)
+        up = r.random() < 0.6
+        if not self.fails or r.random() < 0.6:
+            self.put("%s[%d] : %d" % (values, 7 if up else 0, sought))
+        self.put("int %s : %d" % (name, r.randint(0, 3) if up else r.randint(4, 7)))
+        self.declare(name, "int")
+        if r.random() < 0.4:   # the same, asked inside the loop and told to its test by a flag
+            flag = self.fresh("b")
+            self.put("int %s : 1" % flag)
+            self.put("while %s = 1 {" % flag)
+            self.put("  if %s[%s] = %d { %s : 0 }" % (values, name, sought, flag))
+            self.put("  else { %s %s 1 }" % (name, "+:" if up else "-:"))
+            self.put("}")
+            return
+        self.put("while %s[%s] != %d {" % (values, name, sought))
+        if r.random() < 0.4:
+            self.put("  ? %s" % name)
+        self.put("  %s %s 1" % (name, "+:" if up else "-:"))
+        self.put("}")
 
     def body(self, level, count, inLoop=False):
         self.depth += 1

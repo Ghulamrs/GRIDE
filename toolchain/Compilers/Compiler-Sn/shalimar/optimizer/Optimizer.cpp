@@ -33,10 +33,16 @@ void optimize(IrModule& module, const Target& target, int level) {
     for (IrFunction& function : module.functions) {
         if (level > 1) {
             quicken(function);
+            tidy(function);
             settle(function);
         }
         dropLines(function);
         settle(function);
+        if (level > 1) {
+            skipTests(function);   // with the lines that remain: one in a test's block is wanted there
+            tidy(function);
+            settle(function);
+        }
     }
 }
 

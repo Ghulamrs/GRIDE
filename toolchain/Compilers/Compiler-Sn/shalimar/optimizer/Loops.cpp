@@ -34,25 +34,50 @@ std::vector<int> assignments(const IrFunction& function) {
 
 int elementOf(const IrInst& inst) { return inst.kind == IrF64 ? 1 : inst.kind == IrPtr ? 3 : inst.scale == 1 ? 2 : 0; }
 
-// The loop's test, which is its first block, is written again before the loop; the loop then begins with
-// what the test led to, and comes to the test at the end of each turn. Answers the new first block and the
-// block before it, which only a loop that runs reaches; or nothing.
+bool stops(const IrFunction& fn, int block) { return fn.blocks[block].back().op == IrInst::Stop; }
+
+// The blocks from a loop's first to the one that may leave it for the rest of the program: that one alone, or behind
+// the checks that lead to it, as of the index in "while v[i] < x". Where no such block comes, the first alone.
+std::vector<int> testOf(const IrFunction& fn, const Graph& graph, const Loop& loop) {
+    std::vector<int> test;
+    std::vector<IrInst>::size_type size = 0;
+    for (int at = loop.head;;) {
+        const IrBlock& block = fn.blocks[at];
+        const IrInst& last = block.back();
+        size += block.size();
+        if (size > kHeadMost || last.op != IrInst::CondBr || loop.holds[last.target] == loop.holds[last.otherwise]) break;
+        test.push_back(at);
+        const int in = loop.holds[last.target] ? last.target : last.otherwise;
+        if (!stops(fn, in == last.target ? last.otherwise : last.target)) return test;
+        if (in == loop.head || graph.before[in].size() != 1) break;
+        at = in;
+    }
+    if (test.size() > 1) test.resize(1);
+    return test;
+}
+
+// The loop's test is written again before the loop; the loop then begins with what the test led to, and comes
+// to the test at the end of each turn. Answers the new first block and the block before it, which only a loop
+// that runs reaches; or nothing.
 bool turn(IrFunction& fn, const Graph& graph, const Loop& loop, int& inside, int& before) {
-    const int head = loop.head;
-    if (head == 0 || fn.blocks[head].size() > kHeadMost) return false;
-    const IrInst last = fn.blocks[head].back();
-    if (last.op != IrInst::CondBr || loop.holds[last.target] == loop.holds[last.otherwise]) return false;
+    const std::vector<int> test = testOf(fn, graph, loop);
+    if (loop.head == 0 || test.empty()) return false;
+    const IrInst last = fn.blocks[test.back()].back();
     inside = loop.holds[last.target] ? last.target : last.otherwise;
-    if (inside == head) return false;
-    for (const IrInst& inst : fn.blocks[head])
-        if (inst.op == IrInst::Call && !onlyAnswers(inst.name)) return false;
+    if (inside == loop.head) return false;
+    std::vector<bool> tests(fn.blocks.size(), false);
+    for (int b : test) {
+        tests[b] = true;
+        for (const IrInst& inst : fn.blocks[b])
+            if (inst.op == IrInst::Call && !onlyAnswers(inst.name)) return false;
+    }
 
     const std::vector<int> assigned = assignments(fn);
     std::vector<bool> readElsewhere(fn.temps.size(), false);
     for (std::vector<IrBlock>::size_type b = 0; b < fn.blocks.size(); ++b)
         for (const IrInst& inst : fn.blocks[b])
             for (int arg : inst.args)
-                if (static_cast<int>(b) != head) readElsewhere[arg] = true;
+                if (!tests[b]) readElsewhere[arg] = true;
 
     std::vector<bool> changes(fn.temps.size(), false);   // assigned in the loop
     for (int b : loop.blocks)
@@ -61,36 +86,40 @@ bool turn(IrFunction& fn, const Graph& graph, const Loop& loop, int& inside, int
 
     // What the test works out anew each turn gets a name of its own in each copy; what is the same each turn
     // is worked out in the first copy alone.
-    const int test = newBlock(fn);
+    std::vector<int> copies;
+    for (std::vector<int>::size_type i = 0; i < test.size(); ++i) copies.push_back(newBlock(fn));
     before = newBlock(fn);
     std::map<int, int> renamed;
-    IrBlock copy, again;
-    for (const IrInst& written : fn.blocks[head]) {
-        IrInst inst = written;
-        bool isSame = inst.dst >= 0 && assigned[inst.dst] == 1 && isPure(inst) && inst.op != IrInst::Div && inst.op != IrInst::Rem;
-        for (int arg : inst.args)
-            if (changes[arg]) isSame = false;
-        if (isSame) changes[inst.dst] = false;
-        else again.push_back(inst);
-        for (int& arg : inst.args)
-            if (renamed.count(arg)) arg = renamed[arg];
-        if (!isSame && inst.dst >= 0 && assigned[inst.dst] == 1 && !readElsewhere[inst.dst]) {
-            const int fresh = newTemp(fn, fn.temps[inst.dst]);
-            renamed[inst.dst] = fresh;
-            inst.dst = fresh;
+    for (std::vector<int>::size_type i = 0; i < test.size(); ++i) {
+        IrBlock copy, again;
+        for (const IrInst& written : fn.blocks[test[i]]) {
+            IrInst inst = written;
+            bool isSame = inst.dst >= 0 && assigned[inst.dst] == 1 && isPure(inst) && inst.op != IrInst::Div && inst.op != IrInst::Rem;
+            for (int arg : inst.args)
+                if (changes[arg]) isSame = false;
+            if (isSame) changes[inst.dst] = false;
+            else again.push_back(inst);
+            for (int& arg : inst.args)
+                if (renamed.count(arg)) arg = renamed[arg];
+            if (!isSame && inst.dst >= 0 && assigned[inst.dst] == 1 && !readElsewhere[inst.dst]) {
+                const int fresh = newTemp(fn, fn.temps[inst.dst]);
+                renamed[inst.dst] = fresh;
+                inst.dst = fresh;
+            }
+            copy.push_back(inst);
         }
-        copy.push_back(inst);
+        fn.blocks[test[i]] = again;
+        if (i + 1 < test.size()) redirect(copy, test[i + 1], copies[i + 1]);
+        else redirect(copy, inside, before);
+        fn.blocks[copies[i]] = copy;
     }
-    fn.blocks[head] = again;
-    redirect(copy, inside, before);
-    fn.blocks[test] = copy;
     IrInst enter(IrInst::Br, IrNone);
     enter.target = inside;
     enter.file = last.file;
     enter.line = last.line;
     fn.blocks[before].push_back(enter);
-    for (int from : graph.before[head])
-        if (!loop.holds[from]) redirect(fn.blocks[from], head, test);
+    for (int from : graph.before[loop.head])
+        if (!loop.holds[from]) redirect(fn.blocks[from], loop.head, copies.front());
     return true;
 }
 
@@ -197,7 +226,7 @@ private:
                areSame(inst) && !calls_ && !storesAnywhere_ && !storesElements_[elementOf(inst)];
     }
 
-    bool endsProgram(int block) const { return !loop_.holds[block] && fn_.blocks[block].back().op == IrInst::Stop; }
+    bool endsProgram(int block) const { return !loop_.holds[block] && stops(fn_, block); }
 
     bool definedIn(int block, int temp) const {
         for (const IrInst& inst : fn_.blocks[block])
@@ -456,6 +485,25 @@ private:
     }
 };
 
+// What a temporary holds as a block ends, where the block itself puts a constant there or it is one throughout.
+bool endsWith(const IrFunction& fn, const std::vector<int>& assigned, int block, int temp, std::int64_t& value) {
+    for (int steps = 0; steps < 8; ++steps) {
+        const IrInst* made = nullptr;
+        for (const IrInst& inst : fn.blocks[block])
+            if (inst.dst == temp) made = &inst;
+        if (!made && assigned[temp] == 1)
+            for (const IrBlock& each : fn.blocks)
+                for (const IrInst& inst : each)
+                    if (inst.dst == temp) made = &inst;
+        if (!made) return false;
+        value = made->value;
+        if (made->op == IrInst::Const) return true;
+        if (made->op != IrInst::Copy || assigned[made->args[0]] != 1) return false;
+        temp = made->args[0];
+    }
+    return false;
+}
+
 }
 
 void quicken(IrFunction& function) {
@@ -485,6 +533,26 @@ void quicken(IrFunction& function) {
             again = true;
             break;
         }
+    }
+}
+
+// A block that jumps to a test whose answer it has settled, as "going : 0" settles "while going = 1", goes where
+// the test would send it.
+void skipTests(IrFunction& fn) {
+    const std::vector<int> assigned = assignments(fn);
+    const Counts counts(fn);
+    for (std::vector<IrBlock>::size_type b = 0; b < fn.blocks.size(); ++b) {
+        IrInst& leave = fn.blocks[b].back();
+        if (leave.op != IrInst::Br || leave.target == static_cast<int>(b)) continue;
+        const IrBlock& test = fn.blocks[leave.target];
+        if (test.size() != 2 || test[1].op != IrInst::CondBr) continue;
+        const IrInst& compared = test[0];
+        if (compared.dst != test[1].args[0] || assigned[compared.dst] != 1 || counts.read[compared.dst] != 1 ||
+            (compared.op != IrInst::Eq && compared.op != IrInst::Ne)) continue;
+        std::int64_t left = 0, right = 0;
+        if (!endsWith(fn, assigned, static_cast<int>(b), compared.args[0], left) ||
+            !endsWith(fn, assigned, static_cast<int>(b), compared.args[1], right)) continue;
+        leave.target = (left == right) == (compared.op == IrInst::Eq) ? test[1].target : test[1].otherwise;
     }
 }
 

@@ -27,6 +27,7 @@ void promote(IrFunction& function);                                           //
 bool simplify(IrFunction& function);                                          // whether anything changed
 void dropLines(IrFunction& function);                                         // the lines nobody can ask for
 void quicken(IrFunction& function);                                           // loops: what need not be done each time
+void skipTests(IrFunction& function);                                         // tests whose answer is settled on the way
 
 // The small functions of the module, written into the functions that call them.
 void inlineCalls(IrModule& module);
