@@ -268,7 +268,7 @@ A compiler is given its include folders in this order: cpp11 gets `include\c++`,
 | toolchain.json `installIncludeDirs` | c90 `["include\\c", "include\\win"]`, cpp11 `["include\\c++", "include\\c", "include\\win"]` | GRIDE passes them; projects never name them |
 | the compilers' own search (no -I) | c90 and cpp11 look in `<exe>\include\c` ... before their compiled-in source path | a small change in each `Driver.cpp`, made in this work (decision 6); for one release Setup also installs the old `lib\*.h` and `include\*`, which an earlier installation's tools read |
 | library entries | `directory` becomes `lib\\x86_64-windows` or `lib\\tms6747`, and `files` the new names | toolchain.json alone: GRIDE's lookup reads the entries |
-| RTS6x's and shalimar's builds | write into `lib\tms6747\` | `rts6x.vcxproj`, `shc.vcxproj` output paths |
+| RTS6x's and shalimar's builds | write into `lib\tms6747\` | `rts6x.vcxproj`, `shalimar.vcxproj` output paths |
 | the emulator's Shalimar runtime | `assemblyDirectories` `lib\\tms6747\\shmrt[-debug]` | toolchain.json; `SHMRT6747[D]` still win |
 | CCS tables | `ccs.definitionsDir` `share\\ccs` | toolchain.json |
 | Setup | installs the new tree (and, for one release, the old header folders) | build-setup.ps1 from x64\Release; test-setup.ps1 counts per folder |
@@ -919,16 +919,12 @@ A prebuilt library compiled by cl (the third-party example's `mathx.lib`) names 
   - Shalimar's built-ins.
 
 ### 14.3 How a Shalimar program will name a runtime function
-- **A table generated from the catalogue and compiled into shalimar.** It replaces `Builtin.cpp`'s hand-written
-  rows: each entry the catalogue marks usable from Shalimar becomes a built-in with its shape.
-  - `Compiler-Si\src\Library.inc`, and the runtime's half, the folder `runtime\wrappers\`, are written by
-    Toolchain.targets' ShalimarLibrary in shc's build. All of it is committed, since the macOS build compiles what is
-    committed, so a file behind the catalogue is rewritten, or removed where the catalogue no longer asks for it, and
-    fails the build once.
-  - **Since 2026-12-26 shalimar is NewShalimar's compiler** (`toolchain\Compilers\Compiler-Sn`), whose table,
-    `shalimar\sema\Library.inc`, and wrappers are its own files: no build runs ShalimarLibrary for it, and a function
-    added to the catalogue for Shalimar is added to that table by hand. grt's CatalogueCheck still holds every entry to
-    its library and header.
+- **A table compiled into shalimar**, `toolchain\Compilers\Compiler-Sn\shalimar\sema\Library.inc`: each entry the
+  catalogue marks usable from Shalimar is a built-in with its shape.
+  - The runtime's half is the folder `Compiler-Sn\runtime\wrappers\`, a file for each function whose C signature is not
+    Shalimar's.
+  - A function added to the catalogue for Shalimar is added to that table by hand. grt's CatalogueCheck holds every entry
+    to its library and header. (The compiler before 2026-12-26, Compiler-Si, had both written by the build.)
   - No new syntax, and no file to find at compile time.
   - The compiler can never disagree with the runtime it ships with.
 - **Names:** a program's own definition shadows a runtime built-in of the same name, so a program with its

@@ -80,7 +80,7 @@ static CRT (`/MT`); `gride-plan` links `/MD`, as `compile.dll` does.
 |---|---|---|---|
 | cpp11 | `toolchain\Compilers\C++Optimize\src\main.cpp:25` | only its own `CompileFailed` (`Driver.cpp`) | the static CRT's terminate -> `abort` -> fast fail `0xC0000409`; its one self-check, `optimizer\C6xSched.cpp:378`, prints `cpp11: liveness held by ... is stale` and calls `std::abort()` |
 | c90 | `Compiler-Ci\src\main.cpp:25` | nothing | the same; a diagnostic ends by `std::exit(1)`, which is not a fault |
-| shalimar | `Compiler-Si\src\main.cpp:28` | nothing | the same |
+| shalimar | `Compiler-Sn\shalimar\main.cpp` | nothing | the same |
 | c2s | `Converter-C2S\src\main.cpp:74` | its `SourceError`: `c2s: <what>`, exit 2 | the same |
 | asm6x | `TI\ASM6x\src\main.cpp:76` | `std::exception` per file: `internal: <what>`, the exit code the number of failed files | the same outside a file's work |
 | lnk6x | `TI\LNK6x\src\main.cpp:101` | nothing (its own errors exit 1) | the same |

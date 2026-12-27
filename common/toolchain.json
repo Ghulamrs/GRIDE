@@ -60,8 +60,7 @@
       "asm.compress": { "tab": "C++ (cpp11)", "label": "Compact 16-bit instructions (off: --no_compress)", "control": "check", "default": "1", "flagOff": "--no_compress", "needs": "emulated", "unavailable": "compact instructions are the C6000's; tms6747 only", "hint": "tms6747 only; the C674x runs them natively, and TI's cl6x writes them by default" },
       "shc.opt": { "tab": "Shalimar", "label": "Optimization", "control": "choice", "choices": ["-O0", "-O1", "-O2"], "default": "-O0", "flag": "$(Value)", "silent": "-O0", "hint": "-O1 does the runtime's work in place and keeps variables in registers; -O2 also inlines small functions and reworks loops. With -g or --debug the program is compiled at -O0. arm64-darwin takes the level and compiles one way" },
       "shc.debugrt": { "tab": "Shalimar", "label": "Debug runtime (--debug)", "control": "check", "default": { "Debug": "1", "Release": "0" }, "flagOn": "--debug", "needs": "notEmulated", "unavailable": "tms6747 takes the Debug runtime from the configuration - a Debug build links shmrt6xd.lib", "hint": "" },
-      "shc.g": { "tab": "Shalimar", "label": "Debug information (-g)", "control": "check", "default": { "Debug": "1", "Release": "0" }, "flagOn": "-g", "needs": "lineTable", "unavailable": "no line table for $(Arch) (x86_64-linux and arm64-darwin have one)", "hint": "DWARF on x86_64-linux and arm64-darwin, CodeView on x86_64-windows, .dwpsn on tms6747 (D1 to D5)" },
-      "shc.search": { "tab": "Shalimar", "label": "Compile sibling .shl and .shm files", "control": "check", "default": "1", "flagOff": "--no-search", "hint": "no longer has an effect: a program is the files of its project, and those it includes" }
+      "shc.g": { "tab": "Shalimar", "label": "Debug information (-g)", "control": "check", "default": { "Debug": "1", "Release": "0" }, "flagOn": "-g", "needs": "lineTable", "unavailable": "no line table for $(Arch) (x86_64-linux and arm64-darwin have one)", "hint": "DWARF on x86_64-linux and arm64-darwin, CodeView on x86_64-windows, .dwpsn on tms6747 (D1 to D5)" }
     }
   },
 
@@ -382,7 +381,7 @@
       "languageFlags": {},
       "configFlags": { "Debug": "--debug -g", "Release": "" },
       "configFlagsByTarget": { "tms6747": { "Debug": "-g", "Release": "" } },
-      "options": ["shc.opt", "shc.debugrt", "shc.g", "shc.search", "general.nologo"],
+      "options": ["shc.opt", "shc.debugrt", "shc.g", "general.nologo"],
       "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "", "ownCodeView": "-masm=masm" },
       "operations": {
         "compileToAssembly": {
@@ -396,7 +395,6 @@
             "--target=": "the target: x86_64-windows, x86_64-linux, arm64-darwin or tms6747",
             "--debug": "the debugging runtime (Debug on a host target; tms6747 takes it from the configuration's shmrt6xd.lib)",
             "-g": "line table and debug information (Debug)",
-            "--no-search": "taken and changes nothing: the program's files are those named",
             "-nologo": "no banner line"
           }
         },

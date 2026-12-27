@@ -1,5 +1,4 @@
-// shm_c_modf.cpp - modf for Shalimar (docs\Runtime_Design.md 14.3), written by Toolchain.targets'
-// ShalimarLibrary from toolchain\Windows\RT\catalogue.json in shc's build: change the catalogue, not this file.
+// shm_c_modf.cpp - modf for Shalimar (docs\Runtime_Design.md 14.3).
 // Two outputs come back through pointers after the inputs, as a Shalimar function's do.
 #include "../Borrow.h"
 

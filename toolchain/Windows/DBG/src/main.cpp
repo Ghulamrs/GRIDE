@@ -1452,7 +1452,7 @@ static std::vector<ULONG> childrenOf(ULONG t)
     return kids;
 }
 
-// a Shalimar array: the runtime's descriptor {count, element, data}, which Compiler-Si's CodeView names by
+// a Shalimar array: the runtime's descriptor {count, element, data}, which Compiler-Sn's CodeView names by
 // the array's own type ("int[]", "real[][]"); where its count is, and what its data points at
 static bool shalimarArray(ULONG t, ULONG& element, DWORD& countAt, DWORD& dataAt)
 {

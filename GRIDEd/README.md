@@ -244,8 +244,8 @@ keys at their defaults.
 - **Compiler Options** (White's `options`): the table under **Project > Compiler Options** (also the
   "Compiler Options" page of Project > Properties) - per configuration, with General / C (c90) /
   C++ (cpp11) / Shalimar tabs: optimisation, `-g`, defines and undefines (`;` between them), `-nologo`,
-  `-j`, `-time`, cpp11's `--no_compress` and `CPP11_DECLINES`, shalimar's `--debug`, `-g` and
-  `--no-search`. The command line the tab's compiler gets is shown below; an option that means
+  `-j`, `-time`, cpp11's `--no_compress` and `CPP11_DECLINES`, shalimar's `-O0` to `-O2`,
+  `--debug` and `-g`. The command line the tab's compiler gets is shown below; an option that means
   nothing for the target is greyed with the reason; "Restore defaults" is per configuration. A project
   carries its options in the `.pro` under `options` as White's does, only what differs from the
   defaults (`-g -D_DEBUG=1` / `-O2 -DNDEBUG=1`); a build takes the project's. **Tools > Options >

@@ -171,7 +171,6 @@ std::string flags(const Store& store, ToolchainKind kind, Configuration config, 
     if (kind == ToolShc) {
         if (store.value(config, "shc.debugrt") == "1" && available("shc.debugrt", arch, why)) out += " --debug";
         if (store.value(config, "shc.g") == "1" && available("shc.g", arch, why)) out += " -g";
-        if (store.value(config, "shc.search") == "0") out += " --no-search";
         if (store.value(config, "general.nologo") == "1") out += " -nologo";
         return out;
     }

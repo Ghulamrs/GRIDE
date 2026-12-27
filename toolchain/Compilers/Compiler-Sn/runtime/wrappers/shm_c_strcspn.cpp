@@ -1,5 +1,4 @@
-// shm_c_strcspn.cpp - strcspn for Shalimar (docs\Runtime_Design.md 14.3), written by Toolchain.targets'
-// ShalimarLibrary from toolchain\Windows\RT\catalogue.json in shc's build: change the catalogue, not this file.
+// shm_c_strcspn.cpp - strcspn for Shalimar (docs\Runtime_Design.md 14.3).
 #include "../Borrow.h"
 
 #include <string.h>

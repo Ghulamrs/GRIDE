@@ -489,8 +489,7 @@ bool emitsDebugInfo(ToolchainKind kind, const std::string& arch) {
 
     if (kind == ToolCxx) return true;
 
-    // shalimar since D1 to D5 (2026-10-13, Compiler-Si's CLAUDE.md, and NewShalimar the same "Debug information for the debuggers
-    // GRIDE drives"): DWARF on the two GNU targets, CodeView on x86_64-windows - its own MASM spelling
+    // shalimar: DWARF on the two GNU targets, CodeView on x86_64-windows - its own MASM spelling
     // since GRIDEx3, as c90's and cpp11's, for GRIDE's masm and link - and cl6x's .dwpsn for the C6000 as
     // cpp11 writes it - which vm6747 --debug stops on, and sim6747 --run --debug through the .debug_line
     // asm6x and lnk6x make of it.
@@ -636,8 +635,7 @@ std::vector<std::string> debugNote(ToolchainKind kind, const std::string& arch) 
         said.push_back("nothing has been assembled, linked or run. What the build did leave");
         said.push_back("behind is the assembly, and this is what is in it.");
     } else if (kind == ToolShc) {
-        said.push_back("shalimar writes no debug information for " + arch + " yet - that is");
-        said.push_back("rung D5 (tms6747) of Compiler-Si's debugger work, not landed. Here a");
+        said.push_back("shalimar writes no debug information for " + arch + " yet. Here a");
         said.push_back("Shalimar program carries its own position instead -");
         said.push_back("shm_line before every statement, in every build - which is what names");
         said.push_back("the line of a runtime error and what F8 stops on. What it cannot do is");
