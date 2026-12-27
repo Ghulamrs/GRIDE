@@ -251,6 +251,11 @@ void shm_text_release(ShmArray *text) {
     if (array && array->element == KindChar) release(array);
 }
 
+// An array, with its rows, that nothing holds any more; or none, where a function returned before it made one.
+void shm_array_release(ShmArray *array) {
+    release(reinterpret_cast<Array *>(array));
+}
+
 int32_t shm_array_dim(const ShmArray *handle, int32_t axis) {
     const Array *array = reinterpret_cast<const Array *>(handle);
     if (axis < 0 || !array) return -1;

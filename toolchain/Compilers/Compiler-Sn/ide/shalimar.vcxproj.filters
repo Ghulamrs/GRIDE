@@ -42,6 +42,7 @@
     <ClCompile Include="..\shalimar\irgen\IrGen.cpp"><Filter>shalimar\irgen</Filter></ClCompile>
     <ClCompile Include="..\shalimar\irgen\IrGenExpr.cpp"><Filter>shalimar\irgen</Filter></ClCompile>
     <ClCompile Include="..\shalimar\irgen\IrGenStmt.cpp"><Filter>shalimar\irgen</Filter></ClCompile>
+    <ClCompile Include="..\shalimar\irgen\Keeping.cpp"><Filter>shalimar\irgen</Filter></ClCompile>
     <ClCompile Include="..\shalimar\main.cpp"><Filter>shalimar</Filter></ClCompile>
     <ClCompile Include="..\shalimar\optimizer\Calls.cpp"><Filter>shalimar\optimizer</Filter></ClCompile>
     <ClCompile Include="..\shalimar\optimizer\Expand.cpp"><Filter>shalimar\optimizer</Filter></ClCompile>
@@ -80,6 +81,7 @@
     <ClInclude Include="..\shalimar\interface\Foreign.h"><Filter>shalimar\interface</Filter></ClInclude>
     <ClInclude Include="..\shalimar\interface\Views.h"><Filter>shalimar\interface</Filter></ClInclude>
     <ClInclude Include="..\shalimar\irgen\IrGen.h"><Filter>shalimar\irgen</Filter></ClInclude>
+    <ClInclude Include="..\shalimar\irgen\Keeping.h"><Filter>shalimar\irgen</Filter></ClInclude>
     <ClInclude Include="..\shalimar\parser\Include.h"><Filter>shalimar\parser</Filter></ClInclude>
     <ClInclude Include="..\shalimar\parser\Parser.h"><Filter>shalimar\parser</Filter></ClInclude>
     <ClInclude Include="..\shalimar\parser\Token.h"><Filter>shalimar\parser</Filter></ClInclude>

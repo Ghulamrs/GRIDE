@@ -48,7 +48,7 @@ int IrGen::value(Expr& node) {
         const int base = reading(*node.left);
         const int index = value(*node.right);
         const int found = element(node.type, base, index);
-        spent(*node.left, base);
+        if (!node.type->isArray()) spent(*node.left, base);
         return found;
     }
     case Expr::Dim: {
@@ -84,8 +84,9 @@ int IrGen::reading(Expr& node) {
 }
 
 // A reader has done with a text. What + joined, or a char turned into text, was made for that reader
-// alone and is given back; so is a literal made anew, where 'made' says it was.
+// alone and is given back; so is a literal made anew, where 'made' says it was, and a list in braces.
 void IrGen::spent(const Expr& node, int text, bool made) {
+    if (isNew(node)) call("shm_array_release", IrNone, text);
     const bool joined = node.type == Type::text() && (node.kind == Expr::Binary || node.kind == Expr::Convert);
     if (joined || (made && node.kind == Expr::StrLit)) call("shm_text_release", IrNone, text);
 }
@@ -242,11 +243,9 @@ int IrGen::userCall(Expr& node, int& outputs) {
     const int result = call(foreignOrOwn(proto), kind, args);
     if (!proto.isForeign) at(line_, "shm_line_back");
 
-    // Neither a Shalimar function nor one behind a bridge may keep a text it was given, so one made for this
-    // call is given back.
-    const bool mayKeep = proto.isForeign && !proto.isBridged();
-    for (std::vector<Expr*>::size_type i = 0; i < count && !mayKeep; ++i) {
-        if (!proto.inputs[i].byReference) spent(*node.items[i], args[i], true);
+    // What was made for this call is given back, unless the function may have kept it.
+    for (std::vector<Expr*>::size_type i = 0; i < count; ++i) {
+        if (proto.inputs[i].type->isArray() && !keeping_.keepsInput(node, i)) spent(*node.items[i], args[i], true);
     }
 
     for (std::vector<Expr*>::size_type i = 0; i < count; ++i) {

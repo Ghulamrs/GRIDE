@@ -5,8 +5,9 @@
 # to be stopped by the runtime, so that the message and its line are compared too.
 #
 #   python tests/chance.py <package folder> [--count=N] [--seed=N] [--target=tms6747] [--toolchain=<folder>]
-#                          [--out=<folder>] [--keep]
+#                          [--out=<folder>] [--keep] [--against=<another package folder>]
 #
+# With --against, what the other compiler's program does at -O0 is the measure of every level of this one.
 # A program that differs is left in the out folder with its number, and the run ends with status 1.
 import os
 import random
@@ -20,7 +21,9 @@ TARGET = OPTIONS.get("target", "")
 TOOLCHAIN = OPTIONS.get("toolchain", "")   # GRIDE's tools and libraries, where they are not beside the compiler
 EXE = ".exe" if os.name == "nt" else ""
 OUT = Path(OPTIONS.get("out", "chance-out")).resolve()
-LIMIT = 60
+LIMIT = 60 if TARGET == "tms6747" else 10
+ENDLESS = (-1, b"ran past the limit")
+OTHER = next((path for path in (Path(OPTIONS["against"]).resolve() / name for name in ("shalimar.exe", "shalimar")) if path.is_file()), None) if "against" in OPTIONS else None
 
 
 def tool(name):
@@ -166,6 +169,10 @@ class Program:
             return self.integer(depth + 2)
         if kind == "real":
             return self.real(depth + 2)
+        if kind == "int[5]" and self.known("int[][]") and self.r.random() < 0.4:
+            return "%s[%d]" % (self.r.choice(self.known("int[][]")), self.r.randint(0, 3))
+        if kind == "char[]" and self.r.random() < 0.3:
+            return self.joined()
         names = self.known(kind[1:] if kind.startswith("&") else kind)
         return self.r.choice(names)
 
@@ -255,6 +262,8 @@ class Program:
             self.put("}")
         elif pick < 0.88 and level < 3 and self.loops < 5 and self.known("int[]"):
             self.search(level)
+        elif pick < 0.905:
+            self.arrays()
         elif pick < 0.92:
             voids = [f for f in self.functions if f[2] == "" and self.has(f[1]) and (self.inside == 0 or f[0] in self.light)]
             if voids:
@@ -271,10 +280,78 @@ class Program:
                     self.put("%s[%s] : char(%s)" % (text, self.index(8, 0), "65 + (%s %% 26 + 26) %% 26" % self.integer(2) if not self.fails else self.integer(1)))
                 else:
                     self.put("? %s" % text)
+        elif pick < 0.97 and self.known("int[]"):
+            first = r.choice(self.known("int[]"))
+            self.put("%s : %s" % (first, r.choice(self.known("int[]"))))
         else:
-            if self.known("int[]"):
-                first = r.choice(self.known("int[]"))
-                self.put("%s : %s" % (first, r.choice(self.known("int[]"))))
+            self.arrays()
+
+    def five(self):
+        """What may stand as a row of a table: a list, an array of five, a row of a table."""
+        r = self.r
+        held = self.known("int[5]") + ["%s[%d]" % (t, r.randint(0, 3)) for t in self.known("int[][]")]
+        if held and r.random() < 0.7:
+            return r.choice(held)
+        return "{%s}" % ", ".join(self.integer(3) for _ in range(5))
+
+    def joined(self):
+        """A text made of several."""
+        r = self.r
+        texts = self.known("char[]")
+        parts = [r.choice(texts) if texts and r.random() < 0.6 else r.choice(['"ab"', '""', '"wide open"', '"q"'])]
+        for _ in range(r.randint(1, 4)):
+            pick = r.random()
+            if texts and pick < 0.45:
+                parts.append(r.choice(texts))
+            elif pick < 0.65:
+                parts.append(r.choice(['"ab"', '""', '"-"']))
+            elif pick < 0.9:
+                parts.append(r.choice(["'c'", "char(65 + (%s %% 26 + 26) %% 26)" % self.integer(2), "char(0)"]))
+            else:
+                parts.append("(%s + %s)" % (r.choice(texts) if texts else '"x"', r.choice(['"y"', "'z'"])))
+        return " + ".join(parts)
+
+    def arrays(self):
+        """Arrays made where they stand, in loops too, their rows shared; and texts joined."""
+        r = self.r
+        tables, texts = self.known("int[][]"), self.known("char[]")
+        pick = r.random()
+        if pick < 0.14:
+            name = self.fresh("v")
+            self.put("int %s[8]" % name if r.random() < 0.4 else "int %s[8] : {%s}" % (name, ", ".join(self.integer(3) for _ in range(8))))
+            self.declare(name, "int[]")
+        elif pick < 0.28:
+            name = self.fresh("w")
+            self.put("int %s[5]%s" % (name, "" if r.random() < 0.3 else " : " + self.five()))
+            self.declare(name, "int[5]")
+        elif pick < 0.36:
+            name = self.fresh("m")
+            self.put("int %s[4][5]%s" % (name, "" if r.random() < 0.5 else " : {%s}" % ", ".join(self.five() for _ in range(4))))
+            self.declare(name, "int[][]")
+        elif pick < 0.42:
+            name = self.fresh("m")
+            self.put("%s : {%s}" % (name, ", ".join(self.five() for _ in range(4))))
+            self.declare(name, "int[][]")
+        elif pick < 0.6 and tables:
+            self.put("%s[%d] : %s" % (r.choice(tables), r.randint(0, 3), self.five()))
+        elif pick < 0.64 and self.known("int[5]"):
+            self.put("%s : %s" % (r.choice(self.known("int[5]")), self.five()))
+        elif pick < 0.68 and self.known("int[5]"):
+            self.put("%s[%d] +: 1" % (r.choice(self.known("int[5]")), r.randint(0, 4)))
+        elif pick < 0.74:
+            name = self.fresh("s")
+            self.put("char %s[24] : %s" % (name, self.joined()))
+            self.declare(name, "char[]")
+        elif pick < 0.78:
+            name = self.fresh("s")
+            self.put("%s : \"room to spare\" + %s" % (name, self.joined()))
+            self.declare(name, "char[]")
+        elif pick < 0.9 and texts:
+            self.put("%s : %s" % (r.choice(texts), self.joined()))
+        elif texts:
+            self.put("%s +: %s" % (r.choice(texts), r.choice([self.joined(), r.choice(texts), "'e'"])))
+        else:
+            self.put("? (%s)" % self.integer())
 
     def search(self, level):
         """A loop whose test reads an element: it stops at a value put there or, in a program that may fail, past the end."""
@@ -338,13 +415,19 @@ class Program:
         r = self.r
         name = "f%d" % number
         result = r.choice(["int", "int", "real", ""])
-        kinds = [r.choice(["int", "int", "real", "int[]", "real[]", "&int", "&real", "char[]"]) for _ in range(r.randint(0, 4))]
+        kinds = [r.choice(["int", "int", "real", "int[]", "real[]", "&int", "&real", "char[]", "int[5]", "int[][]"]) for _ in range(r.randint(0, 4))]
         parameters, scope = [], {}
         for kind in kinds:
             p = self.fresh("p")
             if kind.startswith("&"):
                 parameters.append("&%s: %s" % (p, kind[1:]))
                 scope[p] = kind[1:]
+            elif kind == "int[5]":
+                parameters.append("%s[]: int" % p)
+                scope[p] = kind
+            elif kind == "int[][]":
+                parameters.append("%s[][]: int" % p)
+                scope[p] = kind
             elif kind.endswith("[]"):
                 parameters.append("%s[]: %s" % (p, kind[:-2]))
                 scope[p] = kind
@@ -407,7 +490,7 @@ class Program:
         self.depth += 1
         if deep:
             self.put(deep)
-        for kind in ("int", "real", "int[]", "real[]", "char[]", "int[][]"):
+        for kind in ("int", "real", "int[]", "real[]", "char[]", "int[5]", "int[][]"):
             for name in self.known(kind):
                 self.put("? %s" % name)
         self.depth -= 1
@@ -421,12 +504,12 @@ def run(command, cwd=None):
                               stderr=subprocess.STDOUT, timeout=LIMIT, cwd=cwd)
         return done.returncode & 0xFFFFFFFF, done.stdout.replace(b"\r", b"")
     except subprocess.TimeoutExpired:
-        return -1, b"ran past the limit"
+        return ENDLESS
 
 
-def outcome(source, level):
+def outcome(source, level, compiler=None):
     program = source.with_name("%s-O%d%s" % (source.stem, level, ".out" if TARGET == "tms6747" else EXE))
-    command = [tool("shalimar"), "-O%d" % level, source.name, "-o", program.name]
+    command = [compiler or tool("shalimar"), "-O%d" % level, source.name, "-o", program.name]
     if TARGET:
         command.append("--target=" + TARGET)
     if TOOLCHAIN:
@@ -445,11 +528,11 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     first = int(OPTIONS.get("seed", "1"))
     count = int(OPTIONS.get("count", "100"))
-    refused = stopped = differing = 0
+    refused = endless = stopped = differing = 0
     for seed in range(first, first + count):
         source = OUT / ("chance%d.shm" % seed)
         source.write_text(Program(seed).text())
-        plain, said = outcome(source, 0)
+        plain, said = outcome(source, 0, OTHER)
         if plain is None:
             refused += 1
             if OPTIONS.get("keep"):
@@ -457,20 +540,24 @@ def main():
             else:
                 source.unlink()
             continue
+        if plain == ENDLESS:
+            endless += 1
+            source.unlink()
+            continue
         stopped += b"Error: " in plain[1]
         different = None
-        for level in (1, 2):
+        for level in (0, 1, 2) if OTHER else (1, 2):
             result, _ = outcome(source, level)
             if result != plain:
-                different = "-O%d: %r\n    -O0: %r" % (level, result if result is None else (result[0], result[1][-200:]), (plain[0], plain[1][-200:]))
+                different = "-O%d: %r\n    it should: %r" % (level, result if result is None else (result[0], result[1][-200:]), (plain[0], plain[1][-200:]))
                 break
         if different:
             differing += 1
             print("DIFFERS %s\n    %s" % (source.name, different), flush=True)
         elif not OPTIONS.get("keep"):
             source.unlink()
-    print("%d programs from seed %d%s: %d refused by the compiler, %d stopped by the runtime, %d differing between levels" %
-          (count, first, " for " + TARGET if TARGET else "", refused, stopped, differing))
+    print("%d programs from seed %d%s: %d refused by the compiler, %d endless, %d stopped by the runtime, %d differing between levels" %
+          (count, first, " for " + TARGET if TARGET else "", refused, endless, stopped, differing))
     sys.exit(differing != 0)
 
 

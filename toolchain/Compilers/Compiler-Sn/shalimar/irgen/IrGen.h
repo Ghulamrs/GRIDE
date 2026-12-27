@@ -6,6 +6,7 @@
 
 #include "Ast.h"
 #include "Ir.h"
+#include "Keeping.h"
 #include "Source.h"
 #include "Target.h"
 
@@ -49,11 +50,14 @@ private:
     std::map<std::pair<std::string, const Type*>, int> named_;   // the slots of the function's variables, by name and type
     std::vector<Loop>            loops_;
     std::set<std::string>        initializerReaches_;
+    Keeping                      keeping_;
+    std::set<int>                owned_;                   // the slots whose arrays the function gives back
 
     // IrGen.cpp: functions, and the instructions' builders
     void nameFiles();
     void findInitializerReach(const Program& program);
     void begin(const std::string& name);
+    void clearOwned(IrBlock::size_type at);
     void function(const Function& function);
     void initializer(const Program& program);
 
@@ -68,6 +72,7 @@ private:
 
     int  constant(std::int64_t value) { return define(IrInst::Const, IrI32, value); }
     int  stack(IrInst::Need need) { return define(IrInst::Stack, IrI32, need); }
+    int  noArray() { return define(IrInst::Const, IrPtr); }
     int  real(double value);
     int  bytes(const std::string& text);
     int  loadLocal(IrKind kind, int slot) { return define(IrInst::LoadLocal, kind, slot); }
@@ -104,11 +109,11 @@ private:
     // IrGenStmt.cpp
     void statement(Stmt& node);
     void at(int line, const char* teller);
-    bool keepsRoom(const Type* row) const;
     int  reading(Expr& node);
     void replace(const Type* type, int base, int index, Expr& given);
     void fitting(const Expr& node, int given, int array);
     void spent(const Expr& node, int text, bool made = false);
+    void renew(const Symbol& symbol);
     void block(Block& body);
     void declare(Stmt& node);
     void assign(Stmt& node);

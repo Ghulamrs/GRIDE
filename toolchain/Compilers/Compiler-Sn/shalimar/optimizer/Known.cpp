@@ -17,7 +17,7 @@ const char* const kAnswers[] = {
 
 const char* const kQuiet[] = {
     "shm_print_int", "shm_print_real", "shm_print_char", "shm_print_array", "shm_print_places", "shm_line_end",
-    "shm_text_release", "shm_leave", "shm_globals_made"};
+    "shm_text_release", "shm_array_release", "shm_leave", "shm_globals_made"};
 
 }
 

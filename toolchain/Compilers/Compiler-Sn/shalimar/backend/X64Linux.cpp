@@ -127,7 +127,7 @@ private:
         switch (inst.op) {
         case IrInst::Stack:   // withStack has made a constant of it
         case IrInst::Const:
-            move("movl", "$" + decimal(inst.value), temp(inst.dst));
+            move(kind == IrPtr ? "movq" : "movl", "$" + decimal(inst.value), temp(inst.dst));
             break;
         case IrInst::FConst:
             reals_.push_back(inst.real);

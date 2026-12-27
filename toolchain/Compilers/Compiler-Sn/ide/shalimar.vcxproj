@@ -93,6 +93,7 @@
     <ClCompile Include="..\shalimar\irgen\IrGen.cpp" />
     <ClCompile Include="..\shalimar\irgen\IrGenExpr.cpp" />
     <ClCompile Include="..\shalimar\irgen\IrGenStmt.cpp" />
+    <ClCompile Include="..\shalimar\irgen\Keeping.cpp" />
     <ClCompile Include="..\shalimar\main.cpp" />
     <ClCompile Include="..\shalimar\optimizer\Calls.cpp" />
     <ClCompile Include="..\shalimar\optimizer\Expand.cpp" />
@@ -133,6 +134,7 @@
     <ClInclude Include="..\shalimar\interface\Foreign.h" />
     <ClInclude Include="..\shalimar\interface\Views.h" />
     <ClInclude Include="..\shalimar\irgen\IrGen.h" />
+    <ClInclude Include="..\shalimar\irgen\Keeping.h" />
     <ClInclude Include="..\shalimar\parser\Include.h" />
     <ClInclude Include="..\shalimar\parser\Parser.h" />
     <ClInclude Include="..\shalimar\parser\Token.h" />

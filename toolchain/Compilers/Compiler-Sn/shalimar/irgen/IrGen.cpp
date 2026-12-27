@@ -4,6 +4,8 @@
 // ISO C++14.
 #include "IrGen.h"
 
+#include <algorithm>
+
 namespace shalimar {
 
 IrType typeOf(const Type* type) {
@@ -34,6 +36,7 @@ void IrGen::run(Program& program, const Source& source, IrModule& module) {
 
     nameFiles();
     findInitializerReach(program);
+    keeping_.find(program, isHosted_);
     initializer(program);
     for (Function* each : program.functions)
         if (isHosted_ || !each->isPrelude) function(*each);
@@ -75,6 +78,7 @@ void IrGen::begin(const std::string& name) {
     slots_.clear();
     named_.clear();
     loops_.clear();
+    owned_.clear();
     resultSlot_ = -1;
     outBase_ = -1;
 }
@@ -124,6 +128,7 @@ void IrGen::function(const Function& function) {
     entering.push_back(bytes(proto.name));
     entering.push_back(stack(IrInst::Called));
     call("shm_enter_frame", IrNone, entering);
+    const IrBlock::size_type entered = fn_->blocks[block_].size();
 
     exit_ = newBlock();
     for (Stmt* each : function.body) statement(*each);
@@ -131,10 +136,24 @@ void IrGen::function(const Function& function) {
     emit(IrInst::Br, IrNone).target = exit_;
 
     enter(exit_);
+    for (int place : owned_) call("shm_array_release", IrNone, loadLocal(IrPtr, place));
     call("shm_leave", IrNone, constant(function.id));
     const int result = resultSlot_ >= 0 ? loadLocal(fn_->result, resultSlot_) : -1;
     IrInst& ret = emit(IrInst::Ret, fn_->result);
     if (result >= 0) ret.args.push_back(result);
+    clearOwned(entered);
+}
+
+// A function may return before it has made an array that it gives back.
+void IrGen::clearOwned(IrBlock::size_type at) {
+    if (owned_.empty()) return;
+    enter(0);
+    const IrBlock::size_type before = fn_->blocks[0].size();
+    line_ = source_->isPrelude ? 0 : source_->proto.line;
+    const int none = noArray();
+    for (int place : owned_) storeLocal(IrPtr, place, none);
+    IrBlock& entry = fn_->blocks[0];
+    std::rotate(entry.begin() + static_cast<std::ptrdiff_t>(at), entry.begin() + static_cast<std::ptrdiff_t>(before), entry.end());
 }
 
 // ---- builders ----

@@ -24,6 +24,92 @@ fun <> = main() {
   ? f(-1.25, 6)
 }
 """),
+    ("array_of_a_function", 16, "485009", """
+fun <int> = f(n: int) {
+  int v[100]
+  v[n % 100] : n
+  return v[n % 100] + v[0]
+}
+fun <> = main() {
+  int s : 0
+  for i < 1000000 { s : (s + f(i)) % 1000003 }
+  ? s
+}
+"""),
+    ("text_of_a_loop", 16, "1000000", """
+fun <> = main() {
+  int s : 0
+  for i < 1000000 {
+    char t[200] : "x"
+    s +: int(t[0]) % 7
+  }
+  ? s
+}
+"""),
+    ("lists_and_texts_made_by_assigning", 16, "1300000", """
+fun <> = main() {
+  int s : 0
+  for i < 100000 {
+    if i % 2 = 0 {
+      v : {1, 2, 3}
+      s +: v[0]
+    }
+    if i % 2 = 1 {
+      v : {1, 5, 6}
+      s +: v[0]
+    }
+    int m[2][3] : {{1, 2, 3}, {4, 5, 6}}
+    t : "ab" + "cd"
+    u : t
+    char page[2][9] : {"one", "two"}
+    s +: m[1][0] + t.row + page.row + 1
+  }
+  ? s
+}
+"""),
+    ("returned_before_it_was_made", 0, "7 9", """
+fun <int> = f(n: int) {
+  if n > 0 { return 7 }
+  int v[4]
+  for i < 4 {
+    if i = 2 { return 9 }
+    char w[9] : "abc"
+  }
+  return v[0]
+}
+fun <> = main() {
+  ? f(1) f(0)
+}
+"""),
+    ("rows_that_live_on", 0, "9 5 3 1 8 4 6", """
+int g[2][3]
+fun <> = into(t[][]: int, v[]: int) { t[0] : v }
+fun <> = through(t[][]: int, v[]: int, n: int) {
+  if n > 0 { through(t, v, n - 1) } else { into(t, v) }
+}
+fun <> = fill(t[][]: int) {
+  int v[3] : {9, 5, 3}
+  through(t, v, 3)
+  int w[3] : {1, 8, 4}
+  g[1] : w
+  int m[2][3] : {{0, 0, 0}, {6, 6, 6}}
+  t[1] : m[1]
+  row : {w, v}
+  row[0][0] : 1
+}
+fun <> = spoil() {
+  for i < 50 {
+    int a[3] : {-1, -1, -1}
+    b : {{-2, -2, -2}, {-3, -3, -3}}
+  }
+}
+fun <> = main() {
+  int t[2][3]
+  fill(t)
+  spoil()
+  ? t[0][0] t[0][1] t[0][2] g[1][0] g[1][1] g[1][2] t[1][2]
+}
+"""),
 ]
 
 

@@ -73,6 +73,7 @@ void IrGen::declare(Stmt& node) {
     const int rank = static_cast<int>(node.items.size());
     const int extents = slot(IrI64, rank);
     for (int i = 0; i < rank; ++i) storeLocal(IrI64, extents + i, widen(value(*node.items[i])));
+    renew(symbol);
     write(symbol, makeArray(scalarCode(node.type), rank, extents));
     if (symbol.isGlobal) call("shm_globals_made", IrNone, constant(symbol.slot + 1));
 
@@ -84,11 +85,13 @@ void IrGen::declare(Stmt& node) {
     spent(*node.value, initial);
 }
 
-// A row of text, or of rows of text, keeps the room its table was declared with: what is assigned is copied into it and cut
-// to fit, as into any text. A row of numbers is replaced by the array assigned, and so shared with it.
-// readall, which gives a row the whole of a line however long, replaces too.
-bool IrGen::keepsRoom(const Type* row) const {
-    return row->isArray() && row->scalar() == Type::charType() && !(source_ && source_->isPrelude);
+// A variable is to have a new array, which the function gives back when it returns unless something else may
+// hold it by then. One made here before, on an earlier turn or in a block beside this one, is given back now.
+void IrGen::renew(const Symbol& symbol) {
+    if (symbol.isGlobal || !source_ || keeping_.isKept(*source_, symbol)) return;
+    const int place = slotOf(symbol);
+    const bool isFirst = owned_.insert(place).second;
+    if (!isFirst || !loops_.empty()) call("shm_array_release", IrNone, loadLocal(IrPtr, place));
 }
 
 // A scalar is stored. An element is set. An array is filled from the value,
@@ -99,7 +102,7 @@ void IrGen::assign(Stmt& node) {
         Expr& target = *node.target;
         const int base = value(*target.left);
         const int index = value(*target.right);
-        if (!keepsRoom(target.type)) {
+        if (!keepsRoom(target.type, source_)) {
             replace(target.type, base, index, *node.value);
             return;
         }
@@ -113,13 +116,16 @@ void IrGen::assign(Stmt& node) {
     const Expr::Kind made = node.value->kind;
     if (!symbol.type->isArray() ||
         (node.creates && (made == Expr::ArrayLit || made == Expr::StrLit || made == Expr::Binary))) {
-        write(symbol, value(*node.value));
+        const int given = value(*node.value);
+        if (symbol.type->isArray()) renew(symbol);
+        write(symbol, given);
         return;
     }
     const int assigned = reading(*node.value);
     if (node.creates) {
         const int length = slot(IrI64);
         storeLocal(IrI64, length, widen(call("shm_array_dim", IrI32, assigned, constant(0))));
+        renew(symbol);
         write(symbol, makeArray(scalarCode(symbol.type), 1, length));
     }
     if (made == Expr::ArrayLit) fitting(*node.value, assigned, read(symbol));
@@ -135,7 +141,11 @@ void IrGen::replace(const Type* type, int base, int index, Expr& given) {
         const bool isTable = given.kind == Expr::ArrayLit && type->rank() > 1;
         const int before = isTable || given.isUnproven || !given.lengths.empty() ? element(type, base, index) : -1;
         fitting(given, assigned, before);
-        if (isTable) assigned = call("shm_array_like", IrPtr, before, assigned);
+        if (isTable) {
+            const int list = assigned;
+            assigned = call("shm_array_like", IrPtr, before, list);
+            spent(given, list);
+        }
     }
     call(setter(type), IrNone, base, index, assigned);
 }
@@ -182,7 +192,7 @@ void IrGen::compoundAssign(Stmt& node) {
         return;
     }
     spent(*node.value, change);
-    if (isElement && !keepsRoom(type)) {
+    if (isElement && !keepsRoom(type, source_)) {
         setElement(type, base, index, after);
         return;
     }

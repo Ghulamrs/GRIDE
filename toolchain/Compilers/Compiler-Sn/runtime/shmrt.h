@@ -110,6 +110,7 @@ char *shm_ref_char(ShmArray *array, int32_t index);
 ShmArray *shm_array_from_text(const char *bytes, int32_t length);
 ShmArray *shm_text_kept(int32_t which, const char *bytes, int32_t length);
 void shm_text_release(ShmArray *text);
+void shm_array_release(ShmArray *array);
 
 int32_t shm_array_dim(const ShmArray *array, int32_t axis);
 void shm_array_match(const ShmArray *array, const ShmArray *given);
