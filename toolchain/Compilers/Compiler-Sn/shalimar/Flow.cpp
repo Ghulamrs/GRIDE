@@ -105,6 +105,8 @@ Counts::Counts(const IrFunction& function) : assigned(function.temps.size(), 0),
             if (inst.dst >= 0) ++assigned[inst.dst];
         }
     }
+    for (std::vector<int>::size_type i = 0; i < function.holders.size() && static_cast<int>(i) < function.paramCount; ++i)
+        if (function.holders[i] >= 0) ++assigned[function.holders[i]];
 }
 
 std::vector<Loop> loopsOf(const IrFunction& function, const Graph& graph) {

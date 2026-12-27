@@ -110,10 +110,7 @@ private:
     }
 
     std::vector<Reached> linesReached() {
-        Counts counts(fn_);
-        for (int i = 0; i < fn_.paramCount && !fn_.holders.empty(); ++i)
-            if (fn_.holders[i] >= 0) ++counts.assigned[fn_.holders[i]];
-        once_ = counts.assigned;
+        once_ = Counts(fn_).assigned;
         for (const IrBlock& block : fn_.blocks)
             for (const IrInst& inst : block)
                 if (inst.op == IrInst::Const && once_[inst.dst] == 1) ints_[inst.dst] = inst.value;

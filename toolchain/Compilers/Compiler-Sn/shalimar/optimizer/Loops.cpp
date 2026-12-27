@@ -25,12 +25,7 @@ void redirect(IrBlock& block, int from, int to) {
     }
 }
 
-std::vector<int> assignments(const IrFunction& function) {
-    Counts counts(function);
-    for (int i = 0; i < function.paramCount && !function.holders.empty(); ++i)
-        if (function.holders[i] >= 0) ++counts.assigned[function.holders[i]];
-    return counts.assigned;
-}
+std::vector<int> assignments(const IrFunction& function) { return Counts(function).assigned; }
 
 int elementOf(const IrInst& inst) { return inst.kind == IrF64 ? 1 : inst.kind == IrPtr ? 3 : inst.scale == 1 ? 2 : 0; }
 

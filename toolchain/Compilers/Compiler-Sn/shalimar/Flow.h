@@ -28,6 +28,7 @@ struct Liveness {
     Liveness(const IrFunction& function, const Graph& graph);
 };
 
+// How often each temporary is assigned and read. One that holds a parameter is assigned as the function is entered.
 struct Counts {
     std::vector<int> assigned, read;
     explicit Counts(const IrFunction& function);

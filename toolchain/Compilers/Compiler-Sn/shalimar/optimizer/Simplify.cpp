@@ -55,8 +55,6 @@ private:
         const Counts counts(fn_);
         assigned_ = counts.assigned;
         read_ = counts.read;
-        for (int i = 0; i < fn_.paramCount && !fn_.holders.empty(); ++i)   // a parameter is assigned as the function begins
-            if (fn_.holders[i] >= 0) ++assigned_[fn_.holders[i]];
         readIn_.assign(fn_.temps.size(), -2);
         made_.assign(fn_.temps.size(), Made());
         for (std::vector<IrBlock>::size_type b = 0; b < fn_.blocks.size(); ++b) {
