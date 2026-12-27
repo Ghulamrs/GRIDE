@@ -1,0 +1,26 @@
+// queens.shm - backtracking with arrays: the ways to place queens
+int SCALE :: 13
+
+fun <int> = place(row: int, n: int, col[]: int, up[]: int, down[]: int) {
+  if row = n { return 1 }
+  int ways : 0
+  for c < n {
+    if col[c] = 0 & up[row + c] = 0 & down[row - c + n - 1] = 0 {
+      col[c] : 1
+      up[row + c] : 1
+      down[row - c + n - 1] : 1
+      ways +: place(row + 1, n, col, up, down)
+      col[c] : 0
+      up[row + c] : 0
+      down[row - c + n - 1] : 0
+    }
+  }
+  return ways
+}
+
+fun <> = main() {
+  int col[16]
+  int up[32]
+  int down[32]
+  ? "queens" place(0, SCALE, col, up, down)
+}

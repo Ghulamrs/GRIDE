@@ -1,0 +1,38 @@
+// scan.shm - characters scanned: words, vowels and a checksum
+int SCALE :: 200000
+
+fun <int> = isVowel(c: char) {
+  if c = 'a' | c = 'e' | c = 'i' | c = 'o' | c = 'u' { return 1 }
+  return 0
+}
+
+fun <int, int, int> = scan(s[]: char) {
+  int words : 0
+  int vowels : 0
+  int sum : 0
+  int inside : 0
+  int i : 0
+  while int(s[i]) != 0 {
+    char c : s[i]
+    if c = ' ' { inside : 0 }
+    else {
+      if inside = 0 { words +: 1 }
+      inside : 1
+      vowels +: isVowel(c)
+      if c >= 'a' & c <= 'z' { sum : (sum * 31 + int(c) - 96) % 65521 }
+    }
+    i +: 1
+  }
+  return (words, vowels, sum)
+}
+
+fun <> = main() {
+  char s[400] : "the quick brown fox jumps over the lazy dog while seven wizards quietly judge a boxing match and pack my box with five dozen liquor jugs"
+  int total : 0
+  for r < SCALE {
+    <w, v, h> : scan(s)
+    total : (total + w + v + h + r) % 1000003
+    s[r % 40] : char(97 + r % 26)
+  }
+  ? "scan" total
+}

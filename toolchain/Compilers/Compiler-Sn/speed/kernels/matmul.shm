@@ -1,0 +1,32 @@
+// matmul.shm - real matrices multiplied
+int SCALE :: 1200
+int N :: 60
+
+fun <> = multiply(a[][]: real, b[][]: real, c[][]: real) {
+  for i < N {
+    for j < N {
+      real s : 0.0
+      for k < N { s +: a[i][k] * b[k][j] }
+      c[i][j] : s
+    }
+  }
+}
+
+fun <> = main() {
+  real a[N][N]
+  real b[N][N]
+  real c[N][N]
+  for i < N {
+    for j < N {
+      a[i][j] : (i * 3 + j) % 7 + 0.5
+      b[i][j] : (i + j * 5) % 11 - 2.25
+    }
+  }
+  real trace : 0.0
+  for r < SCALE {
+    multiply(a, b, c)
+    for i < N { trace +: c[i][i] }
+    a[r % N][0] +: 1.0
+  }
+  ? "matmul" trace
+}

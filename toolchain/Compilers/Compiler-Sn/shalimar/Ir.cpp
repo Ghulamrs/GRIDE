@@ -12,7 +12,10 @@ namespace shalimar {
 namespace {
 
 const char* const kOps[] = {"const", "fconst", "bytes", "loadlocal", "storelocal", "addrlocal", "loadglobal",
-                            "storeglobal", "addrglobal", "loadmem", "storemem", "stack", "sext", "trunc", "call", "br", "condbr", "ret"};
+                            "storeglobal", "addrglobal", "loadmem", "storemem", "stack", "sext", "trunc", "call", "br", "condbr", "ret",
+                            "copy", "add", "sub", "mul", "div", "rem", "and", "or", "eq", "ne", "lt", "gt", "le", "ge", "below",
+                            "fadd", "fsub", "fmul", "fdiv", "fabs", "fsqrt", "fmax", "fmin", "toreal", "toint",
+                            "address", "symbol", "stackptr", "line", "stop"};
 const char* const kNeeds[] = {" called", " start", " given"};
 const char* const kKinds[] = {"", "i32", "i64", "f64", "ptr"};
 
@@ -49,7 +52,22 @@ std::string line(const IrInst& inst) {
         out += kNeeds[inst.value];
         break;
     case IrInst::Call:
+    case IrInst::Symbol:
         out += " " + inst.name;
+        break;
+    case IrInst::Line:
+        out += " " + decimal(inst.value >> 32) + ":" + decimal(inst.value & 0xffffffff);
+        break;
+    case IrInst::LoadMem:
+    case IrInst::StoreMem:
+    case IrInst::Address:
+        if (inst.scale) out += " *" + decimal(inst.scale);
+        if (inst.value) out += " +" + decimal(inst.value);
+        break;
+    case IrInst::Add:
+    case IrInst::Sub:
+    case IrInst::Mul:
+        if (inst.target >= 0) out += " or b" + decimal(inst.target);
         break;
     case IrInst::Br:
         out += " b" + decimal(inst.target);

@@ -9,14 +9,25 @@
 // here as well, since the build over Microsoft's CRT reads Microsoft's <stdio.h>.
 extern "C" int _gride_shortest_double(char *out, size_t size, double v);
 
+// What a program compiled with -O1 or -O2 reads and writes itself, where one compiled plainly calls shm_line,
+// shm_enter_frame and shm_leave: the file and the line it has reached; the calls in progress, in all and of each
+// function; and the lowest address a function may be entered at, which is 0 until the stack is known.
+extern "C" {
+extern int32_t shm_at[2];
+extern int32_t shm_depth;
+extern int32_t shm_calls[1024];
+extern size_t shm_stack_low;
+}
+
 namespace shm {
 
 class Position {
 public:
     static Position &shared();
 
-    void set(int32_t unit, int32_t line) { unit_ = unit; line_ = line; }
-    int32_t line() const { return line_; }
+    Position() { shm_at[0] = shm_at[1] = 0; }
+    void set(int32_t unit, int32_t line) { shm_at[0] = unit; shm_at[1] = line; }
+    int32_t line() const { return shm_at[1]; }
 
     void name(int32_t unit, const char *file);
 
@@ -28,8 +39,6 @@ private:
 
     static const int capacity = 64;
 
-    int32_t unit_ = 0;
-    int32_t line_ = 0;
     int32_t named_ = 0;
     const char *names_[capacity] = {};   // null pointers, one memset (Runtime.cpp's Depth says why not `= {0}`)
 };

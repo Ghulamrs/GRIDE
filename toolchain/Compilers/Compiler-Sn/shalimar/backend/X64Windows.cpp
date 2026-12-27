@@ -220,6 +220,8 @@ private:
             line("pop\trbp");
             line("ret");
             break;
+        default:   // what the optimizer writes goes to the emitters of optimized code
+            break;
         }
     }
 

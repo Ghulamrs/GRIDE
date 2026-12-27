@@ -262,6 +262,8 @@ private:
             line("ldp\tx29, x30, [sp], #16");
             line("ret");
             break;
+        default:   // what the optimizer writes goes to the emitters of optimized code
+            break;
         }
     }
 

@@ -1,0 +1,15 @@
+// loops.shm - nested counting loops of int arithmetic
+int SCALE :: 400
+
+fun <> = main() {
+  int sum : 0
+  for r < SCALE {
+    for i : 1 to 300 {
+      for j : 1 to 300 {
+        sum : (sum + i * j + r) % 1000003
+        if (i + j) % 7 = 0 { sum : sum + 3 }
+      }
+    }
+  }
+  ? "loops" sum
+}

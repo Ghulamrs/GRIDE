@@ -346,19 +346,18 @@ ShmArray *shm_text_from_char(int32_t c) {
     return reinterpret_cast<ShmArray *>(text);
 }
 
+// Byte by byte until the two differ or both end: a text ends at its zero, or where its array does.
 int32_t shm_text_compare(const ShmArray *a, const ShmArray *b) {
     const Array *left = reinterpret_cast<const Array *>(a);
     const Array *right = reinterpret_cast<const Array *>(b);
-    const int32_t na = textLength(left);
-    const int32_t nb = textLength(right);
-    const int32_t n = na < nb ? na : nb;
-    for (int32_t i = 0; i < n; ++i) {
-        const unsigned char x = left->chars()[i];
-        const unsigned char y = right->chars()[i];
+    const int32_t na = left && left->element == KindChar ? left->count : 0;
+    const int32_t nb = right && right->element == KindChar ? right->count : 0;
+    for (int32_t i = 0;; ++i) {
+        const unsigned char x = i < na ? left->chars()[i] : 0;
+        const unsigned char y = i < nb ? right->chars()[i] : 0;
         if (x != y) return x < y ? -1 : 1;
+        if (x == 0) return 0;
     }
-    if (na == nb) return 0;
-    return na < nb ? -1 : 1;
 }
 
 }

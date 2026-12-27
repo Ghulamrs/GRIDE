@@ -28,38 +28,40 @@ public:
         return instance;
     }
 
+    Depth() {
+        std::memset(shm_calls, 0, sizeof shm_calls);
+        shm_depth = 0;
+    }
+
     void enter(int32_t id, int32_t limit, const char *name) {
-        if (total_ >= overall) fail("Call stack too deep (limit 1024)");
+        if (shm_depth >= overall) fail("Call stack too deep (limit 1024)");
         if (id >= 0 && id < capacity) {
-            if (perFunction_[id] >= limit) {
+            if (shm_calls[id] >= limit) {
                 char message[128];
                 std::snprintf(message, sizeof message,
                               "Recursion too deep in '%s' (limit %d)", name,
                               static_cast<int>(limit));
                 fail(message);
             }
-            ++perFunction_[id];
+            ++shm_calls[id];
         }
-        ++total_;
+        ++shm_depth;
     }
 
     void leave(int32_t id) {
-        if (id >= 0 && id < capacity && perFunction_[id] > 0) --perFunction_[id];
-        if (total_ > 0) --total_;
+        if (id >= 0 && id < capacity && shm_calls[id] > 0) --shm_calls[id];
+        if (shm_depth > 0) --shm_depth;
     }
 
-    int32_t total() const { return total_; }
+    int32_t total() const { return shm_depth; }
 
 private:
     static const int overall = 1024;
 
     static const int capacity = 1024;
 
-    // Zeroed by the constructor itself - one memset: `= {}` is value-initialisation, which cpp11 writes as a memset of
-    // the member, where `= {0}` is a list it writes element by element (1024 stores). Not left to .bss being zero,
-    // which nothing in a --ram_model C6747 image does.
-    int32_t perFunction_[capacity] = {};
-    int32_t total_ = 0;
+    // The counts are shm_calls and shm_depth, which optimized programs keep themselves. Zeroed by the constructor,
+    // one memset: not left to .bss being zero, which nothing in a --ram_model C6747 image does.
 };
 
 #if defined(_WIN32)
@@ -103,6 +105,7 @@ public:
         char here;
         base_ = reinterpret_cast<size_t>(&here);
         room_ = stackRoom(static_cast<size_t>(expected));
+        shm_stack_low = room_ && base_ > room_ ? base_ - room_ + room_ / 32 : 0;
     }
 
     bool holds(int32_t frame) const {
@@ -156,6 +159,7 @@ void shm_enter_frame(int32_t id, int32_t limit, const char *name, int32_t need) 
 // The first thing a program does: 'room' is the bytes of stack a program of its target has as a rule, 'start' the frames of
 // the globals' initializer and of main, which are entered before anything can ask.
 void shm_stack_room(int32_t start, int32_t room) {
+    shm::Depth::shared();
     shm::Stack::shared().begin(room);
     if (!shm::Stack::shared().holds(start)) shm::fail("Stack too small for what main() holds");
 }

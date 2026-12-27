@@ -1,0 +1,57 @@
+// sort.shm - quicksort and insertion sort of ints
+int SCALE :: 48
+
+fun <> = quick(v[]: int, low: int, high: int) {
+  if low >= high { return }
+  int pivot : v[(low + high) / 2]
+  int i : low
+  int j : high
+  while i <= j {
+    while v[i] < pivot { i +: 1 }
+    while v[j] > pivot { j -: 1 }
+    if i <= j {
+      int t : v[i]
+      v[i] : v[j]
+      v[j] : t
+      i +: 1
+      j -: 1
+    }
+  }
+  quick(v, low, j)
+  quick(v, i, high)
+}
+
+fun <> = insertion(v[]: int, n: int) {
+  for i : 1 to n - 1 {
+    int x : v[i]
+    int j : i - 1
+    int going : 1
+    while going = 1 {
+      if j < 0 { going : 0 }
+      else if v[j] <= x { going : 0 }
+      else {
+        v[j + 1] : v[j]
+        j -: 1
+      }
+    }
+    v[j + 1] : x
+  }
+}
+
+fun <> = main() {
+  int v[40000]
+  int w[1500]
+  int seed : 12345
+  int check : 0
+  for r < SCALE {
+    for i < v.row {
+      seed : (seed * 1103 + 12345) % 1000003
+      v[i] : seed
+    }
+    quick(v, 0, v.row - 1)
+    for i < w.row { w[i] : v[(i * 7919) % v.row] }
+    insertion(w, w.row)
+    check : (check + v[r] + v[v.row - 1 - r] + w[w.row / 2]) % 1000003
+  }
+  ? "sort" check
+}

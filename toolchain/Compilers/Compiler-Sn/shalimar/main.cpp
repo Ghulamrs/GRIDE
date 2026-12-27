@@ -9,6 +9,8 @@
 #include "Include.h"
 #include "IrGen.h"
 #include "Libraries.h"
+#include "Lower.h"
+#include "Optimizer.h"
 #include "Prelude.h"
 #include "Parser.h"
 #include "Sema.h"
@@ -35,6 +37,7 @@ struct Options {
     bool        printBridge = false;
     bool        askedVersion = false;
     bool        askedHelp = false;
+    int         level = 0;   // of optimization
     BuildRequest::Result result = BuildRequest::Program;
 };
 
@@ -53,7 +56,9 @@ void usage(std::ostream& out) {
            "  --toolchain=<dir>  GRIDE's masm, link, asm6x, lnk6x and lib/<target>/, when not beside the compiler\n"
            "  --runtime=<path>   the runtime library for Linux or macOS, when not lib/shmrt-<target>.a beside the compiler\n"
            "  --version          print the compiler's version and stop\n"
-           "  -O0 -O1 -O2, -masm=masm, --no-search and -nologo are taken for GRIDE's sake, and change nothing\n";
+           "  -O0 -O1 -O2        how far the program is optimized: not at all, as far as makes it smaller too, or\n"
+           "                     for speed alone. With -g or --debug it is not: a debugger follows it as written\n"
+           "  -masm=masm, --no-search and -nologo are taken for GRIDE's sake, and change nothing\n";
 }
 
 // GRIDE knows its programs by a first line of this form.
@@ -62,10 +67,10 @@ int version() {
     return 0;
 }
 
-// What GRIDE's present compiler takes and this one has no choice in: it has one way to compile and one spelling
-// of MASM, looks for no files by itself, and prints no banner.
+// What GRIDE's present compiler takes and this one has no choice in: it has one spelling of MASM, looks for no
+// files by itself, and prints no banner.
 bool isMoot(const std::string& argument) {
-    for (const char* moot : {"-O0", "-O1", "-O2", "-masm=masm", "--no-search", "-nologo"})
+    for (const char* moot : {"-masm=masm", "--no-search", "-nologo"})
         if (argument == moot) return true;
     return false;
 }
@@ -88,6 +93,7 @@ bool parse(int argc, char** argv, Options& options) {
         else if (argument == "--debug") options.debugging.runtime = true;
         else if (argument == "--version") options.askedVersion = true;
         else if (argument == "--help") options.askedHelp = true;
+        else if (argument == "-O0" || argument == "-O1" || argument == "-O2") options.level = argument[2] - '0';
         else if (isMoot(argument)) continue;
         else if (argument == "--check") options.checkOnly = true;
         else if (argument == "--bridge") options.printBridge = true;
@@ -162,6 +168,13 @@ int main(int argc, char** argv) {
     IrModule module;
     IrGen(*target).run(program, source, module);
     module.folder = currentFolder();
+    // A program for a debugger is compiled as it is written, whatever level was asked for.
+    const bool isDebugged = options.debugging.information || options.debugging.runtime;
+    const bool isOptimized = options.level > 0 && !isDebugged && hasFastEmitter(*target);
+    if (isOptimized) {
+        module = withStack(module, target->stack);
+        optimize(module, *target, options.level);
+    }
     if (options.printIr) {
         std::cout << module.text();
         return 0;
@@ -172,5 +185,5 @@ int main(int argc, char** argv) {
     request.result = options.result;
     request.libraries = options.libraries;
     request.bridges = bridges;
-    return build(request, toolchain, emitAssembly(module, *target, options.debugging.information));
+    return build(request, toolchain, emitAssembly(module, *target, options.debugging.information, isOptimized));
 }

@@ -1,0 +1,30 @@
+// mandel.shm - real arithmetic in registers: points of the Mandelbrot set
+int SCALE :: 80
+
+fun <int> = escape(cx: real, cy: real) {
+  real x : 0.0
+  real y : 0.0
+  int n : 0
+  while n < 200 & x * x + y * y < 4.0 {
+    real t : x * x - y * y + cx
+    y : 2.0 * x * y + cy
+    x : t
+    n +: 1
+  }
+  return n
+}
+
+fun <> = main() {
+  int inside : 0
+  int steps : 0
+  for r < SCALE {
+    for i < 120 {
+      for j < 120 {
+        int n : escape(-2.0 + j * 0.025 + r * 0.001, -1.5 + i * 0.025)
+        steps +: n
+        if n = 200 { inside +: 1 }
+      }
+    }
+  }
+  ? "mandel" inside steps
+}

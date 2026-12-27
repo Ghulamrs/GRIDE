@@ -362,6 +362,8 @@ private:
             line("B\tB3");
             line("NOP\t5");
             break;
+        default:   // what the optimizer writes goes to the emitters of optimized code
+            break;
         }
     }
 

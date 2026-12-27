@@ -1,6 +1,6 @@
 # Shalimar - consolidated design document
 
-25 December 2026 - G. R. Akhtar
+27 December 2026 - G. R. Akhtar
 
 This one document describes Shalimar whole: the language, how it calls C and C++, and the NewShalimar compiler
 that implements it. It merges the language guide (`SHALIMAR_LANGUAGE.md`), the design of the C and C++ interface
@@ -64,7 +64,8 @@ compiles it for four targets, `x86_64-windows`, `x86_64-linux`, `arm64-darwin` (
 
 - **An unsafe call to C or C++ does not compile.** It is refused, not stopped when it runs.
 - **Only `int`, `real`, `char` and arrays of them cross** to C and C++.
-- **The language's checks live in the runtime,** so all targets behave alike.
+- **The language's checks live in the runtime,** so all targets behave alike. An optimized program makes a check in
+  place and calls the runtime only to be stopped by it: the message, the line and the status are the runtime's own.
 - **The front and the back share the IR alone.** A new target is a row in `Target.cpp`, a new file in `backend`, and its tools.
 - **A fault in GRIDE's tools is mended in GRIDE,** not worked round here.
 
@@ -85,7 +86,7 @@ compiles it for four targets, `x86_64-windows`, `x86_64-linux`, `arm64-darwin` (
 |---|---|
 | Language, Part I | In the compiler. The ten minor findings of its first review are not yet mended |
 | C and C++ interface, Part II | In the compiler; needs cpp11 2.14 or later |
-| Compiler, Part III | Stages 1 to 3 met; stage 4, the optimizer, not begun |
+| Compiler, Part III | Stages 1 to 4 met. The optimizer of stage 4 is there for x86_64-windows, x86_64-linux and tms6747; arm64-darwin compiles one way |
 
 ---
 
@@ -2408,7 +2409,19 @@ shalimar [options] <file> [library files]
 | `--toolchain=<dir>` | where GRIDE's tools and libraries are, when not beside the compiler |
 | `--runtime=<path>` | the runtime library for Linux or macOS, when not beside the compiler |
 | `--version`, `--help` | prints the version, or these options, and stops |
-| `-O0` `-O1` `-O2`, `-masm=masm`, `--no-search`, `-nologo` | taken because GRIDE gives them, and change nothing: there is one way to compile, one spelling for masm, no search and no banner |
+| `-O0` `-O1` `-O2` | how much the compiler does for speed: nothing, the default; registers and the runtime's work in place; and loops and small functions as well. See below |
+| `-masm=masm`, `--no-search`, `-nologo` | taken because GRIDE gives them, and change nothing: there is one spelling for masm, no search and no banner |
+
+**The levels.** A program prints the same at every level, and is stopped by the same message, with the same line
+and status, after the same output: the levels differ in time and size alone. At `-O0` every operation is a call into
+the runtime and every value lives in the frame. At `-O1` arithmetic, comparison, conversion and the reading and writing
+of elements are done in place, with their checks, and values are kept in registers; the program is both faster and
+smaller, so `-O1` is also the level for size. `-O2` adds what costs room: a small function is written into its caller,
+a loop tests after each turn, what a loop works out anew each turn without need is worked out once, and the check of a
+loop's own counter against the array it counts through is made once before the loop. One thing may be seen: a frame is
+smaller from `-O1` on, so a recursion that fills the stack at `-O0` may still have room. With `-g` or `--debug` the
+program is compiled at `-O0` whatever level is named, so that every variable is in the frame where the debugger reads
+it and every line can be stopped at. For `arm64-darwin` the level is taken and the program compiled one way.
 
 **A program built with `-g`** can be stopped at any line and its variables read by lldb on macOS, gdb on Linux, cdb,
 Visual Studio or GRIDE's gride-dbg on Windows, and GRIDE's sim6747 for the C6747. All but the last read variables as C
@@ -3168,7 +3181,7 @@ representation, in ISO C++14 as the rest of GRIDE's toolchain is.
 
 ## 30. Modules
 
-Each field of the work has a folder in `shalimar`: `parser`, `sema`, `irgen`, `interface` and `backend`. What they
+Each field of the work has a folder in `shalimar`: `parser`, `sema`, `irgen`, `interface`, `optimizer` and `backend`. What they
 share, and the files that start the program, stand in `shalimar` itself. The last column is the rule each part keeps
 to; one include path serves all, and `tests/layers.py` checks the rule against every `#include`.
 
@@ -3179,10 +3192,10 @@ to; one include path serves all, and `tests/layers.py` checks the rule against e
 | `parser` | Token, Lexer, Include, Parser: from the text to the tree | common, tree |
 | `interface` | Calling C and C++: Declarations, Bridge, Views, Foreign; [Part II](#part-ii-the-c-and-c-interface) | common, tree |
 | `sema` | Libraries: what a program takes from its library files. Library, Sema, SemaExpr, SemaStmt: the checks | common, tree, interface |
-| IR | Ir: the intermediate representation | common |
+| IR | Ir: the intermediate representation. Flow: where a function's blocks lead, which block is passed on every way to another, what is alive where, its loops | common |
 | `irgen` | IrGen, IrGenExpr, IrGenStmt: from the checked tree to the IR | common, IR, tree, sema, interface |
-| Optimizer | Stage 4: IR to IR. Not begun | IR |
-| `backend` | BackEnd, Lower: what the emitters share; one emitter for each target; Debug, Dwarf, CodeView: what `-g` tells a debugger | common, IR |
+| `optimizer` | Stage 4, IR to IR. Optimizer: the passes in order. Known: what the runtime's functions do. Calls, Expand, Promote, Simplify, Lines, Inline, Loops: the passes, [section 31](#the-optimizer) | common, IR |
+| `backend` | BackEnd, Lower: what the emitters share; one emitter for each target; Registers, X64Fast, Tms6747Fast: registers for an optimized function, and the emitters that use them; Debug, Dwarf, CodeView: what `-g` tells a debugger | common, IR |
 | Driver | main, Build, Prelude: the command line | all of them |
 
 No two files give one name to classes in their unnamed namespaces: GRIDE's cpp11 2.14 can let the linker merge the
@@ -3192,19 +3205,20 @@ runs it before it compiles.
 The IR is the one thing the front and the back share: nothing after `irgen`
 sees the syntax tree, and no emitter sees another. A new target is a row in
 `Target.cpp`, a new file in `backend`, and its tools in `Toolchain.cpp`; a
-switch that forgets it does not compile. The optimizer will read and write the
-IR alone.
+switch that forgets it does not compile. The optimizer reads and writes the
+IR alone; the one thing it asks of the target is how wide an address is.
 
 ## 31. The path of a program
 
 ```
-source -> tokenize -> Parser -> Sema -> IrGen -> [Optimizer] -> Lower -> emitter -> .asm / .s
+source -> tokenize -> Parser -> Sema -> IrGen -> Optimizer -> Lower -> emitter -> .asm / .s
           Token       Ast       Ast with      IrFunction                          then the platform's
                                 types and                                         assembler and linker,
                                 symbols                                           with the shm runtime
 ```
 
-The optimizer is stage 4 and not yet there; today the IR goes straight to `Lower`.
+At `-O0`, and with `-g` or `--debug`, the IR goes straight to `Lower` and to the emitter that works from the frame.
+At `-O1` and `-O2` the optimizer comes between, and the emitter is the one that works in registers.
 
 ### Tree, types, IR and back ends
 
@@ -3222,7 +3236,14 @@ address, the last as wide as the target makes it. Eighteen instructions: `const 
 storelocal addrlocal loadglobal storeglobal addrglobal loadmem storemem stack sext trunc call
 br condbr ret`. Arithmetic, comparison, conversion, arrays, text and printing
 are calls into the runtime, as in Six - that is where the language's checks
-live - so the IR has no arithmetic of its own; the optimizer will need some, and that comes before it. `stack` stands for the
+live - so the IR that `irgen` makes has no arithmetic of its own. The optimizer has thirty instructions more, which
+only it writes and only the emitters for registers read: `copy`; `add sub mul`, each with the block to go to when the
+result is no int; `div rem and or`; the comparisons `eq ne lt gt le ge`, and `below`, which compares without sign and
+so checks an index in one step; for reals `fadd fsub fmul fdiv fabs fsqrt fmax fmin toreal toint`; `address`, a base
+with an index and a constant; `symbol`, the address of something of the runtime's; `stackptr`; `line`, which tells the
+runtime the line reached; and `stop`, which ends a block that a call into the runtime never returns from. A `loadmem`
+or `storemem` says what it reaches - an array's header, an element, a word of the runtime's, or anything - so that a
+store to one does not make the optimizer forget what it knows of another. `stack` stands for the
 sizes that only the back end knows, of the frames called and of the whole stack: `Lower` makes a constant of each, so
 the IR is the same for every hosted target. Each instruction has the file and line of the statement it is made for, and
 each function and the module name their variables, with type and slot, for the debug information. `--ir` prints it.
@@ -3234,8 +3255,40 @@ convention: the GNU assembler's for x86_64-linux, clang's for arm64-darwin, MASM
 TI's for tms6747. With `-g` it also notes each change of line, in the assembler's own directive, and where it placed each
 function; the variables are then written after the code, as DWARF for Linux and macOS, as CodeView for GRIDE's masm, and
 for asm6x as its `.dwtag` lines. On Windows every function says how it is unwound, with `-g` or without.
-Every instruction works from the frame and back to it; the
-optimizer of stage 4 is what will keep values in registers.
+Every instruction works from the frame and back to it.
+
+For an optimized module `Registers` gives each temporary a register: two that are alive together get two, the ones
+most used get theirs first, one alive over a call gets a register the call keeps, and what is left without one has a
+place in the frame. `X64Fast` writes x86-64 for Windows and Linux, one emitter with two calling conventions and two
+spellings. `Tms6747Fast` writes for the C6747, on which a result may come cycles after its instruction and a branch
+takes effect five cycles after it is issued. It keeps the cycle at which each register has its value; an instruction
+is put in the earliest cycle, among those already written, where its operands are ready and nothing before it in the
+program is disturbed, so the cycles a load or a real multiplication waits for are filled with what follows; a branch is
+issued as early as its condition allows, beside another instruction where it can be; and what follows a conditional
+branch, in the cycles before the machine knows whether to go, is made conditional itself where the other way must not
+see it done. All its values are on side A of the machine. Both emitters unwind as the plain ones do.
+
+### The optimizer
+
+`optimize` in `Optimizer.cpp` runs the passes; each leaves a correct program, and `--ir` with a level prints what
+they made.
+
+| Pass | Level | Does |
+|---|---|---|
+| `Promote` | 1 | A variable whose address nobody takes leaves the frame for a temporary |
+| `Expand` | 1 | A call into the runtime becomes instructions: arithmetic and its check, comparison, conversion, an element and the check of its index, the count of calls in progress and the check of the stack. Where the runtime would stop the program, a block apart tells it the line and calls it with the same arguments, or with ones known to fail the same way, and the runtime stops the program in its own words |
+| `Simplify` | 1 | Copies followed, constants worked out, what was computed before on every way here taken from there, a test already made not made again, what nobody reads removed. A value made after a block may have been left is not known where it was left to |
+| `Lines` | 1 | The runtime is told the line only where something before the next line could stop the program or ask for it |
+| `Inline` | 2 | A function of the program that does not call itself, of at most 48 instructions, or 240 where it is called from one place, is written into its caller, as it stands after the passes before: its checks and its count of calls come with it |
+| `Loops` | 2 | A loop is turned to test after each turn, behind one test before the first. What gives the same answer each turn is worked out once, in a block reached only when the loop runs; so is a check that the first turn makes before anything of the program can be seen. A loop's counter that is proved to stay inside the array it counts through is not checked, and a 64-bit counter that fits an int is counted in one |
+
+Three things of the runtime are read and written in place, and are therefore data of its own with fixed names:
+`shm_at`, the file and line reached; `shm_depth` and `shm_calls`, the calls in progress, in all and of each function
+that calls itself; and `shm_stack_low`, the address below which the stack is full. `Calls` finds what each function
+owes them: one that neither calls itself nor is called under one that does counts nothing.
+
+What is never done: arithmetic on reals is never reordered or joined, a check is removed only where it is proved to
+pass, and nothing the program prints, reads or writes changes its order.
 
 ## 32. The language against Compiler-Six
 
@@ -3310,7 +3363,7 @@ Each stage ends with its exit test and a review before the next begins.
 | 1 | Common, parser, sema, driver (check only) | Every case draws Six's diagnostics and verdict |
 | 2 | Ir, IrGen, Lower, the x86_64-linux emitter, the runtime | Every accepted case prints its recorded output on Linux |
 | 3 | The x86_64-windows and tms6747 emitters; the build through GRIDE's toolchain; `include`; `--with` | The cases run on the C6747 in sim6747; on Windows they link and run. Met: see [section 35](#35-the-gate-and-the-last-results) |
-| 4 | Optimizer. Not begun | Every suite again at every level |
+| 4 | The optimizer, `Registers`, and the emitters for registers on x86_64 and the C6747 | Every suite again at every level; `-O0` writes what it wrote before, byte for byte; programs made by chance print the same at every level. Met: see [section 35](#35-the-gate-and-the-last-results) |
 
 ## 34. What the compiler leaves out
 
@@ -3336,6 +3389,9 @@ every case there.
 | `tests/sizes.py` | the lines and frame bytes of each case, against `tests/sizes.txt`; `--record` keeps new ones |
 | `tests/debug.py` | `-g`, by reading a program's variables under each debugger found; `--debug`, by GRIDE's conversation |
 | `tests/stack.py` | a program that is given less stack than usual stops with a message |
+| `tests/levels.py` | every case and example built and run at `-O0`, `-O1` and `-O2`, on this machine or with `--target=tms6747` in sim6747; a case that only fills the stack is counted apart where a higher level leaves it room |
+| `tests/chance.py` | programs made by chance - arithmetic at the edges of int, special reals, arrays, text, loops, calls - must print the same, or be stopped the same, at every level |
+| `speed/speed.py` | the time of twelve kernels at each level, against the same programs turned into C by `c2s` and compiled by `cl /O2`, `gcc -O2`, TI's `cl6x -O2` and GRIDE's `c90 -O2`; for the C6747 in cycles, sim6747's or, with `--ti`, those of TI's cycle-accurate simulator |
 
 `python tests/files.py <package folder>` builds a program where the user has files of the same name, and checks
 that each is left as it was, a `.map` among them, and that no tool says anything of a build that succeeds. It
@@ -3344,6 +3400,60 @@ the second's, and neither may touch a running build's files or a file that is no
 
 The gate does not run the tests of the C and C++ interface; `tests/interface.py` does, as in
 [section 29](#29-the-tests-of-the-interface).
+
+### Stage 4, 27 December 2026
+
+The checks of the optimizer, with the compiler built by Visual C++ on Windows and by g++ on Linux, and the
+runtime libraries built from `runtime` by GRIDE's cpp11:
+
+| Check | Where | Result |
+|---|---|---|
+| `-S` of every sound case and example, four targets, with `-g` and without, at `-O0`, against the compiler before the optimizer | Windows | 920 listings, 0 differ |
+| Every case and example at `-O0`, `-O1`, `-O2` (`tests/levels.py`) | Windows; Linux | 114 passed, 0 failed, and `stack_full` with room at the higher levels; the same on both |
+| The same for the C6747, in sim6747 | Windows; Linux | 109 passed, 0 failed, and `stack_full` as above; the same on both |
+| Programs made by chance (`tests/chance.py`), x86_64 | Windows; Linux | 200 programs in two runs, 0 differing; 200 programs, 0 differing |
+| Programs made by chance, the C6747 | Windows; Linux | 120 programs in two runs, 0 differing; 120 programs, 0 differing |
+| Every case, built and run (`tests/windows.py`) | Windows | 182 passed, 0 failed |
+| C and C++ interface, for Windows and the C6747 | Windows | 418 passed, 0 failed |
+| Debugging, stack, sizes, the user's files | Windows | 20, 4, 80 and all checks, 0 faults |
+| Options (`tests/driver.py`, with the levels checked as they now are), parts | Windows | 71 checks and 170 includes, 0 faults |
+
+About half of the programs made by chance are stopped by the runtime - an int too large, a division by nothing, an
+index outside its array - and must then be stopped at every level by the same message at the same line.
+
+**Speed.** Twelve kernels in `speed/kernels`, each also turned into C by `c2s` and compiled three ways: as `c2s`
+writes it, whose helpers check an int through a double; *checked*, with the same checks made in 64 bits, which is
+the fair yardstick; and *plain*, with no check, which no Shalimar program may be. The C has no check of an index,
+no count of calls, and keeps its arrays in one piece on the stack. The numbers are ratios of time, Shalimar at `-O2`
+over the other; below 1.00 Shalimar is the faster. The last line is the geometric mean.
+
+| Kernel | Windows: over `-O0` | over checked, `cl /O2` | over checked, c90 `-O2` | C6747, TI's simulator: over `-O1` | over checked, cl6x 7.4.4 `-O2` | over plain, cl6x 7.4.4 |
+|---|---|---|---|---|---|---|
+| arrays | 0.05 | 2.31 | 0.77 | 0.92 | 0.92 | 0.92 |
+| fib | 0.04 | 1.18 | 0.93 | 1.00 | 1.67 | 3.21 |
+| gauss | 0.02 | 1.40 | 1.00 | 0.74 | 2.90 | 3.13 |
+| loops | 0.11 | 1.11 | 0.46 | 1.00 | 0.20 | 0.50 |
+| mandel | 0.03 | 1.12 | 0.90 | 0.90 | 0.93 | 4.20 |
+| matmul | 0.02 | 1.41 | 0.92 | 0.54 | 2.85 | 3.43 |
+| prime | 0.05 | 1.00 | 0.72 | 0.89 | 0.95 | 1.01 |
+| queens | 0.05 | 1.26 | 1.11 | 0.78 | 3.75 | 4.20 |
+| scan | 0.02 | 1.13 | 0.47 | 0.80 | 0.56 | 1.60 |
+| sieve | 0.02 | 0.99 | 0.42 | 0.59 | 0.33 | 1.19 |
+| sort | 0.04 | 1.29 | 0.61 | 1.03 | 0.75 | 1.88 |
+| text | 0.19 | 2.44 | 1.61 | 0.98 | 4.01 | 4.70 |
+| all | 0.04 | 1.33 | 0.77 | 0.83 | 1.13 | 2.03 |
+
+On Windows a program at `-O2` takes a twenty-fifth of the time it took, and a third more than checked C from Visual
+C++. On Linux, on a machine that others were using, it takes 0.16 of the time at `-O0` and 1.58 of checked C from
+`gcc -O2`. For the C6747 the cycles are those of TI's cycle-accurate simulator for the whole program, from CCS 5.5;
+sim6747 counts 0.09 of the cycles of `-O0` at `-O2`. cl6x 8.2.2 gives 1.15 and 2.16 where 7.4.4 gives 1.13 and
+2.03. In lines of assembly the twelve kernels are 10022 at `-O0`, 5192 at `-O1` and 6195 at `-O2` for Windows, and
+23904, 8658 and 9968 for the C6747.
+
+What is left to gain is not in the passes above. `arrays` and `text` spend their time in the runtime, which makes
+every array and text in two pieces on the heap; `matmul`, `queens` and `gauss` pay for arrays of arrays, a row being
+reached through its own header each time; and on the C6747 a call counts itself in, and the emitter writes one
+instruction a cycle on one side of the machine, where TI's compiler fills both sides and overlaps the turns of a loop.
 
 The last runs, 26 December 2026, with GRIDE's cpp11 2.14:
 

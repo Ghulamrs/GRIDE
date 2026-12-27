@@ -9,6 +9,13 @@
 #include <string>
 #include <cstdlib>
 
+extern "C" {
+int32_t shm_at[2];
+int32_t shm_depth;
+int32_t shm_calls[1024];
+size_t shm_stack_low;
+}
+
 namespace shm {
 
 Position &Position::shared() {
@@ -28,7 +35,8 @@ const char *Position::nameOf(int32_t unit) const {
 }
 
 const char *Position::file() const {
-    if (unit_ > 0 && unit_ < capacity && names_[unit_]) return names_[unit_];
+    const int32_t unit = shm_at[0];
+    if (unit > 0 && unit < capacity && names_[unit]) return names_[unit];
     return "";
 }
 

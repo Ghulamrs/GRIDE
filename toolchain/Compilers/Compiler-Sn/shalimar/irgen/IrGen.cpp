@@ -147,6 +147,8 @@ int IrGen::temp(IrKind kind) {
 int IrGen::slot(IrKind kind, int count) {
     const int first = static_cast<int>(fn_->slots.size());
     fn_->slots.insert(fn_->slots.end(), count, kind);
+    fn_->spans.insert(fn_->spans.end(), count, 1);
+    fn_->spans[first] = count;
     return first;
 }
 

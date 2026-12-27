@@ -39,7 +39,7 @@
       <ExceptionHandling>Sync</ExceptionHandling>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\shalimar;$(ProjectDir)..\shalimar\parser;$(ProjectDir)..\shalimar\sema;$(ProjectDir)..\shalimar\irgen;$(ProjectDir)..\shalimar\interface;$(ProjectDir)..\shalimar\backend;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\shalimar;$(ProjectDir)..\shalimar\parser;$(ProjectDir)..\shalimar\sema;$(ProjectDir)..\shalimar\irgen;$(ProjectDir)..\shalimar\interface;$(ProjectDir)..\shalimar\backend;$(ProjectDir)..\shalimar\optimizer;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
@@ -79,9 +79,13 @@
     <ClCompile Include="..\shalimar\backend\CodeView.cpp" />
     <ClCompile Include="..\shalimar\backend\Dwarf.cpp" />
     <ClCompile Include="..\shalimar\backend\Lower.cpp" />
+    <ClCompile Include="..\shalimar\backend\Registers.cpp" />
     <ClCompile Include="..\shalimar\backend\Tms6747.cpp" />
+    <ClCompile Include="..\shalimar\backend\Tms6747Fast.cpp" />
+    <ClCompile Include="..\shalimar\backend\X64Fast.cpp" />
     <ClCompile Include="..\shalimar\backend\X64Linux.cpp" />
     <ClCompile Include="..\shalimar\backend\X64Windows.cpp" />
+    <ClCompile Include="..\shalimar\Flow.cpp" />
     <ClCompile Include="..\shalimar\interface\Bridge.cpp" />
     <ClCompile Include="..\shalimar\interface\Declarations.cpp" />
     <ClCompile Include="..\shalimar\interface\Foreign.cpp" />
@@ -90,6 +94,15 @@
     <ClCompile Include="..\shalimar\irgen\IrGenExpr.cpp" />
     <ClCompile Include="..\shalimar\irgen\IrGenStmt.cpp" />
     <ClCompile Include="..\shalimar\main.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Calls.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Expand.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Inline.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Known.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Lines.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Loops.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Optimizer.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Promote.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Simplify.cpp" />
     <ClCompile Include="..\shalimar\parser\Include.cpp" />
     <ClCompile Include="..\shalimar\parser\Lexer.cpp" />
     <ClCompile Include="..\shalimar\parser\Parser.cpp" />
@@ -132,6 +145,10 @@
     <ClInclude Include="..\runtime\Internal.h" />
     <ClInclude Include="..\runtime\ShalimarVersion.h" />
     <ClInclude Include="..\runtime\shmrt.h" />
+    <ClInclude Include="..\shalimar\backend\Registers.h" />
+    <ClInclude Include="..\shalimar\Flow.h" />
+    <ClInclude Include="..\shalimar\optimizer\Known.h" />
+    <ClInclude Include="..\shalimar\optimizer\Optimizer.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <!-- The Shalimar runtime beside shalimar.exe, as the post-build event built it, as MSBuild steps (nothing through

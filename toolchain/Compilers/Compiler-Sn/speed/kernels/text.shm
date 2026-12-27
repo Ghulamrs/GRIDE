@@ -1,0 +1,27 @@
+// text.shm - text built, joined and compared
+int SCALE :: 60000
+
+fun <int> = order(a[]: char, b[]: char) {
+  if a < b { return -1 }
+  if a > b { return 1 }
+  return 0
+}
+
+fun <> = main() {
+  char word[10][12] : {"pear", "apple", "quince", "fig", "banana", "cherry", "date", "elder", "grape", "kiwi"}
+  int score : 0
+  for r < SCALE {
+    for i < 10 {
+      for j < 10 { score +: order(word[i], word[j]) + 1 }
+    }
+    char line[200] : ""
+    for i < 10 {
+      line : line + word[(i + r) % 10] + ' '
+    }
+    int n : 0
+    while int(line[n]) != 0 { n +: 1 }
+    score : (score + n) % 1000003
+    if line = "pear apple quince fig banana cherry date elder grape kiwi " { score +: 1 }
+  }
+  ? "text" score
+}

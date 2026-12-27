@@ -1,0 +1,35 @@
+// arrays.shm - arrays passed, copied and changed through references
+int SCALE :: 30000
+
+fun <> = bump(&n: int, by: int) {
+  n +: by
+}
+
+fun <real> = mean(v[]: real) {
+  real s : 0.0
+  for i < v.row { s +: v[i] }
+  return s / v.row
+}
+
+fun <> = smooth(src[]: real, dst[]: real) {
+  dst[0] : src[0]
+  dst[src.row - 1] : src[src.row - 1]
+  for i : 1 to src.row - 2 { dst[i] : (src[i - 1] + src[i] + src[i + 1]) / 3.0 }
+}
+
+fun <> = main() {
+  real a[2000]
+  real b[2000]
+  int hits : 0
+  for i < a.row { a[i] : (i * 37) % 101 }
+  real total : 0.0
+  for r < SCALE {
+    smooth(a, b)
+    a : b
+    a[r % a.row] +: 50.0
+    total +: mean(a)
+    bump(hits, r % 3)
+    bump(hits, 1)
+  }
+  ? "arrays" hits total
+}

@@ -1,0 +1,32 @@
+// sieve.shm - the primes below a bound, in a char array
+int SCALE :: 240
+
+fun <int> = sieve(mark[]: char) {
+  int n : mark.row
+  for i < n { mark[i] : char(1) }
+  mark[0] : char(0)
+  mark[1] : char(0)
+  int i : 2
+  while i * i < n {
+    if int(mark[i]) = 1 {
+      int j : i * i
+      while j < n {
+        mark[j] : char(0)
+        j +: i
+      }
+    }
+    i +: 1
+  }
+  int count : 0
+  for k < n {
+    if int(mark[k]) = 1 { count +: 1 }
+  }
+  return count
+}
+
+fun <> = main() {
+  char mark[200000]
+  int total : 0
+  for r < SCALE { total +: sieve(mark) }
+  ? "sieve" total
+}
