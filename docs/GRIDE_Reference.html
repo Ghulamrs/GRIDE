@@ -33,7 +33,7 @@
 <ul>
   <li><a href="#c90">C90</a> - what c90 supports, its command line</li>
   <li><a href="#cpp11">C++11</a> - what cpp11 supports, its command line</li>
-  <li><a href="#shalimar">Shalimar</a> - the language</li>
+  <li><a href="#shalimar">Shalimar</a> - the language, its options, and calling C and C++</li>
   <li><a href="#masm-link">MASM / LINK</a> - the Windows assembler and linker, and the debug information they carry</li>
   <li><a href="#asm6x-lnk6x">ASM6x / LNK6x</a> - the C6747 target, its EABI and the build to a <code>.out</code></li>
   <li><a href="#rts6747">RTS6747</a> - programming the C6747: optimisation levels, cycles, <code>clock()</code>, the memory map, TI's extensions</li>
@@ -146,78 +146,1768 @@
 
 <section id="shalimar">
 <h1>Shalimar</h1>
-<p><code>shalimar</code> compiles Shalimar, a small numeric language. This chapter is the language's specification - the 3.0 language. Since 2026-12-26 the compiler is shalimar 2.0 (NewShalimar), which takes that language with the additions and changes of the next section; where a later section says otherwise, the next section holds.</p>
-<h2 id="shalimar-2">What shalimar 2.0 adds and changes</h2>
-<p>The compiler's own document, <code>SHALIMAR_DESIGN_DOCUMENT.md</code> (in the sources, <code>toolchain\Compilers\Compiler-Sn\docs</code>), has all of it with examples. In short:</p>
+<p><code>shalimar</code> compiles Shalimar, a small language for numbers, arrays and text. This chapter is its complete guide: every statement, operator, library function and message, with programs and what each printed. A file ends in <code>.shl</code> or <code>.shm</code>.</p>
+<h2 id="shalimar-in-gride">Shalimar in GRIDE</h2>
 <ul>
-<li><strong><code>=</code> only compares.</strong> A value is given with <code>:</code>. <code>y = 5</code> as a statement is refused: <code>Unexpected '=' use ':'</code>.</li>
-<li><strong>Characters</strong> in single quotes, <code>'a'</code>, and the escapes <code>\n \t \" \' \\</code> in characters and text. A character is joined to text with <code>+</code>.</li>
-<li><strong>Constants</strong>: <code>int N :: 256</code>. Nothing can change one.</li>
-<li><strong>Tables of text</strong>, <code>char day[7][10]</code>, and <strong>text of several lines</strong> between <code>"""</code> and a <code>"""</code> on a line of its own.</li>
-<li><strong>Files</strong>, a character or a whole text at a time; not on the C6747, where the calls answer -1.</li>
-<li><strong><code>include "file"</code></strong>, alone on its line, takes another Shalimar file into this one. The name is looked for from the folder of the file that includes it, and a file is taken once.</li>
-<li><strong>A program is the files given to the compiler</strong>: the first is the program, and from each of the others come the functions the program calls. GRIDE gives a project's Shalimar files in the project's order, so the file with <code>main()</code> is listed first. The compiler no longer looks through a folder's other files for a function.</li>
-<li>The same name may be declared in blocks side by side; a whole row may be left out of a list; every borrowable C function can be borrowed with <code>uses</code>.</li>
-<li><strong>Messages</strong> name the file, the line and the column, <code>prog.shl:6:3: error: ...</code>, and show the line with a caret under the place. <code>Error: line 6: ...</code>, as in section 13, is now what a running program says when it stops.</li>
-<li>Three programs print otherwise than before, without a word from the compiler: <code>n -: 0.5</code> for an int <code>n</code> is worked out in real and then cut (6 becomes 5); <code>for t : 0.0 to 0.3 step 0.05</code> counts seven times, 0.3 included; <code>a[tick()] +: 1</code> works its index out once.</li>
-<li><code>-O0</code>, <code>-O1</code>, <code>-O2</code> and <code>--no-search</code> are taken and change nothing.</li>
+<li><strong>A program is the files of its project.</strong> The first is the program, with <code>main()</code>; from each of the others come the functions the program calls. GRIDE gives them in the project's order, so list the file with <code>main()</code> first. A file can also take another in with <a href="#shm-include"><code>include</code></a>.</li>
+<li><strong>Messages</strong> name the file, the line and the column, and show the line with a caret under the place. A running program that is stopped says <code>Error: line 6: ...</code></li>
+<li><strong>C and C++.</strong> A project may hold <code>.c</code> and <code>.cpp</code> files that the Shalimar program <a href="#shalimar-calls-c">calls</a>. Each is compiled by <code>c90</code> or <code>cpp11</code>, whatever compiler the project names, and all is linked together, for Windows and for the C6747 alike. The plan notes <code>the Shalimar program calls mean, spread: the bridges are assembled and linked with it</code>. This needs a project: a file opened on its own that calls C or C++ is not built, and the build says so. The cpp11 beside shalimar must be 2.14 or later, which <code>compatibility.json</code> holds them to.</li>
 </ul>
-<h3 id="shalimar-calls-c">Calling C and C++</h3>
-<p>A function written in C90 or C++11 is declared with <code>uses</code> and its heading, and then called as any other:</p>
+<h3 id="shalimar-options">Options and levels</h3>
+<p>Project &gt; Compiler Options, the Shalimar page. The same words work on a command line, <code>shalimar [options] &lt;file&gt; [library files]</code>.</p>
+<table>
+  <tr><th>Option</th><th>Does</th></tr>
+  <tr><td><code>-O0</code></td><td>Nothing for speed. The default, and what <code>-g</code> and <code>--debug</code> always use</td></tr>
+  <tr><td><code>-O1</code></td><td>Arithmetic, comparison and array elements are done in place, with their checks, and values are kept in registers. Much faster than <code>-O0</code> and smaller too: the level for size</td></tr>
+  <tr><td><code>-O2</code></td><td>Also writes small functions into their callers and improves loops: the level for speed, and somewhat larger</td></tr>
+  <tr><td><code>-g</code></td><td>Lines, functions and variables for the debugger. On in Debug</td></tr>
+  <tr><td><code>--debug</code></td><td>The runtime that can stop at a line by itself. On in Debug; for the C6747 GRIDE links the Debug runtime instead</td></tr>
+  <tr><td><code>--target=&lt;name&gt;</code></td><td><code>x86_64-windows</code>, <code>x86_64-linux</code>, <code>arm64-darwin</code> or <code>tms6747</code>; GRIDE gives the project's</td></tr>
+  <tr><td><code>-o &lt;path&gt;</code>, <code>-S</code>, <code>-c</code></td><td>The file to write; stop at the assembly; stop at the object file</td></tr>
+  <tr><td><code>--check</code></td><td>Check the program, its calls to C and C++ too, and stop</td></tr>
+  <tr><td><code>--with=&lt;path&gt;</code></td><td>Compile and add a C or C++ source, or add an object file or library</td></tr>
+  <tr><td><code>--version</code>, <code>--help</code></td><td>The version; all the options</td></tr>
+</table>
+<p>A program prints the same at every level, and is stopped by the same message at the same line: only time and size differ. One thing may be seen: a call takes less of the stack from <code>-O1</code> on, so a recursion that fills the stack at <code>-O0</code> may still have room.</p>
+<p><strong>Memory.</strong> An array or text made in a function is given back when the function returns, and one made in a loop when the loop makes it again, at every level.</p>
+<h3 id="shalimar-c6747">The C6747</h3>
+<p>What is different on the C6747:</p>
+<ul>
+<li><strong>There are no files.</strong> Calls to <code>open</code>, <code>create</code>, <code>read</code>, <code>write</code>, <code>close</code>, <code>writeall</code>, <code>readall</code>, <code>rename</code> and <code>remove</code> generate no code. Where the answer of one is used, it is -1. What you pass to it is not worked out, and <code>readall</code> leaves the table as it was. The compiler warns you once.</li>
+<li><strong>Five functions are missing</strong>, and calling one is an error: <code>system</code>, <code>fegetround</code>, <code>fesetround</code>, <code>fetestexcept</code> and <code>feclearexcept</code>.</li>
+</ul>
+<p>Everything else works the same.</p>
+<h2 id="shalimar-contents">The language</h2>
+<p><a href="#shm-1-a-first-program">A first program</a> &middot;
+<a href="#shm-2-how-a-program-is-written">How a program is written</a> &middot;
+<a href="#shm-3-values-and-types">Values and types</a> &middot;
+<a href="#shm-4-variables-and-constants">Variables and constants</a> &middot;
+<a href="#shm-5-operators">Operators</a> &middot;
+<a href="#shm-6-printing">Printing</a> &middot;
+<a href="#shm-7-decisions-and-loops">Decisions and loops</a> &middot;
+<a href="#shm-8-functions">Functions</a> &middot;
+<a href="#shm-9-arrays">Arrays</a> &middot;
+<a href="#shm-10-text">Text</a> &middot;
+<a href="#shm-11-files">Files</a> &middot;
+<a href="#shm-12-several-source-files">Several source files</a> &middot;
+<a href="#shm-13-the-library">The library</a> &middot;
+<a href="#shm-16-traps-for-the-unwary">Traps for the unwary</a> &middot;
+<a href="#shm-17-messages">Messages</a> &middot;
+<a href="#shm-18-limits-and-what-is-not-there">Limits, and what is not there</a> &middot;
+<a href="#shm-19-whole-programs">Whole programs</a> &middot;
+<a href="#shm-20-grammar">Grammar</a> &middot;
+<a href="#shm-calling-c-and-c-the-declaration">Calling C and C++: the declaration</a> &middot;
+<a href="#shm-calling-c-and-c-what-crosses-and-as-what">Calling C and C++: what crosses, and as what</a> &middot;
+<a href="#shm-calling-c-and-c-what-is-refused">Calling C and C++: what is refused</a> &middot;
+<a href="#shm-calling-c-and-c-what-is-left-out">Calling C and C++: what is left out</a> &middot;
+<a href="#shm-what-is-new-since-the-30-language">What is new since the 3.0 language</a></p>
+<h2 id="shm-1-a-first-program">A first program</h2>
+<pre><code>fun &lt;&gt; = main() {
+  ? "Hello, world"
+}</code></pre>
+<p>Prints:</p>
+<pre><code>Hello, world</code></pre>
+<ul>
+<li><code>fun</code> begins a function. Every program has one called <code>main</code>, and it runs first.</li>
+<li><code>&lt;&gt;</code> lists what the function gives back. <code>main</code> gives back nothing.</li>
+<li><code>( )</code> lists what it is given. <code>main</code> is given nothing.</li>
+<li><code>?</code> prints, and ends the line.</li>
+</ul>
+<p>Save it as <code>hello.shm</code>, then compile and run it on Windows:</p>
+<pre><code>shalimar.exe hello.shm</code></pre>
+<pre><code>hello.exe</code></pre>
+<p><code>masm.exe</code>, <code>link.exe</code> and the <code>lib</code> folder must stand beside <code>shalimar.exe</code>.</p>
+<p>A slightly larger one, showing most of the language's look:</p>
+<pre><code>uses sqrt
+
+int COUNT :: 5
+
+fun &lt;real, real&gt; = statistics(v[]: real) {
+  real sum : 0.0
+  for i &lt; v.row {
+    sum +: v[i]
+  }
+  real mean : sum / v.row
+
+  real spread : 0.0
+  for i &lt; v.row {
+    spread +: (v[i] - mean) ^ 2
+  }
+  return (mean, sqrt(spread / v.row))
+}
+
+fun &lt;&gt; = main() {
+  real marks[COUNT] : {62.0, 71.5, 80.0, 55.5, 91.0}
+  &lt;mean, deviation&gt; : statistics(marks)
+  ? "mean" mean
+  ? "deviation" deviation
+}</code></pre>
+<p>Prints:</p>
+<pre><code>mean 72.0000000
+deviation 12.6293309</code></pre>
+<h2 id="shm-2-how-a-program-is-written">How a program is written</h2>
+<h3 id="shm-layout">Layout</h3>
+<p>Spaces, blank lines and indentation are yours to use as you like. There are no semicolons: the compiler can see where a statement ends. Only three things care about lines:</p>
+<ul>
+<li><code>?</code> and <code>??</code> must be the <strong>first thing on their line</strong>, and what they print must be on that line.</li>
+<li>What <code>return</code> gives back must start on the same line as <code>return</code>.</li>
+<li><code>include "file"</code> has a line to itself.</li>
+</ul>
+<p>Two short statements may share a line:</p>
+<pre><code>fun &lt;&gt; = main() {
+  a : 1  b : 2
+  ? a b
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1 2</code></pre>
+<p>At the outer level a program holds only functions, global variables and constants, <code>uses</code> lines and <code>include</code> lines. Functions may come in any order.</p>
+<h3 id="shm-comments">Comments</h3>
+<p><code>//</code> starts a comment, which runs to the end of the line. There is no <code>/* ... */</code>.</p>
+<pre><code>// A whole line.
+int n : 5     // Or the rest of one.</code></pre>
+<p>Inside text, <code>//</code> is just two characters: <code>"http://"</code>.</p>
+<h3 id="shm-names">Names</h3>
+<p>A name starts with a letter or <code>_</code>, and goes on with letters, digits and <code>_</code>. Capitals matter: <code>total</code> and <code>Total</code> are two names. Letters are the plain English ones only, so that two letters that look alike can never be different names.</p>
+<p>These fourteen words belong to the language and cannot be names, in capitals or not:</p>
+<pre><code>if  else  while  for  to  step  break  continue
+fun  return  uses  int  real  char</code></pre>
+<p>Five more words mean something in one place only, and are ordinary names everywhere else: <code>row</code>, <code>col</code> and <code>dim</code> after a dot, <code>prec</code> in a print line, and <code>include</code> at the start of a line. <code>pi</code> and <code>e</code> are <a href="#shm-pi-and-e">constants you may replace</a>.</p>
+<h2 id="shm-3-values-and-types">Values and types</h2>
+<p>Shalimar has three types:</p>
+<table>
+  <tr><th>Type</th><th>Size</th><th>Holds</th><th>Written</th></tr>
+  <tr><td><code>int</code></td><td>4 bytes</td><td>whole numbers, -2147483648 to 2147483647</td><td><code>42</code></td></tr>
+  <tr><td><code>real</code></td><td>8 bytes, IEEE 754 double</td><td>about 15 to 16 digits, up to about 1.8e308</td><td><code>4.2</code>, <code>42.</code>, <code>1.5e-3</code></td></tr>
+  <tr><td><code>char</code></td><td>1 byte</td><td>one character, code 0 to 255</td><td><code>'A'</code></td></tr>
+</table>
+<p>Any of them can be made into an <a href="#shm-9-arrays">array</a>. An array of <code>char</code> is <a href="#shm-10-text">text</a>. There is no separate true-or-false type: 0 is false, and anything else is true.</p>
+<p><strong>A number with a point or an <code>e</code> in it is a <code>real</code>; any other is an <code>int</code>.</strong> So <code>7</code> and <code>7.</code> are different, and it matters most in division:</p>
+<pre><code>fun &lt;&gt; = main() {
+  ? 7 / 2
+  ? 7. / 2.
+  ? 7 / 2.
+}</code></pre>
+<p>Prints:</p>
+<pre><code>3
+3.5000000
+3.5000000</code></pre>
+<h3 id="shm-going-from-one-type-to-another">Going from one type to another</h3>
+<ul>
+<li><strong><code>int</code> to <code>real</code></strong> happens by itself, wherever a <code>real</code> is wanted.</li>
+<li><strong><code>real</code> to <code>int</code></strong> also happens by itself when the target is an <code>int</code>. The fraction is dropped, without a word.</li>
+<li><strong><code>char</code></strong> converts only when you ask.</li>
+</ul>
+<p>Ask with the type's own name:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int k : 2.7
+  ? k int(-2.7) real(3)
+  ? int('A') char(66) char(int('A') + 2)
+}</code></pre>
+<p>Prints:</p>
+<pre><code>2 -2 3.0000000
+65 B C</code></pre>
+<p><code>int( )</code> drops the fraction, towards zero. To round instead, use <a href="#shm-rounding"><code>round</code></a>. <code>trunc</code> also drops the fraction, but stays <code>real</code>, so it has no upper limit:</p>
+<pre><code>uses trunc
+
+fun &lt;&gt; = main() {
+  ? trunc(3000000000.7)
+  ? int(3000000000.7)
+}</code></pre>
+<p>Prints, and stops:</p>
+<pre><code>3000000000.0000000
+Error: line 5: Cannot convert 3000000000.7 to int</code></pre>
+<p>The lowest <code>int</code> cannot be written as one number, since <code>2147483648</code> is read before its minus sign and is too big. Write <code>-2147483647 - 1</code>.</p>
+<p>A value that does not fit stops the program, rather than turning into a wrong one:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int n : 2147483647
+  ? "before"
+  ? n + 1
+}</code></pre>
+<p>Prints, and stops:</p>
+<pre><code>before
+Error: line 4: int overflow in '+' - use real</code></pre>
+<p>A <code>real</code> never stops the program: it follows the IEEE rules, giving <code>inf</code> or <code>nan</code>.</p>
+<pre><code>fun &lt;&gt; = main() {
+  real zero : 0.0
+  ? 1.0 / zero zero / zero
+  ? 0.1 + 0.2 = 0.3
+}</code></pre>
+<p>Prints:</p>
+<pre><code>inf nan
+0</code></pre>
+<p>The last line prints 0, for false. Reals are rounded, so compare them within a tolerance: <code>abs(x - 0.3) &lt; 1e-9</code>.</p>
+<h3 id="shm-characters">Characters</h3>
+<p>A character stands between single quotes. These five need a backslash, in characters and in text:</p>
+<table>
+  <tr><th>Written</th><th>Means</th></tr>
+  <tr><td><code>\n</code></td><td>a new line</td></tr>
+  <tr><td><code>\t</code></td><td>a tab</td></tr>
+  <tr><td><code>\"</code></td><td><code>"</code></td></tr>
+  <tr><td><code>\'</code></td><td><code>'</code></td></tr>
+  <tr><td><code>\\</code></td><td><code>\</code></td></tr>
+</table>
+<p>Any other character can be made from its code: <code>char(0)</code>, <code>char(27)</code>.</p>
+<h2 id="shm-4-variables-and-constants">Variables and constants</h2>
+<h3 id="shm-declaring">Declaring</h3>
+<pre><code>fun &lt;&gt; = main() {
+  int count
+  int limit : 10
+  real rate : 0.5
+  char mark : '*'
+  char name[20] : "Akhtar"
+  real grid[2][3]
+  ? count limit rate mark name
+  ? grid
+}</code></pre>
+<p>Prints:</p>
+<pre><code>0 10 0.5000000 * Akhtar
+0.000000  0.000000  0.000000
+0.000000  0.000000  0.000000</code></pre>
+<p>A variable declared without a value starts at zero, and text starts empty. Declared inside a loop, it starts again on every turn. A declaration may stand anywhere a statement may.</p>
+<h3 id="shm-assigning">Assigning</h3>
+<p><code>:</code> puts a value into a variable. <code>=</code> never does; it <a href="#shm-5-operators">compares</a>.</p>
+<pre><code>fun &lt;&gt; = main() {
+  int n : 5
+  n : n * 2
+  n +: 3
+  n -: 1
+  ? n
+}</code></pre>
+<p>Prints:</p>
+<pre><code>12</code></pre>
+<table>
+  <tr><th>Written</th><th>Means</th></tr>
+  <tr><td><code>n : 5</code></td><td>n becomes 5</td></tr>
+  <tr><td><code>n +: 3</code></td><td>the same as <code>n : n + 3</code></td></tr>
+  <tr><td><code>n -: 1</code></td><td>the same as <code>n : n - 1</code></td></tr>
+</table>
+<p>An int may be given a real: <code>n -: 0.5</code> works out <code>n - 0.5</code> in real, and n keeps the whole part, so that 6 becomes 5. The compiler warns of it, unless what is given is a whole number such as <code>2.0</code>.</p>
+<p>With an element, as in <code>v[next()] +: 1</code>, the index is worked out once: the element that is read is the one that is written. <code>+:</code> and <code>-:</code> are for numbers, and <code>+:</code> for text; a <code>char</code> takes neither.</p>
+<p><strong>A new name may simply be assigned.</strong> It is created there, and takes its type from the value:</p>
+<pre><code>fun &lt;&gt; = main() {
+  x : 3
+  y : 2.5
+  word : "ready"
+  row : {1, 2, 3}
+  ? x y word
+  ? row
+}</code></pre>
+<p>Prints:</p>
+<pre><code>3 2.5000000 ready
+1  2  3</code></pre>
+<p>After that its type is fixed. <code>x : 2.9</code> here would put 2 in <code>x</code>.</p>
+<h3 id="shm-constants">Constants</h3>
+<p><code>::</code> makes a constant: a single value that nothing can change.</p>
+<pre><code>int SIZE :: 4
+real RATE :: 0.25
+
+fun &lt;&gt; = main() {
+  int squares[SIZE]
+  for i &lt; SIZE {
+    squares[i] : i * i
+  }
+  ? squares
+  ? SIZE * RATE
+}</code></pre>
+<p>Prints:</p>
+<pre><code>0  1  4  9
+1.0000000</code></pre>
+<pre><code>int SIZE :: 4
+
+fun &lt;&gt; = main() {
+  SIZE : 5
+}</code></pre>
+<p>The compiler says:</p>
+<pre><code>constant_changed.shm:4:3: error: 'SIZE' is a constant and cannot be assigned
+      SIZE : 5
+      ^</code></pre>
+<p>A constant is one value, never an array. It can be global or inside a function.</p>
+<h3 id="shm-where-a-name-can-be-seen">Where a name can be seen</h3>
+<ul>
+<li>A name lives from its line to the end of the <strong>block</strong> (<code>{ ... }</code>) it was made in.</li>
+<li>Two blocks <strong>side by side</strong> may each have their own variable of the same name.</li>
+<li>A block <strong>inside</strong> another may not declare a name the outer one already has.</li>
+<li>A loop's counter belongs to the loop alone.</li>
+</ul>
+<pre><code>fun &lt;&gt; = main() {
+  int n : 4
+  if n &gt; 0 {
+    int t : 10
+    ? "first" t
+  }
+  if n &gt; 1 {
+    real t : 2.5
+    ? "second" t
+  }
+}</code></pre>
+<p>Prints:</p>
+<pre><code>first 10
+second 2.5000000</code></pre>
+<h3 id="shm-globals">Globals</h3>
+<p>A variable declared outside every function is global: all functions below that line can use it.</p>
+<pre><code>int total : 0
+
+fun &lt;&gt; = add(n: int) {
+  total +: n
+}
+
+fun &lt;&gt; = main() {
+  add(5)
+  add(7)
+  ? total
+}</code></pre>
+<p>Prints:</p>
+<pre><code>12</code></pre>
+<p>A global's first value may be worked out, even by calling a function:</p>
+<pre><code>fun &lt;int&gt; = size() {
+  return 3
+}
+
+int N : size() * 2
+
+fun &lt;&gt; = main() {
+  ? N
+}</code></pre>
+<p>Prints:</p>
+<pre><code>6</code></pre>
+<p>Globals are made in the order they are written, before <code>main</code> begins. So a first value cannot use a global from further down.</p>
+<p>A local variable may take a global's name. It hides the global in that function, and the compiler warns you.</p>
+<h3 id="shm-pi-and-e">pi and e</h3>
+<p><code>pi</code> and <code>e</code> are ready to use. They cannot be assigned, but a program that wants the name for itself may declare it.</p>
+<pre><code>fun &lt;&gt; = main() {
+  ? pi e
+  real e : 0.001
+  ? e
+}</code></pre>
+<p>Prints:</p>
+<pre><code>3.1415927 2.7182818
+0.0010000</code></pre>
+<h2 id="shm-5-operators">Operators</h2>
+<p>From the ones that bind loosest to the ones that bind tightest:</p>
+<table>
+  <tr><th>Operators</th><th>Mean</th></tr>
+  <tr><td><code>|</code></td><td>or</td></tr>
+  <tr><td><code>&amp;</code></td><td>and</td></tr>
+  <tr><td><code>=</code> <code>!=</code> <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>equal, not equal, less, greater, less or equal, greater or equal</td></tr>
+  <tr><td><code>+</code> <code>-</code></td><td>add, subtract</td></tr>
+  <tr><td><code>*</code> <code>/</code> <code>%</code></td><td>multiply, divide, remainder</td></tr>
+  <tr><td><code>^</code></td><td>power</td></tr>
+  <tr><td><code>-x</code>, <code>a[i]</code>, <code>a.row</code>, <code>f(x)</code>, <code>( )</code></td><td>minus sign, element, size, call, grouping</td></tr>
+</table>
+<pre><code>fun &lt;&gt; = main() {
+  ? 2 + 3 * 4
+  ? (2 + 3) * 4
+  ? 17 % 5
+  ? -17 % 5
+  ? 7.5 % 2.0
+  ? 2 ^ 10
+  ? 2 ^ 3 ^ 2
+}</code></pre>
+<p>Prints:</p>
+<pre><code>14
+20
+2
+-2
+1.5000000
+1024
+512</code></pre>
+<ul>
+<li><strong>Two <code>int</code>s give an <code>int</code>.</strong> If either is a <code>real</code>, the answer is a <code>real</code>.</li>
+<li><strong><code>%</code></strong> takes its sign from the left side, and works on reals too.</li>
+<li><strong><code>^</code></strong> groups from the right: <code>2 ^ 3 ^ 2</code> is <code>2 ^ 9</code>. Two <code>int</code>s need a power of 0 or more, so write <code>2. ^ -2</code>.</li>
+<li><strong>A comparison</strong> gives 1 for true and 0 for false, as an <code>int</code>.</li>
+<li><strong><code>&amp;</code> and <code>|</code></strong> work on true and false, not on bits, and always work out <strong>both</strong> sides. So this is not safe when <code>i</code> may be past the end: <code>if i &lt; v.row &amp; v[i] &gt; 0</code>. Put one <code>if</code> inside the other instead.</li>
+<li><strong>There is no "not".</strong> Compare with 0: <code>if done = 0</code>.</li>
+</ul>
+<pre><code>fun &lt;&gt; = main() {
+  int age : 30
+  ? age &gt; 18 &amp; age &lt; 65
+  ? age &lt; 18 | age &gt; 65
+  ? 6 &amp; 3
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1
+0
+1</code></pre>
+<p><strong>A minus sign binds tighter than <code>^</code>:</strong></p>
+<pre><code>fun &lt;&gt; = main() {
+  ? -2 ^ 2
+  ? -(2 ^ 2)
+}</code></pre>
+<p>Prints:</p>
+<pre><code>4
+-4</code></pre>
+<p>Which operators each type takes:</p>
+<table>
+  <tr><th></th><th>Arithmetic</th><th>Compare</th><th><code>+</code></th></tr>
+  <tr><td><code>int</code>, <code>real</code></td><td>yes</td><td>yes</td><td>adds</td></tr>
+  <tr><td><code>char</code></td><td>no: use <code>int(c)</code></td><td>yes, with another <code>char</code></td><td>joins, if the other side is text</td></tr>
+  <tr><td>text</td><td>no</td><td>yes, with other text</td><td>joins</td></tr>
+  <tr><td>other arrays</td><td>no</td><td>no</td><td>no</td></tr>
+</table>
+<h2 id="shm-6-printing">Printing</h2>
+<p><code>?</code> prints its items and ends the line. <code>??</code> prints them and stays on the line. Items need only a space between them, and each is printed with a space after it.</p>
+<pre><code>fun &lt;&gt; = main() {
+  int n : 3
+  ? "n is" n "and its square" n * n
+  for i &lt; 5 {
+    ?? i
+  }
+  ?
+  ? "done"
+}</code></pre>
+<p>Prints:</p>
+<pre><code>n is 3 and its square 9
+0 1 2 3 4
+done</code></pre>
+<p>A <code>?</code> alone just ends the line.</p>
+<p><strong>Watch the minus sign and brackets.</strong> Items are separated by nothing but a space, so <code>? x -1</code> is one item, <code>x - 1</code>, and <code>? x (-1)</code> is a call to a function <code>x</code>. Put the negative first, <code>? -1 x</code>, or in a variable of its own.</p>
+<h3 id="shm-decimal-places">Decimal places</h3>
+<p>A <code>real</code> prints with 7 decimal places, or 6 inside an array. <code>prec(n)</code> changes that, from where it stands <strong>until it is changed again</strong>, on later lines too:</p>
+<pre><code>fun &lt;&gt; = main() {
+  real x : 1. / 3.
+  ? x
+  ? prec(3) x prec(12) x
+  ? x
+  ? prec(-1) x
+}</code></pre>
+<p>Prints:</p>
+<pre><code>0.3333333
+0.333 0.333333333333
+0.333333333333
+0.3333333</code></pre>
+<p><code>n</code> runs from 0 to 24, and a larger one counts as 24. <code>prec(-1)</code>, or anything below 0, goes back to the usual 7 and 6. Printing <strong>rounds</strong>, where <code>int( )</code> drops the fraction:</p>
+<pre><code>fun &lt;&gt; = main() {
+  ? prec(0) 2.7 int(2.7)
+  ? prec(500) 0.5
+}</code></pre>
+<p>Prints:</p>
+<pre><code>3 2
+0.500000000000000000000000</code></pre>
+<p>From 1e15 up, a <code>real</code> prints in a short form instead, such as <code>1.5e+300</code>.</p>
+<h3 id="shm-arrays">Arrays</h3>
+<p>An array of numbers prints as a grid, lined up on the right. A label before a grid of several rows gets a line of its own:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int v[4] : {1, 20, 300, 4}
+  real m[2][2] : {{1., 2.5}, {100., 4.}}
+  ? "v" v
+  ? "m" prec(2) m
+}</code></pre>
+<p>Prints:</p>
+<pre><code>v   1   20  300    4
+m
+  1.00    2.50
+100.00    4.00</code></pre>
+<p>Text prints as text. A <strong>table</strong> of text prints its characters spaced out as a grid, so <a href="#shm-tables-of-text">print it row by row</a>.</p>
+<h2 id="shm-7-decisions-and-loops">Decisions and loops</h2>
+<h3 id="shm-if">if</h3>
+<pre><code>fun &lt;&gt; = grade(mark: int) {
+  if mark &gt;= 80 {
+    ? mark "distinction"
+  } else if mark &gt;= 50 {
+    ? mark "pass"
+  } else {
+    ? mark "fail"
+  }
+}
+
+fun &lt;&gt; = main() {
+  grade(91)
+  grade(63)
+  grade(20)
+}</code></pre>
+<p>Prints:</p>
+<pre><code>91 distinction
+63 pass
+20 fail</code></pre>
+<p>The braces are always needed, and brackets round the condition are not. The condition is a single value: 0 is false, and anything else is true.</p>
+<h3 id="shm-while">while</h3>
+<pre><code>fun &lt;&gt; = main() {
+  int n : 27
+  int steps : 0
+  while n != 1 {
+    if n % 2 = 0 {
+      n : n / 2
+    } else {
+      n : 3 * n + 1
+    }
+    steps +: 1
+  }
+  ? "steps" steps
+}</code></pre>
+<p>Prints:</p>
+<pre><code>steps 111</code></pre>
+<h3 id="shm-for">for</h3>
+<p>There are two forms, and either may have a <code>step</code>:</p>
+<table>
+  <tr><th>Written</th><th>Counts</th></tr>
+  <tr><td><code>for i &lt; n</code></td><td>0, 1, ... n - 1</td></tr>
+  <tr><td><code>for i : a to b</code></td><td>a, a + 1, ... b, with b included</td></tr>
+  <tr><td><code>for i : 10 to 1 step -3</code></td><td>10, 7, 4, 1</td></tr>
+  <tr><td><code>for x : 0.0 to 1.0 step 0.25</code></td><td>0, 0.25, 0.5, 0.75, 1</td></tr>
+</table>
+<pre><code>fun &lt;&gt; = main() {
+  for i &lt; 4 {
+    ?? i
+  }
+  ?
+  for i : 10 to 1 step -3 {
+    ?? i
+  }
+  ?
+  for x : 0.0 to 1.0 step 0.25 {
+    ?? prec(2) x
+  }
+  ?
+}</code></pre>
+<p>Prints:</p>
+<pre><code>0 1 2 3
+10 7 4 1
+0.00 0.25 0.50 0.75 1.00</code></pre>
+<ul>
+<li>The counter is made by the loop and gone after it. If any of the numbers is a <code>real</code>, so is the counter.</li>
+<li>The bounds and the step are worked out <strong>once</strong>, before the loop starts.</li>
+<li>Assigning to the counter inside the loop does not change how often the loop runs.</li>
+<li>A loop with nowhere to go runs no times, without a word. So going over the columns of an array that has none does nothing.</li>
+<li>A <code>real</code> counter is the start and so many steps, and the end is included when a whole number of steps reaches it: <code>for x : 0.0 to 0.3 step 0.1</code> counts 0, 0.1, 0.2 and 0.3, though three times 0.1 is a shade over 0.3. An end the steps miss is not reached: <code>0.0 to 1.0 step 0.3</code> stops at 0.9.</li>
+<li><code>for i &lt; n</code> always stops at n - 1, for <code>real</code>s too: <code>for i &lt; 2.9</code> counts 0 and 1.</li>
+<li>A <code>real</code> bound of <code>inf</code> or <code>nan</code> stops the program, as does a step of 0.</li>
+</ul>
+<pre><code>fun &lt;&gt; = main() {
+  int v[3]
+  for j &lt; v.col {
+    ? "never printed"
+  }
+  for i &lt; 2.9 {
+    ?? i
+  }
+  ?
+}</code></pre>
+<p>Prints:</p>
+<pre><code>0.0000000 1.0000000</code></pre>
+<h3 id="shm-break-and-continue">break and continue</h3>
+<p><code>break</code> leaves the loop it stands in. <code>continue</code> goes on to that loop's next turn.</p>
+<pre><code>fun &lt;&gt; = main() {
+  for i &lt; 100 {
+    if i % 2 = 0 { continue }
+    if i &gt; 9 { break }
+    ?? i
+  }
+  ?
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1 3 5 7 9</code></pre>
+<p>With one loop inside another, they act on the inner one only.</p>
+<h2 id="shm-8-functions">Functions</h2>
+<pre><code>fun &lt;what it gives back&gt; = name(what it is given) {
+  ...
+}</code></pre>
+<h3 id="shm-giving-back-nothing-one-value-or-several">Giving back nothing, one value, or several</h3>
+<pre><code>fun &lt;&gt; = greet(name[]: char) {
+  ? "Hello," name
+}
+
+fun &lt;int&gt; = square(n: int) {
+  return n * n
+}
+
+fun &lt;int, int&gt; = divide(a: int, b: int) {
+  return (a / b, a % b)
+}
+
+fun &lt;&gt; = main() {
+  greet("Akhtar")
+  ? square(12)
+  &lt;quotient, remainder&gt; : divide(17, 5)
+  ? quotient remainder
+}</code></pre>
+<p>Prints:</p>
+<pre><code>Hello, Akhtar
+144
+3 2</code></pre>
+<ul>
+<li>The <code>&lt; &gt;</code> list holds <strong>types</strong>, not names. Each may be <code>int</code>, <code>real</code> or <code>char</code>, never an array.</li>
+<li>One value is used directly, as in <code>? square(12)</code>. Used that way, a function that gives several yields its first.</li>
+<li>Several come back in brackets, <code>return (x, y)</code>, and are taken with <code>&lt;x, y&gt; : f(...)</code>. Names that do not exist yet are created. This form also takes a single value: <code>&lt;root&gt; : sqrt(16.0)</code>.</li>
+<li>A function that gives something back must <code>return</code> on every path through it.</li>
+<li><code>return</code> alone leaves a function that gives back nothing.</li>
+<li>A call may stand alone as a statement. What it gives back is then dropped.</li>
+</ul>
+<h3 id="shm-what-a-function-is-given">What a function is given</h3>
+<p>Each is written <code>name: type</code>, with <code>[]</code> for each dimension of an array.</p>
+<table>
+  <tr><th>Written</th><th>Given</th><th>Changing it inside</th></tr>
+  <tr><td><code>n: int</code></td><td>a copy</td><td>leaves the caller's alone</td></tr>
+  <tr><td><code>&amp;n: int</code></td><td>the caller's variable</td><td>changes the caller's</td></tr>
+  <tr><td><code>v[]: real</code></td><td>the caller's array</td><td>changes the caller's</td></tr>
+  <tr><td><code>m[][]: real</code></td><td>the caller's matrix</td><td>changes the caller's</td></tr>
+</table>
+<pre><code>fun &lt;&gt; = by_value(n: int) {
+  n : 100
+}
+
+fun &lt;&gt; = by_reference(&amp;n: int) {
+  n : 100
+}
+
+fun &lt;&gt; = fill(v[]: real, x: real) {
+  for i &lt; v.row {
+    v[i] : x
+  }
+}
+
+fun &lt;&gt; = main() {
+  int n : 5
+  by_value(n)
+  ? n
+  by_reference(n)
+  ? n
+  real v[3]
+  fill(v, 1.5)
+  ? v
+}</code></pre>
+<p>Prints:</p>
+<pre><code>5
+100
+1.500000  1.500000  1.500000</code></pre>
+<p><strong>This is how a function gives back an array or text:</strong> the caller declares it and passes it in, and the function fills it.</p>
+<ul>
+<li>For <code>&amp;n</code> the caller must pass a variable or an element of exactly that type. An element's index is worked out once, before the call: <code>bump(v[next()])</code> changes the element it was given.</li>
+<li><code>&amp;n</code> is the caller's variable itself, from the first statement of the function to the last: a change to it is seen at once through any other name the variable has, be it a global or a second <code>&amp;</code> argument given the same variable. One case differs: a <code>char</code> that is an element of a text, as in <code>upper(s[0])</code>, is copied in and written back when the function returns.</li>
+<li>An array must match in type and in number of dimensions. It can be any size: ask with <code>.row</code>.</li>
+<li>One row of a matrix can be passed where a <code>v[]</code> is wanted: <code>fill(m[1], 0.0)</code>.</li>
+<li>The number of arguments must be exact.</li>
+</ul>
+<h3 id="shm-functions-that-call-themselves">Functions that call themselves</h3>
+<pre><code>fun &lt;int&gt; = factorial(n: int) {
+  if n &lt; 2 {
+    return 1
+  }
+  return n * factorial(n - 1)
+}
+
+fun &lt;&gt; = main() {
+  ? factorial(10)
+}</code></pre>
+<p>Prints:</p>
+<pre><code>3628800</code></pre>
+<p>A function that never stops calling itself is caught, not left to crash:</p>
+<pre><code>fun &lt;int&gt; = forever(n: int) {
+  return forever(n + 1)
+}
+
+fun &lt;&gt; = main() {
+  ? forever(0)
+}</code></pre>
+<p>Prints, and stops:</p>
+<pre><code>Error: line 2: Recursion too deep in 'forever' (limit 128)</code></pre>
+<p>The limit is 256 divided by one more than the number of arguments: 128 deep for one argument, 85 for two. All functions together may be 1024 deep.</p>
+<p>These are the most there can be. Each call in progress also takes room on the stack for every name of the function, and the stack is 8 megabytes on Windows and 1 megabyte on the C6747, unless the program is linked with another size, and on Linux and macOS it is what the user's limit allows; the program finds out which. A long function that calls itself may fill it sooner, and the program then stops with <code>Stack full in 'f' - too many calls deep for what each holds</code>.</p>
+<h2 id="shm-9-arrays">Arrays</h2>
+<p>An array is declared with its size, and counted from 0.</p>
+<pre><code>fun &lt;&gt; = main() {
+  int v[5] : {10, 20, 30}
+  v[4] : 99
+  ? v
+  ? v[0] v[4] v.row
+
+  real m[2][3] : {{1., 2., 3.}, {4., 5., 6.}}
+  m[1][2] : 0.5
+  ? prec(1) m
+  ? m.row "rows" m.col "columns"
+}</code></pre>
+<p>Prints:</p>
+<pre><code>10  20  30   0  99
+10 99 5
+1.0  2.0  3.0
+4.0  5.0  0.5
+2 rows 3 columns</code></pre>
+<ul>
+<li>What a list in braces does not cover is zero.</li>
+<li>The size may be worked out as the program runs: <code>real v[n + 1]</code>. It must be 1 or more.</li>
+<li>There may be any number of dimensions: <code>int cube[2][3][4]</code>.</li>
+<li>An index outside the array stops the program:</li>
+</ul>
+<pre><code>fun &lt;&gt; = main() {
+  int v[3]
+  int i : 3
+  v[i] : 1
+}</code></pre>
+<p>Prints, and stops:</p>
+<pre><code>Error: line 4: Index 3 out of range 0...2</code></pre>
+<h3 id="shm-asking-the-size">Asking the size</h3>
+<table>
+  <tr><th>Written</th><th>Gives</th></tr>
+  <tr><td><code>a.row</code></td><td>the size of the first dimension</td></tr>
+  <tr><td><code>a.col</code></td><td>the size of the second</td></tr>
+  <tr><td><code>a.dim(n)</code></td><td>the size of dimension n, counted from 0</td></tr>
+  <tr><td><code>len(a)</code></td><td>the same as <code>a.row</code>, after <code>uses len</code></td></tr>
+</table>
+<p>A dimension the array does not have gives -1. The sizes can be read but not assigned.</p>
+<h3 id="shm-lists-in-braces">Lists in braces</h3>
+<p>A list in braces gives an array its values, a row in each inner pair. It can also <strong>create</strong> the array, which then has the list's size and type:</p>
+<pre><code>fun &lt;&gt; = main() {
+  steps : {{1, 2, 3}, {4, 5, 6}}
+  ? steps
+  ? steps.row "rows" steps.col "columns"
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1  2  3
+4  5  6
+2 rows 3 columns</code></pre>
+<p>Nothing else can create an array, except text: for <code>b : a</code> with arrays, declare <code>b</code> first.</p>
+<h3 id="shm-omitted-entries">Omitted entries</h3>
+<p>An entry left empty in a list is a zero of the array's type. The commas alone fix the shape, which makes a sparse matrix easy to write:</p>
+<pre><code>fun &lt;&gt; = main() {
+  M : {{1.0,,}, {,1.0,}, {,,1.0}}
+  K : {{,,}, {,,}, {1., 1., 1.}}
+  ? prec(0) M
+  ? K
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1  0  0
+0  1  0
+0  0  1
+0  0  0
+0  0  0
+1  1  1</code></pre>
+<p><strong>A list for a matrix is complete.</strong> Its rows are equally long, every entry left out has its comma, and it is as large as the matrix it fills:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int x[2][2] : {{,}, {,5}}
+  ? x
+  x : {{7, }, {, 8}}
+  ? x
+}</code></pre>
+<p>Prints:</p>
+<pre><code>0  0
+0  5
+7  0
+0  8</code></pre>
+<p>A list that stops short is refused, whether it makes the matrix or fills one:</p>
+<pre><code>fun &lt;&gt; = main() {
+  j : {{1., 2., 3.}, {4.}}
+  int m[3][3] : {{9, 9}, {9, 9}}
+  ? j m
+}</code></pre>
+<p>The compiler says:</p>
+<pre><code>short.shm:2:1: error: The rows of a list must be equally long: one has 3, another 1
+      j : {{1., 2., 3.}, {4.}}
+    ^
+short.shm:3:1: error: A list of 2 x 2 does not fill an array of 3 x 3: write every entry, or its comma
+      int m[3][3] : {{9, 9}, {9, 9}}
+    ^</code></pre>
+<p>Where only the running program knows the size, as in <code>int m[n][n]</code> or a parameter <code>m[][]</code>, a list of another size stops it: <code>A list with 2 in dimension 0 does not fill an array with 3</code>.</p>
+<p>Rows of text may differ, since each text has a length of its own.</p>
+<p><strong>A single row may stop short.</strong> What a list of one dimension leaves out is zero, even when the array already held something:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int v[5] : {9, 9, 9, 9, 9}
+  v : {1, , 3}
+  ? v
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1  0  3  0  0</code></pre>
+<p><strong>A comma at the end makes one more entry.</strong> <code>{1., 2.,}</code> has three, and the last is zero:</p>
+<pre><code>fun &lt;&gt; = main() {
+  a : {1., 2.,}
+  b : {,1.5,}
+  ? a.row prec(1) a
+  ? b.row b
+}</code></pre>
+<p>Prints:</p>
+<pre><code>3 1.0  2.0  0.0
+3 0.0  1.5  0.0</code></pre>
+<p><strong>A whole row may be left out.</strong> It is a row of zeros, in the shape of the first row that is written:</p>
+<pre><code>fun &lt;&gt; = main() {
+  K : {, {1., 2.}, }
+  ? prec(0) K
+}</code></pre>
+<p>Prints:</p>
+<pre><code>0  0
+1  2
+0  0</code></pre>
+<p><strong>A gap has no type.</strong> The type comes from the first entry that is written, in whichever row, so <code>{,1.5,}</code> is a list of <code>real</code>s. When nothing is written there is a shape but no type, so such a list cannot create an array:</p>
+<pre><code>fun &lt;&gt; = main() {
+  Z : {{,,}, {,,}}
+}</code></pre>
+<p>The compiler says:</p>
+<pre><code>allblank.shm:2:3: error: An all-blank literal cannot create 'Z'
+      Z : {{,,}, {,,}}
+      ^</code></pre>
+<p>Declare the array, and the same list is fine: <code>real Z[2][3] : {{,,}, {,,}}</code> is all zeros.</p>
+<h3 id="shm-copying">Copying</h3>
+<p>Assigning a whole array <strong>copies</strong> it into the space already there. What is left over becomes zero, and what does not fit is dropped.</p>
+<pre><code>fun &lt;&gt; = main() {
+  int a[3] : {1, 2, 3}
+  int b[5] : {9, 9, 9, 9, 9}
+  b : a
+  a[0] : 100
+  ? b
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1  2  3  0  0</code></pre>
+<p>A declaration can take its first values from another array in the same way:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int a[2] : {1, 2}
+  int b[4] : a
+  a[0] : 9
+  ? b
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1  2  0  0</code></pre>
+<h3 id="shm-rows-are-shared-not-copied">Rows are shared, not copied</h3>
+<p>Assigning <strong>one row</strong> of a matrix of numbers is different. It does not copy the values: the row becomes the very array you assigned, so the two change together. (A row of text is copied, and keeps its room: see <a href="#shm-tables-of-text">tables of text</a>.)</p>
+<pre><code>fun &lt;&gt; = main() {
+  int m[2][3] : {{1, 2, 3}, {4, 5, 6}}
+  m[0] : m[1]
+  m[1][0] : 99
+  ? m
+}</code></pre>
+<p>Prints:</p>
+<pre><code>99   5   6
+99   5   6</code></pre>
+<p>Both rows show 99. To copy a row, copy its elements:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int m[2][3] : {{1, 2, 3}, {4, 5, 6}}
+  for j &lt; m.col {
+    m[0][j] : m[1][j]
+  }
+  m[1][0] : 99
+  ? m
+}</code></pre>
+<p>Prints:</p>
+<pre><code> 4   5   6
+99   5   6</code></pre>
+<p>A list in braces is always a new row, so <code>m[0] : {7, 8, 9}</code> is safe.</p>
+<p>A row of numbers keeps its length. What replaces it, a list or an array, must be as long, so the rows of a matrix are always equal:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int m[2][3] : {{1, 2, 3}, {4, 5, 6}}
+  int w[2] : {7, 8}
+  m[0] : {7, 8}
+  m[1] : w
+  ? m
+}</code></pre>
+<p>The compiler says:</p>
+<pre><code>rows.shm:4:1: error: A list of 2 does not fill an array of 3: write every entry, or its comma
+      m[0] : {7, 8}
+    ^
+rows.shm:5:1: error: An array of 2 cannot replace one of 3
+      m[1] : w
+    ^</code></pre>
+<p>Where only the running program knows the lengths, it stops: <code>An array of 2 does not match one of 3</code>.</p>
+<h2 id="shm-10-text">Text</h2>
+<p>Text is an array of <code>char</code>. The size declared is the room there is, and one place is kept for the mark that ends the text, <code>char(0)</code>. So <code>char name[20]</code> holds up to 19 characters.</p>
+<pre><code>uses strlen
+
+fun &lt;&gt; = main() {
+  char name[20] : "Akhtar"
+  ? name
+  ? "length" strlen(name) "room" name.row
+  ? "first" name[0] "last" name[strlen(name) - 1]
+  name[0] : 'a'
+  ? name
+}</code></pre>
+<p>Prints:</p>
+<pre><code>Akhtar
+length 6 room 20
+first A last r
+akhtar</code></pre>
+<h3 id="shm-joining">Joining</h3>
+<p><code>+</code> joins two texts, or text and a character. <code>+:</code> adds to the end.</p>
+<pre><code>fun &lt;&gt; = main() {
+  char line[40] : "one"
+  line +: ", two"
+  line +: '!'
+  ? line
+  greeting : "Good " + "morning"
+  ? greeting
+}</code></pre>
+<p>Prints:</p>
+<pre><code>one, two!
+Good morning</code></pre>
+<p><strong>What does not fit is cut, without a word.</strong> A name made by assigning has room for that first text and no more, so give text that will grow a declared size:</p>
+<pre><code>fun &lt;&gt; = main() {
+  short : "ab"
+  short +: "cdef"
+  ? short
+
+  char roomy[20] : "ab"
+  roomy +: "cdef"
+  ? roomy
+}</code></pre>
+<p>Prints:</p>
+<pre><code>ab
+abcdef</code></pre>
+<p>A number cannot be joined to text. Print them side by side, or build the digits yourself.</p>
+<h3 id="shm-comparing">Comparing</h3>
+<p>All six comparisons work on text, by character code. Capitals come before small letters.</p>
+<pre><code>fun &lt;&gt; = main() {
+  char a[10] : "apple"
+  char b[50] : "apple"
+  ? a = b
+  ? "apple" &lt; "banana"
+  ? "Zebra" &lt; "apple"
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1
+1
+1</code></pre>
+<h3 id="shm-looking-at-each-character">Looking at each character</h3>
+<pre><code>uses strlen, tolower
+
+fun &lt;int&gt; = vowels(s[]: char) {
+  int count : 0
+  for i &lt; strlen(s) {
+    char c : char(tolower(int(s[i])))
+    if c = 'a' | c = 'e' | c = 'i' | c = 'o' | c = 'u' {
+      count +: 1
+    }
+  }
+  return count
+}
+
+fun &lt;&gt; = main() {
+  ? vowels("Pakistan is a great nation")
+}</code></pre>
+<p>Prints:</p>
+<pre><code>10</code></pre>
+<h3 id="shm-tables-of-text">Tables of text</h3>
+<p>A <code>char</code> array of two dimensions holds a text in each row.</p>
+<pre><code>uses strlen
+
+fun &lt;&gt; = main() {
+  char day[3][12]
+  day[0] : "Monday"
+  day[1] : "Tuesday"
+  day[2] : "Wed"
+  day[2] +: "nesday"
+  for i &lt; day.row {
+    ? i + 1 day[i] strlen(day[i])
+  }
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1 Monday 6
+2 Tuesday 7
+3 Wednesday 9</code></pre>
+<p>With a list of texts you need not count anything. Leave the brackets empty, and the table takes its size from the list:</p>
+<pre><code>fun &lt;&gt; = main() {
+  char fruit[][] : {"apple", "banana", "fig"}
+  ? fruit.row fruit.col
+  ? fruit[1]
+}</code></pre>
+<p>Prints:</p>
+<pre><code>3 7
+banana</code></pre>
+<p>The width is the longest text and one more for the end mark.</p>
+<p><strong>A row keeps the room its table was declared with.</strong> Text assigned to a row is copied into it, and cut to fit like any other text. The row is not shared with what was assigned, as a <a href="#shm-rows-are-shared-not-copied">row of numbers</a> is:</p>
+<pre><code>fun &lt;&gt; = main() {
+  char name[10] : "Ali"
+  char list[2][6]
+  list[0] : name
+  list[1] : "Muhammad"
+  name : "Omar"
+  ? list[0] list[1]
+}</code></pre>
+<p>Prints:</p>
+<pre><code>Ali Muham</code></pre>
+<h3 id="shm-text-of-several-lines">Text of several lines</h3>
+<p><code>"""</code> opens a text of several lines, and <code>"""</code> on a line of its own closes it. Each line becomes a row of the table.</p>
+<pre><code>fun &lt;&gt; = main() {
+  char paragraph[][] : """
+    Pakistan is a great nation.
+    They are tolerant, hospitable,
+    and peace loving people.
+    """
+  for i &lt; paragraph.row {
+    ? paragraph[i]
+  }
+  ? paragraph.row "lines"
+}</code></pre>
+<p>Prints:</p>
+<pre><code>Pakistan is a great nation.
+They are tolerant, hospitable,
+and peace loving people.
+3 lines</code></pre>
+<ul>
+<li><strong>The closing <code>"""</code> marks the left margin.</strong> Spaces to the left of it are dropped, and any further in are kept.</li>
+<li>A <code>"</code> inside needs no backslash. <code>\n</code>, <code>\t</code> and <code>\\</code> work as in other text.</li>
+<li>An empty line gives an empty row.</li>
+</ul>
+<h2 id="shm-11-files">Files</h2>
+<table>
+  <tr><th>Call</th><th>Does</th><th>Gives</th></tr>
+  <tr><td><code>open(name)</code></td><td>opens a file to read</td><td>the file's number, or -1</td></tr>
+  <tr><td><code>create(name)</code></td><td>makes a new file to write, emptying an old one</td><td>the file's number, or -1</td></tr>
+  <tr><td><code>read(f)</code></td><td>reads one character</td><td>its code, or -1 at the end</td></tr>
+  <tr><td><code>write(f, code)</code></td><td>writes one character</td><td>its code, or -1</td></tr>
+  <tr><td><code>close(f)</code></td><td>finishes with the file</td><td>0, or -1</td></tr>
+  <tr><td><code>writeall(f, table)</code></td><td>writes a table of text, a line for each row</td><td>the number of lines, or -1</td></tr>
+  <tr><td><code>table : readall(f)</code></td><td>fills a table of text, a row for each line</td><td></td></tr>
+  <tr><td><code>rename(old, new)</code></td><td>renames a file</td><td>0; failure stops the program</td></tr>
+  <tr><td><code>remove(name)</code></td><td>deletes a file</td><td>0; failure stops the program</td></tr>
+</table>
+<p>All are borrowed with <code>uses</code>. Always <code>close</code> a file you have written, or its end may be lost.</p>
+<h3 id="shm-a-character-at-a-time">A character at a time</h3>
+<pre><code>uses open, create, read, write, close, strlen, remove
+
+fun &lt;&gt; = main() {
+  char text[20] : "two\nlines\n"
+  int f : create("note.txt")
+  for i &lt; strlen(text) {
+    write(f, int(text[i]))
+  }
+  close(f)
+
+  int lines : 0
+  f : open("note.txt")
+  int c : read(f)
+  while c &gt;= 0 {
+    if c = int('\n') {
+      lines +: 1
+    }
+    c : read(f)
+  }
+  close(f)
+  ? "lines" lines
+  remove("note.txt")
+}</code></pre>
+<p>Prints:</p>
+<pre><code>lines 2</code></pre>
+<h3 id="shm-a-whole-text-at-once">A whole text at once</h3>
+<pre><code>uses open, create, close, writeall, readall, remove
+
+fun &lt;&gt; = main() {
+  char poem[][] : {"first line", "second line", "third line"}
+  int f : create("poem.txt")
+  ? "written" writeall(f, poem)
+  close(f)
+
+  char copy[5][40]
+  f : open("poem.txt")
+  copy : readall(f)
+  close(f)
+  for i &lt; copy.row {
+    ? i "[" + copy[i] + "]"
+  }
+  remove("poem.txt")
+}</code></pre>
+<p>Prints:</p>
+<pre><code>written 3
+0 [first line]
+1 [second line]
+2 [third line]
+3 []
+4 []</code></pre>
+<ul>
+<li>The table must exist before <code>readall</code> fills it. Spare rows become empty.</li>
+<li><strong>A line is read whole</strong>, even if it is longer than the row was declared. The row then has that line's room.</li>
+<li>If the file has more lines than the table has rows, reading stops when the table is full. The next <code>readall(f)</code> goes on from there.</li>
+</ul>
+<h3 id="shm-when-a-file-is-not-there">When a file is not there</h3>
+<pre><code>uses open
+
+fun &lt;&gt; = main() {
+  int f : open("no-such-file.txt")
+  if f &lt; 0 {
+    ? "cannot open it"
+  }
+}</code></pre>
+<p>Prints:</p>
+<pre><code>cannot open it</code></pre>
+<p>Up to 16 files can be open at once. There is no way to add to the end of a file: read it, then write it out again with the new part.</p>
+<h2 id="shm-12-several-source-files">Several source files</h2>
+<h3 id="shm-include">include</h3>
+<p><code>include</code> takes another Shalimar file into this one.</p>
+<p><code>shapes.shm</code>:</p>
+<pre><code>fun &lt;real&gt; = circle(radius: real) {
+  return pi * radius ^ 2
+}</code></pre>
+<p><code>area.shm</code>:</p>
+<pre><code>include "shapes.shm"
+
+fun &lt;&gt; = main() {
+  ? circle(2.0)
+}</code></pre>
+<p>Prints:</p>
+<pre><code>12.5663706</code></pre>
+<p><strong>Compile only the file that has <code>main()</code>.</strong> The others come in through their <code>include</code> lines, and one program is made:</p>
+<pre><code>shalimar.exe area.shm</code></pre>
+<ul>
+<li><code>include</code> stands alone on its line, outside every function.</li>
+<li>The name is looked for from the folder of the file that includes it.</li>
+<li>An included file may include others. Each file is taken once, however often it is asked for, and whether or not its name is spelled the same way each time (<code>"shapes.shm"</code>, <code>"./shapes.shm"</code>).</li>
+<li>Messages name the file and the line in it.</li>
+<li>Only one file may have a <code>main()</code>.</li>
+</ul>
+<p><strong>Several files on the command line</strong> are another way, and the one GRIDE's projects use:</p>
+<pre><code>shalimar.exe area.shm shapes.shm</code></pre>
+<ul>
+<li>The first is the program. From each of the others, the library files, come only the functions that the program calls, those that they call in turn, and with them their file's globals and <code>uses</code> lines.</li>
+<li>A library file may have a <code>main()</code> of its own, with which it runs alone; here it is left out.</li>
+<li>A call means the function of the file it stands in, then the program's, then a library's. Two functions of one name that are both called are refused.</li>
+<li>A global of a library belongs to that file and those after it: the program, which comes first, cannot name it.</li>
+</ul>
+<h3 id="shm-calling-c-and-c"><a id="shalimar-calls-c"></a>Calling C and C++</h3>
+<p>A function written in C90 or C++11 is declared with <code>uses</code> and its heading:</p>
 <pre><code>uses &lt;real&gt; = mean(v[n]: real)
+uses &lt;&gt; = stats::spread(v[n]: real, &amp;low: real, &amp;high: real)</code></pre>
+<ul>
+<li><strong>One function, one header, and the header has the function's name:</strong> <code>mean</code> is in <code>mean.h</code>, <code>spread</code> in <code>spread.h</code>, beside the file that holds the declaration. One C or C++ source may hold several functions.</li>
+<li>For a function whose header has another name, write a header that includes it. <code>strcmp.h</code> holds one line, <code>#include &lt;string.h&gt;</code>.</li>
+<li><strong><code>::</code> says that the function is C++.</strong> The program calls it by the last part of its name: <code>spread(v, low, high)</code>. A C++ function outside every namespace is written <code>::multiply</code>. Without <code>::</code> the function is C.</li>
+<li><strong><code>v[n]</code> says that the function takes an array, and then its count.</strong> The call gives only the array: <code>mean(v)</code>. The count is read off the array, so it cannot be wrong. A matrix <code>m[r][c]</code> is followed by its rows and then its columns.</li>
+<li>Where the function takes the count elsewhere, write <code>n: int</code> in that place: <code>f(v[n]: real, by: real, n: int)</code>.</li>
+<li>Write <strong>every</strong> input that the function has. An <code>int</code> left out just after <code>v[n]</code> would be given the count.</li>
+<li><code>&amp;</code> is a variable that the function sets.</li>
+<li><code>int</code>, <code>real</code> and <code>char</code> cross, and arrays of them of one or two dimensions. Nothing else does.</li>
+</ul>
+<p>Name the C or C++ source with <code>--with</code>, and it is compiled and linked too:</p>
+<pre><code>shalimar.exe balance.shm --with=balance.c</code></pre>
+<pre><code>shalimar.exe --target=tms6747 balance.shm --with=balance.c</code></pre>
+<p><strong>A call that could be unsafe does not compile.</strong> The declaration is checked against the real header: the types, the number of inputs, what is answered, and that every array the function may write has its count.</p>
+<p>The four programs below are in <code>examples/interface</code>. Each prints the same on Windows and on the C6747.</p>
+<h4 id="shm-c-with-single-values">C, with single values</h4>
+<p><code>real</code> is C's <code>double</code>, and <code>int</code> is its <code>int</code>.</p>
+<p><code>balance.shm</code>:</p>
+<pre><code>// C, single values: an int and reals go over, a real comes back.
+uses &lt;real&gt; = balance(amount: real, rate: real, years: int)
+
+fun &lt;&gt; = main() {
+  ? prec(2) balance(1000.0, 5.0, 1) balance(1000.0, 5.0, 10)
+}</code></pre>
+<p><code>balance.h</code>:</p>
+<pre><code>double balance(double amount, double rate, int years);</code></pre>
+<p><code>balance.c</code>:</p>
+<pre><code>#include "balance.h"
+
+double balance(double amount, double rate, int years)
+{
+    while (years-- &gt; 0) amount += amount * rate / 100.0;
+    return amount;
+}</code></pre>
+<p>Prints:</p>
+<pre><code>1050.00 1628.89</code></pre>
+<h4 id="shm-c-with-an-array">C, with an array</h4>
+<p>C gets the array itself, not a copy, so what <code>shift</code> writes is seen here. Two functions have two headers, and share one source.</p>
+<p><code>readings.shm</code>:</p>
+<pre><code>// C, an array: n counts v, and the call leaves it out.
+uses &lt;real&gt; = mean(v[n]: real)
+uses &lt;&gt; = shift(v[n]: real, by: real)
+
+fun &lt;&gt; = main() {
+  real v[5] : {4.0, 9.5, 1.5, 7.0, 3.0}
+  ? mean(v)
+  shift(v, 0.5)
+  ? prec(1) v
+}</code></pre>
+<p><code>mean.h</code>:</p>
+<pre><code>double mean(const double *values, int count);</code></pre>
+<p><code>shift.h</code>:</p>
+<pre><code>void shift(double *values, int count, double by);</code></pre>
+<p><code>readings.c</code>:</p>
+<pre><code>#include "mean.h"
+#include "shift.h"
+
+double mean(const double *values, int count)
+{
+    double sum = 0.0;
+    int i;
+    for (i = 0; i &lt; count; i++) sum += values[i];
+    return sum / count;
+}
+
+void shift(double *values, int count, double by)
+{
+    int i;
+    for (i = 0; i &lt; count; i++) values[i] += by;
+}</code></pre>
+<p>Prints:</p>
+<pre><code>5.0000000
+ 4.5  10.0   2.0   7.5   3.5</code></pre>
+<h4 id="shm-c-by-reference">C++, by reference</h4>
+<p><code>&amp;low: real</code> meets <code>double &amp;low</code>: a reference to a reference, with no pointer.</p>
+<p><code>spread.shm</code>:</p>
+<pre><code>// C++, by reference: the function sets the caller's own variables.
 uses &lt;&gt; = stats::spread(v[n]: real, &amp;low: real, &amp;high: real)
 
 fun &lt;&gt; = main() {
-  real v[4] : {1.0, 2.0, 3.0, 10.0}
+  real v[5] : {4.0, 9.5, 1.5, 7.0, 3.0}
   real low
   real high
   spread(v, low, high)
-  ? mean(v) low high
+  ? "from" low "to" high
 }</code></pre>
+<p><code>spread.h</code>:</p>
+<pre><code>#pragma once
+
+namespace stats {
+void spread(const double *values, int count, double &amp;low, double &amp;high);
+}</code></pre>
+<p><code>spread.cpp</code>:</p>
+<pre><code>#include "spread.h"
+#include &lt;algorithm&gt;
+
+void stats::spread(const double *values, int count, double &amp;low, double &amp;high) {
+    const auto ends = std::minmax_element(values, values + count);
+    low = *ends.first;
+    high = *ends.second;
+}</code></pre>
+<p>Prints:</p>
+<pre><code>from 1.5000000 to 9.5000000</code></pre>
+<h4 id="shm-c-with-a-matrix">C++, with a matrix</h4>
+<p>A matrix goes over as a pointer to each row, <code>double *const *</code>. Each array has counts of its own. An exception stops the program with its message.</p>
+<p><code>multiply.shm</code>:</p>
+<pre><code>// C++, a matrix: a pointer to each row, with the counts of rows and columns.
+uses &lt;&gt; = ::multiply(m[r][c]: real, x[n]: real, y[k]: real)
+
+fun &lt;&gt; = main() {
+  real m[2][3] : {{1., 2., 3.}, {4., 5., 6.}}
+  real x[3] : {1., 0., 2.}
+  real y[2]
+  multiply(m, x, y)
+  ? prec(1) y
+}</code></pre>
+<p><code>multiply.h</code>:</p>
+<pre><code>#pragma once
+
+// y = m x
+void multiply(const double *const *m, int rows, int columns, const double *x, int nx, double *y, int ny);</code></pre>
+<p><code>multiply.cpp</code>:</p>
+<pre><code>#include "multiply.h"
+#include &lt;stdexcept&gt;
+
+void multiply(const double *const *m, int rows, int columns, const double *x, int nx, double *y, int ny) {
+    if (nx != columns || ny != rows) throw std::invalid_argument("the sizes do not agree");
+    for (int i = 0; i &lt; rows; ++i) {
+        y[i] = 0.0;
+        for (int j = 0; j &lt; columns; ++j) y[i] += m[i][j] * x[j];
+    }
+}</code></pre>
+<p>Prints:</p>
+<pre><code> 7.0  16.0</code></pre>
+<h4 id="shm-what-is-refused">What is refused</h4>
+<pre><code>uses &lt;real&gt; = mean(v[]: real, n: int)
+fun &lt;&gt; = main() {
+  real v[2]
+  ? mean(v, 100)
+}</code></pre>
+<p>The compiler answers <code>the function takes a pointer: say what counts it, as v[n]</code>. With <code>v[n]</code> the call is <code>mean(v)</code>, and there is no count to get wrong.</p>
+<p>Refused in the same way: an <code>int</code> where the function takes a <code>short</code>, a <code>real</code> where it takes a <code>float</code>, an answer left out, <code>bool</code>, enums, structures, and functions such as <code>printf</code> that take anything. What C or C++ does inside its own code cannot be seen. Only a write just past an array's end, and an exception, stop the program there. <a href="#shm-calling-c-and-c-the-declaration">Calling C and C++: the declaration</a> has every rule.</p>
+<h2 id="shm-13-the-library">The library</h2>
+<p>A library function must be <strong>borrowed</strong> before it is called:</p>
+<pre><code>uses sin, cos, sqrt</code></pre>
 <ul>
-<li><strong>One function, one header, and the header has the function's name</strong>: <code>mean</code> is declared in <code>mean.h</code> and <code>spread</code> in <code>spread.h</code>, beside the Shalimar file that holds the <code>uses</code> line. For a function whose header has another name, write a header of one line that includes it.</li>
-<li><strong><code>::</code> says that the function is C++</strong>; one outside every namespace is written <code>::name</code>. Without <code>::</code> the function is C.</li>
-<li><strong><code>v[n]</code> is an array and then its count.</strong> The call gives only the array, <code>mean(v)</code>, and the count is read off it. <code>&amp;</code> is a variable the function sets.</li>
-<li><code>int</code>, <code>real</code> and <code>char</code> cross, and arrays of them of one or two dimensions. Nothing else does.</li>
-<li><strong>A call that could be unsafe does not compile.</strong> For each function the compiler writes a small piece of C++, its bridge, which cpp11 compiles against the real header: the types, the number of inputs, what is answered, and that every array the function may write has its count. A refusal names the <code>uses</code> line and says why - <code>the function takes a pointer: say what counts it, as v[n]</code>.</li>
+<li><code>uses</code> stands outside every function. One line may name several, and there may be several lines.</li>
+<li>A borrowed name cannot also be a variable in that program.</li>
+<li>If you write a function of the same name yourself, yours is used.</li>
+<li>Borrowing a function and never calling it is no error, and adds nothing to the program.</li>
+<li><code>c.name(...)</code> calls a C function without borrowing it: <code>c.sqrt(2.0)</code>. This works for every function in this section except <code>max</code>, <code>min</code>, <code>len</code>, <code>writeall</code> and <code>readall</code>.</li>
 </ul>
-<p><strong>In GRIDE</strong> such a program is a project that holds the Shalimar files, the C and C++ sources and the headers. The build compiles the Shalimar program with <code>shalimar</code>, each <code>.c</code> with <code>c90</code> and each <code>.cpp</code> with <code>cpp11</code> - whatever compiler the project names - assembles the program, its bridges and the rest, and links them with the project's libraries, for Windows and for the C6747 alike. The plan notes <code>the Shalimar program calls mean, spread: the bridges are assembled and linked with it</code>. It is compile.dll's plan that builds it, from a project: where an outlook plans a build by itself - a file opened on its own, a toolchain page changed from its defaults - the program is not built, and the build says that it calls C or C++. The cpp11 beside shalimar 2.0 must be 2.14 or later, which <code>compatibility.json</code> holds them to.</p>
-<p><a href="#1-overview">1. Overview</a> &middot; <a href="#2-lexical-structure">2. Lexical structure</a> &middot; <a href="#3-grammar-ebnf">3. Grammar (EBNF)</a> &middot; <a href="#4-operator-precedence">4. Operator precedence</a> &middot; <a href="#5-types">5. Types</a> &middot; <a href="#6-declarations">6. Declarations</a> &middot; <a href="#7-statements">7. Statements</a> &middot; <a href="#8-functions">8. Functions</a> &middot; <a href="#9-arrays">9. Arrays</a> &middot; <a href="#10-strings">10. Strings</a> &middot; <a href="#11-statement-boundaries-why-there-are-no-semicolons">11. Statement boundaries &#x2014; why there are no semicolons</a> &middot; <a href="#12-library-functions-and-constants">12. Library functions and constants</a> &middot; <a href="#13-diagnostics">13. Diagnostics</a> &middot; <a href="#14-limits">14. Limits</a> &middot; <a href="#15-known-limitations-maintainer-notes">15. Known limitations</a></p>
-<h2 id="1-overview">1. Overview</h2>
-<ul>
-<li>A program is a sequence of function definitions and global declarations; execution begins at <code>main()</code>, which takes no inputs. Definitions may be written in any order, but a global is visible only below the line that declares it (<a href="#6-declarations">&#xA7;6</a>).</li>
-<li>Four types: <code>int</code>, <code>real</code>, <code>char</code>, and arrays of them. Text is <code>char[]</code>. See <a href="#5-types">&#xA7;5</a>.</li>
-<li>Variables are declared with a type. A <em>scalar</em> may also be created by assigning to it; an array may not, unless the right-hand side is a literal (<a href="#7-1-assignment">&#xA7;7.1</a>).</li>
-<li>Control flow: <code>if</code>/<code>else if</code>/<code>else</code>, <code>while</code>, two <code>for</code> forms, and <code>break</code>/<code>continue</code> inside a loop.</li>
-<li>Functions may return <strong>several</strong> values; the caller captures them with <code>&lt;a,b&gt; : f(...)</code>. An array cannot be returned &#x2014; it is passed in and filled, because an array argument is a reference (<a href="#8-2-arguments">&#xA7;8.2</a>).</li>
-<li>Output goes through <code>?</code> (print with newline) or <code>??</code> (print without). Each must be the first thing on its line, so there is at most one print command per line. See <a href="#7-8-print">&#xA7;7.8</a>.</li>
-<li>Statements have no terminator. The parser uses targeted lookahead to know where one ends and the next begins (<a href="#11-statement-boundaries-why-there-are-no-semicolons">&#xA7;11</a>). Newlines are insignificant <em>everywhere except</em> the print rule, which is the one place layout carries meaning.</li>
-<li>There are three stages: lex, parse, and a <strong>checker</strong> that types the whole program before anything runs. The checker does not stop at the first problem (<a href="#13-diagnostics">&#xA7;13</a>).</li>
-</ul>
-<h3 id="1-1-a-complete-example">1.1 A complete example</h3>
+<p>In the tables, <code>x</code> and <code>y</code> are <code>real</code>, <code>n</code> is <code>int</code>, <code>s</code> and <code>t</code> are text, and <code>c</code> is a character's code. An <code>int</code> may be given wherever a <code>real</code> is wanted. The last column is what the example printed.</p>
+<h3 id="shm-everyday-mathematics">Everyday mathematics</h3>
+<table>
+  <tr><th>Function</th><th>Gives</th><th>Example</th><th>Prints</th></tr>
+  <tr><td><code>abs(x)</code></td><td>the size of x without its sign; an <code>int</code> stays an <code>int</code></td><td><code>? abs(-5) abs(-2.5)</code></td><td><code>5 2.5000000</code></td></tr>
+  <tr><td><code>fabs(x)</code></td><td>the same, always <code>real</code></td><td><code>? fabs(-5)</code></td><td><code>5.0000000</code></td></tr>
+  <tr><td><code>max(x, y)</code></td><td>the larger; two <code>int</code>s give an <code>int</code></td><td><code>? max(3, 8) max(1.5, 0.5)</code></td><td><code>8 1.5000000</code></td></tr>
+  <tr><td><code>min(x, y)</code></td><td>the smaller; two <code>int</code>s give an <code>int</code></td><td><code>? min(3, 8)</code></td><td><code>3</code></td></tr>
+  <tr><td><code>sqrt(x)</code></td><td>square root; <code>nan</code> below 0</td><td><code>? sqrt(16.0)</code></td><td><code>4.0000000</code></td></tr>
+  <tr><td><code>cbrt(x)</code></td><td>cube root, below 0 too</td><td><code>? cbrt(-27.0)</code></td><td><code>-3.0000000</code></td></tr>
+  <tr><td><code>pow(x, y)</code></td><td>x to the power y, as <code>x ^ y</code></td><td><code>? pow(2.0, 0.5)</code></td><td><code>1.4142136</code></td></tr>
+  <tr><td><code>hypot(x, y)</code></td><td>the long side of a right triangle</td><td><code>? hypot(3.0, 4.0)</code></td><td><code>5.0000000</code></td></tr>
+  <tr><td><code>exp(x)</code></td><td>e to the power x</td><td><code>? exp(1.0)</code></td><td><code>2.7182818</code></td></tr>
+  <tr><td><code>log(x)</code></td><td>natural logarithm</td><td><code>? log(10.0)</code></td><td><code>2.3025851</code></td></tr>
+  <tr><td><code>log10(x)</code></td><td>logarithm to base 10</td><td><code>? log10(1000.0)</code></td><td><code>3.0000000</code></td></tr>
+  <tr><td><code>log2(x)</code></td><td>logarithm to base 2</td><td><code>? log2(8.0)</code></td><td><code>3.0000000</code></td></tr>
+  <tr><td><code>fmod(x, y)</code></td><td>remainder, as <code>x % y</code></td><td><code>? fmod(7.5, 2.0)</code></td><td><code>1.5000000</code></td></tr>
+  <tr><td><code>labs(n)</code></td><td>the size of an <code>int</code></td><td><code>? labs(-9)</code></td><td><code>9</code></td></tr>
+</table>
+<h3 id="shm-angles">Angles</h3>
+<p>All angles are in <strong>radians</strong>. For degrees, multiply by <code>pi / 180.</code>.</p>
+<table>
+  <tr><th>Function</th><th>Gives</th><th>Example</th><th>Prints</th></tr>
+  <tr><td><code>sin(x)</code></td><td>sine</td><td><code>? sin(pi / 6.)</code></td><td><code>0.5000000</code></td></tr>
+  <tr><td><code>cos(x)</code></td><td>cosine</td><td><code>? cos(pi / 3.)</code></td><td><code>0.5000000</code></td></tr>
+  <tr><td><code>tan(x)</code></td><td>tangent</td><td><code>? tan(pi / 4.)</code></td><td><code>1.0000000</code></td></tr>
+  <tr><td><code>asin(x)</code></td><td>the angle whose sine is x</td><td><code>? asin(1.0)</code></td><td><code>1.5707963</code></td></tr>
+  <tr><td><code>acos(x)</code></td><td>the angle whose cosine is x</td><td><code>? acos(0.0)</code></td><td><code>1.5707963</code></td></tr>
+  <tr><td><code>atan(x)</code></td><td>the angle whose tangent is x</td><td><code>? atan(1.0)</code></td><td><code>0.7853982</code></td></tr>
+  <tr><td><code>atan2(y, x)</code></td><td>the angle of the point (x, y), in the right quarter</td><td><code>? atan2(1.0, -1.0)</code></td><td><code>2.3561945</code></td></tr>
+  <tr><td><code>sinh(x)</code></td><td>hyperbolic sine</td><td><code>? sinh(1.0)</code></td><td><code>1.1752012</code></td></tr>
+  <tr><td><code>cosh(x)</code></td><td>hyperbolic cosine</td><td><code>? cosh(1.0)</code></td><td><code>1.5430806</code></td></tr>
+  <tr><td><code>tanh(x)</code></td><td>hyperbolic tangent</td><td><code>? tanh(1.0)</code></td><td><code>0.7615942</code></td></tr>
+  <tr><td><code>asinh(x)</code></td><td>the inverse of <code>sinh</code></td><td><code>? asinh(1.0)</code></td><td><code>0.8813736</code></td></tr>
+  <tr><td><code>acosh(x)</code></td><td>the inverse of <code>cosh</code></td><td><code>? acosh(2.0)</code></td><td><code>1.3169579</code></td></tr>
+  <tr><td><code>atanh(x)</code></td><td>the inverse of <code>tanh</code></td><td><code>? atanh(0.5)</code></td><td><code>0.5493061</code></td></tr>
+</table>
+<h3 id="shm-rounding">Rounding</h3>
+<table>
+  <tr><th>Function</th><th>Gives</th><th>Example</th><th>Prints</th></tr>
+  <tr><td><code>round(x)</code></td><td>to the nearest whole, halves away from 0</td><td><code>? round(2.5) round(-2.5)</code></td><td><code>3.0000000 -3.0000000</code></td></tr>
+  <tr><td><code>floor(x)</code></td><td>down</td><td><code>? floor(-2.5)</code></td><td><code>-3.0000000</code></td></tr>
+  <tr><td><code>ceil(x)</code></td><td>up</td><td><code>? ceil(-2.5)</code></td><td><code>-2.0000000</code></td></tr>
+  <tr><td><code>trunc(x)</code></td><td>towards 0</td><td><code>? trunc(-2.5)</code></td><td><code>-2.0000000</code></td></tr>
+  <tr><td><code>rint(x)</code></td><td>to the nearest whole, halves to the even one</td><td><code>? rint(2.5) rint(3.5)</code></td><td><code>2.0000000 4.0000000</code></td></tr>
+  <tr><td><code>nearbyint(x)</code></td><td>the same as <code>rint</code></td><td><code>? nearbyint(2.5)</code></td><td><code>2.0000000</code></td></tr>
+  <tr><td><code>lround(x)</code></td><td>as <code>round</code>, giving an <code>int</code></td><td><code>? lround(2.5)</code></td><td><code>3</code></td></tr>
+  <tr><td><code>llround(x)</code></td><td>the same as <code>lround</code> here</td><td><code>? llround(-2.5)</code></td><td><code>-3</code></td></tr>
+  <tr><td><code>lrint(x)</code></td><td>as <code>rint</code>, giving an <code>int</code></td><td><code>? lrint(2.5)</code></td><td><code>2</code></td></tr>
+  <tr><td><code>llrint(x)</code></td><td>the same as <code>lrint</code> here</td><td><code>? llrint(3.5)</code></td><td><code>4</code></td></tr>
+</table>
+<p>The first six give a <code>real</code>, so they work for numbers too large for an <code>int</code>. The last four stop the program when the answer is one.</p>
+<h3 id="shm-taking-numbers-apart-and-special-functions">Taking numbers apart, and special functions</h3>
+<table>
+  <tr><th>Function</th><th>Gives</th><th>Example</th><th>Prints</th></tr>
+  <tr><td><code>modf(x)</code></td><td>gives two: the fraction and the whole part</td><td><code>&lt;a, b&gt; : modf(3.75)</code></td><td><code>0.7500000 3.0000000</code></td></tr>
+  <tr><td><code>frexp(x)</code></td><td>gives two: a fraction and a power of 2</td><td><code>&lt;a, k&gt; : frexp(40.0)</code></td><td><code>0.6250000 6</code></td></tr>
+  <tr><td><code>ldexp(x, n)</code></td><td>x times 2 to the power n</td><td><code>? ldexp(0.625, 6)</code></td><td><code>40.0000000</code></td></tr>
+  <tr><td><code>scalbn(x, n)</code></td><td>the same as <code>ldexp</code></td><td><code>? scalbn(1.5, 3)</code></td><td><code>12.0000000</code></td></tr>
+  <tr><td><code>scalbln(x, n)</code></td><td>the same as <code>ldexp</code></td><td><code>? scalbln(1.5, 3)</code></td><td><code>12.0000000</code></td></tr>
+  <tr><td><code>ilogb(x)</code></td><td>the power of 2 in x, as an <code>int</code></td><td><code>? ilogb(40.0)</code></td><td><code>5</code></td></tr>
+  <tr><td><code>logb(x)</code></td><td>the power of 2 in x, as a <code>real</code></td><td><code>? logb(40.0)</code></td><td><code>5.0000000</code></td></tr>
+  <tr><td><code>fma(x, y, z)</code></td><td>x * y + z, rounded once</td><td><code>? fma(2.0, 3.0, 4.0)</code></td><td><code>10.0000000</code></td></tr>
+  <tr><td><code>fmax(x, y)</code></td><td>the larger, always <code>real</code></td><td><code>? fmax(3, 8)</code></td><td><code>8.0000000</code></td></tr>
+  <tr><td><code>fmin(x, y)</code></td><td>the smaller, always <code>real</code></td><td><code>? fmin(3, 8)</code></td><td><code>3.0000000</code></td></tr>
+  <tr><td><code>fdim(x, y)</code></td><td>x - y, or 0 if that is below 0</td><td><code>? fdim(5.0, 3.0) fdim(3.0, 5.0)</code></td><td><code>2.0000000 0.0000000</code></td></tr>
+  <tr><td><code>copysign(x, y)</code></td><td>x with the sign of y</td><td><code>? copysign(3.0, -1.0)</code></td><td><code>-3.0000000</code></td></tr>
+  <tr><td><code>remainder(x, y)</code></td><td>what is left after the nearest multiple of y</td><td><code>? remainder(7.0, 4.0)</code></td><td><code>-1.0000000</code></td></tr>
+  <tr><td><code>remquo(x, y)</code></td><td>gives two: that remainder, and the low bits of the multiple</td><td><code>&lt;a, k&gt; : remquo(7.0, 4.0)</code></td><td><code>-1.0000000 2</code></td></tr>
+  <tr><td><code>nextafter(x, y)</code></td><td>the next <code>real</code> after x, towards y</td><td><code>? nextafter(1.0, 2.0) &gt; 1.0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>nan(s)</code></td><td>the value "not a number"</td><td><code>? nan("")</code></td><td><code>nan</code></td></tr>
+  <tr><td><code>exp2(x)</code></td><td>2 to the power x</td><td><code>? exp2(5.0)</code></td><td><code>32.0000000</code></td></tr>
+  <tr><td><code>expm1(x)</code></td><td><code>exp(x) - 1</code>, exact for small x</td><td><code>? expm1(1.0)</code></td><td><code>1.7182818</code></td></tr>
+  <tr><td><code>log1p(x)</code></td><td><code>log(1 + x)</code>, exact for small x</td><td><code>? log1p(1.0)</code></td><td><code>0.6931472</code></td></tr>
+  <tr><td><code>erf(x)</code></td><td>the error function</td><td><code>? erf(1.0)</code></td><td><code>0.8427008</code></td></tr>
+  <tr><td><code>erfc(x)</code></td><td>1 - erf(x)</td><td><code>? erfc(1.0)</code></td><td><code>0.1572992</code></td></tr>
+  <tr><td><code>tgamma(x)</code></td><td>the gamma function; <code>tgamma(n + 1)</code> is n factorial</td><td><code>? tgamma(5.0)</code></td><td><code>24.0000000</code></td></tr>
+  <tr><td><code>lgamma(x)</code></td><td>the logarithm of the gamma function</td><td><code>? lgamma(5.0)</code></td><td><code>3.1780538</code></td></tr>
+</table>
+<h3 id="shm-text">Text</h3>
+<table>
+  <tr><th>Function</th><th>Gives</th><th>Example</th><th>Prints</th></tr>
+  <tr><td><code>strlen(s)</code></td><td>the number of characters in s</td><td><code>? strlen("hello")</code></td><td><code>5</code></td></tr>
+  <tr><td><code>strcmp(s, t)</code></td><td>below 0, 0 or above 0 as s sorts before, with or after t</td><td><code>? strcmp("a", "b") &lt; 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>strncmp(s, t, n)</code></td><td>the same, on the first n characters</td><td><code>? strncmp("abcd", "abxx", 2)</code></td><td><code>0</code></td></tr>
+  <tr><td><code>strcoll(s, t)</code></td><td>as <code>strcmp</code>, in the order of the locale</td><td><code>? strcoll("a", "a")</code></td><td><code>0</code></td></tr>
+  <tr><td><code>strspn(s, t)</code></td><td>how many characters at the start of s are all in t</td><td><code>? strspn("112abc", "123")</code></td><td><code>3</code></td></tr>
+  <tr><td><code>strcspn(s, t)</code></td><td>how many come before the first that is in t</td><td><code>? strcspn("name=value", "=")</code></td><td><code>4</code></td></tr>
+  <tr><td><code>atoi(s)</code></td><td>the <code>int</code> written in s, or 0</td><td><code>? atoi("42 apples")</code></td><td><code>42</code></td></tr>
+  <tr><td><code>atol(s)</code></td><td>the same as <code>atoi</code> here</td><td><code>? atol("-7")</code></td><td><code>-7</code></td></tr>
+  <tr><td><code>atoll(s)</code></td><td>the same as <code>atoi</code> here</td><td><code>? atoll("99")</code></td><td><code>99</code></td></tr>
+  <tr><td><code>atof(s)</code></td><td>the <code>real</code> written in s, or 0</td><td><code>? atof("2.75")</code></td><td><code>2.7500000</code></td></tr>
+  <tr><td><code>mblen(s, n)</code></td><td>the bytes in the first character of s, looking at n</td><td><code>? mblen("a", 1)</code></td><td><code>1</code></td></tr>
+  <tr><td><code>len(a)</code></td><td>the size of an array; for text, its room and not its length</td><td><code>? len("hello")</code></td><td><code>6</code></td></tr>
+</table>
+<h3 id="shm-characters-1">Characters</h3>
+<p>These take a character's code, so write <code>isdigit(int(s[i]))</code>. The tests give 0 for no and some other number for yes; compare with <code>!= 0</code>.</p>
+<table>
+  <tr><th>Function</th><th>Gives</th><th>Example</th><th>Prints</th></tr>
+  <tr><td><code>isalpha(c)</code></td><td>a letter?</td><td><code>? isalpha(int('a')) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>isdigit(c)</code></td><td>a digit?</td><td><code>? isdigit(int('7')) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>isalnum(c)</code></td><td>a letter or a digit?</td><td><code>? isalnum(int('_')) != 0</code></td><td><code>0</code></td></tr>
+  <tr><td><code>isxdigit(c)</code></td><td>a hexadecimal digit?</td><td><code>? isxdigit(int('F')) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>isupper(c)</code></td><td>a capital?</td><td><code>? isupper(int('a')) != 0</code></td><td><code>0</code></td></tr>
+  <tr><td><code>islower(c)</code></td><td>a small letter?</td><td><code>? islower(int('a')) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>isspace(c)</code></td><td>a space, a tab or a new line?</td><td><code>? isspace(int('\t')) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>isblank(c)</code></td><td>a space or a tab?</td><td><code>? isblank(int('\n')) != 0</code></td><td><code>0</code></td></tr>
+  <tr><td><code>ispunct(c)</code></td><td>a punctuation mark?</td><td><code>? ispunct(int('!')) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>isprint(c)</code></td><td>printable, a space included?</td><td><code>? isprint(int(' ')) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>isgraph(c)</code></td><td>printable, a space not included?</td><td><code>? isgraph(int(' ')) != 0</code></td><td><code>0</code></td></tr>
+  <tr><td><code>iscntrl(c)</code></td><td>a control character?</td><td><code>? iscntrl(10) != 0</code></td><td><code>1</code></td></tr>
+  <tr><td><code>toupper(c)</code></td><td>the capital's code</td><td><code>? char(toupper(int('a')))</code></td><td><code>A</code></td></tr>
+  <tr><td><code>tolower(c)</code></td><td>the small letter's code</td><td><code>? char(tolower(int('A')))</code></td><td><code>a</code></td></tr>
+</table>
+<h3 id="shm-the-keyboard-and-the-screen">The keyboard and the screen</h3>
+<table>
+  <tr><th>Call</th><th>Does</th></tr>
+  <tr><td><code>getchar()</code></td><td>reads one character typed, and gives its code; -1 at the end</td></tr>
+  <tr><td><code>putchar(c)</code></td><td>prints one character, with no space after it</td></tr>
+  <tr><td><code>puts(s)</code></td><td>prints s and ends the line</td></tr>
+</table>
+<pre><code>uses getchar, putchar, isdigit
+
+fun &lt;int&gt; = ask() {
+  int n : 0
+  int c : getchar()
+  while c &gt;= 0 &amp; isdigit(c) != 0 {
+    n : n * 10 + c - int('0')
+    c : getchar()
+  }
+  return n
+}
+
+fun &lt;&gt; = main() {
+  int a : ask()
+  int b : ask()
+  ? a "+" b "=" a + b
+  for i &lt; 3 {
+    putchar(int('*'))
+  }
+  putchar(int('\n'))
+}</code></pre>
+<p>Prints:</p>
+<pre><code>42 + 7 = 49
+***</code></pre>
+<p>Here <code>42 7</code> was typed.</p>
+<h3 id="shm-time-and-chance">Time and chance</h3>
+<table>
+  <tr><th>Call</th><th>Gives</th></tr>
+  <tr><td><code>time()</code></td><td>seconds since the start of 1970</td></tr>
+  <tr><td><code>clock()</code></td><td>the time this program has used, in ticks; a tick's length depends on the machine</td></tr>
+  <tr><td><code>difftime(n, m)</code></td><td>n - m, as a <code>real</code></td></tr>
+  <tr><td><code>rand()</code></td><td>a chance number, 0 or more</td></tr>
+  <tr><td><code>srand(n)</code></td><td>nothing: starts the chance numbers from n. The same n gives the same numbers</td></tr>
+</table>
+<pre><code>uses rand, srand, time
+
+fun &lt;int&gt; = die() {
+  return rand() % 6 + 1
+}
+
+fun &lt;&gt; = main() {
+  srand(time())
+  int count[6]
+  for i &lt; 6000 {
+    int face : die()
+    count[face - 1] +: 1
+  }
+  int total : 0
+  for i &lt; 6 {
+    total +: count[i]
+  }
+  ? "throws" total
+}</code></pre>
+<p>Prints:</p>
+<pre><code>throws 6000</code></pre>
+<h3 id="shm-the-program-and-the-system">The program and the system</h3>
+<table>
+  <tr><th>Call</th><th>Does</th></tr>
+  <tr><td><code>exit(n)</code></td><td>ends the program with status n</td></tr>
+  <tr><td><code>_Exit(n)</code></td><td>the same at once, without finishing what is still to be printed</td></tr>
+  <tr><td><code>abort()</code></td><td>ends the program at once, as a failure</td></tr>
+  <tr><td><code>raise(n)</code></td><td>sends the program signal number n, which usually ends it</td></tr>
+  <tr><td><code>getenv(s, t)</code></td><td>puts the environment variable named s into the text t; empty if there is none</td></tr>
+  <tr><td><code>system(s)</code></td><td>runs a command, and gives its status</td></tr>
+  <tr><td><code>strerror(n, t)</code></td><td>puts the message for error number n into the text t</td></tr>
+  <tr><td><code>perror(s)</code></td><td>prints s and the last error's message, on the error output</td></tr>
+  <tr><td><code>setlocale(n, s, t)</code></td><td>sets the locale s for category n, and puts its name into t</td></tr>
+</table>
+<p>What was printed just before <code>_Exit</code>, <code>abort</code> or <code>raise</code> may be lost. To stop after printing, use <code>exit</code>.</p>
+<p><code>getenv</code>, <code>strerror</code> and <code>setlocale</code> give nothing back. They fill a text you pass them:</p>
+<pre><code>uses strerror
+
+fun &lt;&gt; = main() {
+  char message[80]
+  strerror(2, message)
+  ? message
+}</code></pre>
+<p>Prints:</p>
+<pre><code>No such file or directory</code></pre>
+<h3 id="shm-rounding-mode-and-floating-point-flags">Rounding mode and floating-point flags</h3>
+<p>For specialists. The numbers they take and give are the C library's own for each machine.</p>
+<table>
+  <tr><th>Call</th><th>Does</th></tr>
+  <tr><td><code>fegetround()</code></td><td>gives the rounding mode</td></tr>
+  <tr><td><code>fesetround(n)</code></td><td>sets it; gives 0 if it could</td></tr>
+  <tr><td><code>fetestexcept(n)</code></td><td>gives which of the flags in n are up</td></tr>
+  <tr><td><code>feclearexcept(n)</code></td><td>clears the flags in n</td></tr>
+</table>
+<h3 id="shm-not-borrowable">Not borrowable</h3>
+<p>A C function that needs a pointer, a function or an open list of arguments has no form in Shalimar. Asking for one says why:</p>
+<pre><code>uses printf, malloc
+
+fun &lt;&gt; = main() {
+}</code></pre>
+<p>The compiler says:</p>
+<pre><code>borrow.shm:1:6: error: 'printf' takes a variable number of arguments, which Shalimar has no form for
+    uses printf, malloc
+         ^
+borrow.shm:1:14: error: 'malloc' returns a pointer, which Shalimar has no type for
+    uses printf, malloc
+                 ^</code></pre>
+<h2 id="shm-16-traps-for-the-unwary">Traps for the unwary</h2>
+<table>
+  <tr><th>You write</th><th>What happens</th><th>Write instead</th></tr>
+  <tr><td><code>y = 5</code></td><td>refused: <code>=</code> only compares</td><td><code>y : 5</code></td></tr>
+  <tr><td><code>7 / 2</code></td><td>3: two <code>int</code>s divide to an <code>int</code></td><td><code>7. / 2.</code></td></tr>
+  <tr><td><code>int k : 2.7</code></td><td>2, without a word</td><td><code>round</code> it, or use a <code>real</code></td></tr>
+  <tr><td><code>-2 ^ 2</code></td><td>4</td><td><code>-(2 ^ 2)</code></td></tr>
+  <tr><td><code>? x -1</code></td><td>prints <code>x - 1</code>, one item</td><td><code>? -1 x</code></td></tr>
+  <tr><td><code>if i &lt; n &amp; v[i] &gt; 0</code></td><td>works out <code>v[i]</code> even when i is too big</td><td>one <code>if</code> inside the other</td></tr>
+  <tr><td><code>s : "ab"</code> then <code>s +: "cd"</code></td><td><code>s</code> stays <code>ab</code>: it has no more room</td><td><code>char s[20] : "ab"</code></td></tr>
+  <tr><td><code>day[0] : "Wednesday"</code> in <code>char day[7][6]</code></td><td>the row holds <code>Wedne</code>: it has no more room</td><td><code>char day[7][10]</code></td></tr>
+  <tr><td><code>m[0] : m[1]</code></td><td>the two rows become one</td><td>copy the elements</td></tr>
+  <tr><td><code>? table</code></td><td>the letters come out spaced apart</td><td>print row by row</td></tr>
+  <tr><td><code>x = 0.3</code> with reals</td><td>seldom true</td><td><code>abs(x - 0.3) &lt; 1e-9</code></td></tr>
+  <tr><td><code>prec(2)</code> once</td><td>stays on for every later line</td><td><code>prec(-1)</code> to go back</td></tr>
+  <tr><td>a file not closed</td><td>its end may be lost</td><td><code>close(f)</code></td></tr>
+</table>
+<h2 id="shm-17-messages">Messages</h2>
+<p>The compiler shows the file, the line, the place in the line, and the line itself with a <code>^</code>:</p>
+<pre><code>fun &lt;&gt; = main() {
+  int total : 5
+  ? totl
+}</code></pre>
+<p>The compiler says:</p>
+<pre><code>message.shm:3:5: error: Undefined variable 'totl'
+      ? totl
+        ^</code></pre>
+<p>An <strong>error</strong> means no program is made. A <strong>warning</strong> does not stop anything. The compiler goes on after most errors, so one run can show several.</p>
+<p>In this list, names and numbers in the messages stand for yours.</p>
+<h3 id="shm-writing-it-down">Writing it down</h3>
+<table>
+  <tr><th>Message</th><th>What to do</th></tr>
+  <tr><td><code>Unexpected 'x'</code></td><td>something is missing or out of place just before here</td></tr>
+  <tr><td><code>Unexpected '=' use ':'</code></td><td>assign with <code>:</code></td></tr>
+  <tr><td><code>Program ends unfinished</code></td><td>something is still open at the end, or missing</td></tr>
+  <tr><td><code>Missing '{' to start block</code> / <code>Missing '}' to close block</code></td><td>add the brace</td></tr>
+  <tr><td><code>missing ')' to close the '(' at 3:7</code></td><td>add it; line 3, place 7 is where it was opened</td></tr>
+  <tr><td><code>'?' must start its line</code></td><td>put <code>?</code> on a line of its own</td></tr>
+  <tr><td><code>'x' must be inside a function</code></td><td>only functions, globals, <code>uses</code> and <code>include</code> stand outside</td></tr>
+  <tr><td><code>'break' outside a loop</code></td><td>also <code>continue</code>; they belong in a loop</td></tr>
+  <tr><td><code>A constant is written with '::' - like int N :: 5</code></td><td><code>const</code> is no longer used</td></tr>
+  <tr><td><code>Unclosed string - add '"'</code></td><td>text must end on the line it starts</td></tr>
+  <tr><td><code>The text begins on the line after """</code></td><td>start the text on the next line</td></tr>
+  <tr><td><code>Unclosed text - add """ on a line of its own</code></td><td>close it</td></tr>
+  <tr><td><code>'\q' is not an escape</code></td><td>use <code>\n \t \" \' \\</code></td></tr>
+  <tr><td><code>A char is one character between two ' - like 'a'</code></td><td>for more than one, use <code>"</code></td></tr>
+  <tr><td><code>Malformed number '1.2.3'</code></td><td>write the number properly</td></tr>
+  <tr><td><code>'9999999999' is too big for int - add '.'</code></td><td>make it a <code>real</code></td></tr>
+  <tr><td><code>'!' is not a command - use '??' or '!='</code></td><td>there is no <code>!</code> alone</td></tr>
+  <tr><td><code>Unexpected character 'x' (U+0445)</code></td><td>often a letter from another alphabet that looks like an English one</td></tr>
+  <tr><td><code>No '.size' - use .row, .col or .dim(n)</code></td><td>use one of those</td></tr>
+  <tr><td><code>'.row' is read-only</code></td><td>sizes are only read; <code>a.row : 3</code> alone on a line says <code>Unexpected 'a'</code></td></tr>
+  <tr><td><code>'.dim' needs an axis, as .dim(0)</code></td><td>say which dimension</td></tr>
+  <tr><td><code>'uses' needs a library function's name, or a declaration</code></td><td>name what you borrow</td></tr>
+  <tr><td><code>a library function's name must follow the comma</code></td><td>finish the list</td></tr>
+  <tr><td><code>cannot read "file.shm"</code></td><td>check the included file's name and folder</td></tr>
+  <tr><td><code>'include' belongs outside every function</code></td><td>move it out</td></tr>
+  <tr><td><code>Nested more than 256 deep</code></td><td>brackets, blocks or signs inside one another: divide the program</td></tr>
+  <tr><td><code>An expression of more than 2000 operations - divide it</code></td><td>work it out in several statements</td></tr>
+</table>
+<h3 id="shm-names-1">Names</h3>
+<table>
+  <tr><th>Message</th><th>What to do</th></tr>
+  <tr><td><code>Undefined variable 'x'</code></td><td>check the spelling, or that its block has not ended</td></tr>
+  <tr><td><code>'x' is a global declared later, on line 9</code></td><td>move the global up</td></tr>
+  <tr><td><code>Unknown function 'f'</code></td><td>define it, borrow it with <code>uses</code>, or include its file</td></tr>
+  <tr><td><code>Variable 'x' already defined</code></td><td>use another name</td></tr>
+  <tr><td><code>Function 'f' already defined (line 3)</code></td><td>the same; two files with a <code>main()</code> give this too</td></tr>
+  <tr><td><code>No main() function defined</code></td><td>add one, or compile the file that has it</td></tr>
+  <tr><td><code>main() takes no inputs</code></td><td>leave its brackets empty</td></tr>
+  <tr><td><code>'N' is a constant and cannot be assigned</code></td><td>also "passed by reference" and "used as a loop counter"</td></tr>
+  <tr><td><code>'pi' is a constant - declare it first if you want your own</code></td><td>write <code>real pi : ...</code></td></tr>
+  <tr><td><code>'sin' is borrowed on line 1 - drop the borrow or use another name</code></td><td>a borrowed name cannot be a variable</td></tr>
+  <tr><td><code>'prec' is reserved for '? prec(n)'</code></td><td>name your function otherwise</td></tr>
+  <tr><td><code>'qsort' takes a function pointer, which Shalimar has no type for</code></td><td>it cannot be borrowed</td></tr>
+  <tr><td><code>'max' is Shalimar's own, not the runtime's</code></td><td>borrow it with <code>uses</code>, without the <code>c.</code></td></tr>
+  <tr><td><code>'foo' is not a library function this compiler knows</code></td><td>see <a href="#shm-13-the-library">the library</a></td></tr>
+  <tr><td><code>'getch' is now 'read'</code></td><td>also <code>putch</code>, now <code>write</code></td></tr>
+</table>
+<h3 id="shm-types-and-calls">Types and calls</h3>
+<table>
+  <tr><th>Message</th><th>What to do</th></tr>
+  <tr><td><code>Cannot use char where int is required</code></td><td>convert: <code>int(c)</code>, <code>char(n)</code>; nothing converts a whole array</td></tr>
+  <tr><td><code>'+' does not apply to char</code></td><td>use <code>int(c)</code></td></tr>
+  <tr><td><code>'-' does not apply to strings</code></td><td>text only joins and compares</td></tr>
+  <tr><td><code>'+' needs scalars, got int[] and int[]</code></td><td>work on the elements, in a loop</td></tr>
+  <tr><td><code>Condition cannot be char[]</code></td><td>a condition is one value</td></tr>
+  <tr><td><code>Loop counter cannot be char[]</code></td><td>count with numbers</td></tr>
+  <tr><td><code>'f' takes 2, got 1</code></td><td>give the right number of arguments</td></tr>
+  <tr><td><code>Argument 1 of 'f' needs a variable</code></td><td><code>&amp;</code> wants something it can change</td></tr>
+  <tr><td><code>Argument 1 of 'f' must be real[]</code></td><td>types must match exactly for <code>&amp;</code> and arrays</td></tr>
+  <tr><td><code>'f' returns no value</code></td><td>call it on a line of its own</td></tr>
+  <tr><td><code>'f' returns 2 values, not 1</code></td><td><code>return</code> as many as the heading lists</td></tr>
+  <tr><td><code>'f' returns 2, not 3</code></td><td>take as many as it gives</td></tr>
+  <tr><td><code>'f' can finish without a return</code></td><td><code>return</code> on every path</td></tr>
+  <tr><td><code>len() needs an array, got int</code> / <code>'.row' needs an array, not int</code></td><td>only arrays have sizes</td></tr>
+  <tr><td><code>prec() needs an int, not real</code></td><td>give a whole number</td></tr>
+</table>
+<h3 id="shm-calling-c-and-c-functions">Calling C and C++ functions</h3>
+<p>The compiler for C++ gives these, naming the line of the declaration. The rest of its message is the bridge, which <code>--bridge</code> prints.</p>
+<table>
+  <tr><th>Message</th><th>What to do</th></tr>
+  <tr><td><code>an int is declared, and what the function takes cannot hold every int</code></td><td>the C function takes a <code>short</code> or <code>unsigned</code>: wrap it in one that takes <code>int</code></td></tr>
+  <tr><td><code>the function takes a pointer: say what counts it, as v[n]</code></td><td>name the count: <code>v[n]: real</code></td></tr>
+  <tr><td><code>the function may write the text: say what counts its room, as s[n]</code></td><td>the same, or <code>const char *</code> in C</td></tr>
+  <tr><td><code>declared &lt;&gt;, and the function answers something</code></td><td>declare the answer, which may be an error code</td></tr>
+  <tr><td><code>Argument 1 of 'f' is a real where an int crosses: int(...) says that it is cut</code></td><td>write <code>f(int(x))</code></td></tr>
+  <tr><td><code>'f' takes 1, got 2</code></td><td>leave the count out of the call</td></tr>
+  <tr><td><code>'n' counts another dimension already, and the two may differ</code></td><td>two arrays need two counts</td></tr>
+  <tr><td><code>'f' is already a function of this program; wrap the foreign one in a function of another name</code></td><td>two functions, or two C++ overloads, have one name here: write a small C or C++ function around one</td></tr>
+  <tr><td><code>'f' is borrowed from the library already; wrap the foreign one in a function of another name</code></td><td>the same</td></tr>
+  <tr><td><code>cannot find &lt;f.h&gt;</code></td><td>the header must have the function's name: rename it, or write <code>f.h</code> that includes it</td></tr>
+</table>
+<h3 id="shm-arrays-and-tables">Arrays and tables</h3>
+<table>
+  <tr><th>Message</th><th>What to do</th></tr>
+  <tr><td><code>'v': size must be 1 or more, got 0</code> / <code>size must be int, not real</code></td><td>give a proper size</td></tr>
+  <tr><td><code>'v': size is past the range of int</code></td><td>the largest size is 2147483647</td></tr>
+  <tr><td><code>'v': [] needs a size, unless rows of text give it</code></td><td>only a list of texts can size a table</td></tr>
+  <tr><td><code>'N': a constant is a single value, not an array</code></td><td>use an ordinary array</td></tr>
+  <tr><td><code>Declare the array 'b' first</code></td><td>only a list in braces, or text, can create one</td></tr>
+  <tr><td><code>An all-blank literal cannot create 'z'</code></td><td>declare it, so its type is known: <a href="#shm-omitted-entries">omitted entries</a></td></tr>
+  <tr><td><code>The rows of a list must be equally long: one has 3, another 1</code></td><td>write each gap with its comma: <a href="#shm-omitted-entries">omitted entries</a></td></tr>
+  <tr><td><code>A list of 2 x 2 does not fill an array of 3 x 3: write every entry, or its comma</code></td><td>the same</td></tr>
+  <tr><td><code>An array of 2 cannot replace one of 3</code></td><td>a row of numbers keeps its length: <a href="#shm-rows-are-shared-not-copied">rows</a></td></tr>
+  <tr><td><code>A row left out here has no length: write its commas</code></td><td>no row beside it is written: <code>{, , }</code>, not a bare comma</td></tr>
+  <tr><td><code>'x' is int, which a literal in braces cannot give</code></td><td><code>x</code> is not an array</td></tr>
+  <tr><td><code>'v' is int[]</code></td><td>what you assign must be the same kind of array</td></tr>
+  <tr><td><code>'+:' needs a single value</code> / <code>'-:' does not apply to strings</code></td><td>work on the elements</td></tr>
+  <tr><td><code>int cannot be indexed</code> / <code>An index must be int, not real</code></td><td>index arrays, with whole numbers</td></tr>
+  <tr><td><code>Cannot convert an array</code> / <code>Axis must be int, not real</code></td><td>convert the elements; use a whole number</td></tr>
+  <tr><td><code>'readall' fills a table of text - declare one first, like char page[20][80]</code></td><td>declare the table before it</td></tr>
+  <tr><td><code>'readall' fills a table of text - page : readall(file)</code></td><td>it must stand right after <code>:</code></td></tr>
+</table>
+<h3 id="shm-warnings">Warnings</h3>
+<table>
+  <tr><th>Message</th><th>Means</th></tr>
+  <tr><td><code>'f' is never called</code></td><td>perhaps a spelling mistake, or left over</td></tr>
+  <tr><td><code>'x' hides a global</code></td><td>in this function, <code>x</code> is the local one</td></tr>
+  <tr><td><code>Loop never runs: 'i' starts at 10 and step 1 moves away from 1</code></td><td>add <code>step -1</code></td></tr>
+  <tr><td><code>'+:' works in real here, and the int keeps only the whole part of the result</code></td><td>an int is given a real; write <code>n : n + int(x)</code> if x was to be cut first</td></tr>
+  <tr><td><code>'open' and every other file call is left out: the C6747 has no files</code></td><td><a href="#shalimar-c6747">The C6747</a></td></tr>
+</table>
+<p><code>'system' is not in the C6747's runtime</code> is an error, for that target only.</p>
+<h3 id="shm-while-the-program-runs">While the program runs</h3>
+<p>These begin <code>Error: line 12:</code> and stop the program. What it printed before stays.</p>
+<table>
+  <tr><th>Message</th><th>Means</th></tr>
+  <tr><td><code>Division by zero</code></td><td>with <code>int</code>s; reals give <code>inf</code></td></tr>
+  <tr><td><code>int overflow in '+' - use real</code></td><td>the answer is too large for an <code>int</code></td></tr>
+  <tr><td><code>Negative power needs reals</code></td><td>write <code>2. ^ -1</code></td></tr>
+  <tr><td><code>Index 3 out of range 0...2</code></td><td>outside the array</td></tr>
+  <tr><td><code>Cannot convert 3000000000.0 to int</code></td><td>too large for an <code>int</code></td></tr>
+  <tr><td><code>300 is not a char (0 to 255)</code></td><td>too large for a <code>char</code></td></tr>
+  <tr><td><code>Step value cannot be zero</code></td><td>the loop would never end</td></tr>
+  <tr><td><code>Loop end out of range: inf</code></td><td>also "start" and "step"</td></tr>
+  <tr><td><code>Recursion too deep in 'f' (limit 128)</code> / <code>Call stack too deep (limit 1024)</code></td><td>functions calling each other without end</td></tr>
+  <tr><td><code>Stack full in 'f' - too many calls deep for what each holds</code></td><td>the calls in progress have filled the stack: fewer deep, or shorter functions</td></tr>
+  <tr><td><code>Stack too small for what main() holds</code></td><td><code>main()</code> alone is too long for the stack: move part of it into functions</td></tr>
+  <tr><td><code>Out of memory</code></td><td>an array too large</td></tr>
+  <tr><td><code>Array size must be 1 or more, got 0</code></td><td>a size worked out as the program ran</td></tr>
+  <tr><td><code>lround: 3000000000 is past int's range</code></td><td>the library function named gave a number too large for an <code>int</code></td></tr>
+  <tr><td><code>remove: No such file or directory</code></td><td>the library function named could not do it, and why</td></tr>
+  <tr><td><code>'f' wrote past the end of an array</code></td><td>the C or C++ function did</td></tr>
+  <tr><td><code>'f' threw: a side is negative</code></td><td>the C++ function threw that exception</td></tr>
+  <tr><td><code>Undefined variable 'g'</code></td><td>a global used while it was still being made</td></tr>
+</table>
+<h2 id="shm-18-limits-and-what-is-not-there">Limits, and what is not there</h2>
+<table>
+  <tr><td><code>int</code></td><td>-2147483648 to 2147483647</td></tr>
+  <tr><td><code>char</code></td><td>0 to 255</td></tr>
+  <tr><td><code>real</code></td><td>about 15 to 16 digits, up to about 1.8e308</td></tr>
+  <tr><td>Size of each dimension</td><td>1 or more, as memory allows</td></tr>
+  <tr><td>Decimal places, <code>prec(n)</code></td><td>0 to 24</td></tr>
+  <tr><td>Files open at once</td><td>16</td></tr>
+  <tr><td>Length of a file's name</td><td>1023 characters</td></tr>
+  <tr><td>Calls deep, one function</td><td>256 / (arguments + 1)</td></tr>
+  <tr><td>Calls deep, all functions</td><td>1024</td></tr>
+  <tr><td>The stack, which the calls in progress share</td><td>8 megabytes on Windows, 1 megabyte on the C6747, or what the program is linked with; the user's limit elsewhere</td></tr>
+</table>
+<h3 id="shm-what-the-language-does-not-have">What the language does not have</h3>
+<table>
+  <tr><th>Not there</th><th>Instead</th></tr>
+  <tr><td>Comments of the <code>/* ... */</code> kind</td><td><code>//</code> on each line</td></tr>
+  <tr><td>"Not", as <code>!</code></td><td>compare with 0: <code>if done = 0</code></td></tr>
+  <tr><td><code>&amp;</code> and <code>|</code> that stop early, or work on bits</td><td>one <code>if</code> inside another</td></tr>
+  <tr><td>An array given back in <code>&lt; &gt;</code></td><td>pass one in, and let the function <a href="#shm-what-a-function-is-given">fill it</a></td></tr>
+  <tr><td>Leaving two loops at once</td><td><code>return</code> from a function, or a variable that says when to stop</td></tr>
+  <tr><td>Structures, pointers, functions as values</td><td>arrays, and <code>&amp;</code> inputs</td></tr>
+  <tr><td>Adding to the end of a file</td><td>read it, then write it again with the new part</td></tr>
+</table>
+<h2 id="shm-19-whole-programs">Whole programs</h2>
+<h3 id="shm-prime-numbers">Prime numbers</h3>
+<pre><code>int LIMIT :: 50
+
+fun &lt;&gt; = main() {
+  int crossed[LIMIT + 1]
+  for n : 2 to LIMIT {
+    if crossed[n] != 0 { continue }
+    ?? n
+    for multiple : n * n to LIMIT step n {
+      crossed[multiple] : 1
+    }
+  }
+  ?
+}</code></pre>
+<p>Prints:</p>
+<pre><code>2 3 5 7 11 13 17 19 23 29 31 37 41 43 47</code></pre>
+<h3 id="shm-sorting-names">Sorting names</h3>
+<pre><code>fun &lt;&gt; = sort(list[][]: char) {
+  for i &lt; list.row - 1 {
+    for j : i + 1 to list.row - 1 {
+      if list[j] &lt; list[i] {
+        swap : list[i]
+        list[i] : list[j]
+        list[j] : swap
+      }
+    }
+  }
+}
+
+fun &lt;&gt; = main() {
+  char city[][] : {"Lahore", "Karachi", "Quetta", "Islamabad", "Peshawar"}
+  sort(city)
+  for i &lt; city.row {
+    ? city[i]
+  }
+}</code></pre>
+<p>Prints:</p>
+<pre><code>Islamabad
+Karachi
+Lahore
+Peshawar
+Quetta</code></pre>
+<h3 id="shm-counting-words">Counting words</h3>
+<pre><code>uses strlen
+
+fun &lt;int&gt; = words(page[][]: char) {
+  int count : 0
+  for i &lt; page.row {
+    int inside : 0
+    for j &lt; strlen(page[i]) {
+      if page[i][j] = ' ' {
+        inside : 0
+      } else if inside = 0 {
+        inside : 1
+        count +: 1
+      }
+    }
+  }
+  return count
+}
+
+fun &lt;&gt; = main() {
+  char paragraph[][] : """
+    Pakistan is a great nation.
+    They are tolerant, hospitable,
+    and peace loving people.
+    """
+  ? words(paragraph) "words"
+}</code></pre>
+<p>Prints:</p>
+<pre><code>13 words</code></pre>
+<h3 id="shm-inverting-a-matrix">Inverting a matrix</h3>
 <pre><code>uses abs
 
 fun &lt;real&gt; = invert(a[][]: real) {
-  real tol : 1e-30
   real det : 1.0
-  real r : 0.0
-
   for i &lt; a.row {
-    det : det * a[i][i]
-    if abs(det) &lt; tol { return det }
-
-    r : 1.0 / a[i][i]
+    real pivot : a[i][i]
+    if abs(pivot) &lt; 1e-12 {
+      return 0.0
+    }
+    det : det * pivot
     a[i][i] : 1.0
     for j &lt; a.col {
-      a[i][j] : r * a[i][j]
+      a[i][j] : a[i][j] / pivot
     }
-
     for k &lt; a.row {
-      if k != i &amp; a[k][i] != 0.0 {
-        r : a[k][i]
+      if k != i {
+        real factor : a[k][i]
         a[k][i] : 0.0
         for j &lt; a.col {
-          a[k][j] -: r * a[i][j]
+          a[k][j] -: factor * a[i][j]
         }
       }
     }
@@ -226,440 +1916,174 @@ fun &lt;real&gt; = invert(a[][]: real) {
 }
 
 fun &lt;&gt; = main() {
-  real m[3][3] : {{4.0, 7.0, 2.0},
-                  {3.0, 6.0, 1.0},
-                  {2.0, 5.0, 3.0}}
-  ? &quot;inverse, det&quot; invert(m)
-  ? m
+  real m[3][3] : {{4., 1., 0.}, {1., 4., 1.}, {0., 1., 4.}}
+  ? "determinant" prec(1) invert(m)
+  ? prec(4) m
 }</code></pre>
-<h2 id="2-lexical-structure">2. Lexical structure</h2>
-<p>Source is read left to right; whitespace (including newlines) is skipped and otherwise insignificant. The lexer does count newlines as it discards them and stamps each token with the line it started on, because one rule needs it: a print command must be the first token on its line (<a href="#7-8-print">&#xA7;7.8</a>). Nothing else in the language consults layout.</p>
-<h3 id="2-1-comments">2.1 Comments</h3>
-<pre><code>Comment ::= &quot;//&quot; { Character } (newline | EOF)</code></pre>
-<p><code>//</code> may appear at the start of a line or after code on the same line; everything from <code>//</code> to the end of that line is discarded.</p>
-<p>There is no block comment: <code>/* comment */</code> is not a comment &#x2014; <code>/</code> lexes as divide, <code>*</code> as multiply, and the words inside as identifiers, producing an error.</p>
-<h3 id="2-2-identifiers">2.2 Identifiers</h3>
-<pre><code>Identifier ::= (Letter | &quot;_&quot;) { Letter | Digit | &quot;_&quot; }
-Letter     ::= &quot;a&quot;..&quot;z&quot; | &quot;A&quot;..&quot;Z&quot;
-Digit      ::= &quot;0&quot;..&quot;9&quot;</code></pre>
-<p>Case-sensitive. Keywords are recognized case-insensitively at the lexer level (the matched run is <code>lowercased()</code> before the switch) and can never be used as identifiers:</p>
-<pre><code>if  else  while  for  to  step  fun  return  break  continue  int  real  char  uses</code></pre>
-<p><code>int</code>, <code>real</code> and <code>char</code> are keywords but are also the names of the three conversions, which is resolved by position &#x2014; see <a href="#12-1-conversions">&#xA7;12.1</a>.</p>
-<p>Three further words are <strong>contextual</strong>: they mean something only in one position and remain ordinary identifiers everywhere else.</p>
-<table><thead><tr><th>Word</th><th>Special only</th><th>Ordinary elsewhere</th></tr></thead><tbody><tr><td><code>row</code> <code>col</code> <code>dim</code></td><td>immediately after <code>.</code></td><td><code>row : 9</code> declares a variable called <code>row</code></td></tr><tr><td><code>prec</code></td><td>at the head of a print item, followed by <code>(</code></td><td><code>prec : 9</code> declares a variable called <code>prec</code></td></tr></tbody></table>
-<p>The one clash contextual matching cannot resolve is a <em>function</em> named <code>prec</code>, which the checker refuses outright rather than leave silently unreachable.</p>
-<p><strong><code>Letter</code> and <code>Digit</code> are ASCII only &#x2014; this is deliberate.</strong> Cyrillic <code>&#x445;</code> (U+0445) and Latin <code>x</code> (U+0078) are the same glyph on screen but different identifiers, so <code>&#x445;n : y - 4</code> assigns to a variable no <code>xn</code> in the program will ever read. The same trap exists for Greek <code>&#x391;</code>/<code>&#x39F;</code>/<code>&#x3A1;</code> and for non-ASCII digits.</p>
-<p>A non-ASCII character therefore produces a lex error <strong>naming its code point</strong> (<a href="#13-1-lex-errors">&#xA7;13.1</a>), which is the only way to make the difference visible. It is important that this is an error and not a silent skip: dropping the character would quietly turn <code>&#x445;n</code> into the identifier <code>n</code> and simply relocate the bug.</p>
-<h3 id="2-3-numbers">2.3 Numbers</h3>
-<pre><code>Number   ::= Digit { Digit } [ &quot;.&quot; { Digit } ] [ Exponent ]
-Exponent ::= (&quot;e&quot; | &quot;E&quot;) [ &quot;+&quot; | &quot;-&quot; ] Digit { Digit }</code></pre>
-<p><strong>A numeral containing a point or an exponent is a <code>real</code>; anything else is an <code>int</code>.</strong> <code>42</code> is an int, <code>42.</code> and <code>1e10</code> and <code>1.5e-3</code> are reals. <code>Digit</code> is ASCII <code>0</code>&#x2013;<code>9</code> only, for the reasons in <a href="#2-2-identifiers">&#xA7;2.2</a>.</p>
-<p>An int literal that does not fit <code>Int32</code> is a lex error naming the limit and suggesting a real. A trailing dot is fine: <code>1.</code> is <code>1.0</code>.</p>
-<h3 id="2-4-string-literals">2.4 String literals</h3>
-<pre><code>StringLiteral ::= &#x27;&quot;&#x27; { Character except &#x27;&quot;&#x27; or newline } &#x27;&quot;&#x27;</code></pre>
-<p>A string literal is a <code>char[]</code> holding the text plus a terminating <code>char(0)</code>. There are no escapes &#x2014; the lexer's pattern is <code>&quot;[^&quot;\n]*&quot;</code>, so the first closing quote always ends it, and a literal cannot contain a <code>&quot;</code>. Non-ASCII <em>inside</em> a literal is allowed: the ASCII rule of <a href="#2-2-identifiers">&#xA7;2.2</a> governs identifiers, not text.</p>
-<p><strong>A literal must be closed on the line it opens</strong>, or it is <code>Unclosed string - add &#x27;&quot;&#x27;</code> (<a href="#13-1-lex-errors">&#xA7;13.1</a>), reported on that line.</p>
-<h3 id="2-5-operators-and-punctuation">2.5 Operators and punctuation</h3>
-<table><thead><tr><th>Token(s)</th><th>Meaning</th></tr></thead><tbody><tr><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code> <code>^</code></td><td>arithmetic: add, subtract, multiply, divide, modulus, power</td></tr><tr><td><code>:</code></td><td>assignment (<code>x : expr</code>) / separator (<code>for i : 0 to 10</code>, parameter types, multi-assign)</td></tr><tr><td><code>=</code></td><td><strong>overloaded</strong>, see below</td></tr><tr><td><code>!=</code></td><td>not-equal</td></tr><tr><td><code>&lt;=</code> <code>&gt;=</code></td><td>less-or-equal, greater-or-equal</td></tr><tr><td><code>&lt;</code> <code>&gt;</code></td><td><strong>overloaded</strong>, see below</td></tr><tr><td><code>&amp;</code> <code>|</code></td><td>logical and / or (operate on truthiness, <a href="#5-5-truthiness">&#xA7;5.5</a>)</td></tr><tr><td><code>+:</code> <code>-:</code></td><td>compound assign (<code>x +: 1</code> &#x21D4; <code>x : x + 1</code>); <code>+:</code> also appends to a string</td></tr><tr><td><code>(</code> <code>)</code></td><td>grouping / argument list / <code>.dim(n)</code> axis / <code>prec(n)</code></td></tr><tr><td><code>{</code> <code>}</code></td><td>block delimiters / array literal</td></tr><tr><td><code>[</code> <code>]</code></td><td>array size in a declaration, index in an expression, rank in a parameter</td></tr><tr><td><code>,</code></td><td>list separator</td></tr><tr><td><code>.</code></td><td>array dimensions: <code>.row</code> <code>.col</code> <code>.dim(n)</code></td></tr><tr><td><code>?</code></td><td>print with trailing newline (only when <em>not</em> immediately followed by a second <code>?</code>)</td></tr><tr><td><code>??</code></td><td>print with no trailing newline</td></tr><tr><td><code>!</code></td><td><strong>not a token on its own</strong> &#x2014; only the first half of <code>!=</code>; a bare <code>!</code> is a lex error</td></tr><tr><td><code>&quot;</code></td><td>string literal delimiter</td></tr></tbody></table>
-<p><strong><code>=</code> is overloaded three ways</strong>, disambiguated purely by grammatical position:</p>
+<p>Prints:</p>
+<pre><code>determinant 56.0
+ 0.2679  -0.0714   0.0179
+-0.0714   0.2857  -0.0714
+ 0.0179  -0.0714   0.2679</code></pre>
+<p>This short form does not swap rows, so it gives up, with 0, when it meets a zero on the diagonal.</p>
+<h2 id="shm-20-grammar">Grammar</h2>
+<p><code>{ x }</code> means any number of x, <code>[ x ]</code> means x or nothing, and <code>|</code> means or. What stands in quotes is written as it is.</p>
+<pre><code>Program     = { Function | Declaration | Uses | Include }
+
+Include     = 'include' Text                       alone on its line
+Uses        = 'uses' Name { ',' Name }
+            | 'uses' Foreign                       a function written in C or C++
+Foreign     = Heading, where Name may be [ '::' ] Name { '::' Name },
+              and brackets may hold a Name
+
+Function    = 'fun' Heading Block
+Heading     = '&lt;' [ Type { ',' Type } ] '&gt;' '=' Name '(' [ Input { ',' Input } ] ')'
+Input       = [ '&amp;' ] Name { '[' ']' } ':' Type
+Type        = 'int' | 'real' | 'char'
+Block       = '{' { Statement } '}'
+
+Statement   = Declaration | Assignment | TakeSeveral | Call | Print
+            | If | While | For | 'break' | 'continue' | Return
+
+Declaration = Type Name { '[' [ Expression ] ']' } [ ( ':' | '::' ) Value ]
+Assignment  = Name { '[' Expression ']' } ( ':' | '+:' | '-:' ) Value
+TakeSeveral = '&lt;' Name { ',' Name } '&gt;' ':' Call
+Value       = Expression | List | Lines
+List        = '{' [ [ Value ] { ',' [ Value ] } ] '}'
+Lines       = '"""' lines of text '"""'
+
+Print       = ( '?' | '??' ) { Expression | 'prec' '(' Expression ')' }
+                                                   first on its line, items on that line
+If          = 'if' Expression Block { 'else' 'if' Expression Block } [ 'else' Block ]
+While       = 'while' Expression Block
+For         = 'for' Name '&lt;' Expression [ 'step' Expression ] Block
+            | 'for' Name ':' Expression 'to' Expression [ 'step' Expression ] Block
+Return      = 'return' [ Expression | '(' Expression ',' Expression { ',' Expression } ')' ]
+
+Expression  = And { '|' And }
+And         = Compare { '&amp;' Compare }
+Compare     = Sum { ( '=' | '!=' | '&lt;' | '&gt;' | '&lt;=' | '&gt;=' ) Sum }
+Sum         = Product { ( '+' | '-' ) Product }
+Product     = Power { ( '*' | '/' | '%' ) Power }
+Power       = Item [ '^' Power ]
+Item        = '-' Item | Number | Character
+            | ( Text | Name | Call | Convert | '(' Expression ')' ) { Part }
+Part        = '[' Expression ']' | '.row' | '.col' | '.dim' '(' Expression ')'
+Call        = [ 'c.' ] Name '(' [ Expression { ',' Expression } ] ')'
+Convert     = Type '(' Expression ')'
+
+Name        = ( letter | '_' ) { letter | digit | '_' }
+Number      = digits [ '.' [ digits ] ] [ ( 'e' | 'E' ) [ '+' | '-' ] digits ]
+Character   = "'" ( character | escape ) "'"
+Text        = '"' { character | escape } '"'       on one line
+escape      = '\n' | '\t' | '\"' | "\'" | '\\'</code></pre>
+<h2 id="shm-calling-c-and-c-the-declaration">Calling C and C++: the declaration</h2>
+<pre><code>uses &lt;output&gt; = name(parameters)              C
+uses &lt;output&gt; = [space]::name(parameters)     C++</code></pre>
+<ul>
+<li>One function, one header, and the header has the function's name: <code>mean.h</code>, looked for beside the file that holds the declaration. The line never names a header.</li>
+<li>For a function whose header has another name, a header of one line includes that one: <code>strcmp.h</code> holds <code>#include &lt;string.h&gt;</code>.</li>
+<li><code>::</code> says that the function is C++; a header cannot say it, since a <code>.h</code> may be either. The last part of the name is what the program calls. When the language is said wrongly the program does not link.</li>
+<li><code>v[n]: real</code> says that the function takes <code>v</code> and then its count. <strong>The program does not pass it:</strong> it calls <code>mean(v)</code>, and the bridge reads the count off the array.</li>
+<li>A table gives both, rows and then columns: <code>a[r][c]: real</code>.</li>
+<li>A count that stands elsewhere is written there: <code>weighted(v[n]: int, times: int, n: int)</code>. No two parameters may have one name.</li>
+<li>Each count belongs to one dimension; two arrays that share a count could differ, so that is refused.</li>
+<li>One name is one function: a second <code>uses</code>, a <code>fun</code> or a borrowed library function of the same name is refused. Of two overloads, or two functions whose last names agree, one needs a small function around it. So does a template whose arguments must be written, <code>largest&lt;int&gt;</code>.</li>
+</ul>
+<h2 id="shm-calling-c-and-c-what-crosses-and-as-what">Calling C and C++: what crosses, and as what</h2>
+<p>Three types cross, <code>int</code>, <code>real</code> and <code>char</code>, and arrays of them. C and C++ have all three of their own. No <code>bool</code>, enum, struct or class crosses, either way.</p>
+<table>
+  <tr><th>Shalimar</th><th>C function's parameter</th><th>C++ function's parameter</th></tr>
+  <tr><td><code>n: int</code></td><td><code>int</code>, <code>long</code>, <code>long long</code>, <code>double</code>: what holds every int</td><td>the same</td></tr>
+  <tr><td><code>n: int</code> that counts an array</td><td>the same, and <code>unsigned</code>, <code>size_t</code>: a count is never negative</td><td>the same</td></tr>
+  <tr><td><code>x: real</code></td><td><code>double</code>, <code>long double</code></td><td>the same</td></tr>
+  <tr><td><code>c: char</code></td><td><code>char</code>, <code>unsigned char</code>, and any whole-number type that holds 0 to 255</td><td>the same</td></tr>
+  <tr><td><code>&amp;n: int</code>, <code>&amp;x: real</code>, <code>&amp;c: char</code></td><td><code>int *</code>, <code>double *</code>, <code>char *</code></td><td><code>int &amp;</code>, <code>double &amp;</code>, <code>char &amp;</code>: reference to reference</td></tr>
+  <tr><td><code>v[]: int</code>, <code>v[]: real</code></td><td>-</td><td><code>std::vector</code>, by value or <code>const &amp;</code></td></tr>
+  <tr><td><code>v[n]: int</code>, <code>v[n]: real</code></td><td><code>int *</code>, <code>double *</code>, or to const</td><td>the same, or <code>std::vector</code></td></tr>
+  <tr><td><code>s[]: char</code></td><td><code>const char *</code>, always ended by a zero</td><td>the same, or <code>std::string</code> by value or <code>const &amp;</code></td></tr>
+  <tr><td><code>s[n]: char</code></td><td><code>char *</code> too: <code>n</code> is its room</td><td>the same</td></tr>
+  <tr><td><code>m[r][c]: real</code></td><td><code>double *const *</code>, a pointer to each row, or to const</td><td>the same, or <code>std::vector&lt;std::vector&lt;double&gt;&gt;</code></td></tr>
+  <tr><td><code>t[r][]: char</code></td><td><code>const char *const *</code></td><td>the same, or <code>std::vector&lt;std::string&gt;</code></td></tr>
+  <tr><td><code>t[r][c]: char</code></td><td><code>char *const *</code> too</td><td>the same</td></tr>
+</table>
+<table>
+  <tr><th>Declared output</th><th>The function may answer</th></tr>
+  <tr><td><code>&lt;int&gt;</code></td><td>a whole-number type that int holds: <code>int</code>, <code>short</code>; not <code>unsigned</code> or <code>size_t</code></td></tr>
+  <tr><td><code>&lt;real&gt;</code></td><td><code>double</code>, <code>float</code>, and whole-number types up to 53 bits</td></tr>
+  <tr><td><code>&lt;char&gt;</code></td><td><code>char</code>, <code>unsigned char</code></td></tr>
+  <tr><td><code>&lt;&gt;</code></td><td>nothing at all: any answer, which may be an error code, must be declared</td></tr>
+</table>
+<p>Rules that follow:</p>
 <ol>
-<li>Inside an expression, the <strong>equality comparison</strong> (<code>if d = 0 { ... }</code>).</li>
-<li>At the start of a statement, <code>identifier = expr</code> is a <strong>fallback assignment</strong>, behaving exactly like <code>identifier : expr</code>. It is accepted silently.</li>
-<li>In a function header, <code>fun &lt;outputs&gt; = name(inputs) { ... }</code>, the separator between the output list and the name.</li>
+<li><strong><code>&amp;</code> means one value the function changes.</strong> Where the function takes it by value or <code>const &amp;</code>, the <code>&amp;</code> is refused. In C++ a pointer is refused too: it may mean an array, or nothing at all.</li>
+<li><strong>Numbers and text are not copied for a pointer.</strong> C works on the array itself, so what it writes is seen, and an array passed twice is one array.</li>
+<li><strong>A <code>std::vector</code> or <code>std::string</code> is a copy.</strong> A function that takes one by non-const reference is refused, since its changes would be lost.</li>
+<li><strong>A pointer or reference is good until the call returns.</strong> C or C++ must not keep it.</li>
+<li><strong>A table's rows may be changed, not exchanged:</strong> <code>double **</code> is refused, <code>double *const *</code> is not. A column count is true only when all rows are equally long. Rows of numbers always are: the language refuses anything else. Rows of text may differ, where a braced list makes the table or <code>readall</code> fills it. Such a program is refused where it lends a table of text with a column count, and the message names the line. The C6747 has no <code>readall</code>, so there the same program may be accepted.</li>
+<li><strong>An exception stops the program</strong> with its <code>what()</code>, from C++ or from behind a C header.</li>
+<li><strong>Overloads.</strong> A number goes to the overload that takes exactly its type. Where that leaves a doubt the call is refused.</li>
+<li><strong>A function that takes anything</strong> - <code>printf</code> with its <code>...</code>, a template on any type - can be checked against nothing, and is refused.</li>
+<li><strong>A real given for an int</strong> is cut in Shalimar without a word. In a call to C or C++ it must be said: <code>int(x)</code>.</li>
+<li><strong>A text in quotes, or one just joined, may be given only where the function cannot write.</strong> Anywhere else it needs a variable.</li>
+<li><strong>An answer by reference,</strong> <code>const double &amp;</code>, is answered by its value.</li>
+<li><strong>Two arrays with one count,</strong> <code>dot(const double *a, const double *b, int n)</code>, need a small function around them that takes a count for each.</li>
 </ol>
-<p><strong><code>&lt;</code> / <code>&gt;</code> are overloaded three ways</strong>:</p>
-<ol>
-<li>Inside an expression, less-than / greater-than.</li>
-<li>As angle brackets around a list: multi-assign's <code>&lt;a,b&gt; : f(...)</code> and a definition's output list.</li>
-<li>Immediately after a <code>for</code> loop's name, <code>for i &lt; n</code>, the count-loop form (<a href="#7-7-for">&#xA7;7.7</a>).</li>
-</ol>
-<p>The parser disambiguates <code>&lt;</code> by lookahead (<code>looksLikeMultiAssignHeader</code>): wherever it could start a statement or continue an expression, it peeks for the exact shape <code>Identifier {&quot;,&quot; Identifier} &quot;&gt;&quot; &quot;:&quot;</code> before committing.</p>
-<p><strong><code>&gt;=</code> and the function header.</strong> Because the lexer matches the longest operator first, <code>fun &lt;&gt;= main()</code> - the closing <code>&gt;</code> of the output list written hard against the separator <code>=</code> - arrives as a single <code>&gt;=</code> token; it is accepted there and read as the <code>&gt;</code> plus the <code>=</code>.</p>
-<h2 id="3-grammar-ebnf">3. Grammar (EBNF)</h2>
-<pre><code>Program        ::= { Declaration | FunctionDef }
-
-Uses           ::= &quot;uses&quot; Identifier { &quot;,&quot; Identifier }
-Declaration    ::= Type Identifier { &quot;[&quot; Expression &quot;]&quot; } [ &quot;:&quot; Initializer ]
-Type           ::= &quot;int&quot; | &quot;real&quot; | &quot;char&quot;
-Initializer    ::= ArrayLiteral | Expression
-ArrayLiteral   ::= &quot;{&quot; [ Slot { &quot;,&quot; Slot } ] &quot;}&quot;
-Slot           ::= Initializer | (* empty - an omitted entry, see 7.1.1 *)
-
-FunctionDef    ::= &quot;fun&quot; OutputList &quot;=&quot; Identifier &quot;(&quot; [ ParamList ] &quot;)&quot; Block
-OutputList     ::= &quot;&lt;&quot; [ Type { &quot;,&quot; Type } ] &quot;&gt;&quot;
-ParamList      ::= Parameter { &quot;,&quot; Parameter }
-Parameter      ::= [ &quot;&amp;&quot; ] Identifier { &quot;[&quot; &quot;]&quot; } &quot;:&quot; Type
-
-Block          ::= &quot;{&quot; { Statement } &quot;}&quot;
-
-Statement      ::= Declaration
-                 | Assignment
-                 | CompoundAssign
-                 | MultiAssign
-                 | ReturnStmt
-                 | FunctionCall
-                 | IfStmt
-                 | WhileStmt
-                 | ForStmt
-                 | PrintStmt
-                 | &quot;break&quot;                (* only inside a loop *)
-                 | &quot;continue&quot;             (* only inside a loop *)
-
-LValue         ::= Identifier { &quot;[&quot; Expression &quot;]&quot; }
-Assignment     ::= LValue (&quot;:&quot; | &quot;=&quot;) Initializer
-CompoundAssign ::= LValue (&quot;+:&quot; | &quot;-:&quot;) Expression
-MultiAssign    ::= &quot;&lt;&quot; Identifier { &quot;,&quot; Identifier } &quot;&gt;&quot; &quot;:&quot; FunctionCall
-
-ReturnStmt     ::= &quot;return&quot; [ Expression | &quot;(&quot; Expression { &quot;,&quot; Expression } &quot;)&quot; ]
-
-IfStmt         ::= &quot;if&quot; Expression Block { &quot;else&quot; &quot;if&quot; Expression Block } [ &quot;else&quot; Block ]
-WhileStmt      ::= &quot;while&quot; Expression Block
-ForStmt        ::= &quot;for&quot; Identifier &quot;:&quot; Expression &quot;to&quot; Expression [ &quot;step&quot; Expression ] Block
-                 | &quot;for&quot; Identifier &quot;&lt;&quot; Expression [ &quot;step&quot; Expression ] Block
-
-PrintStmt      ::= (&quot;?&quot; | &quot;??&quot;) { PrintItem }      (* must be first token on its line *)
-PrintItem      ::= &quot;prec&quot; &quot;(&quot; Expression &quot;)&quot; | Expression
-
-Expression     ::= OrExpr
-OrExpr         ::= AndExpr { &quot;|&quot; AndExpr }
-AndExpr        ::= CompareExpr { &quot;&amp;&quot; CompareExpr }
-CompareExpr    ::= AddExpr { (&quot;=&quot; | &quot;!=&quot; | &quot;&lt;&quot; | &quot;&gt;&quot; | &quot;&lt;=&quot; | &quot;&gt;=&quot;) AddExpr }
-AddExpr        ::= MulExpr { (&quot;+&quot; | &quot;-&quot;) MulExpr }
-MulExpr        ::= PowExpr { (&quot;*&quot; | &quot;/&quot; | &quot;%&quot;) PowExpr }
-PowExpr        ::= Postfix [ &quot;^&quot; PowExpr ]
-Postfix        ::= Primary { &quot;[&quot; Expression &quot;]&quot; | &quot;.&quot; Attribute }
-Attribute      ::= &quot;row&quot; | &quot;col&quot; | &quot;dim&quot; &quot;(&quot; Expression &quot;)&quot;
-Primary        ::= Number | StringLiteral | FunctionCall | Identifier
-                 | Conversion | &quot;-&quot; Primary | &quot;(&quot; Expression &quot;)&quot;
-Conversion     ::= Type &quot;(&quot; Expression &quot;)&quot;
-FunctionCall   ::= Identifier &quot;(&quot; [ Expression { &quot;,&quot; Expression } ] &quot;)&quot;</code></pre>
-<p><code>{ &quot;[&quot; ... }</code> and <code>{ &quot;.&quot; Attribute }</code> share one postfix loop, so they chain in any order: <code>M[k].row</code>, <code>A.dim(i)</code>.</p>
-<h2 id="4-operator-precedence">4. Operator precedence</h2>
-<p>Loosest-binding to tightest:</p>
-<table><thead><tr><th>Tier</th><th>Operators</th><th>Associativity</th></tr></thead><tbody><tr><td>1 (loosest)</td><td><code>|</code></td><td>left</td></tr><tr><td>2</td><td><code>&amp;</code></td><td>left</td></tr><tr><td>3</td><td><code>=</code> <code>!=</code> <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>left</td></tr><tr><td>4</td><td><code>+</code> <code>-</code></td><td>left</td></tr><tr><td>5</td><td><code>*</code> <code>/</code> <code>%</code></td><td>left</td></tr><tr><td>6</td><td><code>^</code></td><td><strong>right</strong></td></tr><tr><td>7 (tightest)</td><td>postfix <code>[...]</code> and <code>.row</code>/<code>.col</code>/<code>.dim(n)</code>, unary <code>-</code>, literals, calls, <code>(...)</code></td><td>&#x2014;</td></tr></tbody></table>
-<p><code>^</code> is right-associative: <code>2^3^2</code> is <code>2^(3^2) = 512</code>, not <code>(2^3)^2 = 64</code>.</p>
-<h3 id="4-1-unary-minus-vs-a-real-gotcha">4.1 Unary minus vs. <code>^</code> &#x2014; a real gotcha</h3>
-<p>Unary minus folds the negation into its operand immediately and returns it as a single term, before the caller can see a following <code>^</code>. So <strong>when a negated expression is the base of <code>^</code>, the negation applies first</strong>:</p>
-<pre><code>-2^2   evaluates as (-2)^2  =  4      (not -4, unlike Python&#x27;s -2**2 == -4)
--a^2   evaluates as (-a)^2</code></pre>
-<p>On the exponent side it behaves as ordinary maths notation, since the parser recurses right-associatively there:</p>
-<pre><code>2^-2   evaluates as 2^(-2)  =  0.25</code></pre>
-<p>For <code>-(a^2)</code>, write the parentheses.</p>
-<h2 id="5-types">5. Types</h2>
-<pre><code>int     32-bit signed whole number         (-2147483648 .. 2147483647)
-real    64-bit floating point
-char    one byte, 0..255
-T[]     array of T, any rank</code></pre>
-<p><code>char[]</code> is text (<a href="#10-strings">&#xA7;10</a>). There are no other types, no booleans, no closures, and no array of strings &#x2014; <code>char</code> is one-dimensional by rule, so <code>char g[2][4]</code> is refused.</p>
-<h3 id="5-1-where-each-is-written">5.1 Where each is written</h3>
-<p>A type appears in exactly three places: a declaration (<a href="#6-declarations">&#xA7;6</a>), a parameter, and a function's output list. Nowhere else &#x2014; there is no cast syntax, only the conversion functions of <a href="#12-1-conversions">&#xA7;12.1</a>.</p>
-<h3 id="5-2-widening-and-narrowing">5.2 Widening and narrowing</h3>
-<p><code>int</code> &#x2192; <code>real</code> is <strong>automatic</strong> wherever a real is required: assignment to a declared real, an argument to a real parameter, an operand beside a real, an element of an array literal being fitted into a real array.</p>
-<p><code>real</code> &#x2192; <code>int</code> is <strong>automatic at a declared destination and silent</strong>:</p>
-<pre><code>real x : 2.7
-int  k : x        // k is 2 - the fraction is dropped, with no diagnostic</code></pre>
-<p>The truncation is toward zero, so <code>-2.7</code> gives <code>-2</code>, never <code>-3</code>.</p>
-<blockquote><strong>This silence is the language's sharpest edge.</strong> It is why a quadratic solver written with int coefficients returns plausible wrong roots: <code>d : b^2-4*a*c</code> makes <code>d</code> an int, <code>d : sqrt(d)</code> narrows the real result back into it, and <code>/</code> on two ints is integer division. See item 3 in <a href="#15-known-limitations-maintainer-notes">&#xA7;15</a>.</blockquote>
-<p>Mixing an operand of each in an expression widens to <code>real</code>. Two ints give an int &#x2014; <strong>including division</strong>: <code>7/2</code> is <code>3</code>, and <code>7./2.</code> is <code>3.5</code>.</p>
-<h3 id="5-3-what-does-not-convert">5.3 What does not convert</h3>
-<p><code>char</code> never joins arithmetic. It compares and orders against other chars, and converts on request via <code>int(c)</code> / <code>char(n)</code>, but <code>s[0] + 1</code> is an error. That wall is what keeps <code>? c</code> printing a letter rather than a number.</p>
-<p>Arrays never convert. A reference argument must match its parameter's type exactly.</p>
-<h3 id="5-5-truthiness">5.5 Truthiness</h3>
-<p>A condition may be any scalar. Zero is false; anything else is true. An array is not a scalar and is refused as a condition &#x2014; including a string, so <code>if &quot;a&quot;</code> is an error rather than silently true.</p>
-<h2 id="6-declarations">6. Declarations</h2>
-<pre><code>int   n
-int   n : 5
-real  x : 1.5
-char  c
-char  name[20] : &quot;Akhtar&quot;
-real  v[10]
-real  m[3][3] : {{1.,2.},{3.,4.}}
-int   cube[2][3][5]</code></pre>
-<p><strong>A declaration may appear wherever a statement may.</strong> Inside an <code>if</code>, <code>while</code> or <code>for</code> body is fine, and so is halfway down a function after the work has started &#x2014; the shape a C program has, so a program converted from one does not have to be rearranged to be read.</p>
-<p><strong>What did not change is the lifetime.</strong> A declared local is still the whole call's: one name, one variable, one type, from the top of the call to the bottom, which is what lets the checker type a function in one pass. Two consequences follow, and they are the whole of the rule:</p>
+<h2 id="shm-calling-c-and-c-what-is-refused">Calling C and C++: what is refused</h2>
+<p><strong>None of these compiles.</strong> Each was tried on Windows and on the C6747.</p>
+<table>
+  <tr><th>Mistake</th><th></th></tr>
+  <tr><td>Wrong number of arguments; function not in the header; header not found</td><td></td></tr>
+  <tr><td>An <code>int</code> for a <code>short</code>, <code>unsigned</code>, <code>size_t</code>, <code>bool</code> or <code>float</code>; a <code>real</code> for a <code>float</code> or a whole number</td><td>the type cannot hold every value</td></tr>
+  <tr><td>An <code>unsigned</code> or <code>size_t</code> answer declared <code>&lt;int&gt;</code>; an <code>int</code> answer declared <code>&lt;char&gt;</code>; an answer left out</td><td>the same</td></tr>
+  <tr><td>An array of the wrong kind; an array for a <code>bool</code> or a <code>void *</code></td><td></td></tr>
+  <tr><td>A pointer to numbers, or a <code>char *</code> that may be written, with no count</td><td>the function cannot know where to stop</td></tr>
+  <tr><td>One count for two arrays; a column count where rows may differ</td><td>the count may be wrong</td></tr>
+  <tr><td>A count passed by the program</td><td>only the array knows it</td></tr>
+  <tr><td><code>int f();</code> in C</td><td>it does not say what it takes</td></tr>
+  <tr><td>A macro over a word of C++</td><td>the checks themselves could change</td></tr>
+  <tr><td><code>&amp;</code> where the function cannot change the value; a C++ pointer for <code>&amp;</code></td><td></td></tr>
+  <tr><td><code>double **</code></td><td>the function could exchange the rows</td></tr>
+  <tr><td>A vector or string taken by non-const reference</td><td>its changes would be lost</td></tr>
+  <tr><td><code>...</code>, a template on any type, overloads that leave a doubt</td><td>nothing to check against</td></tr>
+  <tr><td>A <code>bool</code>, enum, struct or class, given or answered</td><td>none is a type of Shalimar's</td></tr>
+</table>
+<p><strong>What stops the program when it runs,</strong> since only C or C++ does it, inside its own code:</p>
+<table>
+  <tr><th>Fault</th><th></th></tr>
+  <tr><td>It writes up to eight bytes past an array's or a row's end</td><td>found after the call</td></tr>
+  <tr><td>It throws an exception, through a <code>noexcept</code> function included</td><td></td></tr>
+</table>
+<p><strong>What nothing catches:</strong> reading past an end; writing before an array or far beyond it; keeping a pointer after the call; <code>&amp;n: int</code> given to a C function whose <code>int *</code> means a whole array; a declaration that names the wrong parameter as the count, that forgets an <code>int</code> standing just after <code>v[n]</code>, which then gets the count, or that leaves uncounted a <code>const char *</code> whose length the function takes; a C function that needs more stack than is left; and a C source that does not match its own header.</p>
+<h2 id="shm-calling-c-and-c-what-is-left-out">Calling C and C++: what is left out</h2>
 <ul>
-<li><strong>The name is visible only to the end of its block</strong> &#x2014; exactly the rule a name made by a first assignment has always followed (<a href="#7-1-assignment">&#xA7;7.1</a>). <code>int t</code> inside an <code>if</code> cannot be read after that <code>if</code> closes; it reports <code>Undefined variable &#x27;t&#x27;</code>. Visibility ending with the block is what keeps this stage and the run in step, because the interpreter's box ends with the block too, and a checker that allowed the read would pass a program the run then failed.</li>
-<li><strong>Two sibling blocks may not each declare <code>t</code>.</strong> The second reports <code>Variable &#x27;t&#x27; already defined</code>. A block-scoped language would make those two different variables; this one does not, because one call has one <code>t</code>. A declaration inside a block a surrounding one already declared is refused for the same reason.</li>
+<li>C or C++ calling Shalimar: function pointers and callbacks.</li>
+<li>Structs, classes and raw pointers as values. An exported function that wraps them is the way in.</li>
+<li><code>float *</code>, <code>short *</code>, <code>unsigned char *</code> and other element types: refused.</li>
+<li><code>strlen</code> and the like, for their <code>size_t</code>: wrap one in a function that answers <code>int</code>, or use Shalimar's own.</li>
+<li><code>void *</code>: it hides what it points to. Wrap the function in one that says.</li>
+<li>Arrays of three dimensions or more, and C's flat <code>double a[][3]</code>: use a one-dimensional array.</li>
+<li>Macros: they are not functions. Wrap one in a function.</li>
+<li>Overloads that differ only in how they take an array, <code>const double *</code> beside <code>std::vector</code>.</li>
 </ul>
-<p>A name made by first assignment is unaffected and still belongs to its block alone.</p>
-<p>Only declarations and <code>fun</code> definitions may appear at global scope; a statement there is an error.</p>
-<p><strong>A global is visible below the line that declares it, and nowhere above it.</strong> Functions are not ordered this way &#x2014; they are collected in one pass before any body is checked, so <code>main()</code> may call something written after it &#x2014; but a global cannot be, because the interpreter creates the globals in file order as well. So in:</p>
-<pre><code>int a : f()                       // runs before b exists
-fun &lt;int&gt; = f() { return b }
-int b : 5</code></pre>
-<p>That is <code>&#x27;b&#x27; is a global declared later, on line 3</code>, reported before anything runs. A name that is not in the file at all still reports as <code>Undefined variable</code>; the other message is only for one that is present, spelled correctly, and further down. One case is still left to the run: a global whose own initializer calls a function that reads <em>that</em> global &#x2014; a cycle, not an ordering &#x2014; reports <code>Undefined variable</code> at run time, because the box does not exist until the initializer finishes.</p>
-<p>An extent must be an <code>int</code> and at least <code>1</code>. A size the checker can fold is refused before the program runs; a size that genuinely depends on a variable is checked at run time and reports the value it computed, which the static message can afford to omit but the runtime one cannot &#x2014; the number is nowhere in the source.</p>
-<p>An initializer that is shorter than the declared array fills what it covers and leaves the rest zero. For a <code>char</code> array the last slot is reserved for the terminator, so <code>char s[4]</code> holds three characters and <code>&quot;abcdefg&quot;</code> truncates to <code>abc</code>.</p>
-<h2 id="7-statements">7. Statements</h2>
-<h3 id="7-1-assignment">7.1 Assignment</h3>
-<p><code>x : expr</code> evaluates <code>expr</code> and stores it. <code>x = expr</code> is a fallback spelling accepted silently.</p>
-<p>A <strong>scalar</strong> may be created by assigning to it; its type is inferred from the expression.</p>
-<p>An <strong>array</strong> may be created by assignment only when the right-hand side is a <em>literal</em>. The rule against creation-by-assignment exists because extents cannot be known from an arbitrary expression &#x2014; but a literal carries its own shape, so there is nothing left to infer:</p>
-<pre><code>B : {{1.,2.,3.},{4.,5.,6.}}   // creates a 2x3 real array
-C : A                          // Error - &quot;Declare the array &#x27;C&#x27; first&quot;</code></pre>
-<p><strong><code>char[]</code> is the exception</strong>, and deliberately so: a string carries its own length wherever it comes from, so there is nothing to infer in any of these cases.</p>
-<pre><code>s : &quot;hello&quot;        // creates a char[6]
-t : s              // creates a copy of s
-u : s + &quot; there&quot;   // sized to the result</code></pre>
-<p>Without this the <code>+</code> of <a href="#10-strings">&#xA7;10</a> would be close to unusable - every joined string would need a declaration carrying a capacity guessed before the join.</p>
-<p>Assigning an array into a variable that already holds one <strong>copies into the storage already there</strong> rather than rebinding. Extents are fixed at declaration, and an array may be shared by reference with a caller &#x2014; swapping the storage would resize it underneath them. So a short literal fills part of a larger array rather than shrinking it, and this works:</p>
-<pre><code>fun &lt;&gt; = fill(M[][]: real) {
-  M : {{9.,9.},{9.,9.}}       // fills the caller&#x27;s array
-}</code></pre>
-<p><strong>The literal becomes the array's whole new value: every cell the literal does not reach is set to zero</strong>, not left holding what was there before.</p>
-<pre><code>real M[3][3] : {{5.,5.,5.},{5.,5.,5.},{5.,5.,5.}}
-M : {{9.,9.},{9.,9.}}         // 9 9 0 / 9 9 0 / 0 0 0, not 9 9 5 / 9 9 5 / 5 5 5</code></pre>
-<p>Only the <em>contents</em> are reset &#x2014; the storage and extents are untouched, which is what keeps the by-reference fill above working. Clearing is not rebinding.</p>
-<p><em>Element</em> assignment is different and deliberately so: <code>A[0] : {1.,2.}</code> <strong>replaces</strong> the row. That is what makes an array's dimensions measured rather than declared (<a href="#9-arrays">&#xA7;9</a>).</p>
-<h3 id="7-1-1-omitted-entries">7.1.1 Omitted entries</h3>
-<p>A slot left empty inside a literal is an <strong>omitted entry</strong>, and stands for the zero of the element type. The commas alone fix the shape, so nothing is lost by leaving a value out:</p>
-<pre><code>M : {{1.0,,},{,1.0,},{,,1.0}}    // the 3x3 identity
-K : {{,,},{,,},{1.,1.,1.}}       // only the last row set, the rest zero</code></pre>
-<p>This is what makes a sparse matrix writable in one line, without spelling out every <code>0.</code></p>
-<p>Three consequences worth being explicit about:</p>
-<ul>
-<li><strong>Absence means zero however it arises.</strong> A gap inside the literal and a literal that stops short of the extents do the same thing. That is the point of the zero-fill rule above: without it, <code>{{9.,9.},{9.,9.}}</code> and <code>{{9.,9.,},{9.,9.,},{,,}}</code> would differ on an array that already held data, and nothing on the page would say which you had written.</li>
-<li><strong>A blank carries no type.</strong> The element type is read from the first slot that holds something, so a leading gap does not make <code>{,1.5,}</code> an int literal. A literal that is blank all the way down has a shape but no type, so it cannot <em>create</em> an array &#x2014; <code>Z : {{,,},{,,}}</code> is <code>An all-blank literal cannot create &#x27;Z&#x27;</code>. It is perfectly legal once the array is declared, where the declaration supplies the type: <code>real Z[2][2] : {{,},{,}}</code> is a 2x2 of zeros.</li>
-<li><strong>A trailing comma is a slot, not an error.</strong> <code>{1.,2.,}</code> is three entries, the last one zero. This follows from counting slots by commas and cannot be special-cased away without also breaking <code>{1.0,,}</code>, which needs its trailing gap to mean a third entry.</li>
-</ul>
-<h3 id="7-2-compound-assignment">7.2 Compound assignment</h3>
-<p><code>x +: expr</code> &#x21D4; <code>x : x + expr</code>; <code>x -: expr</code> likewise. Both need a scalar target, with one exception: <code>+:</code> on a <code>char[]</code> <strong>appends</strong> (<a href="#10-strings">&#xA7;10</a>). <code>-:</code> on a string is an error.</p>
-<h3 id="7-3-multi-assign">7.3 Multi-assign</h3>
-<pre><code>&lt;a,b&gt; : f(...)</code></pre>
-<p>The only way to consume more than one returned value. The count must match the function's output list exactly; a mismatch is a check error. Targets that do not exist are created with the declared output types.</p>
-<p>This works for a borrowed function too &#x2014; <code>&lt;s&gt; : sqrt(16.)</code>, in a file that says <code>uses sqrt</code> &#x2014; which returns exactly one value.</p>
-<h3 id="7-4-return">7.4 Return</h3>
-<pre><code>return                         // from a function with no outputs
-return expr                    // one output
-return (expr, expr, ...)       // two or more - the parentheses are required</code></pre>
-<p>A function that declares outputs must return them on every path; falling off the end is a check error. The number returned must match the output list.</p>
-<h3 id="7-5-if-else">7.5 <code>if</code> / <code>else</code></h3>
-<pre><code>if cond { ... } else if cond { ... } else { ... }</code></pre>
-<p>Any number of <code>else if</code> branches, at most one <code>else</code>. The condition must be a scalar.</p>
-<p>A further branch is <code>else</code> followed by <code>if</code>. There is nothing new to learn there: both words are already keywords and they mean what they mean, which is why neither the keyword list nor the grammar has a third name for the pair.</p>
-<h3 id="7-5-1-uses-borrowing-a-library-function">7.5.1 <code>uses</code> &#x2014; borrowing a library function</h3>
-<pre><code>uses sin, cos, tan</code></pre>
-<p>Shalimar has no maths functions of its own. <code>sin</code>, <code>sqrt</code>, <code>abs</code> and the rest are the C library's, and a file may call one <strong>only if it says so</strong>. Global space, several names to a line, several lines to a file.</p>
-<p><strong>Why ask.</strong> Thirteen words are reserved and no more. Making forty library functions available by default would take forty names from every program that never wanted one; <code>uses</code> takes none. <code>fmod</code> is an ordinary identifier &#x2014; usable for a variable &#x2014; in every file that does not borrow it.</p>
-<p><strong>It is per file.</strong> A file borrows for itself, and a file pulled into another program brings its borrows with it, exactly as it brings the globals it reads. The caller neither knows nor says what the file it calls into reaches for.</p>
-<p><strong>It grants access, not a signature.</strong> The compiler knows each borrowable function's arity and types, and checks a call against them as strictly as a call to one of your own functions:</p>
-<pre><code>uses atan2
-...
-atan2(y)      -&gt;  Error: &#x27;atan2&#x27; takes 2, got 1</code></pre>
-<p><strong>A name that is not borrowable is refused where it is asked for</strong>, with the reason, rather than at the call or at the link:</p>
-<pre><code>uses memset   -&gt;  Error: &#x27;memset&#x27; takes a pointer, which Shalimar has no type for
-uses printf   -&gt;  Error: &#x27;printf&#x27; takes a variable number of arguments, which
-                         Shalimar has no form for</code></pre>
-<p>That boundary is not a list somebody maintains. The compiler's table is written from the runtime's own catalogue, so the two cannot disagree. A function is borrowable when its C signature can be said in Shalimar's types: numbers by value, a <code>const char *</code> as a text the runtime converts, an out-parameter as a second output. What falls outside writes through a pointer it is given (<code>strcpy</code>, <code>strcat</code>) or answers a pointer into its argument (<code>strchr</code>, <code>strstr</code>).</p>
-<p><strong>A borrowed name may not also be a variable.</strong> In a file that says <code>uses fmod</code>, <code>fmod</code> is the library function and nothing else &#x2014; it cannot be declared, assigned, taken as a parameter, used as a loop counter, or made a multi-assign target:</p>
-<pre><code>uses fmod
-real fmod : 2.5   -&gt;  Error: &#x27;fmod&#x27; is borrowed on line 1 - drop the borrow or use
-                             another name</code></pre>
-<p>The cure is at one line or the other, which is why the message names both. This is stricter than a constant &#x2014; <code>pi</code> may be had by declaring it &#x2014; because a borrow has already claimed the name for the whole file. And it is per file: a file that does not borrow <code>fmod</code> may use the name however it likes, including one that calls into a file that does.</p>
-<p><strong>Borrowing something and never calling it is not an error.</strong> It emits nothing.</p>
-<p><strong>Your own function wins.</strong> A file that defines <code>fun &lt;real&gt; = sin(x: real)</code> calls its own, borrowed or not.</p>
-<p><strong><code>c.name</code> is always the runtime's.</strong> <code>c.sin(x)</code> calls the runtime's function whatever the program has defined, and needs no <code>uses</code>; it is a call in an expression, on a line of its own, and at the end of a multi-assignment. An array named <code>c</code> keeps <code>.row</code>, <code>.col</code> and <code>.dim(n)</code>. Shalimar's own <code>max</code>, <code>min</code> and <code>len</code> are not the runtime's, and <code>c.max</code> is refused.</p>
-<h3 id="7-6-while">7.6 <code>while</code></h3>
-<pre><code>while cond { ... }</code></pre>
-<h3 id="7-7-for">7.7 <code>for</code></h3>
-<p>Two forms:</p>
-<pre><code>for i : start to end [ step s ] { ... }     // inclusive of end
-for i &lt; n [ step s ] { ... }                // 0 to n-1</code></pre>
-<p>The second is <strong>sugar for the first</strong> &#x2014; it expands to exactly <code>for i : 0 to n - 1</code>, which is why <code>step</code> rides along unchanged and why nothing downstream knows the difference. It is the loop that walks an array:</p>
-<pre><code>for i &lt; A.row { ... }</code></pre>
-<p><code>step</code> defaults to <code>1</code>. A step of <code>0</code> is an error. The counter belongs to the loop: it is created in a fresh scope and is gone afterwards, so it never collides with an outer variable of the same name.</p>
-<p>If every bound is <code>int</code> the loop runs in ints; a <code>real</code> anywhere widens the counter and the loop runs in reals. Because the short form expands before that decision, <code>for i &lt; 2.9</code> runs <code>0 to 1.9</code> and stops at <code>1.0</code>.</p>
-<p>A real bound that no <code>Int32</code> can represent &#x2014; <code>nan</code>, <code>&#xB1;inf</code>, or too large &#x2014; is an error naming which bound and its value. This matters because such bounds arrive from ordinary arithmetic: <code>for i : 1. to sqrt(0.-1.)</code>, <code>to 1./0.</code>, <code>to pow(10.,400.)</code>.</p>
-<h3 id="7-7-1-break-and-continue">7.7.1 <code>break</code> and <code>continue</code></h3>
-<pre><code>break       // leave the innermost enclosing loop
-continue    // abandon this pass and take the next</code></pre>
-<p>Both bind to the <strong>innermost</strong> enclosing loop and there are no labels, so neither can leave two loops at once. An <code>if</code> is not a loop: <code>break</code> inside an <code>if</code> inside a <code>for</code> leaves the <code>for</code>, and <code>break</code> inside an <code>if</code> that is not inside any loop is a parse error (<a href="#13-2-parse-errors">&#xA7;13.2</a>).</p>
-<p>In a <code>for</code>, <code>continue</code> still advances the counter - the step belongs to the loop, not to the body, so it skips the rest of the pass rather than the pass itself:</p>
-<pre><code>for i &lt; 5 {
-  if i % 2 = 0 { continue }
-  ? i                          // 1 3
-}</code></pre>
-<h3 id="7-8-print">7.8 Print</h3>
-<pre><code>? expr expr ...      // with trailing newline
-?? expr expr ...     // no trailing newline</code></pre>
-<p><strong>A print command must be the first token on its line.</strong> Indentation doesn't count &#x2014; the lexer has already dropped it &#x2014; so an indented <code>? x</code> inside a block is fine. What is rejected is any other token before it on the same line:</p>
-<pre><code>? x                               // fine, and indented
-fun &lt;&gt; = main() { x : 1 ? x }     // Error: &#x27;?&#x27; must start its line
-? x ?? y                          // Error: &#x27;??&#x27; must start its line</code></pre>
-<p>The rule's real purpose is <strong>at most one print command per line</strong>, since a second one necessarily has the first's items before it.</p>
-<p>Each item is printed followed by a single space, then the newline is appended once at the end. So <code>?</code> always leaves a trailing space before its newline.</p>
-<p>A numeric <strong>array prints as a grid</strong>, right-aligned in columns, so a program needs no display function of its own. A <code>char[]</code> is not a grid &#x2014; it prints as text, inline. A multi-row grid starts on its own line so a label before it does not push the first row out of column.</p>
-<h4 id="precision">Precision</h4>
-<p>A <code>real</code> prints to a fixed number of decimal places: <strong>7 for a scalar, 6 inside a grid</strong>.</p>
-<p>Past <code>1e15</code> a <code>Double</code> has no significant digits left to land after the point, so values at or beyond it &#x2014; and the non-finite ones &#x2014; keep the compact spelling instead. Without that, <code>1e300</code> would print as 309 characters.</p>
-<p><code>prec(n)</code> overrides both. It is a <strong>print-list directive, not a value</strong>: it prints nothing itself and applies from that point on, including the rest of its own line.</p>
-<pre><code>? prec(12) 1./3.      0.333333333333
-? prec(3)  1./3.      0.333
-? prec(-1) 1./3.      0.3333333   (the default restored)</code></pre>
-<p>The argument runs <code>-1</code> through <code>24</code> and <strong>clamps to that range at both ends</strong>, so nothing is ever refused: <code>prec(500)</code> gives 24, <code>prec(-5)</code> restores the default. 24 is past the ~17 significant digits a <code>Double</code> carries, while still leaving room to read a <code>1e-20</code> tolerance.</p>
-<p>Display <em>rounds</em> &#x2014; <code>prec(0)</code> on <code>2.7</code> prints <code>3</code>. That is deliberately unlike <code>int(2.7)</code>, which truncates to <code>2</code>. Display and conversion are separate rules.</p>
-<h2 id="8-functions">8. Functions</h2>
-<h3 id="8-1-definitions">8.1 Definitions</h3>
-<pre><code>fun &lt;outputs&gt; = name(inputs) { body }</code></pre>
-<p><strong>The output list holds types, not names</strong>:</p>
-<pre><code>fun &lt;int&gt;      = square(n: int)            { return n * n }
-fun &lt;int,int&gt;  = divide(a: int, b: int)    { return (a / b, a % b) }
-fun &lt;&gt;         = show(M[][]: real)         { ? M }</code></pre>
-<p>A parameter is <code>name: type</code>, with <code>[]</code> pairs for rank: <code>M[][]: real</code> is a two-dimensional real array. A function may take the name of a built-in, and then that name is the program's throughout; <code>prec</code> it may not take, being read by the parser inside a print list before any function could resolve. <code>main()</code> must take no inputs.</p>
-<p>A function defined and never called produces a warning, not an error.</p>
-<h3 id="8-2-arguments">8.2 Arguments</h3>
-<p>A <strong>scalar</strong> is passed by value. Assigning to the parameter inside the function does not affect the caller.</p>
-<p>An <strong>array is always passed by reference</strong> &#x2014; the function works on the caller's storage. This is how a function hands an array back, since an array cannot appear in the output list:</p>
-<pre><code>fun &lt;&gt; = fill(v[]: real) {
-  for i &lt; v.row { v[i] : 1.0 }
-}</code></pre>
-<p>A <strong>scalar</strong> may be passed by reference too, by marking the parameter <code>&amp;</code>:</p>
-<pre><code>fun &lt;&gt; = bump(&amp;n: int) { n : n + 1 }
-
-fun &lt;&gt; = main() {
-  x : 5
-  bump(x)
-  ? x            // 6
-}</code></pre>
-<p>Unlike an array, this is a copy-in/copy-back: the callee works on its own box and the value is written back to the caller's variable &#x2014; or element, since <code>bump(v[1])</code> writes back to <code>v[1]</code> &#x2014; when the call returns.</p>
-<p>A reference argument of either kind must be addressable (a variable or an element, not a computed value: <code>bump(1+2)</code> is refused) and must match the parameter's type <strong>exactly</strong> &#x2014; a reference is never converted, because a converted copy would silently stop being the caller's.</p>
-<p>Argument count is checked exactly. Too few and too many are both errors.</p>
-<h3 id="8-3-recursion-depth-limits">8.3 Recursion depth limits</h3>
-<p>Two ceilings bound recursion:</p>
-<ul>
-<li><strong>Per function:</strong> <code>256 / (inputs + 1)</code> frames &#x2014; 256 for a no-argument function, 128 for one argument, 64 for three.</li>
-<li><strong>Overall:</strong> 1024 frames, which catches mutual recursion where no single function approaches its own cap.</li>
-</ul>
-<p>Both are deliberate under-approximations of what the stack could take: <code>fact(150)</code> is rejected despite being runnable.</p>
-<h2 id="9-arrays">9. Arrays</h2>
-<p>An array is declared with its extents and indexed from <code>0</code>. Indices must be <code>int</code>; an out-of-range index is a runtime error naming the range.</p>
-<h3 id="9-1-dimensions">9.1 Dimensions</h3>
-<pre><code>A.row       size of dimension 0
-A.col       size of dimension 1
-A.dim(n)    size of dimension n
-len(A)      same as A.row</code></pre>
-<p><code>.row</code> and <code>.col</code> are just the two axes a matrix uses often enough to deserve names; they work at any rank. <strong>An axis the array does not have answers <code>-1</code></strong> rather than failing, so asking a vector for its columns is a legal question with a recognizable answer:</p>
-<pre><code>real v[10]
-? v.row v.col        // 10 -1</code></pre>
-<p>The same holds for <code>.dim(n)</code> past the rank, and for a negative axis, so the three spellings never disagree. Asking a <em>scalar</em> is an error, because that is a type confusion rather than a rank one.</p>
-<p>The axis may be any int expression, so <code>.dim</code> covers ranks above two. The result is always <code>int</code>.</p>
-<p><strong>The dimensions are measured, not declared.</strong> They are read from the value at run time, which is what lets a function measure an array it was given, and what makes a row replaced at run time report its real length:</p>
-<pre><code>real A[2][5]
-A[0] : {1.,2.}
-? A[0].row           // 2</code></pre>
-<p>These are read-only; assigning to one is a parse error.</p>
-<h2 id="10-strings">10. Strings</h2>
-<p>Text is <code>char[]</code>. The declared size is capacity; the text inside may be shorter, terminated by <code>char(0)</code>.</p>
-<pre><code>char a[20] : &quot;alice&quot;
-char b[128] : &quot;bob&quot;</code></pre>
-<p>Seven operators work on two strings:</p>
-<table><tbody><tr><td><code>=</code> <code>!=</code></td><td>content equality</td></tr><tr><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>lexicographic order</td></tr><tr><td><code>+</code></td><td>join, producing a new string sized to the result</td></tr></tbody></table>
-<p>and <code>+:</code> appends, which is how one is built in a loop.</p>
-<p><strong>Comparison reads the text up to the terminator, never the declared capacity</strong>, so the same name in a <code>char[20]</code> and a <code>char[128]</code> is equal. Without that, buffer size would leak into meaning.</p>
-<p><strong>Ordering is by character code</strong>, so every capital sorts before every lower-case letter: <code>&quot;Zoe&quot;</code> is before <code>&quot;adam&quot;</code>. That is the conventional rule and the reason a name list wants folding to one case before sorting.</p>
-<p>Joining into a fixed array fits that array; anything past the end is dropped.</p>
-<p>No other operator applies, and none of them mix a string with a number.</p>
-<h3 id="10-1-characters">10.1 Characters</h3>
-<p>Indexing text gives one <code>char</code>, which is a genuine scalar: it can be declared, held, compared, ordered, passed, and <strong>returned</strong> &#x2014; unlike an array.</p>
-<p>There is no character literal. The only ways to obtain a <code>char</code> are to index a string or to call <code>char(n)</code>; <code>char(0)</code> names the terminator, which is how the length of the text inside is found.</p>
-<p>Because <code>char</code> has no arithmetic, anything character-specific goes through the conversions:</p>
-<pre><code>char s[8] : &quot;abc&quot;
-? int(s[0])              // 97
-? char(int(s[0]) - 32)   // A</code></pre>
-<h3 id="10-2-what-is-not-provided">10.2 What is not provided</h3>
-<p>There are no string built-ins &#x2014; no length-of-contents, no search, no split, no case folding. They are writable in Shalimar itself and are left to the programmer. One thing still shapes how they come out: there is no array of strings, so a list of names cannot be held or sorted. The example <code>shalimar-classic\strsplit</code> is the worked one.</p>
-<h2 id="11-statement-boundaries-why-there-are-no-semicolons">11. Statement boundaries &#x2014; why there are no semicolons</h2>
-<p>Statements have no terminator. The parser decides where one ends by <em>what it is looking at</em>, not by punctuation, and two helpers carry that weight:</p>
-<ul>
-<li><code>looksLikeNewStatement(at:)</code> recognizes the shapes that can only begin a statement &#x2014; an identifier followed by <code>:</code>, <code>+:</code>, <code>-:</code> or <code>=</code>, and a multi-assign header. A print/return item list stops when it sees one.</li>
-<li><code>startsLine(at:)</code> compares a token's line with its predecessor's, used only for the print rule (<a href="#7-8-print">&#xA7;7.8</a>).</li>
-</ul>
-<p>The known gap: <code>looksLikeNewStatement</code> does not recognize <code>identifier(</code> as the start of a statement, so a bare call on the line after a print would be read as another item. The <em>line</em> check is what saves it &#x2014; the item list also stops at a line boundary &#x2014; which is why both halves of the print rule exist.</p>
-<h2 id="12-library-functions-and-constants">12. Library functions and constants</h2>
-<p><strong>Every library function in this table must be borrowed before its plain name can be called</strong> &#x2014; <code>uses sqrt</code> and so on, per file, as 7.5.1 describes. None of them is available by being known. The exception is the last row: <code>int</code>, <code>real</code> and <code>char</code> are conversions rather than calls, they are spelt with type keywords, and <code>uses int</code> cannot even be written &#x2014; <code>uses</code> takes an identifier and <code>int</code> is not one. The two constants, <code>pi</code> and <code>e</code>, are not borrowed either: they are values rather than calls, and reserved outright.</p>
-<table><thead><tr><th>Function</th><th>Args</th><th>Notes</th></tr></thead><tbody><tr><td><code>abs(x)</code></td><td>1</td><td>int in, int out; otherwise real</td></tr><tr><td><code>sqrt(x)</code></td><td>1</td><td><code>nan</code> for negative <code>x</code>, not an error</td></tr><tr><td><code>log(x)</code></td><td>1</td><td>natural log</td></tr><tr><td><code>exp(x)</code></td><td>1</td><td>inverse of <code>log</code>; <code>exp(1.)</code> is <code>e</code></td></tr><tr><td><code>hypot(x,y)</code></td><td>2</td><td><code>sqrt(x*x + y*y)</code> without the overflow</td></tr><tr><td><code>sin(x)</code> <code>cos(x)</code> <code>tan(x)</code></td><td>1</td><td>radians</td></tr><tr><td><code>asin(x)</code> <code>acos(x)</code> <code>atan(x)</code></td><td>1</td><td>radians</td></tr><tr><td><code>atan2(y,x)</code></td><td>2</td><td></td></tr><tr><td><code>pow(x,y)</code></td><td>2</td><td>same as <code>x^y</code></td></tr><tr><td><code>round(x)</code></td><td>1</td><td>half away from zero</td></tr><tr><td><code>ceil(x)</code> <code>floor(x)</code></td><td>1</td><td></td></tr><tr><td><code>trunc(x)</code></td><td>1</td><td>toward zero, but stays <code>real</code> &#x2014; see below</td></tr><tr><td><code>log10(x)</code> <code>log2(x)</code></td><td>1</td><td></td></tr><tr><td><code>cbrt(x)</code></td><td>1</td><td>cube root; unlike <code>pow(x, 1./3.)</code> it takes negative <code>x</code></td></tr><tr><td><code>sinh(x)</code> <code>cosh(x)</code> <code>tanh(x)</code></td><td>1</td><td></td></tr><tr><td><code>fmod(x,y)</code></td><td>2</td><td>same as <code>x % y</code> on reals; the sign follows <code>x</code></td></tr><tr><td><code>max(a,b)</code> <code>min(a,b)</code></td><td>2</td><td>int in, int out; otherwise real</td></tr><tr><td><code>len(A)</code></td><td>1</td><td>element count of the first dimension; capacity for a string</td></tr><tr><td><code>int(x)</code> <code>real(x)</code> <code>char(x)</code></td><td>1</td><td>conversions, see below</td></tr></tbody></table>
-<p>Argument counts are enforced exactly, for built-ins as for user functions.</p>
-<p><strong>Beyond this table, the rest of the C library that Shalimar's types can say.</strong> Each is borrowed in the same way, and a name outside all of this is refused where it is asked for.</p>
-<table><thead><tr><th>Shape</th><th>Functions</th></tr></thead><tbody>
-<tr><td>reals and ints by value</td><td><code>acosh</code> <code>asinh</code> <code>atanh</code> <code>copysign</code> <code>erf</code> <code>erfc</code> <code>exp2</code> <code>expm1</code> <code>fabs</code> <code>fdim</code> <code>fma</code> <code>fmax</code> <code>fmin</code> <code>ilogb</code> <code>ldexp</code> <code>lgamma</code> <code>llrint</code> <code>llround</code> <code>log1p</code> <code>logb</code> <code>lrint</code> <code>lround</code> <code>nearbyint</code> <code>nextafter</code> <code>remainder</code> <code>rint</code> <code>scalbln</code> <code>scalbn</code> <code>tgamma</code>; <code>difftime</code>; <code>rand</code> <code>srand</code> <code>labs</code>; <code>feclearexcept</code> <code>fegetround</code> <code>fesetround</code> <code>fetestexcept</code></td></tr>
-<tr><td>a character as an int</td><td><code>isalnum</code> <code>isalpha</code> <code>isblank</code> <code>iscntrl</code> <code>isdigit</code> <code>isgraph</code> <code>islower</code> <code>isprint</code> <code>ispunct</code> <code>isspace</code> <code>isupper</code> <code>isxdigit</code> <code>tolower</code> <code>toupper</code> <code>putchar</code> <code>getchar</code></td></tr>
-<tr><td>text in</td><td><code>strlen</code> <code>strcmp</code> <code>strncmp</code> <code>strcoll</code> <code>strspn</code> <code>strcspn</code> <code>atoi</code> <code>atol</code> <code>atoll</code> <code>atof</code> <code>nan</code> <code>mblen</code> <code>puts</code> <code>perror</code> <code>remove</code> <code>rename</code> <code>system</code></td></tr>
-<tr><td>text back, into a <code>char</code> array passed last and cut at its capacity</td><td><code>strerror(n, out)</code> <code>getenv(name, out)</code> <code>setlocale(category, name, out)</code>; a variable that is not set is the empty text</td></tr>
-<tr><td>two outputs</td><td><code>&lt;m, x&gt; : frexp(v)</code> <code>&lt;f, i&gt; : modf(v)</code> <code>&lt;r, q&gt; : remquo(a, b)</code></td></tr>
-<tr><td>the program and the clock</td><td><code>exit</code> <code>_Exit</code> <code>abort</code> <code>raise</code> <code>time()</code> <code>clock()</code></td></tr>
-</tbody></table>
-<p><strong>What a failure does.</strong> The maths answers as C does, <code>nan</code> included. <code>remove</code>, <code>rename</code>, <code>putchar</code>, <code>puts</code>, <code>clock</code>, <code>time</code> and <code>setlocale</code> end the program as the language's own errors do (<code>Error: line 6: remove: No such file or directory</code>); the rest answer with C's result, as <code>getchar</code> answers -1 at the end of its input. A result too big for an <code>int</code> ends the program, the value in the message, and so does a negative size.</p>
-<p><strong>On the C6747</strong> the table is RTS6x's. A function it does not have is refused at the call (<code>'fma' is not in the C6747's runtime</code>), and <code>remove</code> and <code>rename</code> say only <code>failed</code>, since the host channel answers them with a status and no reason.</p>
-<p><strong>A user function may take a built-in's name, and wins.</strong> <code>fun &lt;real&gt; = sqrt(x: real)</code> makes <code>sqrt</code> the program's for the whole file and the built-in is simply not there &#x2014; the rule C gets from headers, where <code>sin</code> is <code>&lt;math.h&gt;</code>'s until a file declares its own, said here without headers to say it. A program that claims nothing gets all twenty. The one exception is <code>prec</code>, above.</p>
-<p><code>len</code> on a string is <strong>capacity</strong>, not content length, so it is never <code>0</code> for a declared array and <code>real w[len(s)]</code> is always legal.</p>
-<table><thead><tr><th>Constant</th><th>Value</th></tr></thead><tbody><tr><td><code>pi</code></td><td>3.141592653589793</td></tr><tr><td><code>e</code></td><td>2.718281828459045</td></tr></tbody></table>
-<p><code>pi</code> and <code>e</code> are what those names mean <strong>when the program has not claimed them</strong>. A program that wants its own says so with a declaration or a parameter &#x2014; <code>real pi</code> &#x2014; and from then on the name is the program's for that whole body.</p>
-<p>What is refused is claiming one <em>by assignment</em>. Shalimar makes a name on first write, so a bare <code>pi : 3</code> would leave <code>? pi</code> meaning 3.14159 above that line and 3 below it: one name with two meanings in one function. Declaring it first says the shadowing was meant.</p>
-<p><strong><code>trunc</code> is not <code>int</code>.</strong> Both truncate toward zero, but <code>int()</code> returns an <code>int</code> and fails outside its range, while <code>trunc</code> stays <code>real</code> and so handles any magnitude:</p>
-<pre><code>? int(2.7) int(-2.7)      // 2 -2
-? trunc(2.7) trunc(-2.7)  // 2.0000000 -2.0000000
-? trunc(3000000000.7)     // 3000000000.0000000
-? int(3000000000.)        // Error - Cannot convert 3000000000.0 to int</code></pre>
-<p><code>fmod</code> and <code>%</code> are the same operation on reals, with C's sign-follows-the-dividend rule; <code>%</code> needs no borrow and <code>fmod</code> does, so the operator is the shorter way to say it and the function is there for a program that would rather name it. <code>modf</code> answers both parts at once, <code>&lt;f, i&gt; : modf(x)</code>; with <code>trunc</code> it is two lines: <code>i : trunc(x)</code> then <code>f : x - i</code>.</p>
-<h3 id="12-1-conversions">12.1 Conversions</h3>
-<pre><code>int(x)      drop the fraction, toward zero
-real(x)     exact
-char(x)     the character with that code</code></pre>
-<p>Each takes <strong>any scalar</strong> and produces the type it is named for. <code>int(2.7)</code> is <code>2</code> and <code>int(-2.7)</code> is <code>-2</code>; it never rounds. <code>char</code> is one byte, so a value outside <code>0..255</code> is an error rather than being wrapped &#x2014; a wrapped code point is a wrong character that looks like a right one.</p>
-<h2 id="13-diagnostics">13. Diagnostics</h2>
-<p>Every message names its line and takes one of two forms:</p>
-<pre><code>Error: line 3: ...          the program does not run
-Warning: line 3: ...        the program runs anyway</code></pre>
-<p>There is deliberately <strong>no stage name</strong> in the message &#x2014; no "Lex error", "Parse error" or "Runtime error". Which stage caught a problem is an implementation detail, and the vocabulary of a compiler's internals has no place in a diagnostic aimed at someone writing a program. For the same reason no message quotes a token kind, an AST node type, or a byte width.</p>
-<h3 id="13-1-lex-errors">13.1 Lex errors</h3>
-<p>Tokenizing stops at the offending character, so the token stream is truncated and nothing downstream is trustworthy &#x2014; the lexer's error is reported alone.</p>
-<ul>
-<li><code>Malformed number &#x27;1.2.3&#x27;</code> &#x2014; also <code>&#x27;1e&#x27;</code>, <code>&#x27;1e-&#x27;</code> (<a href="#2-3-numbers">&#xA7;2.3</a>).</li>
-<li><code>&#x27;99999999999&#x27; is too big for int - add &#x27;.&#x27;</code></li>
-<li><code>&#x27;!&#x27; is not a command - use &#x27;??&#x27; or &#x27;!=&#x27;</code></li>
-<li><code>Unclosed string - add &#x27;&quot;&#x27;</code> &#x2014; on the line the quote opens (<a href="#2-4-string-literals">&#xA7;2.4</a>).</li>
-<li><code>Unexpected character &#x27;&#x445;&#x27; (U+0445)</code> &#x2014; the code point is not internals; it is the only way to tell a Cyrillic <code>&#x445;</code> from a Latin <code>x</code> on screen (<a href="#2-2-identifiers">&#xA7;2.2</a>).</li>
-</ul>
-<h3 id="13-2-parse-errors">13.2 Parse errors</h3>
-<p>Reported one at a time; parsing stops at the first.</p>
-<ul>
-<li><code>Unexpected &#x27;*&#x27;</code></li>
-<li><code>Program ends unfinished</code> &#x2014; running off the end has no spelling to quote, so it gets a sentence.</li>
-<li><code>Missing &#x27;{&#x27; to start block</code> / <code>Missing &#x27;}&#x27; to close block</code></li>
-<li><code>&#x27;?&#x27; must start its line</code></li>
-<li><code>&#x27;return&#x27; outside a function</code></li>
-<li><code>&#x27;break&#x27; outside a loop</code> / <code>&#x27;continue&#x27; outside a loop</code></li>
-<li><code>&#x27;?&#x27; must be inside a function</code></li>
-<li><code>No &#x27;.size&#x27; - use .row, .col or .dim(n)</code> / <code>&#x27;.row&#x27; is read-only</code> / <code>&#x27;.dim&#x27; needs an axis, as .dim(0)</code></li>
-</ul>
-<h3 id="13-3-check-errors-and-warnings">13.3 Check errors and warnings</h3>
-<p><strong>The checker does not stop at the first problem.</strong> It types the whole program and reports everything it finds, then refuses to run if any of them is an error. This is why several diagnostics can appear at once, and why warnings appear for programs that still run.</p>
-<p>Errors here cover undefined names, type mismatches, arity, array extents that can be folded, reserved names, returns that do not match the output list, arithmetic on a <code>char</code> (<code>&#x27;+&#x27; does not apply to char</code>, <a href="#5-3-what-does-not-convert">&#xA7;5.3</a>), and the two ways an array cannot be created by assignment &#x2014; <code>Declare the array &#x27;C&#x27; first</code> for a non-literal right-hand side, and <code>An all-blank literal cannot create &#x27;Z&#x27;</code> for a literal with no entry to take a type from (<a href="#7-1-1-omitted-entries">&#xA7;7.1.1</a>).</p>
-<p>The three warnings:</p>
-<ul>
-<li><code>Function &#x27;f&#x27; is defined but never called</code></li>
-<li><code>&#x27;x&#x27; hides a global</code></li>
-<li><code>Loop never runs: &#x27;i&#x27; starts at 10 and step 1 moves away from 1</code></li>
-</ul>
-<p>The last is reported only where the start, the end and the step all fold to numbers, which is where the direction is written into the source and nothing else could have been meant. A loop with a computed bound is left alone: an empty pass may be exactly what that run intends, and <code>for j &lt; v.col</code> over a vector &#x2014; which expands to <code>0 to -2</code> &#x2014; is the language's own example of one.</p>
-<h3 id="13-4-runtime-errors">13.4 Runtime errors</h3>
-<p>Anything that cannot be known statically: division by zero, <code>int</code> overflow, an out-of-range index or conversion, a non-finite loop bound, a computed array extent below 1, and the recursion ceilings.</p>
-<p>Output already printed survives &#x2014; the error follows it rather than replacing it.</p>
-<h2 id="14-limits">14. Limits</h2>
-<table><tbody><tr><td><code>int</code> range</td><td>-2147483648 .. 2147483647</td></tr><tr><td>Array extent</td><td>1 or more; fixed at declaration</td></tr><tr><td><code>char</code></td><td>0..255</td></tr><tr><td>Recursion, per function</td><td><code>256 / (inputs + 1)</code> frames</td></tr><tr><td>Recursion, overall</td><td>1024 frames</td></tr><tr><td><code>prec(n)</code></td><td>-1 .. 24, clamped</td></tr><tr><td>Real printing</td><td>fixed places; compact past 1e15 and for non-finite</td></tr></tbody></table>
-<p>Passing an <code>int</code> limit is always an error, never a wrapped value that looks right.</p>
-<h2 id="15-known-limitations-maintainer-notes">15. Known limitations</h2>
-<ol>
-<li><strong>An array cannot be returned in <code>&lt;&gt;</code>.</strong> Outputs are scalars by construction. Pass one in and fill it (<a href="#8-2-arguments">&#xA7;8.2</a>).</li>
-<li><strong>There is no array of strings.</strong> <code>char</code> is one-dimensional by rule, so a list of names cannot be held or sorted, even though two names compare and swap correctly.</li>
-<li><strong><code>real</code> &#x2192; <code>int</code> narrowing is silent</strong> (<a href="#5-2-widening-and-narrowing">&#xA7;5.2</a>).</li>
-<li><strong>A loop cannot be left from more than one level at once.</strong> <code>break</code> and <code>continue</code> bind to the innermost loop and there are no labels, so escaping two loops needs a flag or a <code>return</code> (<a href="#7-7-1-break-and-continue">&#xA7;7.7.1</a>).</li>
-<li><strong>There is no input.</strong> A program only prints.</li>
-<li><strong>A print/return item list can swallow a following bare call</strong> &#x2014; <code>looksLikeNewStatement</code> doesn't recognize <code>identifier(</code>. The line check is what covers it in practice (<a href="#11-statement-boundaries-why-there-are-no-semicolons">&#xA7;11</a>).</li>
-<li><strong>Unary minus binds tighter than <code>^</code> on the base side</strong> &#x2014; <code>-2^2 == 4</code> (<a href="#4-1-unary-minus-vs-a-real-gotcha">&#xA7;4.1</a>).</li>
-<li><strong>Recursion is capped well below what the stack could take</strong> (<a href="#8-3-recursion-depth-limits">&#xA7;8.3</a>).</li>
-<li><strong><code>.col</code> returning -1 meets <code>for i &lt; n</code> quietly.</strong> <code>for j &lt; v.col</code> on a vector becomes <code>for j : 0 to -2</code> and runs zero times with no diagnostic. That is the intended reading &#x2014; iterating the columns of something with no columns is a no-op &#x2014; but it does mean a rank mistake does nothing rather than complaining.</li>
-</ol>
+<h2 id="shm-what-is-new-since-the-30-language">What is new since the 3.0 language</h2>
+<table>
+  <tr><th>Feature</th><th>Section</th></tr>
+  <tr><td>Characters in single quotes, <code>'a'</code>, and the escapes <code>\n \t \" \' \\</code></td><td><a href="#shm-characters">Characters</a></td></tr>
+  <tr><td><code>=</code> only compares, and no longer assigns</td><td><a href="#shm-assigning">Assigning</a></td></tr>
+  <tr><td>Constants, <code>int N :: 256</code></td><td><a href="#shm-constants">Constants</a></td></tr>
+  <tr><td>The same name in blocks side by side</td><td><a href="#shm-where-a-name-can-be-seen">Where a name can be seen</a></td></tr>
+  <tr><td>Joining a character to text</td><td><a href="#shm-joining">Joining</a></td></tr>
+  <tr><td>Tables of text, <code>char day[7][10]</code></td><td><a href="#shm-tables-of-text">Tables of text</a></td></tr>
+  <tr><td>Text of several lines, <code>"""</code>, and tables sized by their text</td><td><a href="#shm-text-of-several-lines">Text of several lines</a></td></tr>
+  <tr><td>Files</td><td><a href="#shm-11-files">Files</a></td></tr>
+  <tr><td><code>include "file"</code></td><td><a href="#shm-include">include</a></td></tr>
+  <tr><td>Every borrowable C function, where the 3.0 language had 27</td><td><a href="#shm-13-the-library">The library</a></td></tr>
+  <tr><td>Your own functions written in C90 and C++11, checked against their headers</td><td><a href="#shm-calling-c-and-c">Calling C and C++</a></td></tr>
+  <tr><td>A whole row may be left out of a list</td><td><a href="#shm-omitted-entries">Omitted entries</a></td></tr>
+  <tr><td>The keyboard, through <code>getchar</code></td><td><a href="#shm-the-keyboard-and-the-screen">The keyboard and the screen</a></td></tr>
+  <tr><td>The C6747, with file calls left out</td><td><a href="#shalimar-c6747">The C6747</a></td></tr>
+</table>
 </section>
 
 <section id="masm-link">
