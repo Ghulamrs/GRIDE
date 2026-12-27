@@ -116,7 +116,8 @@ private:
 
         for (const IrBlock& block : callee.blocks) {
             IrBlock copy;
-            for (IrInst inst : block) {
+            for (const IrInst& written : block) {
+                IrInst inst = written;
                 if (inst.dst >= 0) inst.dst += temps;
                 for (int& arg : inst.args) arg += temps;
                 if (inst.op != IrInst::Call && inst.target >= 0) inst.target += blocks;

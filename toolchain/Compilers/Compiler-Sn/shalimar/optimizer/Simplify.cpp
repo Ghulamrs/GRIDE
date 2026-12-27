@@ -43,9 +43,11 @@ private:
     // ---- what is known of each temporary ----
 
     struct Made {
-        IrInst::Op   op = IrInst::Stop;
+        IrInst::Op   op;
         std::int64_t value = 0;
         int          a = -1, b = -1;
+
+        Made() : op(IrInst::Stop) {}
     };
     std::vector<Made> made_;   // of a steady temporary: the instruction that assigns it
 
@@ -144,8 +146,10 @@ private:
                 continue;
             }
             touched[dst] = at;
-            for (auto each = copies.begin(); each != copies.end();)
-                each = each->second == dst ? copies.erase(each) : std::next(each);
+            for (auto each = copies.begin(); each != copies.end();) {
+                if (each->second == dst) each = copies.erase(each);
+                else ++each;
+            }
         }
         if (any) erase(dead, block);
     }

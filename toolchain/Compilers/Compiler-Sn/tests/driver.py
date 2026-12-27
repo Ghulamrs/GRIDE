@@ -96,9 +96,13 @@ def objects():
     for level in ("-O1", "-O2"):
         run = Run("-S", level, "a.shm", a_shm=SOUND)
         expect(level + " compiles", run.status == 0 and not run.err and list(run.made) == list(plain.made))
-        # A listing for a debugger names the folder of its source, which is each run's own.
-        both = [{name: re.sub(r"tmp[a-z0-9_]{8}", "tmp", text) for name, text in Run("-S", "-g", *more, "a.shm", a_shm=SOUND).made.items()}
-                for more in ([level], [])]
+        # A listing for a debugger names the folder of its source: both are made in one.
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "a.shm").write_text(SOUND)
+            both = []
+            for more in ([level], []):
+                done = subprocess.run([COMPILER, "-S", "-g", *more, "a.shm", "-o", "a.s"], cwd=folder, stdin=subprocess.DEVNULL)
+                both.append(Path(folder, "a.s").read_bytes() if done.returncode == 0 else b"")
         expect(level + " with -g is -g", bool(both[0]) and both[0] == both[1])
     if SYSTEM:
         run = Run("-c", "a.shm", a_shm=SOUND)
