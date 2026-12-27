@@ -8,10 +8,51 @@
 namespace shm {
 namespace {
 
+// Arrays given back, up to this size, wait here for the next of their size: a list for every 16 bytes.
+const size_t poolStep = 16;
+const size_t poolMost = 4096;
+void *pool[poolMost / poolStep + 1];
+
+void emptyPool() {
+    for (void *&list : pool) {
+        while (list) {
+            void *next = *static_cast<void **>(list);
+            std::free(list);
+            list = next;
+        }
+    }
+}
+
 void *zeroed(size_t bytes) {
-    void *memory = std::calloc(bytes, 1);
+    const size_t size = (bytes + poolStep - 1) / poolStep;
+    if (bytes <= poolMost && pool[size]) {
+        void *memory = pool[size];
+        pool[size] = *static_cast<void **>(memory);
+        return std::memset(memory, 0, bytes);
+    }
+    void *memory = std::calloc(size, poolStep);
+    if (!memory) {
+        emptyPool();
+        memory = std::calloc(size, poolStep);
+    }
     if (!memory) fail("Out of memory");
     return memory;
+}
+
+// Built with SHM_SCRAP, for tests, what is given back is spoiled and never used again: a program that still
+// reads it cannot print what it should.
+void giveBack(void *memory, size_t bytes) {
+#ifdef SHM_SCRAP
+    std::memset(memory, 0xDD, bytes);
+#else
+    if (bytes > poolMost) {
+        std::free(memory);
+        return;
+    }
+    void *&list = pool[(bytes + poolStep - 1) / poolStep];
+    *static_cast<void **>(memory) = list;
+    list = memory;
+#endif
 }
 
 size_t elementBytes(int32_t element) {
@@ -155,7 +196,7 @@ void release(Array *array) {
     if (array->element == KindRef) {
         for (int32_t i = 0; i < array->count; ++i) release(array->refs()[i]);
     }
-    std::free(array);
+    giveBack(array, bytesOf(array->element, array->count));
 }
 
 }
@@ -346,18 +387,14 @@ ShmArray *shm_text_from_char(int32_t c) {
     return reinterpret_cast<ShmArray *>(text);
 }
 
-// Byte by byte until the two differ or both end: a text ends at its zero, or where its array does.
+// Every text ends in a zero, one that fills its array in the guard after it.
 int32_t shm_text_compare(const ShmArray *a, const ShmArray *b) {
     const Array *left = reinterpret_cast<const Array *>(a);
     const Array *right = reinterpret_cast<const Array *>(b);
-    const int32_t na = left && left->element == KindChar ? left->count : 0;
-    const int32_t nb = right && right->element == KindChar ? right->count : 0;
-    for (int32_t i = 0;; ++i) {
-        const unsigned char x = i < na ? left->chars()[i] : 0;
-        const unsigned char y = i < nb ? right->chars()[i] : 0;
-        if (x != y) return x < y ? -1 : 1;
-        if (x == 0) return 0;
-    }
+    const char *x = left && left->element == KindChar ? static_cast<const char *>(left->data) : "";
+    const char *y = right && right->element == KindChar ? static_cast<const char *>(right->data) : "";
+    const int order = std::strcmp(x, y);
+    return order < 0 ? -1 : order > 0;
 }
 
 }
