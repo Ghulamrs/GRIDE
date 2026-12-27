@@ -81,6 +81,33 @@ fun <> = main() {
   ? f(1) f(0)
 }
 """),
+    ("texts_joined_in_place", 0, "ab-ab-! abcdefg xyzxyzbQ<b><b> 6 0 row1+c pq k-Q <aba,ab>", """
+char g[30] : "a" + "b"
+fun <int> = longer(t[]: char) {
+  t +: "b"
+  return 1
+}
+fun <> = main() {
+  g : g + '-' + g + '-' + '!'
+  char cut[8] : "abc"
+  cut +: "defgh" + "ij"
+  char s[20] : "xyz"
+  s +: s
+  s : s + char(80 + longer(s)) + "<b>"
+  s +: "<b>"
+  char z[6] : "12345"
+  z : "6" + char(0)
+  char page[2][9] : {"row", "p"}
+  page[0] : page[0] + '1' + "+c"
+  page[1] +: 'q'
+  char k[20] : "k"
+  k : k + "-" + char(80 + longer(k))
+  char a[20] : "ab"
+  a : "<" + a + (a + "x") + ">"
+  a : "<" + "aba," + g[0] + "b>"
+  ? g cut s z int(z[3]) page[0] page[1] k a
+}
+"""),
     ("rows_that_live_on", 0, "9 5 3 1 8 4 6", """
 int g[2][3]
 fun <> = into(t[][]: int, v[]: int) { t[0] : v }

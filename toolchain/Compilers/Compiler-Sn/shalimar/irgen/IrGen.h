@@ -51,6 +51,7 @@ private:
     std::vector<Loop>            loops_;
     std::set<std::string>        initializerReaches_;
     Keeping                      keeping_;
+    std::map<int, int>           joined_;                  // the slots a join hands its texts over in, by their number
     std::set<int>                owned_;                   // the slots whose arrays the function gives back
 
     // IrGen.cpp: functions, and the instructions' builders
@@ -98,6 +99,8 @@ private:
     int literal(Expr& node);
     int blankRow(const Type* type, int written);
     int binary(Expr& node);
+    std::vector<int> makeParts(const std::vector<Expr*>& parts);
+    void join(int into, int first, const std::vector<Expr*>& parts, const std::vector<int>& made);
     int convert(int value, const Type* from, const Type* to);
     int libraryCall(Expr& node);
     std::string library(const std::string& cName) const;

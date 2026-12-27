@@ -3193,7 +3193,7 @@ to; one include path serves all, and `tests/layers.py` checks the rule against e
 | `interface` | Calling C and C++: Declarations, Bridge, Views, Foreign; [Part II](#part-ii-the-c-and-c-interface) | common, tree |
 | `sema` | Libraries: what a program takes from its library files. Library, Sema, SemaExpr, SemaStmt: the checks | common, tree, interface |
 | IR | Ir: the intermediate representation. Flow: where a function's blocks lead, which block is passed on every way to another, what is alive where, its loops | common |
-| `irgen` | IrGen, IrGenExpr, IrGenStmt: from the checked tree to the IR | common, IR, tree, sema, interface |
+| `irgen` | IrGen, IrGenExpr, IrGenStmt: from the checked tree to the IR. Keeping: which arrays a function may give back when it returns, [section 31](#where-arrays-live) | common, IR, tree, sema, interface |
 | `optimizer` | Stage 4, IR to IR. Optimizer: the passes in order. Known: what the runtime's functions do. Calls, Expand, Promote, Simplify, Lines, Inline, Loops: the passes, [section 31](#the-optimizer) | common, IR |
 | `backend` | BackEnd, Lower: what the emitters share; one emitter for each target; Registers, X64Fast, Tms6747Fast: registers for an optimized function, and the emitters that use them; Debug, Dwarf, CodeView: what `-g` tells a debugger | common, IR |
 | Driver | main, Build, Prelude: the command line | all of them |
@@ -3347,12 +3347,31 @@ Beside Compiler-Six's 107 functions:
 | `shm_enter_frame`, `shm_stack_room` | the stack: a call that would pass its end is refused |
 | `shm_line_back` | the right line after a call |
 | `shm_text_from_char`, `shm_text_kept`, `shm_text_release` | a character as a text; a literal that is only read, made once; and a text made for one reader, given back after it |
+| `shm_text_join` | the parts of `x : a + b + 'c'`, written one behind another into the text that takes them |
+| `shm_array_release` | an array, with its rows, that nothing holds any more |
 | `shm_array_expect`, `shm_array_like`, `shm_array_match` | the shapes of arrays: omitted entries, and what may replace what |
 | `shm_ref_int`, `shm_ref_real`, `shm_ref_char` | an element passed with `&` |
 | `shm_file_open`, `shm_file_create`, `shm_file_close`, `shm_file_getch`, `shm_file_putch` | files |
 | `shm_lend`, `shm_lend_rows`, `shm_lend_end`, `shm_lend_rows_end`, `shm_foreign_threw` | the bridges to C and C++, in `Bridge.cpp`; eight hidden bytes after every array show a write past its end |
 
 `shm_loop_real_run` is the one that changed: it includes an end that a whole number of steps reaches.
+
+### Where arrays live
+
+An array is one block: its header, its elements, and eight bytes that show a write past its end. One given back
+waits on a list for the next of its size, up to 4 KB; a larger one goes back to the heap.
+
+A function gives back the arrays it made when it returns, and one made in a loop is given back when its declaration
+is reached again. Rows of numbers are shared, so an array may outlive its name, and `Keeping` finds those that may. Such an
+array is left alone:
+
+- one assigned to a row, or standing as a row in a list in braces that a new name takes;
+- a table that had a row replaced, or one of whose rows is itself left alone;
+- one given to a function that may keep it by these same rules, or to a C function called without a bridge.
+
+This holds at every level, `-O0` included. Globals are never given back, and nothing is when the program is stopped.
+Built with `SHM_SCRAP`, the runtime spoils what is given back and never uses it again, so that a program which still
+reads it cannot print what it should: a check for whoever changes these rules.
 
 ## 33. Stages
 
@@ -3390,7 +3409,9 @@ every case there.
 | `tests/debug.py` | `-g`, by reading a program's variables under each debugger found; `--debug`, by GRIDE's conversation |
 | `tests/stack.py` | a program that is given less stack than usual stops with a message |
 | `tests/levels.py` | every case and example built and run at `-O0`, `-O1` and `-O2`, on this machine or with `--target=tms6747` in sim6747; a case that only fills the stack is counted apart where a higher level leaves it room |
-| `tests/chance.py` | programs made by chance - arithmetic at the edges of int, special reals, arrays, text, loops, calls - must print the same, or be stopped the same, at every level |
+| `tests/chance.py` | programs made by chance - arithmetic at the edges of int, special reals, arrays, text, loops, calls - must print the same, or be stopped the same, at every level; with `--against`, the same as another compiler's |
+| `tests/small.py` | small programs, each for a fault that was mended: what each prints at every level, and the most memory it may take; on Linux and macOS |
+| `tests/loops.py` | the shape of loops at `-O2`: no jump inside that the loop does not need |
 | `speed/speed.py` | the time of twelve kernels at each level, against the same programs turned into C by `c2s` and compiled by `cl /O2`, `gcc -O2`, TI's `cl6x -O2` and GRIDE's `c90 -O2`; for the C6747 in cycles, sim6747's or, with `--ti`, those of TI's cycle-accurate simulator |
 
 `python tests/files.py <package folder>` builds a program where the user has files of the same name, and checks
@@ -3450,8 +3471,8 @@ sim6747 counts 0.09 of the cycles of `-O0` at `-O2`. cl6x 8.2.2 gives 1.15 and 2
 2.03. In lines of assembly the twelve kernels are 10022 at `-O0`, 5192 at `-O1` and 6195 at `-O2` for Windows, and
 23904, 8658 and 9968 for the C6747.
 
-What is left to gain is not in the passes above. `arrays` and `text` spend their time in the runtime, which makes
-every array and text in two pieces on the heap; `matmul`, `queens` and `gauss` pay for arrays of arrays, a row being
+These were taken before arrays were one block each and texts were joined in place. What is left to gain is not in
+the passes above. `matmul`, `queens` and `gauss` pay for arrays of arrays, a row being
 reached through its own header each time; and on the C6747 a call counts itself in, and the emitter writes one
 instruction a cycle on one side of the machine, where TI's compiler fills both sides and overlaps the turns of a loop.
 

@@ -79,6 +79,7 @@ void IrGen::begin(const std::string& name) {
     named_.clear();
     loops_.clear();
     owned_.clear();
+    joined_.clear();
     resultSlot_ = -1;
     outBase_ = -1;
 }

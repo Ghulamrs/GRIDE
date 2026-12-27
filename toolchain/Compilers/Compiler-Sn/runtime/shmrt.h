@@ -129,6 +129,7 @@ void shm_set_ref(ShmArray *array, int32_t index, ShmArray *value);
 
 void shm_array_fill(ShmArray *destination, const ShmArray *source);
 
+void      shm_text_join(ShmArray *into, int32_t count, int32_t characters, const int64_t *parts);
 ShmArray *shm_text_concat(const ShmArray *a, const ShmArray *b);
 int32_t   shm_text_compare(const ShmArray *a, const ShmArray *b);
 ShmArray *shm_text_from_char(int32_t c);

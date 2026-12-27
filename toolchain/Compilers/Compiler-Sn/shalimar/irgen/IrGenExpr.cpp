@@ -156,6 +156,36 @@ int IrGen::binary(Expr& node) {
     return joins ? made : call(operation(node.op, Type::intType()), IrI32, made, constant(0));
 }
 
+// What each of the texts joined is: a character by itself, or a text.
+std::vector<int> IrGen::makeParts(const std::vector<Expr*>& parts) {
+    std::vector<int> made;
+    for (Expr* each : parts) made.push_back(each->kind == Expr::Convert ? value(*each->left) : reading(*each));
+    return made;
+}
+
+// The parts, after the text 'first' where there is one, are written one behind another into the text 'into'.
+void IrGen::join(int into, int first, const std::vector<Expr*>& parts, const std::vector<int>& made) {
+    const int before = first < 0 ? 0 : 1;
+    const int count = static_cast<int>(parts.size()) + before;
+    if (!joined_.count(count)) joined_[count] = slot(IrI64, count);
+    const int places = joined_[count];
+
+    std::int64_t characters = 0;
+    if (before) storeLocal(IrPtr, places, first);
+    for (std::vector<Expr*>::size_type i = 0; i < parts.size(); ++i) {
+        const int place = static_cast<int>(i) + before;
+        const bool isCharacter = parts[i]->kind == Expr::Convert;
+        if (isCharacter) characters |= std::int64_t(1) << place;
+        storeLocal(isCharacter ? IrI32 : IrPtr, places + place, made[i]);
+    }
+    std::vector<int> args = {into, constant(count)};
+    args.push_back(constant(characters));
+    args.push_back(addressOf(places));
+    call("shm_text_join", IrNone, args);
+    for (std::vector<Expr*>::size_type i = 0; i < parts.size(); ++i)
+        if (parts[i]->kind != Expr::Convert) spent(*parts[i], made[i]);
+}
+
 int IrGen::convert(int value, const Type* from, const Type* to) {
     if (!from || !to || from == to) return value;
     if (to == Type::realType()) return call("shm_int_to_real", IrF64, value);

@@ -375,6 +375,42 @@ void shm_array_fill(ShmArray *destination, const ShmArray *source) {
     release(whole);
 }
 
+// 'count' texts, or characters where 'characters' has their bits, one behind another into a text: what does not
+// fit is cut, and the rest is zeros. Each part has 8 bytes, whatever it is.
+void shm_text_join(ShmArray *into, int32_t count, int32_t characters, const int64_t *parts) {
+    Array *whole = reinterpret_cast<Array *>(into);
+    const auto textAt = [parts](int32_t i) {
+        const Array *text;
+        std::memcpy(&text, parts + i, sizeof text);
+        return text;
+    };
+
+    // The text itself may come first, and stays where it is; anywhere else it must be read before it is written.
+    Array *to = whole;
+    for (int32_t i = 1; i < count && to == whole; ++i)
+        if (!(characters >> i & 1) && textAt(i) == whole) to = allocate(KindChar, whole->count);
+
+    const int32_t room = to->count - 1;
+    int32_t at = 0;
+    for (int32_t i = 0; i < count; ++i) {
+        if (characters >> i & 1) {
+            int32_t character;
+            std::memcpy(&character, parts + i, sizeof character);
+            if (static_cast<unsigned char>(character) && at < room) to->chars()[at++] = static_cast<unsigned char>(character);
+            continue;
+        }
+        const Array *text = textAt(i);
+        const int32_t length = textLength(text);
+        const int32_t taken = length < room - at ? length : room - at;
+        if (text != to && taken) std::memcpy(to->chars() + at, text->chars(), static_cast<size_t>(taken));
+        at += taken;
+    }
+    std::memset(to->chars() + at, 0, static_cast<size_t>(to->count - at));
+    if (to == whole) return;
+    std::memcpy(whole->chars(), to->chars(), static_cast<size_t>(whole->count));
+    release(to);
+}
+
 ShmArray *shm_text_concat(const ShmArray *a, const ShmArray *b) {
     const Array *left = reinterpret_cast<const Array *>(a);
     const Array *right = reinterpret_cast<const Array *>(b);

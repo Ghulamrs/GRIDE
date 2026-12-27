@@ -3,6 +3,9 @@
 // assignment, printing, the branches and the loops.
 // ISO C++14.
 #include "IrGen.h"
+#include "Library.h"
+
+#include <algorithm>
 
 namespace shalimar {
 
@@ -18,6 +21,32 @@ int scalarCode(const Type* type) {
 std::string setter(const Type* element) {
     return element->isArray() ? "shm_set_ref" : element == Type::realType() ? "shm_set_real"
          : element == Type::charType() ? "shm_set_char" : "shm_set_int";
+}
+
+// Whether working out an expression may change a text: a function of the program may, and one that answers in a text.
+bool mayChange(const Expr* node) {
+    if (!node) return false;
+    if (node->kind == Expr::Call && (node->builtin < 0 || answersInText(builtin(node->builtin)))) return true;
+    for (const Expr* each : node->items)
+        if (mayChange(each)) return true;
+    return mayChange(node->left) || mayChange(node->right);
+}
+
+const std::vector<Expr*>::size_type kMostJoined = 30;   // each has a bit of an int, and one more text may stand first
+
+// The parts of a + b + 'c', to be joined straight into the text that takes them. a + b is read before what
+// comes after b is worked out, so nothing that comes after may change them.
+bool isJoined(Expr& node, std::vector<Expr*>& parts) {
+    if (node.type != Type::text()) return false;
+    if (node.kind == Expr::Convert) parts.push_back(&node);
+    if (node.kind != Expr::Binary) return node.kind == Expr::Convert;
+    Expr* first = &node;
+    for (; first->kind == Expr::Binary; first = first->left) parts.push_back(first->right);
+    parts.push_back(first);
+    std::reverse(parts.begin(), parts.end());
+    for (std::vector<Expr*>::size_type i = 2; i < parts.size(); ++i)
+        if (mayChange(parts[i])) return false;
+    return parts.size() <= kMostJoined;
 }
 
 }
@@ -78,6 +107,12 @@ void IrGen::declare(Stmt& node) {
     if (symbol.isGlobal) call("shm_globals_made", IrNone, constant(symbol.slot + 1));
 
     if (!node.value || node.value->isOmitted) return;
+    std::vector<Expr*> parts;
+    if (isJoined(*node.value, parts)) {
+        const std::vector<int> made = makeParts(parts);
+        join(read(symbol), -1, parts, made);
+        return;
+    }
     const int initial = reading(*node.value);
     if (!node.value->type) return;
     fitting(*node.value, initial, read(symbol));
@@ -106,6 +141,12 @@ void IrGen::assign(Stmt& node) {
             replace(target.type, base, index, *node.value);
             return;
         }
+        std::vector<Expr*> parts;
+        if (isJoined(*node.value, parts)) {
+            const std::vector<int> made = makeParts(parts);
+            join(element(target.type, base, index), -1, parts, made);
+            return;
+        }
         const int assigned = reading(*node.value);
         call("shm_array_fill", IrNone, element(target.type, base, index), assigned);
         spent(*node.value, assigned);
@@ -119,6 +160,12 @@ void IrGen::assign(Stmt& node) {
         const int given = value(*node.value);
         if (symbol.type->isArray()) renew(symbol);
         write(symbol, given);
+        return;
+    }
+    std::vector<Expr*> parts;
+    if (!node.creates && isJoined(*node.value, parts)) {
+        const std::vector<int> joined = makeParts(parts);
+        join(read(symbol), -1, parts, joined);
         return;
     }
     const int assigned = reading(*node.value);
@@ -171,6 +218,13 @@ void IrGen::compoundAssign(Stmt& node) {
     const int base = isElement ? value(*target.left) : -1;
     const int index = isElement ? value(*target.right) : -1;
     const int before = isElement ? element(type, base, index) : value(target);
+    if (type->isArray() && !(isElement && !keepsRoom(type, source_))) {
+        std::vector<Expr*> parts;
+        if (!isJoined(*node.value, parts)) parts.assign(1, node.value);
+        const std::vector<int> made = makeParts(parts);
+        join(before, before, parts, made);
+        return;
+    }
     const int change = type->isArray() ? reading(*node.value) : value(*node.value);
 
     int after;
@@ -192,12 +246,7 @@ void IrGen::compoundAssign(Stmt& node) {
         return;
     }
     spent(*node.value, change);
-    if (isElement && !keepsRoom(type, source_)) {
-        setElement(type, base, index, after);
-        return;
-    }
-    call("shm_array_fill", IrNone, isElement ? before : read(*target.symbol), after);
-    call("shm_text_release", IrNone, after);
+    setElement(type, base, index, after);
 }
 
 void IrGen::multiAssign(Stmt& node) {
