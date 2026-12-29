@@ -2177,3 +2177,4 @@ m216	linux	lx03b_noexcept_past_a_try_that_does_not_match	pos	output	4	cpp11 2.16
 m216	linux	lx03c_noexcept_out_of_a_handler_with_a_local	pos	output	4	cpp11 2.16, x86_64-linux: std::terminate out of a noexcept function with a try of its own; the expected output is g++'s and clang's
 m216	linux	lx04_a_class_only_a_throw_list_names_one_unit	pos	output	0	cpp11 2.16, x86_64-linux: the type_info of a class only a throw list names; the expected output is g++'s and clang's
 m216	linux	lx05_std_names_the_system_library_has	pos	output	0	cpp11 2.16, x86_64-linux: std::locale and its facets beside libstdc++'s of the same names; the expected output is g++'s and clang's
+m216	codegen	cg01_values_passed_round_a_pipelined_loop	pos	output	0	a pipelined loop whose last instruction is a copy - the C6747 at -O2 read past the loop's end and cpp11 crashed (C6xPipe.cpp wantedAfter), up to 2.16; the expected output is g++'s

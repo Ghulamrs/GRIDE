@@ -1430,7 +1430,7 @@ void renameWebs(Loop &L, std::vector<std::string> &pool) {
 // value r holds after line o is wanted - or is live at the exit.
 bool wantedAfter(const Loop &L, std::size_t o, const std::string &r) {
     const std::vector<Line> &b = L.body;
-    for (std::size_t n = 0, k = o + 1; n < b.size(); n++, k = (k + 1) % b.size()) {
+    for (std::size_t n = 0, k = (o + 1) % b.size(); n < b.size(); n++, k = (k + 1) % b.size()) {
         std::vector<std::string> reads, writes;
         readsAndWrites(b[k], reads, writes);
         if (has(reads, r)) return true;
