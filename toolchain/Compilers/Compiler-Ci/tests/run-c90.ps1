@@ -76,7 +76,9 @@
 #             division by constants as multiplies, switches as bit tests, calls of many arguments) and ir49d.c (an
 #             inlined callee's addressed locals beside the caller's) as cl's (ir49c's and ir49d's as c90 -O0's
 #             walker), on Windows also run from their IR
-#             (--ir-exec); every case compiled with --ir --ir-ra --ir-verify: the same exit and, for a case with an
+#             (--ir-exec); also ir49e.c (what stands after a goto, a break or a continue), ir49f.c (a short
+#             loop's last values), ir49g.c (joins in nested loops), ir49h.c (an argument
+#             nobody reads) as gcc's and clang's; every case compiled with --ir --ir-ra --ir-verify: the same exit and, for a case with an
 #             .expected, a program printing what the walker's prints (both generators lower the IR: X86_64Lower,
 #             Tms6747Lower)
 # A program that cannot be started ("Access is denied" - the machine's antivirus) or that has gone after its build is
@@ -394,7 +396,7 @@ foreach ($target in "windows", "tms6747") {
     # after the passes (--ir-exec) at -O1 and -O2. Then the IR round: every case at -O1 and -O2 with --ir --ir-ra
     # --ir-verify - the IR built, verified after each pass, out of SSA, its allocation checked - and, while the IR is dark (no generator lowers it yet), the assembly
     # byte for byte what it is without --ir, and the same exit
-    foreach ($name in "ir49a", "ir49b", "ir49c", "ir49d") {
+    foreach ($name in "ir49a", "ir49b", "ir49c", "ir49d", "ir49e", "ir49f", "ir49g", "ir49h") {
         foreach ($lv in "-O0", "-O1", "-O2") {
             $b = Run $c90 ($arch + @("-nologo", $lv, (Join-Path $cases "$name.c"), "-o", (Join-Path $w "$name$lv$ext")))
             Say ($b.Code -eq 0) "$target $name $($lv): built" $b.Text

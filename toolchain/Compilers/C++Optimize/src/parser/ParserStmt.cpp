@@ -2627,8 +2627,23 @@ StmtPtr Parser::tryStatement(std::size_t pos, const std::function<StmtPtr()> &bo
     // the same where it is the pad of the handler this `try` sits in that takes over (1.69)
     if (!beyondTry.empty() && beyondTry == wasHandlerLabel && aliveOutside > handlerAliveFrom_)
         emitDestructors(resume, handlerAliveFrom_, pos, -1, aliveOutside);
-    if (beyondTry.empty()) resume.push_back(resumeUnwinding(pointerSlot));
-    else                   resume.push_back(StmtPtr(new Goto(beyondTry)));
+    if (beyondTry.empty()) {
+        resume.push_back(resumeUnwinding(pointerSlot));
+    } else {
+        // The pad of the handler this `try` sits in reads slots of its own.
+        auto handOn = [&](const char *name, int from, int to, const Type *t) {
+            if (from == to) return;
+            ExprPtr had(Var::local(name, from)), goes(Var::local(name, to));
+            had->setType(t);
+            goes->setType(t);
+            ExprPtr set(new Assign(std::move(goes), std::move(had)));
+            set->setType(t);
+            resume.push_back(StmtPtr(new ExprStmt(std::move(set))));
+        };
+        handOn(".ex.ptr", pointerSlot, outPtr, voidPtr);
+        handOn(".ex.sel", selectorSlot, outSel, types_.intType());
+        resume.push_back(StmtPtr(new Goto(beyondTry)));
+    }
     StmtPtr chain = unwindPad(std::move(resume));
     // [except.unexpected]: an exception the list does not allow, once this frame is unwound.
     if (!spec.empty()) {
@@ -2677,7 +2692,8 @@ StmtPtr Parser::tryStatement(std::size_t pos, const std::function<StmtPtr()> &bo
     t->setTypeIndices(indices);
     // The call site needs a trailing filter-0 action, or phase 2 installs no
     // pad where no handler matched and these destructors never run.
-    if (unwindsHere) t->setAlsoCleanup();
+    // The same where a try or a handler around this one takes over: what stands in it is destroyed there.
+    if (unwindsHere || !beyondTry.empty()) t->setAlsoCleanup();
     return StmtPtr(t);
 }
 

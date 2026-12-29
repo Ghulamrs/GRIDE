@@ -2055,8 +2055,8 @@ void Parser::topLevel(Program &program) {
         }
         // **[except.spec]/9 over the whole body**, for an exception this function
         // did not throw itself.
-        if (inNoexceptFunction_ && mayThrow_ > 0 && !functionHasPads_ &&
-            !target_.microsoftNames()) {
+        if (inNoexceptFunction_ && mayThrow_ > 0 && !target_.microsoftNames() &&
+            (!functionHasPads_ || !target_.specInTable())) {
             const Type *voidPtr = types_.pointerTo(types_.get(Kind::Void));
             const int pointerSlot = allocateFrameSlot(voidPtr);
             const int selectorSlot = allocateFrameSlot(types_.intType());

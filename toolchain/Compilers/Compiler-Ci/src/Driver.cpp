@@ -296,7 +296,11 @@ void Driver::standardIncludeDirectory(const std::string &argv0) {
 // other copy's commit 35320fb): the code written is byte for byte what it was, and the C tests for the C6747 at -O2
 // compile in under a third of 1.36's time with --no-sploop and in about half of it as the rule now is - a loop tried
 // for the buffer is scheduled at each interval and each width. Windows' code is the code 1.35 wrote.
-const char *cc1Version() { return "1.37"; }
+// 1.38 (2026-12-29, Setup 1.10.50, its second build): four mends to the optimizer group from an outside test on Linux and the C6747 -
+// an assignment after a jump kept out of the block that jumped, a fully unrolled loop hands on its last turn's values,
+// no phi removed while it is being filled, and on tms6747 an argument nobody reads is not copied over a live one
+// (cases ir49e-ir49h). The speed programs' code is unchanged.
+const char *cc1Version() { return "1.38"; }
 
 // The line printed before each compile and by --version. `-nologo` omits it.
 const char *Driver::bannerLine() { return "©2026 G. R. Akhtar - ISO C 90"; }

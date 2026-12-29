@@ -530,9 +530,12 @@ void Walker::visit(const Try &n) {
             if (t < outer.indices.size()) chainIx.push_back(outer.indices[t]);
         }
     }
+    // A region with no types of its own is a cleanup: under an outer try's types its row says so too,
+    // or phase 2 passes it by where none of them matches and its destructors do not run.
+    const bool cleanup = n.alsoCleanup() || (n.types().empty() && !chain.empty());
     for (std::size_t i = 0; i < pieces.size(); i++) {
         callSite(pieces[i].begin, pieces[i].end, pad, chain, chainIx,
-                 n.alsoCleanup(), pieces[i].at, pieces[i].handsOver);
+                 cleanup, pieces[i].at, pieces[i].handsOver);
         exceptionRegion(pieces[i].begin, pieces[i].end, pad);
     }
 }

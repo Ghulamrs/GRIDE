@@ -10,6 +10,9 @@
 #include <climits>
 #include <cstdlib>
 #endif
+#ifdef __linux__
+#include <pthread.h>
+#endif
 
 // A file made by this run, by its full name: C:\\...\\hello.exe or /Users/.../hello.
 static std::string fullName(const std::string &file) {
@@ -22,7 +25,7 @@ static std::string fullName(const std::string &file) {
 #endif
 }
 
-int main(int argc, char **argv) {
+static int compile(int argc, char **argv) {
     Driver driver;
     int status = driver.run(argc, argv);
     // Said in so many words, as other compilers' IDEs do: on stderr beside the banner, and like it
@@ -41,3 +44,28 @@ int main(int argc, char **argv) {
     }
     return status;
 }
+
+#ifdef __linux__
+// The parser follows the program's nesting, and the Windows build reserves 256 MB of stack for it: here the
+// same for this program's threads, the first of them included, where the system gives 8 MB.
+struct Run { int argc; char **argv; int status; };
+static void *onItsStack(void *p) {
+    Run *r = static_cast<Run *>(p);
+    r->status = compile(r->argc, r->argv);
+    return nullptr;
+}
+
+int main(int argc, char **argv) {
+    Run r = { argc, argv, 1 };
+    pthread_attr_t attr;
+    pthread_t thread;
+    if (pthread_attr_init(&attr) == 0 && pthread_attr_setstacksize(&attr, 256u << 20) == 0 &&
+        pthread_setattr_default_np(&attr) == 0 && pthread_create(&thread, &attr, onItsStack, &r) == 0)
+        pthread_join(thread, nullptr);
+    else
+        onItsStack(&r);
+    return r.status;
+}
+#else
+int main(int argc, char **argv) { return compile(argc, argv); }
+#endif

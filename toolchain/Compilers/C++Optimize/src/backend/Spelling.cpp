@@ -112,10 +112,34 @@ void GnuSpelling::globl(const std::string &name) {
     o_ += "  .globl "; o_ += sym(name); o_ += '\n';
 }
 
+// Whether an Itanium name is of something in std: this compiler's library has classes of the names libstdc++.so
+// has, and a definition the program exports is the one that library's own calls reach - its std::locale was
+// ours, and the program died before main. Hidden, ours stays the program's.
+static bool namesStd(const std::string &s) {
+    if (s.compare(0, 2, "_Z") != 0) return false;
+    std::size_t i = 2;
+    if (s.compare(i, 2, "Th") == 0 || s.compare(i, 2, "Tv") == 0) {
+        const bool virtualToo = s[i + 1] == 'v';
+        i = s.find('_', i);
+        if (i != std::string::npos && virtualToo) i = s.find('_', i + 1);
+        if (i == std::string::npos) return false;
+        i++;
+    } else if (s.compare(i, 2, "GV") == 0 || (s[i] == 'T' && i + 1 < s.size())) {
+        i += 2;
+    }
+    while (i < s.size() && s[i] == 'Z') i++;
+    if (i < s.size() && s[i] == 'N') {
+        i++;
+        while (i < s.size() && (s[i] == 'r' || s[i] == 'V' || s[i] == 'K' || s[i] == 'R' || s[i] == 'O')) i++;
+    }
+    return s.compare(i, 2, "St") == 0;
+}
+
 // `.weak` is what makes the linker fold the copies of an inline function rather than reject them, and
 // it binds the symbol global by itself: clang writes no `.globl` beside it, and its assembler warns of one.
 void GnuSpelling::weakDefinition(const std::string &name) {
     o_ += "  .weak "; o_ += sym(name); o_ += '\n';
+    if (namesStd(name)) { o_ += "  .hidden "; o_ += sym(name); o_ += '\n'; }
 }
 
 void GnuSpelling::fileEntry(int n, const std::string &name) {

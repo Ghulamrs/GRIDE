@@ -1393,12 +1393,15 @@ Parser::OperatorChoice Parser::resolveOperator(const std::string &name,
             const Signature &f = functions_[(*set)[k]];
             if (f.params.size() != written + 1) continue;
             if (f.fromTemplate && deduced.count(f.symbol) == 0) continue;
-            Rank a = rankArgument(left, f.params[0]);
+            // Read before the first is ranked: ranking may declare a constructor template's
+            // specialization, and functions_ moves as it grows.
+            const Type *first = f.params[0], *second = right != nullptr ? f.params[1] : nullptr;
+            Rank a = rankArgument(left, first);
             if (a == Rank::None) continue;
             std::vector<Rank> r;
             r.push_back(a);
             if (right != nullptr) {
-                Rank b = rankArgument(*right, f.params[1]);
+                Rank b = rankArgument(*right, second);
                 if (b == Rank::None) continue;
                 r.push_back(b);
             }

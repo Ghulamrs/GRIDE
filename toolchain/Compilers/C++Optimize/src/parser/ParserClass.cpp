@@ -1263,6 +1263,20 @@ StmtPtr Parser::cleanupPad(std::size_t from, std::size_t to, int pointerSlot,
 
 StmtPtr Parser::resumeUnwinding(int pointerSlot) {
     std::vector<ExprPtr> args;
+    // [except.spec]/9: nothing leaves a noexcept function. A pad resumed inside the frame the unwinder has
+    // chosen would land on itself again, so the last pad ends the program as the body's own does.
+    if (inNoexceptFunction_ && !target_.specInTable()) {
+        const Type *voidPtr = types_.pointerTo(types_.get(Kind::Void));
+        ExprPtr held(Var::local(".ex.ptr", pointerSlot));
+        held->setType(voidPtr);
+        args.push_back(std::move(held));
+        std::vector<StmtPtr> both;
+        both.push_back(StmtPtr(new ExprStmt(runtimeCall("__cxa_begin_catch", voidPtr, std::move(args)))));
+        both.push_back(StmtPtr(new ExprStmt(terminateCall())));
+        Block *b = new Block(std::move(both));
+        b->setScope(-1);
+        return StmtPtr(b);
+    }
     if (target_.resumeTakesException()) {
         ExprPtr ptr(Var::local(".ex.ptr", pointerSlot));
         ptr->setType(types_.pointerTo(types_.get(Kind::Void)));
@@ -5259,7 +5273,15 @@ public:
     void visit(const Case &n) override { n.body().accept(*this); }
     void visit(const Label &n) override { n.body().accept(*this); }
     void visit(const Try &n) override {
-        for (const std::string &t : n.types()) out->push_back(t);
+        for (const std::string &t : n.types()) {
+            if (t.compare(0, 5, "$spec") != 0) { out->push_back(t); continue; }
+            // A `throw(T...)` list is one entry, its type_infos behind commas.
+            for (std::size_t from = 6; from <= t.size(); ) {
+                const std::size_t to = std::min(t.find(',', from), t.size());
+                if (to > from) out->push_back(t.substr(from, to - from));
+                from = to + 1;
+            }
+        }
         for (const StmtPtr &s : n.body()) s->accept(*this);
         if (n.hasPad()) n.pad().accept(*this);
         if (n.cleanup() != nullptr) n.cleanup()->accept(*this);

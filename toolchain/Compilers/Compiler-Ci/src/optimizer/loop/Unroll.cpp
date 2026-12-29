@@ -132,14 +132,18 @@ bool fullUnroll(Function &f, Loop &l) {
             replaceTerminator(b, br);
         }
     }
+    const std::vector<OutsideUse> outs = outsideUses(l, inside);    // while the header's phis are still there
     // the first copy's counters start where they start
+    ValueMap starts;
     for (Inst *phi : h->phis()) {
         Value *v = phi->op(0);
-        phi->replaceAllUsesWith(v != phi ? v : f.undef(phi->type()));
+        if (v == phi) v = f.undef(phi->type());
+        starts[phi] = v;
+        phi->replaceAllUsesWith(v);
         f.erase(phi);
     }
     // after the loop, the last turn's values
-    for (const OutsideUse &u : outsideUses(l, inside)) u.user->setOp(u.index, mapped(maps[n - 1], u.def));
+    for (const OutsideUse &u : outs) u.user->setOp(u.index, mapped(starts, mapped(maps[n - 1], u.def)));
     // the copies of a one-block loop in one block, so that a loop around it can be unrolled again (unroll-rt)
     for (int t = 1; t < n; t++) mergeIntoPredecessor(f, heads[t]);
     mergeIntoPredecessor(f, h);

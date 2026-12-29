@@ -5,6 +5,7 @@
 #include "../Ast.h"
 #include "../Type.h"
 
+#include <algorithm>
 #include <cstring>
 #include <unordered_map>
 
@@ -244,6 +245,7 @@ private:
     // waiting for a block's sealing, and where a removed phi went (by its id)
     U64Map<Value *> defs_;
     std::vector<std::vector<std::pair<int, Inst *> > > incomplete_;
+    std::vector<Inst *> filling_;               // phis whose operands are being added
     std::vector<Value *> forward_;
     static std::uint64_t defKey(int var, const Block *b) {
         return static_cast<std::uint64_t>(static_cast<std::uint32_t>(b->id())) << 32 | static_cast<std::uint32_t>(var);
@@ -382,7 +384,9 @@ Value *Builder::readVarRec(int var, Block *b) {
 
 Value *Builder::addPhiOperands(int var, Inst *phi) {
     Block *b = phi->parent();
+    filling_.push_back(phi);                    // half its operands say nothing about it yet
     for (Block *p : b->preds()) phi->addOp(readVar(var, p));
+    filling_.pop_back();
     return tryRemoveTrivialPhi(phi);
 }
 
@@ -404,8 +408,8 @@ Value *Builder::tryRemoveTrivialPhi(Inst *phi) {
     forward_[id] = same;
     f_->erase(phi);
     for (Inst *u : users)
-        if (!u->erased()) tryRemoveTrivialPhi(u);
-    return same;
+        if (!u->erased() && std::find(filling_.begin(), filling_.end(), u) == filling_.end()) tryRemoveTrivialPhi(u);
+    return resolve(same);                       // a user removed just now may have been it
 }
 
 void Builder::seal(Block *b) {
@@ -573,6 +577,7 @@ void Builder::visit(const Assign &n) {
     if (v != nullptr && promoted(*v)) {
         Value *val = rvalue(n.value());
         if (val == nullptr) { fail("a void value assigned"); return; }
+        ensureOpen();       // after a jump: the value is the dead block's, not the one that jumped
         writeVar(v->offset(), cur_, val);
         result_ = val;
         return;
@@ -595,6 +600,7 @@ Value *Builder::step(Value *old, const ::Type *t, bool up, long long by) {
 void Builder::visit(const Postfix &n) {
     const Var *v = dynamic_cast<const Var *>(&n.target());
     if (v != nullptr && promoted(*v)) {
+        ensureOpen();
         Value *old = readVar(v->offset(), cur_);
         writeVar(v->offset(), cur_, step(old, n.type(), n.increment(), n.step()));
         result_ = old;

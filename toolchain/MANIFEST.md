@@ -63,8 +63,8 @@ they are answered, so the words are written once, in the tool.
 
 | component | number | where the number is written | the line |
 |---|---|---|---|
-| cpp11 | 2.15 | Compilers\C++Optimize\src\Version.h | `cpp11 2.15 - C++03 with C++11 extensions` |
-| c90 | 1.37 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.37 - ISO C 90 compiler` |
+| cpp11 | 2.16 | Compilers\C++Optimize\src\Version.h | `cpp11 2.16 - C++03 with C++11 extensions` |
+| c90 | 1.38 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.38 - ISO C 90 compiler` |
 | shalimar, shmrt | 2.0 | Compilers\Compiler-Sn\runtime\ShalimarVersion.h | `shalimar 2.0 - the Shalimar language compiler`, `shmrt 2.0 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.4 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.4 - C and Shalimar converter` |
 | masm | 1.3 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.3 - x64 assembler, MASM syntax` |

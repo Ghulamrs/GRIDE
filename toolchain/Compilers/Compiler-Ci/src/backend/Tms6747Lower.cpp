@@ -1533,6 +1533,7 @@ private:
     void entry() {
         std::vector<Move> moves;
         for (const ir::Arg *x : f_.args()) {
+            if (!x->hasUses()) continue;            // its register may be a live argument's
             const char *abi = kArgRegs[x->index()];
             if (inRegister(x)) { Move m; m.value = x; m.from = abi; m.to = regName(x); moves.push_back(m); }
             else if (hasPlace(x) && wide(x->type())) line("STDW\t" + both(abi) + ", " + frameOperand(spillOff(x), 8, "A0"));
