@@ -316,9 +316,12 @@ namespace Gride
             int i = IndexOfFile(full);
             String^ g; String^ w;
             // a group's "auto" is no choice of its own: the project's word is its, as the block reads it (1.10.47 - the
-            // toolbar's Compiler box writes the project's word, which a group's "toolchain": "auto" hid)
+            // toolbar's Compiler box writes the project's word, which a group's "toolchain": "auto" hid). One compiler to
+            // a project (compile 1.24): a group's word for C or C++ gives way to the project's; a group naming the Shalimar
+            // compiler keeps it, and a CCS 3.x project is compiled as CCS compiled it.
             if (i >= 0 && GroupOf != nullptr && GroupToolchains != nullptr && GroupOf->TryGetValue(SourceFiles[i], g) &&
-                GroupToolchains->TryGetValue(g, w) && !String::IsNullOrWhiteSpace(w) && String::Compare(w->Trim(), "auto", true) != 0) return w;
+                GroupToolchains->TryGetValue(g, w) && !String::IsNullOrWhiteSpace(w) && String::Compare(w->Trim(), "auto", true) != 0 &&
+                (IsCcs3 || String::Equals(ToolWords::ToolOfWord(w), ToolIds::CompilerShalimar))) return w;
             return Toolchain;
         }
 

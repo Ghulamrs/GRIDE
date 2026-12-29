@@ -12,13 +12,17 @@ namespace gride { namespace compile {
 
 namespace {
 
+// One line for each file (1.24): a compile and the assemble of what it wrote are one item, any other step one of its
+// own. No counter, on the screen or in the kept log (the user, 2026-12-29: "Not required [1/x]").
 struct Item {
-    std::vector<int> steps;       // the plan's steps this numbered item holds (the assembles of a build are one)
-    std::string head, brief;      // its line in the log; the same without the tool and the reason
-    std::string number, shown;    // "[3/14] "; its line on the screen without the reason (1.22: one line a file)
+    std::vector<int> steps;       // the plan's steps this item holds: a compile and its assemble, or one step
+    std::string what;             // what the screen's line is about: "account.c", "c-bank.exe", "fir.lib"
     bool released;
     Item() : released(false) {}
 };
+
+// between the tools of a file on the screen: "c90 -> masm", the -> as U+2192 (in UTF-8)
+const char *const arrow = " \xE2\x86\x92 ";
 
 struct StepState {
     bool done, upToDate;
@@ -111,7 +115,7 @@ struct BuildLogData {
     double seconds;
     std::string text;
 
-    BuildLogData() : fs(0), next(0), failed(false), opened(false), screenCommands(true), errors(0), warnings(0), seconds(0) {}
+    BuildLogData() : fs(0), next(0), failed(false), opened(false), screenCommands(false), errors(0), warnings(0), seconds(0) {}
 
     std::string shownPath(const std::string &word) const {
         // a path inside a word (/out:C:\..., -IC:\...) is shortened where it starts
@@ -133,6 +137,26 @@ struct BuildLogData {
         return "      " + commandLine(leaf(s.program), shown);
     }
 
+
+    // the tools of an item's first `ran` steps, "c90 -> masm"; all of them when `ran` is 0
+    std::string toolsOf(const Item &item, size_t ran) const {
+        if (ran == 0 || ran > item.steps.size()) ran = item.steps.size();
+        std::string r;
+        for (size_t i = 0; i < ran; ++i) r += (i ? arrow : "") + plan.steps[item.steps[i]].tool;
+        return r;
+    }
+
+    // the screen's line of an item without its worker: "account.c    c90 -> masm"
+    std::string brief(const Item &item, size_t ran = 0) const { return padded(item.what, 13) + toolsOf(item, ran); }
+
+    static std::string counted(int errors, int warnings) {
+        char b[64];
+        std::snprintf(b, sizeof b, "%d error%s", errors, errors == 1 ? "" : "s");
+        std::string r = b;
+        if (warnings > 0) { std::snprintf(b, sizeof b, ", %d warning%s", warnings, warnings == 1 ? "" : "s"); r += b; }
+        return r;
+    }
+
     // a line of the log: always into the text that is kept; handed back for the screen unless it is a command
     // line and the screen does not show those
     void add(std::vector<std::string> &into, const std::string &line, bool isCommand = false) {
@@ -141,85 +165,39 @@ struct BuildLogData {
     }
     void kept(const std::string &line) { text += line + "\r\n"; }      // the kept log only, not the screen
 
-    // **One line a file on the screen** (1.22; the user, 2026-12-24: "make it one/two liner, one compiler, one
-    // assembler (may skip assembler, if it could be)"). A compile that ended well and said nothing but its own
-    // "compilation completed successfully" is one line, the worker's mark first and what the compiler said last:
-    // "1> [3/14] compile   main.c       c90 - 0 errors". The kept log holds what it always held - the reason the
-    // compiler was chosen, the file written, the command - under the same mark.
-    bool quietCompile(const Item &item, std::vector<std::string> &into) {
-        if (item.steps.size() != 1) return false;
-        const Step &s = plan.steps[item.steps[0]];
-        const StepState &st = states[item.steps[0]];
-        if (s.kind != "compile" || !st.done || st.upToDate || st.exitCode != 0) return false;
-        Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
-        while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
-        std::string compiler, rest;
-        Words written;
-        if (!cleanCompile(lines, compiler, written, rest)) return false;
-        const std::string mark = laneMark(st.lane);
-        into.push_back(mark + item.shown + " - " + rest);
-        kept(mark + item.head);
-        std::string files;
-        for (size_t k = 0; k < written.size(); ++k) files += (k ? ", " : "") + shownPath(written[k]);
-        kept("      " + compiler + ": " + (files.empty() ? "" : files + " - ") + rest);
-        add(into, command(s), true);
-        for (size_t k = 0; k < lines.size(); ++k) {        // a warning stays under its file, on the screen too
-            errors += counts(lines[k], "error");
-            warnings += counts(lines[k], "warning");
-            add(into, "      " + shownPath(lines[k]));
-        }
-        seconds += st.seconds;
-        return true;
-    }
-
-    // The assembles of a build that all ended well and said nothing that counts are one line on the screen -
-    // "[13/14] assemble  12 files     masm - 0 errors" - and whole in the kept log.
-    bool quietAssembles(const Item &item, std::vector<std::string> &into) {
-        const Step &first = plan.steps[item.steps[0]];
-        if (first.kind != "assemble") return false;
-        for (size_t i = 0; i < item.steps.size(); ++i) {
-            const StepState &st = states[item.steps[i]];
-            if (!st.done || st.upToDate || st.exitCode != 0) return false;
-            Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
-            for (size_t k = 0; k < lines.size(); ++k)
-                if (counts(lines[k], "error") || counts(lines[k], "warning")) return false;
-        }
-        char many[32];
-        std::snprintf(many, sizeof many, "%d files", static_cast<int>(item.steps.size()));
-        const std::string what = item.steps.size() == 1 ? first.shown : std::string(many);
-        // one file: its worker's mark, as a compile's line has; the files of many workers: none
-        const std::string mark = item.steps.size() == 1 ? laneMark(states[item.steps[0]].lane) : std::string();
-        into.push_back(trimmedRight(mark + item.number + padded(first.kind, 10) + padded(what, 13) + first.tool) + " - 0 errors");
-        kept(mark + item.head);
-        for (size_t i = 0; i < item.steps.size(); ++i) {
-            const Step &s = plan.steps[item.steps[i]];
-            const StepState &st = states[item.steps[i]];
-            kept((item.steps.size() == 1 ? std::string() : laneMark(st.lane)) + command(s));   // one file: the mark is on its head
-            if (screenCommands) into.push_back(command(s));
-            Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
-            while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
-            for (size_t k = 0; k < lines.size(); ++k) kept("      " + shownPath(lines[k]));
-            seconds += st.seconds;
-        }
-        return true;
-    }
 
     void save() { if (fs && opened && !file.empty()) fs->write(file, text); }
 
-    // the lines of one item, with what its steps wrote
+    // **One line a file on the screen** (1.24; the user, 2026-12-29). A file's compile and the assemble of what it
+    // wrote are one line, the worker that ran them first, the tools, and what came of it:
+    //     1> account.c    c90 -> masm - 0 errors
+    // (the -> as U+2192); a link, an archive, a lone assemble the same: "1> c-bank.exe   link - 0 errors". Under it
+    // each error and warning the tools wrote, one line each, after the same worker - "1> account.c(30,27): error:
+    // ..." - and nothing else of what they wrote: no banner, no source line and caret, no exit code. A step that
+    // failed with no line that says so is said in one line in the same form. The kept log has the same line, with no
+    // counter, and under it everything: the reason each tool was chosen (the link's runtime among them), the file
+    // written, each command, all the tools wrote and how a step that failed ended.
     void release(Item &item, std::vector<std::string> &into) {
         item.released = true;
         bool allUpToDate = true;
         for (size_t i = 0; i < item.steps.size(); ++i) if (!states[item.steps[i]].upToDate) allUpToDate = false;
-        if (allUpToDate) { add(into, item.brief + " - up to date"); return; }
-        if (quietCompile(item, into) || quietAssembles(item, into)) return;
-        // a step of its own shows the worker that ran it; the assembles of a build, run by several, none
-        add(into, (item.steps.size() == 1 ? laneMark(states[item.steps[0]].lane) : std::string()) + item.head);
+        if (allUpToDate) {
+            into.push_back(brief(item) + " - up to date");
+            kept(brief(item) + " - up to date");
+            return;
+        }
+        int itemErrors = 0, itemWarnings = 0, lane = 0;
+        size_t ran = 0;
+        bool stepFailed = false;
+        Words said, commands, details;     // details: the kept log's, under the line
         for (size_t i = 0; i < item.steps.size(); ++i) {
             const Step &s = plan.steps[item.steps[i]];
             const StepState &st = states[item.steps[i]];
-            if (st.upToDate) { add(into, "      " + s.shown + " - up to date"); continue; }
-            if (!st.done) { add(into, "      " + s.shown + " - not run"); continue; }
+            if (!s.why.empty()) details.push_back("      " + s.tool + ": " + s.why);
+            if (st.upToDate) { details.push_back("      " + s.shown + " - up to date"); ++ran; continue; }
+            if (!st.done) { details.push_back("      " + s.shown + " - not run"); break; }
+            ++ran;
+            if (lane == 0) lane = st.lane;
             Words lines = split(replaceAll(st.output, "\r", ""), "\n", true);
             while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
             // what came of the file first, in one line, then how it was asked: "c90: obj\Debug\Win\main.s - 0 errors"
@@ -228,14 +206,17 @@ struct BuildLogData {
             if (s.kind == "compile" && st.exitCode == 0 && cleanCompile(lines, compiler, written, rest)) {
                 std::string files;
                 for (size_t k = 0; k < written.size(); ++k) files += (k ? ", " : "") + shownPath(written[k]);
-                add(into, "      " + compiler + ": " + (files.empty() ? "" : files + " - ") + rest);
+                details.push_back("      " + compiler + ": " + (files.empty() ? "" : files + " - ") + rest);
             }
-            add(into, command(s), true);
-            const int errorsBefore = errors;
+            details.push_back(command(s));
+            if (screenCommands) commands.push_back(command(s));
+            const int errorsBefore = itemErrors;
             for (size_t k = 0; k < lines.size(); ++k) {
-                errors += counts(lines[k], "error");
-                warnings += counts(lines[k], "warning");
-                add(into, "      " + shownPath(lines[k]));
+                const int e = counts(lines[k], "error"), w = counts(lines[k], "warning");
+                itemErrors += e;
+                itemWarnings += w;
+                details.push_back("      " + shownPath(lines[k]));
+                if (e || w) said.push_back(trim(shownPath(lines[k])));
             }
             seconds += st.seconds;
             if (st.exitCode != 0) {
@@ -254,24 +235,71 @@ struct BuildLogData {
                                   status, crash);
                 else
                     std::snprintf(b, sizeof b, "      exit code %d", st.exitCode);
-                add(into, b);
+                details.push_back(b);
                 // **A step that failed is an error, whether or not it said so**: a linker's "unresolved external
                 // symbol", a compiler that crashed - the build ended "failed 0 errors" (the user trial of Setup
                 // 1.10.5, G2). Its own lines that say "error" are counted instead where it wrote any.
-                if (errors == errorsBefore) ++errors;
-                if (!screenCommands) into.push_back(command(s));      // a step that failed shows its command after all
-                failed = true;
+                if (itemErrors == errorsBefore) {
+                    const Words told = crash != 0 ? Words() : toldOf(lines, s.tool);
+                    for (size_t k = 0; k < told.size(); ++k) said.push_back(item.what + ": error: " + told[k]);
+                    itemErrors += told.empty() ? 1 : static_cast<int>(told.size());
+                    if (told.empty())
+                        said.push_back(item.what + ": error: " + s.tool + (crash != 0 ? std::string(" crashed - ") + crash + " stopped it" : std::string(" failed"))
+                                       + (file.empty() ? std::string() : " (all it wrote is in " + leaf(file) + ")"));
+                }
+                stepFailed = true;
+                break;
             }
         }
+        const std::string mark = laneMark(lane);
+        into.push_back(mark + brief(item, ran) + " - " + counted(itemErrors, itemWarnings));
+        kept(mark + brief(item, ran) + " - " + counted(itemErrors, itemWarnings));
+        for (size_t k = 0; k < details.size(); ++k) kept(details[k]);
+        for (size_t k = 0; k < commands.size(); ++k) into.push_back(commands[k]);
+        for (size_t k = 0; k < said.size(); ++k) into.push_back(mark + said[k]);
+        errors += itemErrors;
+        warnings += itemWarnings;
+        if (stepFailed) failed = true;
+    }
+
+    // What a tool that failed said, where no line of it reads as an error: one message a line, without the tool's name
+    // before it - "unresolved symbol: broken" (lnk6x), and a line ending in ':' with each line set in under it,
+    // "unresolved external symbol: broken" (link). Its banner and its notes are left to the kept log.
+    static Words toldOf(const Words &lines, const std::string &tool) {
+        Words r;
+        for (size_t k = 0; k < lines.size(); ++k) {
+            const std::string &l = lines[k];
+            if (l.empty() || l[0] == ' ' || l[0] == '\t') continue;
+            std::string t = trim(l);
+            if (t.compare(0, 2, "\xC2\xA9") == 0) continue;                                 // the (c) line
+            if (t.size() > tool.size() + 2 && same(t.substr(0, tool.size() + 2), tool + ": ")) t = t.substr(tool.size() + 2);
+            if (t.compare(0, 6, "note: ") == 0 || t.empty()) continue;
+            if (t[t.size() - 1] != ':') { r.push_back(t); continue; }
+            bool any = false;
+            for (size_t n = k + 1; n < lines.size() && !lines[n].empty() && (lines[n][0] == ' ' || lines[n][0] == '\t'); ++n) {
+                r.push_back(t + " " + trim(lines[n]));
+                any = true;
+            }
+            if (!any) r.push_back(t.substr(0, t.size() - 1));
+        }
+        return r;
+    }
+
+    // an item is due when its steps have all ended, or one of them ended badly: the steps after it will not run
+    bool ready(const Item &item) const {
+        for (size_t i = 0; i < item.steps.size(); ++i) {
+            const StepState &st = states[item.steps[i]];
+            if (!st.done) return false;
+            if (!st.upToDate && st.exitCode != 0) return true;
+        }
+        return true;
     }
 
     std::vector<std::string> due() {
         std::vector<std::string> r;
         while (!failed && next < items.size()) {
             Item &item = items[next];
-            bool ready = true;
-            for (size_t i = 0; i < item.steps.size(); ++i) if (!states[item.steps[i]].done) ready = false;
-            if (!ready) break;
+            if (!ready(item)) break;
             release(item, r);
             ++next;
         }
@@ -311,29 +339,26 @@ BuildLog::BuildLog(const Workspace &w, const Request &r, const Plan &plan, const
     for (size_t i = 0; i < plan.notes.size(); ++i)
         if (!startsWith(plan.notes[i], "runtime: ")) d.head.push_back(padded("note", 14) + d.shownPath(plan.notes[i]));
 
-    // the numbered items: one per step, the assembles of one tool together
+    // the items: a compile with the assemble of what it wrote (1.24), every other step on its own - a link or an
+    // archive by what it writes, "c-bank.exe", "fir.lib"
     for (size_t i = 0; i < plan.steps.size(); ++i) {
         const Step &s = plan.steps[i];
-        if (s.kind == "assemble" && !d.items.empty()) {
-            const Step &before = plan.steps[d.items.back().steps[0]];
-            if (before.kind == "assemble" && before.tool == s.tool) { d.items.back().steps.push_back(static_cast<int>(i)); continue; }
-        }
+        bool paired = false;
+        if (s.kind == "assemble")
+            for (size_t k = 0; k < d.items.size() && !paired; ++k) {
+                Item &item = d.items[k];
+                const Step &c = plan.steps[item.steps[0]];
+                if (item.steps.size() != 1 || c.kind != "compile") continue;
+                for (size_t o = 0; o < c.outputs.size() && !paired; ++o)
+                    for (size_t n = 0; n < s.inputs.size() && !paired; ++n)
+                        if (same(c.outputs[o], s.inputs[n])) { item.steps.push_back(static_cast<int>(i)); paired = true; }
+            }
+        if (paired) continue;
         Item item;
         item.steps.push_back(static_cast<int>(i));
+        item.what = s.kind == "compile" || s.kind == "assemble" || s.outputs.empty() ? s.shown : leaf(s.outputs[0]);
+        if (item.what.empty()) item.what = s.shown;
         d.items.push_back(item);
-    }
-    for (size_t i = 0; i < d.items.size(); ++i) {
-        Item &item = d.items[i];
-        const Step &s = plan.steps[item.steps[0]];
-        Words shown;
-        for (size_t k = 0; k < item.steps.size(); ++k) shown.push_back(plan.steps[item.steps[k]].shown);
-        char number[32];
-        std::snprintf(number, sizeof number, "[%d/%d] ", static_cast<int>(i + 1), static_cast<int>(d.items.size()));
-        item.head = number + padded(s.kind, 10) + padded(join(shown, ", "), 13) + padded(s.tool, 10) + s.why;
-        item.brief = number + padded(s.kind, 10) + join(shown, ", ");
-        item.number = number;
-        item.shown = trimmedRight(number + padded(s.kind, 10) + padded(join(shown, ", "), 13) + s.tool);
-        while (!item.head.empty() && item.head[item.head.size() - 1] == ' ') item.head.erase(item.head.size() - 1);
     }
     d.errors = 0;
     for (size_t i = 0; i < plan.problems.size(); ++i) {
@@ -348,9 +373,14 @@ std::string BuildLog::planned() const {
     const BuildLogData &d = *data_;
     std::string r;
     for (size_t i = 0; i < d.head.size(); ++i) r += d.head[i] + "\r\n";
+    // each file's line, then for each of its steps the reason its tool was chosen and its command
     for (size_t i = 0; i < d.items.size(); ++i) {
-        r += d.items[i].head + "\r\n";
-        for (size_t k = 0; k < d.items[i].steps.size(); ++k) r += d.command(d.plan.steps[d.items[i].steps[k]]) + "\r\n";
+        r += d.brief(d.items[i]) + "\r\n";
+        for (size_t k = 0; k < d.items[i].steps.size(); ++k) {
+            const Step &s = d.plan.steps[d.items[i].steps[k]];
+            if (!s.why.empty()) r += "      " + s.tool + ": " + s.why + "\r\n";
+            r += d.command(s) + "\r\n";
+        }
     }
     for (size_t i = 0; i < d.plan.files.size(); ++i) r += padded("writes", 14) + d.shownPath(d.plan.files[i].first) + "\r\n";
     if (!d.plan.program.empty() && d.plan.runnable()) r += padded("builds", 14) + d.shownPath(d.plan.program) + "\r\n";
@@ -374,9 +404,10 @@ std::string BuildLog::dryRun() const {
         for (size_t k = 0; k < lines.size(); ++k) r += "      | " + lines[k] + "\r\n";
     }
     for (size_t i = 0; i < d.items.size(); ++i) {
-        r += d.items[i].head + "\r\n";
+        r += d.brief(d.items[i]) + "\r\n";
         for (size_t k = 0; k < d.items[i].steps.size(); ++k) {
             const Step &s = d.plan.steps[d.items[i].steps[k]];
+            if (!s.why.empty()) r += "      " + s.tool + ": " + s.why + "\r\n";
             for (size_t e = 0; e < s.environment.size(); ++e) r += "      set " + s.environment[e].first + "=" + s.environment[e].second + "\r\n";
             r += "      " + commandLine(s.program, s.argv) + "\r\n";
         }
@@ -434,9 +465,9 @@ std::vector<std::string> BuildLog::end(double elapsed) {
     std::snprintf(count, sizeof count, "%d error%s, %d warning%s   %.1f s", d.errors, d.errors == 1 ? "" : "s",
                   d.warnings, d.warnings == 1 ? "" : "s", elapsed >= 0 ? elapsed : d.seconds);
     bool whole = d.next == d.items.size() && !d.failed && d.plan.runnable();
+    // a build that ended well says so in a word (1.24, the user: "Success!"), then what it built and the count
     if (whole) {
-        d.add(r, padded(d.plan.program.empty() ? "done" : "built", 14) +
-                 (d.plan.program.empty() ? std::string() : d.shownPath(d.plan.program) + "   ") + count);
+        d.add(r, padded("Success!", 14) + (d.plan.program.empty() ? std::string() : d.shownPath(d.plan.program) + "   ") + count);
     } else {
         // An item of several steps of which one ran and failed - the assembles of a build, when the first stops the
         // rest - is shown with what that step wrote and counted: it was "not run", the build "failed 0 errors", and the
@@ -446,11 +477,12 @@ std::vector<std::string> BuildLog::end(double elapsed) {
             bool any = false;
             for (size_t k = 0; k < d.items[i].steps.size(); ++k) if (d.states[d.items[i].steps[k]].done) any = true;
             if (any) d.release(d.items[i], r);
-            else d.add(r, padded("not run", 14) + d.items[i].brief);
+            else d.add(r, padded("not run", 14) + d.brief(d.items[i]));
         }
         std::snprintf(count, sizeof count, "%d error%s, %d warning%s   %.1f s", d.errors, d.errors == 1 ? "" : "s",
                       d.warnings, d.warnings == 1 ? "" : "s", elapsed >= 0 ? elapsed : d.seconds);
-        d.add(r, padded("failed", 14) + count);
+        // and one that did not in the same way (the user, 2026-12-29: "Failed! with capital F too")
+        d.add(r, padded("Failed!", 14) + count);
     }
     d.save();
     return r;

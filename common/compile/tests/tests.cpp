@@ -588,12 +588,12 @@ void testOneCompiler() {
           "one compiler: a C++ header makes it a C++ project too: " + problemsOf(h));
 
     // 1.21: a group that names the C compiler no longer keeps its files C - one C++ file binds the whole project to the
-    // C++ compiler (the user, 2026-12-23), and the build says so once
+    // C++ compiler (the user, 2026-12-23), and the build says so once; since 1.24 as any group's word that gives way
     Plan n = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"x.cpp\"],\"C\":{\"files\":[\"main.c\"],\"toolchain\":\"cc\"}}}");
     bool bound = false;
     for (size_t i = 0; i < n.steps.size(); ++i) if (line(n.steps[i]).find("main.c ") != std::string::npos) bound = n.steps[i].tool == "cxx" && line(n.steps[i]).find("-xc++") != std::string::npos;
     check(n.runnable() && bound, "one compiler: a group that names the C compiler in a C++ project is bound to the C++ compiler: " + problemsOf(n));
-    check(join(n.notes, " | ").find("cc is selected (the group C names cc), but x.cpp is C++, so the whole project is compiled by cxx, its .c files as C++") != std::string::npos,
+    check(join(n.notes, " | ").find("the group C names cc, but a project has one compiler (the project's compiler is Automatic): its files are compiled by cxx") != std::string::npos,
           "one compiler: and a note says so: " + join(n.notes, " | "));
 
     Plan one = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"x.cpp\"]}}", "Debug", "box", CompileFile, "C:\\p\\main.c");
@@ -626,9 +626,22 @@ void testSelectedCompiler() {
         equal(line(p.steps[0]), "cxx.exe -S C:\\p\\main.c -o C:\\p\\obj\\Debug\\Box\\main.s -g -xc++", "selected: its command line");
         equal(p.steps[0].why, "chosen: the project names cxx, which reads .c files as C++", "selected: and the step says why");
     }
+    // a group's compiler of C or C++ gives way to the project's (1.24): one compiler to a project, the override said
+    // once a group - the project Automatic on .c files alone stays c90's, a project naming cpp11 takes the group's files
     Plan g = b.plan("{\"name\":\"demo\",\"groups\":{\"Mine\":{\"files\":[\"main.c\",\"util.c\"],\"toolchain\":\"cxx\"}}}");
-    equal(Of::tools(g), "cxx+xc++ cxx+xc++", "selected: cpp11 named by a group: " + problemsOf(g));
-    if (!g.steps.empty()) equal(g.steps[0].why, "chosen: the group Mine names cxx, which reads .c files as C++", "selected: a group's word, said");
+    equal(Of::tools(g), "cc cc", "group: cpp11 named by a group gives way to Automatic: " + problemsOf(g));
+    check(Of::said(g).find("the group Mine names cxx, but a project has one compiler (the project's compiler is Automatic): its files are compiled by cc") != std::string::npos,
+          "group: the override said: " + Of::said(g));
+    Plan gc = b.plan("{\"name\":\"demo\",\"toolchain\":\"cxx\",\"groups\":{\"Sources\":[\"main.c\"],\"Engine\":{\"files\":[\"util.c\"],\"toolchain\":\"cc\"}}}");
+    equal(Of::tools(gc), "cxx+xc++ cxx+xc++", "group: c90 named by a group in a project naming cpp11 - one compiler: " + problemsOf(gc));
+    check(Of::said(gc).find("the group Engine names cc, but a project has one compiler (the project names cxx): its files are compiled by cxx") != std::string::npos,
+          "group: and said once: " + Of::said(gc));
+    if (gc.steps.size() > 1) equal(gc.steps[1].why, "chosen: the project names cxx, which reads .c files as C++", "group: the file's reason is the project's");
+    Plan gs = b.plan("{\"name\":\"demo\",\"toolchain\":\"cc\",\"groups\":{\"Sources\":[\"main.c\"],\"Engine\":{\"files\":[\"util.c\"],\"toolchain\":\"cc\"}}}");
+    check(Of::tools(gs) == "cc cc" && Of::said(gs).find("the group") == std::string::npos, "group: a group naming the project's own compiler says nothing: " + Of::said(gs));
+    Plan gu = b.plan("{\"name\":\"demo\",\"toolchain\":\"cxx\",\"groups\":{\"Sources\":[\"main.c\"],\"Engine\":{\"files\":[\"util.c\"],\"toolchain\":\"uc\"}}}");
+    check(!gu.runnable() && problemsOf(gu).find("uc does not compile C: util.c (the group Engine names uc)") != std::string::npos,
+          "group: a group naming shalimar keeps its word: " + problemsOf(gu));
     Plan f = b.plan("{\"name\":\"demo\",\"toolchain\":\"cxx\",\"groups\":{" + allC + "}}", "Debug", "box", CompileFile, "C:\\p\\util.c");
     equal(Of::tools(f), "cxx+xc++", "selected: Compile on one .c is cpp11's too: " + problemsOf(f));
 
@@ -673,6 +686,11 @@ void testSelectedCompiler() {
           "selected: c90 named by the settings with a C++ file: " + Of::tools(sm) + " " + Of::said(sm));
     Plan sc = b.plan("{\"name\":\"demo\",\"groups\":{" + allC + "}}");
     equal(Of::tools(sc), "cc cc", "selected: c90 named by the settings on .c files alone");
+    b.fs.put(b.paths.settings, "{\"build\":{\"compiler\":\"cxx\"}}");
+    Plan sg = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"],\"Engine\":{\"files\":[\"util.c\"],\"toolchain\":\"cc\"}}}");
+    check(Of::tools(sg) == "cxx+xc++ cxx+xc++" &&
+          Of::said(sg).find("the group Engine names cc, but a project has one compiler (the settings name cxx): its files are compiled by cxx") != std::string::npos,
+          "group: the settings' cpp11 takes a group naming c90 too: " + Of::tools(sg) + " " + Of::said(sg));
 }
 
 // a test toolchain with an emulated target (emu: its runtime, its flat memory) and ".asm" assembly beside ".s", for
@@ -1229,8 +1247,8 @@ void testPlan() {
     Plan other1 = b.plan("{\"name\":\"demo\",\"toolchain\":\"uc\",\"groups\":{\"Sources\":[\"main.c\"]}}");
     check(!other1.runnable() && problemsOf(other1).find("uc does not compile C: main.c (the project names uc)") != std::string::npos, "plan: a named compiler of another language alone is refused, as before: " + problemsOf(other1));
     Plan group = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\"],\"Cxx\":{\"files\":[\"x.cpp\"],\"toolchain\":\"cxx\"}}}");
-    check(group.runnable() && group.steps.size() == 5 && group.steps[1].tool == "cxx" && group.steps[1].why.find("the group Cxx names cxx") != std::string::npos,
-          "plan: a group's own compiler word, and the step says so");
+    check(group.runnable() && group.steps.size() == 5 && group.steps[1].tool == "cxx" && join(group.notes, " | ").find("the group") == std::string::npos,
+          "plan: a group naming the compiler its files get anyway says nothing (1.24): " + join(group.notes, " | "));
     if (group.steps.size() == 5) equal(line(group.steps[1]), "cxx.exe -S C:\\p\\x.cpp -o C:\\p\\obj\\Debug\\Box\\x.s -g", "plan: a compiler with no options takes its configFlags");
 
     Plan gone = b.plan("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"main.c\",\"lost.c\"]}}");
@@ -2403,64 +2421,79 @@ void testLog() {
     std::string planned = log.planned();
     check(planned.find("GRIDE build   demo   Debug   box   01-01-2026 00:00:00   Test 1.0") == 0, "log: the head\n" + planned);
     check(planned.find("files         Sources: *.c -> main.c, util.c") != std::string::npos, "log: what each pattern gave");
-    check(planned.find("[1/4] compile   main.c") != std::string::npos && planned.find("[3/4] assemble  main.s, util.s") != std::string::npos &&
-          planned.find("[4/4] link      demo.exe") != std::string::npos, "log: the assembles of a build are one numbered item");
+    // one line a file on the screen (1.24): a compile and the assemble of what it wrote are one item; the kept log
+    // numbers the items and has every step's line
+    const std::string A = " \xE2\x86\x92 ";
+    check(planned.find("main.c       cc" + A + "as\r\n      cc: chosen: ") != std::string::npos && planned.find("util.c       cc" + A + "as\r\n") != std::string::npos &&
+          planned.find("demo.exe     ld\r\n") != std::string::npos && planned.find("[1/") == std::string::npos,
+          "log: a file's compile and assemble are one item, each step's reason under it, no counter\n" + planned);
     check(planned.find("      cc.exe -S main.c -o obj\\Debug\\Box\\main.s") != std::string::npos, "log: a program by its name, a file from the project's folder");
 
     std::vector<std::string> lines = log.begin();
     check(lines.size() == 4, "log: begin gives the head");
     check(log.finished(1, 0, "util.c(3): warning: unused\r\n", 0.1).empty(), "log: a step that ends before an earlier one releases nothing");
-    lines = log.finished(0, 0, "", 0.2);
-    check(lines.size() == 5 && startsWith(lines[0], "[1/4] compile   main.c") && startsWith(lines[2], "[2/4] compile   util.c") &&
-          lines[4] == "      util.c(3): warning: unused", "log: then both are released, in the plan's order, each in one piece");
-    check(log.finished(3, 0, "", 0.1).empty(), "log: an item of two steps waits for both");
+    check(log.finished(0, 0, "", 0.2).empty(), "log: a compile waits for the assemble of what it wrote");
     lines = log.finished(2, 0, "", 0.1);
-    check(lines.size() == 3 && lines[0] == "[3/4] assemble  2 files      as - 0 errors" && startsWith(lines[1], "      as.exe ") && startsWith(lines[2], "      as.exe "),
-          "log: the assembles of a build that ended well are one line on the screen (1.22): " + join(lines, " / "));
-    check(log.text().find("[3/4] assemble  main.s, util.s") != std::string::npos && log.text().find("      as.exe ") != std::string::npos,
-          "log: and whole in the kept log");
+    check(lines.size() == 1 && lines[0] == "main.c       cc" + A + "as - 0 errors", "log: then the file is one line: " + join(lines, " / "));
+    lines = log.finished(3, 0, "", 0.1);
+    check(lines.size() == 2 && lines[0] == "util.c       cc" + A + "as - 0 errors, 1 warning" && lines[1] == "util.c(3): warning: unused",
+          "log: a warning is a line of its own under its file, set in no further: " + join(lines, " / "));
+    check(log.text().find("main.c       cc" + A + "as - 0 errors\r\n      cc: chosen: ") != std::string::npos && log.text().find("[1/") == std::string::npos &&
+          log.text().find("      cc.exe -S main.c") != std::string::npos && log.text().find("      as.exe ") != std::string::npos,
+          "log: the kept log has the screen's line, then every step's reason and command, no counter\n" + log.text());
     lines = log.finished(4, 0, "", 0.3);
-    check(lines.size() == 2, "log: the link");
+    check(lines.size() == 1 && lines[0] == "demo.exe     ld - 0 errors", "log: the link, by what it writes: " + join(lines, " / "));
     lines = log.end();
-    check(lines.size() == 1 && lines[0] == "built         out\\Debug\\Box\\demo.exe   0 errors, 1 warning   0.8 s", "log: the closing line: " + (lines.empty() ? std::string() : lines[0]));
+    check(lines.size() == 1 && lines[0] == "Success!      out\\Debug\\Box\\demo.exe   0 errors, 1 warning   0.8 s", "log: the closing line: " + (lines.empty() ? std::string() : lines[0]));
     check(log.warnings() == 1 && log.errors() == 0, "log: the counts");
     check(b.fs.isFile("C:\\p\\obj\\Debug\\Box\\demo.build.log"), "log: kept as <project>.build.log in the object folder");
     std::string kept;
     b.fs.read("C:\\p\\obj\\Debug\\Box\\demo.build.log", kept);
     check(kept == log.text(), "log: the file is the text that was released");
+    for (size_t i = 0; i < lines.size(); ++i) check(lines[i].find('[') == std::string::npos, "log: no counter on the screen");
 
     BuildLog second(w, r, p, "Test 1.0", "01-01-2026 00:00:01");
     second.begin();
     check(b.fs.isFile("C:\\p\\obj\\Debug\\Box\\demo.build.previous.log"), "log: the build before is kept as .build.previous.log");
-    second.finished(0, 1, "main.c(1): error: no\n", 0.1);
+    lines = second.finished(0, 1, "main.c(1): error: no\n", 0.1);
+    check(lines.size() == 2 && lines[0] == "main.c       cc - 1 error" && lines[1] == "main.c(1): error: no",
+          "log: a compile that failed is told at once, its tool alone: " + join(lines, " / "));
     lines = second.end();
-    check(lines.size() == 4 && startsWith(lines[0], "not run       [2/4] compile   util.c") && startsWith(lines[3], "failed        1 error, 0 warnings"),
+    check(lines.size() == 3 && lines[0] == "not run       util.c       cc" + A + "as" && lines[1] == "not run       demo.exe     ld" &&
+          startsWith(lines[2], "Failed!       1 error, 0 warnings"),
           "log: a failed step ends the log with the steps that were not run named: " + join(lines, " / "));
+    check(second.text().find("not run       util.c       cc" + A + "as\r\n") != std::string::npos && second.text().find("[2/") == std::string::npos,
+          "log: the same in the kept log, no counter\n" + second.text());
     // a compiler's three lines for a file compiled with nothing wrong - its (c) line, the file by its full name,
-    // "compilation completed successfully" - are one line of the log, the item's second, before the command
+    // "compilation completed successfully" - are in the kept log as one line, and none on the screen
     {
         BuildLog clean(w, r, p, "Test 1.0", "t");
         clean.begin();
-        lines = clean.finished(0, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\r\nC:\\p\\obj\\Debug\\Box\\main.s\r\ncc: compilation completed successfully - 0 errors\r\n", 0.1);
-        check(lines.size() == 2 && lines[0] == "[1/4] compile   main.c       cc - 0 errors" &&
-              startsWith(lines[1], "      cc.exe -S main.c"), "log: a clean compile is one line on the screen (1.22), before its command: " + join(lines, " / "));
-        check(clean.text().find("      cc: obj\\Debug\\Box\\main.s - 0 errors") != std::string::npos && clean.text().find("[1/4] compile   main.c       cc") != std::string::npos,
+        check(clean.finished(0, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\r\nC:\\p\\obj\\Debug\\Box\\main.s\r\ncc: compilation completed successfully - 0 errors\r\n", 0.1).empty(),
+              "log: a clean compile waits for its assemble");
+        lines = clean.finished(2, 0, "", 0.1);
+        check(lines.size() == 1 && lines[0] == "main.c       cc" + A + "as - 0 errors", "log: then one line: " + join(lines, " / "));
+        check(clean.text().find("      cc: obj\\Debug\\Box\\main.s - 0 errors") != std::string::npos && clean.text().find("      cc: chosen: ") != std::string::npos,
               "log: the kept log has the file it wrote and the reason, as before\n" + clean.text());
-        lines = clean.finished(1, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nutil.c(3): warning: unused\nC:\\p\\obj\\Debug\\Box\\util.s\n"
-                                     "cc: compilation completed successfully - 0 errors, 1 file compiled without -O because it uses 'volatile'\n", 0.1);
-        check(lines.size() == 3 && lines[0] == "[2/4] compile   util.c       cc - 0 errors, 1 file compiled without -O because it uses 'volatile'" &&
-              startsWith(lines[1], "      cc.exe -S util.c") && lines[2] == "      util.c(3): warning: unused",
-              "log: what else the compiler wrote stays below the command: " + join(lines, " / "));
+        clean.finished(1, 0, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nutil.c(3): warning: unused\nC:\\p\\obj\\Debug\\Box\\util.s\n"
+                              "cc: compilation completed successfully - 0 errors, 1 file compiled without -O because it uses 'volatile'\n", 0.1);
+        lines = clean.finished(3, 0, "", 0.1);
+        check(lines.size() == 2 && lines[0] == "util.c       cc" + A + "as - 0 errors, 1 warning" && lines[1] == "util.c(3): warning: unused",
+              "log: what else the compiler wrote that counts is under the line: " + join(lines, " / "));
+        check(clean.text().find("1 file compiled without -O because it uses 'volatile'") != std::string::npos, "log: and all it said is kept");
         check(clean.warnings() == 1 && clean.errors() == 0, "log: and is counted as it was");
         BuildLog failing(w, r, p, "Test 1.0", "t");
         failing.begin();
-        lines = failing.finished(0, 1, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nmain.c(1): error: no\n", 0.1);
-        check(lines.size() == 5 && startsWith(lines[1], "      cc.exe -S main.c") && startsWith(lines[2], "      \xC2\xA9") && lines[3] == "      main.c(1): error: no",
-              "log: a compile that failed is told as it was: " + join(lines, " / "));
+        lines = failing.finished(0, 1, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nmain.c(1): error: no\n    x = no;\n        ^\n", 0.1);
+        check(lines.size() == 2 && lines[0] == "main.c       cc - 1 error" && lines[1] == "main.c(1): error: no",
+              "log: a compile that failed: no banner, no source line and caret, no exit code on the screen: " + join(lines, " / "));
+        check(failing.text().find("      \xC2\xA9") != std::string::npos && failing.text().find("      exit code 1") != std::string::npos &&
+              failing.text().find("        ^") != std::string::npos, "log: all of it in the kept log\n" + failing.text());
         BuildLog other(w, r, p, "Test 1.0", "t");
         other.begin();
-        lines = other.finished(0, 0, "main.c\n", 0.1);
-        check(lines.size() == 3 && lines[2] == "      main.c", "log: another compiler's lines are left alone: " + join(lines, " / "));
+        other.finished(0, 0, "main.c\n", 0.1);
+        lines = other.finished(2, 0, "", 0.1);
+        check(lines.size() == 1 && other.text().find("      main.c\r\n") != std::string::npos, "log: another compiler's lines are kept: " + join(lines, " / "));
     }
     // G2 of the user trial of Setup 1.10.5: a step that failed without saying "error" - a linker's unresolved
     // symbol, a crashed compiler - is one error, and a crash is said as one
@@ -2468,11 +2501,13 @@ void testLog() {
         BuildLog quiet(w, r, p, "Test 1.0", "t");
         quiet.begin();
         lines = quiet.finished(0, -1073741571, "", 60.0);
+        check(lines.size() == 2 && lines[1] == "main.c: error: cc crashed - a stack overflow stopped it (all it wrote is in demo.build.log)",
+              "log: a step that failed saying nothing says so in a line of its own: " + join(lines, " / "));
         quiet.end();
         check(quiet.errors() == 1, "log: a step that failed saying nothing is one error");
         check(quiet.text().find("exit code -1073741571 (0xC00000FD: a stack overflow stopped the program - it crashed)") != std::string::npos,
               "log: a crash is named\n" + quiet.text());
-        check(quiet.text().find("failed        1 error, 0 warnings") != std::string::npos, "log: and counted at the end");
+        check(quiet.text().find("Failed!       1 error, 0 warnings") != std::string::npos, "log: and counted at the end");
         BuildLog said(w, r, p, "Test 1.0", "t");
         said.begin();
         said.finished(0, 1, "main.c(1): error: one\nmain.c(2): error: two\n", 0.1);
@@ -2496,47 +2531,60 @@ void testLog() {
         check(b.fs.files.size() == before.files.size() && b.fs.clock == before.clock, "dry run: nothing is written");
         check(dry.text().empty(), "dry run: and nothing is released as a build's log");
     }
-    // commands off the screen: the lines handed back leave them out, the kept text has them, a failure shows its own
+    // commands on the screen when asked: under the file's line; off (the default), a failure shows none either
     {
+        BuildLog shown(w, r, p, "Test 1.0", "t");
+        shown.showCommands(true);
+        shown.begin();
+        shown.finished(0, 0, "", 0.1);
+        std::vector<std::string> got = shown.finished(2, 0, "", 0.1);
+        check(got.size() == 3 && startsWith(got[1], "      cc.exe -S main.c") && startsWith(got[2], "      as.exe "), "log: commands asked for are under the line: " + join(got, " / "));
         BuildLog quiet(w, r, p, "Test 1.0", "t");
-        quiet.showCommands(false);
         quiet.begin();
-        std::vector<std::string> got = quiet.finished(0, 0, "", 0.1);
-        check(got.size() == 1 && startsWith(got[0], "[1/4] compile   main.c"), "log: with commands off the screen a step hands back its line alone");
+        got = quiet.finished(0, 2, "main.c(1): error: no\n", 0.1);
+        check(got.size() == 2 && join(got, " ").find("cc.exe") == std::string::npos, "log: commands are off the screen by default, a failure's too: " + join(got, " / "));
         check(quiet.text().find("      cc.exe -S main.c") != std::string::npos, "log: and the kept text still has the command");
-        got = quiet.finished(1, 2, "util.c(1): error: no\n", 0.1);
-        check(got.size() == 4 && got[3].find("cc.exe -S util.c") != std::string::npos, "log: a step that fails shows its command after all: " + join(got, " / "));
     }
-    // the worker that ran a step, at the start of its line: "2> " (the user, 2026-12-24)
+    // the worker that ran a step, at the start of every line of it: "2> " (the user, 2026-12-24 and 2026-12-29)
     {
         BuildLog lanes(w, r, p, "Test 1.0", "t");
-        lanes.showCommands(false);
         lanes.begin();
         const std::string done = "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nC:\\p\\obj\\Debug\\Box\\main.s\ncc: compilation completed successfully - 0 errors\n";
-        std::vector<std::string> got = lanes.finished(1, 0, done, 0.1, 2);
-        check(got.empty(), "lanes: nothing before the first step");
-        got = lanes.finished(0, 0, done, 0.1, 1);
-        check(got.size() == 2 && got[0] == "1> [1/4] compile   main.c       cc - 0 errors" && got[1] == "2> [2/4] compile   util.c       cc - 0 errors",
+        check(lanes.finished(1, 0, done, 0.1, 2).empty() && lanes.finished(0, 0, done, 0.1, 1).empty() && lanes.finished(3, 0, "", 0.1, 2).empty(), "lanes: nothing before the first file's assemble");
+        std::vector<std::string> got = lanes.finished(2, 0, "", 0.1, 1);
+        check(got.size() == 2 && got[0] == "1> main.c       cc" + A + "as - 0 errors" && got[1] == "2> util.c       cc" + A + "as - 0 errors",
               "lanes: one line a file, its worker first: " + join(got, " / "));
-        check(lanes.text().find("1> [1/4] compile   main.c       cc") != std::string::npos, "lanes: the kept log carries the mark too");
-        got = lanes.finished(2, 0, "", 0.1, 1);
-        got = lanes.finished(3, 1, "util.s(2): error: bad\n", 0.1, 2);
-        check(got.size() >= 3 && startsWith(got[0], "[3/4] assemble  main.s, util.s") && std::find(got.begin(), got.end(), "      util.s(2): error: bad") != got.end(),
-              "lanes: an assemble that failed is told whole: " + join(got, " / "));
+        check(lanes.text().find("1> main.c       cc" + A + "as - 0 errors") != std::string::npos, "lanes: the kept log carries the mark too");
+        BuildLog failing(w, r, p, "Test 1.0", "t");
+        failing.begin();
+        failing.finished(0, 0, done, 0.1, 1);
+        failing.finished(2, 0, "", 0.1, 1);
+        failing.finished(1, 0, done, 0.1, 2);
+        got = failing.finished(3, 1, "util.s(2): error: bad\n", 0.1, 2);
+        check(got.size() == 2 && got[0] == "2> util.c       cc" + A + "as - 1 error" && got[1] == "2> util.s(2): error: bad",
+              "lanes: an assemble that failed, its error after the same worker: " + join(got, " / "));
         BuildLog linking(w, r, p, "Test 1.0", "t");
-        linking.showCommands(false);
         linking.begin();
         linking.finished(0, 0, done, 0.1, 1);
         linking.finished(1, 0, done, 0.1, 2);
         linking.finished(2, 0, "", 0.1, 1);
-        check(linking.finished(3, 0, "", 0.1, 2).size() == 1, "lanes: the assembles that ended well, one line");
+        check(linking.finished(3, 0, "", 0.1, 2).size() == 1, "lanes: the second file, one line");
         got = linking.finished(4, 1, "unresolved\n", 0.1, 3);
-        check(!got.empty() && startsWith(got[0], "3> [4/4] link"), "lanes: a step of its own that did not end well carries its worker: " + join(got, " / "));
+        check(got.size() == 2 && got[0] == "3> demo.exe     ld - 1 error" && got[1] == "3> demo.exe: error: unresolved",
+              "lanes: a link that did not end well carries its worker, and says what its tool said: " + join(got, " / "));
+        BuildLog two(w, r, p, "Test 1.0", "t");
+        two.begin();
+        two.finished(0, 0, done, 0.1, 1); two.finished(1, 0, done, 0.1, 1); two.finished(2, 0, "", 0.1, 1); two.finished(3, 0, "", 0.1, 1);
+        got = two.finished(4, 1, "ld: unresolved external symbol:\n  broken\n  gone\nld: note: the map says what the link had reached\n", 0.1, 1);
+        check(got.size() == 3 && got[0] == "1> demo.exe     ld - 2 errors" && got[1] == "1> demo.exe: error: unresolved external symbol: broken" &&
+              got[2] == "1> demo.exe: error: unresolved external symbol: gone",
+              "log: a linker's list under a line ending in ':' is one error a name, its note left to the kept log: " + join(got, " / "));
     }
     BuildLog third(w, r, p, "Test 1.0", "t");
     third.begin();
-    lines = third.upToDate(0);
-    check(lines.size() == 1 && lines[0] == "[1/4] compile   main.c - up to date", "log: a step that was up to date says so in its place: " + (lines.empty() ? std::string() : lines[0]));
+    check(third.upToDate(0).empty(), "log: an up-to-date compile waits for its assemble too");
+    lines = third.upToDate(2);
+    check(lines.size() == 1 && lines[0] == "main.c       cc" + A + "as - up to date", "log: a file that was up to date says so in its place: " + (lines.empty() ? std::string() : lines[0]));
 }
 
 // which steps need to run

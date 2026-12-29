@@ -28,7 +28,7 @@ Compiler Options row; the code asks `ToolchainDefinitions` and `ToolchainRules`.
 ### Model
 | Class | File | Role |
 |---|---|---|
-| `GrideProject`, `ProjectFolder`, `CcsInfo`, `VsInfo` | GrideProject.h | A `.pro` file: folders, files, targets, configurations, dependencies, the compiler per folder, the Compiler Options (`options`); what a CCS or Visual Studio project was read from |
+| `GrideProject`, `ProjectFolder`, `CcsInfo`, `VsInfo` | GrideProject.h | A `.pro` file: folders, files, targets, configurations, dependencies, a folder's compiler word (honoured for `shalimar` alone), the Compiler Options (`options`); what a CCS or Visual Studio project was read from |
 | `BuildConfiguration` | BuildConfiguration.h | One `Debug\|TMS320C6747`: output dirs, defines, include dirs, libs, linker .cmd |
 | `Workspace` | Workspace.h | A `.grws` file: projects, startup project, active config/target, breakpoints, build order; a Visual Studio solution's folders and items; what GRIDE keeps for an imported (CCS / Visual Studio) project - its compiler word, a folder's, the program's arguments, emulateOnly - in its entry |
 | `CcsReading`, `CcsProjectReader` | CcsReading.h, CcsProjectReader.h | Reads `.project`, `.cproject` and `.ccsproject` as White reads them (TI's option definitions from `lib\ccs\*.tsv`, the mapping, refusals as notes, linked resources, workspaces) into a read-only `GrideProject` |
@@ -50,7 +50,7 @@ Compiler Options row; the code asks `ToolchainDefinitions` and `ToolchainRules`.
 | Class | Role |
 |---|---|
 | `ToolchainRules` | White's `toolchain.cpp` rules on the definitions: the words and aliases, which compiler takes a file, the refusals, the flags per configuration and target (through the Compiler Options), tool discovery (environment variable, tool folder, beside the IDE, the toolchain's installation, TI's bin, PATH), the installation's headers, the shown lines, the C6747 runtime choice (RTS6x or TI's) |
-| `BuildEngine` | Runs compile → assemble → link on a worker thread as White builds: a compiler per folder, a Shalimar program as one compilation, CodeView through clang and `link.exe /DEBUG`, the C6747 link against RTS6x (or TI's runtime) with the Shalimar runtime first, the native-tools question, up-to-date checks, clean, batch builds, missing-tool errors; a part given to cl is Microsoft's (cl writes the object with a Visual Studio project's own settings through `projectSettings`, no installation header directory in front of Visual Studio's, Microsoft's `link.exe` links); every progress line names the program run and the file it writes |
+| `BuildEngine` | Runs compile → assemble → link on a worker thread as White builds: one compiler to a project, a Shalimar program as one compilation, CodeView through clang and `link.exe /DEBUG`, the C6747 link against RTS6x (or TI's runtime) with the Shalimar runtime first, the native-tools question, up-to-date checks, clean, batch builds, missing-tool errors; a part given to cl is Microsoft's (cl writes the object with a Visual Studio project's own settings through `projectSettings`, no installation header directory in front of Visual Studio's, Microsoft's `link.exe` links); every progress line names the program run and the file it writes |
 | `MacroExpander` | Expands `$(Name)` in command templates |
 | `ToolRunner` | Starts a tool in a job object and streams its output (no `cmd.exe`) |
 | `ProgramRunner` | A program run inside the Output pane with an input line, the C6747 runners (`sim6747 --run`, Emulate on `vm6747`, Verify) |

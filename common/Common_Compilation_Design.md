@@ -270,7 +270,9 @@ tool, so the outlook can show *why* (section 6, the Build Plan page).
    `toolchain.json`'s lists: `.c` C; `.cpp .cc .cxx .c++` C++; `.shl .shm` Shalimar; `.s .asm` assembly; headers
    are never compiled. (Grey loses `.c++` and sends `.C` to c90 through its own lower-casing; this is one list.)
 3. **The compiler of a source**: the group's `toolchain` word; else the project's; else `build.compiler`; else
-   `auto`. `auto` means the compiler whose role is that language's on the target (`cCompiler`, `cppCompiler`,
+   `auto`. Since compile 1.24 a group's word for a compiler of C or C++ gives way to the project's choice - one
+   compiler to a project, the override said once a group in a note; a group naming the Shalimar compiler keeps it,
+   and a CCS 3.x project is compiled as CCS compiled it. `auto` means the compiler whose role is that language's on the target (`cCompiler`, `cppCompiler`,
    `shalimarCompiler`). A named compiler that does not take the source's language is refused with a message
    naming the file, the compiler and where the name came from - except a compiler that takes several languages
    (`cl`), as Grey does now.

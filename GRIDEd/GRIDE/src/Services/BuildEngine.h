@@ -199,14 +199,23 @@ namespace Gride { namespace Services {
             finally { System::Threading::Monitor::Exit(children); }
         }
 
-        // the mark of a project's lines when several build at once: its name, a blank or '>' in it as '_' (so that
-        // BuildMessageParser::Unmarked can always take it off), then "> "
+        // the mark of a project's lines when several build at once: its name, a blank, '>' or ':' in it as '_' (so that
+        // BuildMessageParser::Unmarked can always take it off), then ": " - after the worker that ran the line's step,
+        // "1> c-bank: account.c ..." (compile 1.24, the user: the worker's number first on every line)
         static String^ MarkOf(GrideProject^ p)
         {
             StringBuilder^ b = gcnew StringBuilder();
-            for each (wchar_t c in p->Name) b->Append(Char::IsWhiteSpace(c) || c == L'>' ? L'_' : c);
+            for each (wchar_t c in p->Name) b->Append(Char::IsWhiteSpace(c) || c == L'>' || c == L':' ? L'_' : c);
             if (b->Length == 0) b->Append(L'_');
-            return b->ToString() + "> ";
+            BuildMessageParser::MarksProject(b->ToString());
+            return b->ToString() + ": ";
+        }
+
+        // a project's line with its mark: after the line's worker, where it has one
+        static String^ Marked(String^ mark, String^ line)
+        {
+            Match^ m = Regex::Match(line == nullptr ? String::Empty : line, "^\\d+> ");
+            return m->Success ? m->Value + mark + line->Substring(m->Length) : mark + line;
         }
 
         // full path of the linked program for a project/config/target
@@ -1164,7 +1173,7 @@ namespace Gride { namespace Services {
             BuildRequest^ Request;
             BuildEngine^ Engine;            // its own, from the moment it starts
             List<ProjectRun^>^ Waits;       // the projects before it in the order that it uses: it starts when they have ended
-            String^ Mark;                   // "fir> "
+            String^ Mark;                   // "fir: ", after the line's worker (Marked)
             bool Alone;                     // built by Black's own planner: nothing builds beside it
             bool Started;
             bool Ended;                     // built, failed or skipped - and counted
@@ -1187,7 +1196,7 @@ namespace Gride { namespace Services {
                 }
             }
             // its lines with its mark to the Output pane, its messages to the Error List - the build's, one at a time
-            void Line(String^ s) { parent->Relay(Mark + s); }
+            void Line(String^ s) { parent->Relay(Marked(Mark, s)); }
             void Listed(BuildMessage^ m) { parent->RelayMessage(m); }
 
         private:
@@ -2751,15 +2760,18 @@ namespace Gride { namespace Services {
             return !p->IsCcs && !p->IsCcs3 && p->Folders != nullptr && GrideProject::LanguageOfFiles(p->Folders) == Language::Cpp11;
         }
 
-        // The compiler named for a file: its folder's word, else the project's, else the settings' (Tools > Options >
+        // The compiler named for a file: its folder's word (the Shalimar compiler's alone since compile 1.24), else the project's, else the settings' (Tools > Options >
         // Environment's compiler) - the block's wordFor (1.10.47: Black's own planner never read the settings' word, so a
         // lone file and an imported project built otherwise than the block builds a .pro). The settings' word is the
         // compiler of a project that names none where it can be, not a rule over every project: one that does not build
         // for the target, or does not take the file - cpp11 takes a .c as C++, but not in a CCS project, which is compiled
         // as CCS compiles it - leaves the file to its own compiler (the block's choose).
+        // One compiler to a project (compile 1.24): a folder's word for C or C++ gives way to the project's; a folder naming
+        // the Shalimar compiler keeps it, and a CCS 3.x project is compiled as CCS compiled it.
         CompilerKind NamedCompiler(GrideProject^ p, String^ src)
         {
             CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
+            if (named != CompilerKind::Auto && named != CompilerKind::Shalimar && !p->IsCcs3) named = ToolchainRules::FromWord(p->Toolchain);
             if (named != CompilerKind::Auto) return named;
             CompilerKind s = ToolchainRules::FromWord(settings->Env->DefaultCompiler);
             ToolDefinition^ d = s == CompilerKind::Auto ? nullptr : ToolchainRules::Definition(s);

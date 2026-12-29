@@ -1518,7 +1518,9 @@ namespace Gride
             finally { updatingCombos = false; }
         }
 
-        // the project's groups that name a compiler of their own other than the word given: "src keeps c90 (the .pro's groups)"
+        // the project's groups that name a compiler of their own other than the word given: "src keeps shalimar (the .pro's
+        // groups)" - the Shalimar compiler's alone, or any in a CCS 3.x project; a group's word for C or C++ gives way to the
+        // project's compiler (compile 1.24: one compiler to a project)
         List<String^>^ GroupsKeeping(String^ word)
         {
             List<String^>^ r = gcnew List<String^>();
@@ -1526,6 +1528,7 @@ namespace Gride
             for each (KeyValuePair<String^, String^> kv in project->GroupToolchains)
             {
                 String^ own = ToolWords::Canonical(kv.Value);
+                if (!project->IsCcs3 && !String::Equals(ToolWords::ToolOfWord(kv.Value), ToolIds::CompilerShalimar)) continue;
                 if (!String::Equals(own, ToolWords::Auto) && !String::Equals(own, ToolWords::Canonical(word)))
                     r->Add(String::Format("{0} keeps {1} (the .pro's groups)", kv.Key, own));
             }
@@ -4073,7 +4076,9 @@ namespace Gride
             array<String^>^ lines = txtOutput->Lines;
             if (lineIndex < 0 || lineIndex >= lines->Length) return;
             String^ baseDir = project != nullptr ? project->ProjectDir : nullptr;
-            String^ text = lines[lineIndex];
+            // the place as the line names it after the worker that ran its step, "1> " (compile 1.24: every line of a
+            // step carries it, an error's too)
+            String^ text = Regex::Replace(lines[lineIndex], "^\\d+> ", String::Empty);
             BuildMessage^ m = parser->Parse(text, (Regex^)nullptr, baseDir);
             if (m == nullptr || m->Line <= 0)
             {

@@ -453,7 +453,7 @@ namespace Gride { namespace UI {
             if (w != nullptr)
                 for each (GrideProject^ o in w->Projects)
                     if (o != p) depsList->Items->Add(o->Name, p->DependsOn->Contains(o->Name));
-            // the compiler the project's C and C++ go to, and a folder's own choice (White's "a compiler per group")
+            // the compiler the project's C and C++ go to: one compiler to a project, a group's own word for C or C++ gives way to it
             compilerBox = gcnew ComboBox();
             compilerBox->Dock = DockStyle::Top;
             compilerBox->DropDownStyle = ComboBoxStyle::DropDownList;
@@ -494,34 +494,11 @@ namespace Gride { namespace UI {
                 libsBox->Enabled = !p->IsReadOnly;
                 libsBrowse->Enabled = !p->IsReadOnly;
             }
-            folderGrid = gcnew DataGridView();
-            folderGrid->Dock = DockStyle::Top;
-            folderGrid->Height = 110;
-            folderGrid->AllowUserToAddRows = false;
-            folderGrid->AllowUserToDeleteRows = false;
-            folderGrid->RowHeadersVisible = false;
-            folderGrid->AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode::Fill;
-            DataGridViewTextBoxColumn^ fc = gcnew DataGridViewTextBoxColumn();
-            fc->HeaderText = "Folder"; fc->ReadOnly = true;
-            DataGridViewComboBoxColumn^ cc = gcnew DataGridViewComboBoxColumn();
-            cc->HeaderText = "Compiler";
-            cc->Items->AddRange(CompilerChoices());
-            cc->FlatStyle = WF::FlatStyle::Flat;
-            folderGrid->Columns->Add(fc);
-            folderGrid->Columns->Add(cc);
-            for each (ProjectFolder^ f in p->Folders)
-            {
-                String^ own;
-                if (!p->FolderToolchains->TryGetValue(f->Name, own)) own = "auto";
-                folderGrid->Rows->Add(f->Name, ChoiceOf(own));
-            }
             split->Panel1->Padding = WF::Padding(8);
             split->Panel1->Controls->Add(depsList);
             split->Panel1->Controls->Add(Heading("Depends on (built first)"));
             split->Panel1->Controls->Add(libsRow);
             split->Panel1->Controls->Add(libsHeading);
-            split->Panel1->Controls->Add(folderGrid);
-            split->Panel1->Controls->Add(Heading("Compiler per folder"));
             split->Panel1->Controls->Add(argsBox);
             split->Panel1->Controls->Add(Heading("Program arguments (one per line)"));
             split->Panel1->Controls->Add(emulateOnly);
@@ -578,9 +555,9 @@ namespace Gride { namespace UI {
         // the title's note for a read-only project, in the words of its kind
         static String^ ReadOnlyNote(GrideProject^ p)
         {
-            if (p->IsVs) return "(read-only Visual Studio project: the compiler, the compiler per folder and the arguments can be changed - kept in the workspace)";
+            if (p->IsVs) return "(read-only Visual Studio project: the compiler and the arguments can be changed - kept in the workspace)";
             if (p->IsCcs || p->IsCcs3) return "(CCS project: its files are never written - what is changed here is kept beside the project (.gride\\edits.json); bold is changed from CCS)";
-            return "(read-only project: the compiler, the compiler per folder and the arguments can be changed - kept in the workspace)";
+            return "(read-only project: the compiler and the arguments can be changed - kept in the workspace)";
         }
 
     protected:
@@ -642,16 +619,6 @@ namespace Gride { namespace UI {
             // a word already meaning the chosen compiler is kept as written ("cl" stays "cl", the .pro's own word being "msvc")
             String^ chosen = WordOf(safe_cast<String^>(compilerBox->SelectedItem));
             if (ToolchainRules::FromWord(project->Toolchain) != ToolchainRules::FromWord(chosen)) project->Toolchain = chosen;
-            folderGrid->EndEdit();
-            for each (DataGridViewRow^ row in folderGrid->Rows)
-            {
-                String^ folder = dynamic_cast<String^>(row->Cells[0]->Value);
-                String^ choice = dynamic_cast<String^>(row->Cells[1]->Value);
-                String^ own;
-                if (folder == nullptr) continue;
-                if (!project->FolderToolchains->TryGetValue(folder, own)) own = "auto";
-                if (ToolchainRules::FromWord(own) != ToolchainRules::FromWord(WordOf(choice))) project->SetFolderToolchain(folder, WordOf(choice));
-            }
             project->EmulateOnly = emulateOnly->Checked;
             project->ProgramArgs->Clear();
             for each (String^ a in argsBox->Text->Split(gcnew array<wchar_t>{ L'\r', L'\n' }, StringSplitOptions::RemoveEmptyEntries))
@@ -682,7 +649,6 @@ namespace Gride { namespace UI {
         ComboBox^ compilerBox;
         CheckBox^ emulateOnly;
         TextBox^ argsBox;
-        DataGridView^ folderGrid;
         CheckedListBox^ targetsList;
         CheckedListBox^ depsList;
         ProjectKindEdit^ kindEdit;         // a .pro's: its kind and a library's exports, as the grid has them

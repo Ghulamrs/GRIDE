@@ -208,7 +208,7 @@ White, and theirs open here; each writes back the others' keys as it read them, 
 
 - `toolchain`: the project's compiler word (`auto` when absent: each file's language chooses).
 - `arch`: the platform built for, `x86_64-windows` or `tms6747`; another machine's host (`arm64-darwin`, `x86_64-linux`) is this one's, and is written back as it was.
-- `groups`: the files, relative to the `.pro`, in named groups - the tree's folders, in this order. A group may be `{ "files": [ ... ], "toolchain": "c90" }`, with its own compiler. A file added goes to the group of a file of its kind in its folder, else `Sources` or `Headers`.
+- `groups`: the files, relative to the `.pro`, in named groups - the tree's folders, in this order. A group may be `{ "files": [ ... ], "toolchain": "c90" }`, with its own compiler word: `shalimar` there keeps the group's files; a compiler of C or C++ gives way to the project's, and the build says so in a note. A file added goes to the group of a file of its kind in its folder, else `Sources` or `Headers`.
 - `include`, `libraries`: header directories and libraries for every configuration.
 - `build`: `target`, the program's name; `groups`, the groups it is built from (a source in another group is not built, and is grey in the tree); `args`, the program's arguments for a run, each one whole. A `.pro` with no `build` builds its `Sources` group.
 - `emulateOnly`: `true` for a TMS6747 project whose build stops at the assembly (written only when true).

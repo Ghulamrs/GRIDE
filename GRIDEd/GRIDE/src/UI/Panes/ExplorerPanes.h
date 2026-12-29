@@ -262,10 +262,12 @@ namespace Gride { namespace UI {
                     AddPrebuilt(pn, p);
                     for each (ProjectFolder^ f in p->Folders)
                     {
-                        // a folder that names its compiler says so, as White's pane names a group's toolchain
+                        // a folder that names the Shalimar compiler says so, as White's pane names a group's toolchain; a
+                        // folder's word for C or C++ gives way to the project's compiler, and is not shown
                         String^ folderText = f->Name;
                         String^ own;
-                        if (p->FolderToolchains->TryGetValue(f->Name, own) && !String::IsNullOrWhiteSpace(own))
+                        if (p->FolderToolchains->TryGetValue(f->Name, own) && !String::IsNullOrWhiteSpace(own) &&
+                            Gride::Services::ToolchainRules::FromWord(own) == Gride::Services::CompilerKind::Shalimar)
                             folderText = f->Name + "  (" + Gride::Services::ToolchainRules::Name(Gride::Services::ToolchainRules::FromWord(own)) + ")";
                         TreeNode^ fn = MakeNode(folderText, "folder", gcnew NodeInfo(NodeKind::Folder, p, nullptr, f->Name));
                         pn->Nodes->Add(fn);

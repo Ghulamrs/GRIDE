@@ -7062,6 +7062,9 @@ private:
     void GoToConsoleLine() {
         int row = console_->GetLineFromCharIndex(console_->SelectionStart);
         String^ line = row >= 0 && row < console_->Lines->Length ? console_->Lines[row] : "";
+        // the place as the line names it after the worker that ran its step, "1> " (compile 1.24: every line of a
+        // step carries it, an error's too)
+        line = System::Text::RegularExpressions::Regex::Replace(line, "^\\d+> ", String::Empty);
         // A line that is a file's full name alone - Find in Files by name - opens that file.
         String^ whole = line->Trim();
         if (whole->Length > 3 && System::IO::Path::IsPathRooted(whole) && System::IO::File::Exists(whole)) {

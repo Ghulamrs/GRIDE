@@ -467,6 +467,26 @@ public:
     int At(String^ start) { for (int i = 0; i < lines->Count; i++) if (lines[i]->StartsWith(start)) return i; return -1; }
     int Count(String^ start) { int n = 0; for each (String^ l in lines) if (l->StartsWith(start)) n++; return n; }
     String^ Closing() { int i = At("=========="); return i < 0 ? "no closing line" : lines[i]; }
+    // a project's line in a build of several at once: the worker first where it has one, then the project's name,
+    // "1> fir: fir.c ..." (compile 1.24); its project, "" for none
+    static String^ ProjectOf(String^ l)
+    {
+        String^ r = Regex::Replace(l, "^\\d+> ", String::Empty);
+        int c = r->IndexOf(": ");
+        return c > 0 ? r->Substring(0, c) : String::Empty;
+    }
+    // the first of a project's lines that, its marks taken off, begins so; -1 for none
+    int AtOf(String^ name, String^ start)
+    {
+        for (int i = 0; i < lines->Count; i++) if (ProjectOf(lines[i]) == name && BuildMessageParser::Unmarked(lines[i])->StartsWith(start)) return i;
+        return -1;
+    }
+    int CountOf(String^ name, String^ start)
+    {
+        int n = 0;
+        for each (String^ l in lines) if (ProjectOf(l) == name && BuildMessageParser::Unmarked(l)->StartsWith(start)) n++;
+        return n;
+    }
 };
 
 static void CopyFolder(String^ from, String^ to)
@@ -509,19 +529,21 @@ static Built^ BuildSpace(String^ grws, Target target, BuildAction action, int jo
 }
 
 
-// each project's lines in the order one project alone gives them: its started line first, its steps [1/3] [2/3]
-// [3/3], its built line last
+// each project's lines in the order one project alone gives them: its started line first, its file's line ("fir.c
+// c90 \u2192 masm - 0 errors") and its library's or program's, its Success! line last - and no counter (compile 1.24)
 static bool InOwnOrder(Built^ b, String^ name, String^ target)
 {
-    String^ mark = name + "> ";
     List<String^>^ own = gcnew List<String^>();
-    for each (String^ l in b->lines) if (l->StartsWith(mark)) own->Add(BuildMessageParser::Unmarked(l));
-    if (own->Count < 5 || !own[0]->StartsWith("------ Rebuild All started: Project " + name + ", Configuration Debug | " + target + " ------")) return false;
-    if (!own[own->Count - 1]->StartsWith("built ")) return false;
-    int step = 0;
+    for each (String^ l in b->lines) if (Built::ProjectOf(l) == name) own->Add(BuildMessageParser::Unmarked(l));
+    if (own->Count < 4 || !own[0]->StartsWith("------ Rebuild All started: Project " + name + ", Configuration Debug | " + target + " ------")) return false;
+    if (!own[own->Count - 1]->StartsWith("Success! ")) return false;
+    int files = 0;
     for each (String^ l in own)
-        if (l->StartsWith("[")) { if (!l->StartsWith("[" + (step + 1).ToString() + "/3]")) return false; step++; }
-    return step == 3;
+    {
+        if (Regex::IsMatch(l, "^\\[\\d+/\\d+\\]")) return false;
+        if (l->EndsWith(" - 0 errors")) { if (files == 0 && !l->Contains(L" \u2192 ")) return false; files++; }
+    }
+    return files == 2;
 }
 
 static void Levels(String^ example)
@@ -545,27 +567,27 @@ static void Levels(String^ example)
     for (int i = 1; i < closing; i++)
     {
         bool one = false;
-        for each (String^ n in signal) if (b->lines[i]->StartsWith(n + "> ")) one = true;
+        for each (String^ n in signal) if (Built::ProjectOf(b->lines[i]) == n) one = true;
         if (!one) { marked = false; Console::WriteLine("      not marked: " + b->lines[i]); }
     }
-    check(marked, "every line of a project begins with its name: \"fir> \"");
+    check(marked, "every line of a project names it, after the worker where it has one: \"1> fir: \"");
     bool startedOnce = true;
-    for each (String^ n in signal) if (b->Count(n + "> ------ Rebuild All started: Project " + n + ", Configuration Debug | Windows ------") != 1) startedOnce = false;
-    check(startedOnce, "each project's started line, once, with its mark: fir> ------ Rebuild All started: Project fir, ...");
+    for each (String^ n in signal) if (b->CountOf(n, "------ Rebuild All started: Project " + n + ", Configuration Debug | Windows ------") != 1) startedOnce = false;
+    check(startedOnce, "each project's started line, once, with its mark: fir: ------ Rebuild All started: Project fir, ...");
     array<String^>^ level0 = gcnew array<String^>{ "fir", "iir", "window", "report" };
     int lastStart = -1, firstBuilt = Int32::MaxValue;
     for each (String^ n in level0)
     {
-        lastStart = Math::Max(lastStart, b->At(n + "> ------ Rebuild All started"));
-        int built = b->At(n + "> built ");
+        lastStart = Math::Max(lastStart, b->AtOf(n, "------ Rebuild All started"));
+        int built = b->AtOf(n, "Success! ");
         if (built >= 0) firstBuilt = Math::Min(firstBuilt, built);
     }
     check(lastStart >= 0 && lastStart < firstBuilt, "fir, iir, window and report all start before any of them is built: together");
-    int filters = b->At("filters> ------ Rebuild All started");
-    check(filters > b->At("fir> built ") && filters > b->At("iir> built ") && filters > b->At("window> built "), "filters starts when fir, iir and window are built");
-    int app = b->At("app> ------ Rebuild All started");
-    check(app > b->At("filters> built ") && app > b->At("report> built "), "app starts when filters and report are built");
-    Regex^ lane = gcnew Regex("^\\w+> (\\d+)> ");
+    int filters = b->AtOf("filters", "------ Rebuild All started");
+    check(filters > b->AtOf("fir", "Success! ") && filters > b->AtOf("iir", "Success! ") && filters > b->AtOf("window", "Success! "), "filters starts when fir, iir and window are built");
+    int app = b->AtOf("app", "------ Rebuild All started");
+    check(app > b->AtOf("filters", "Success! ") && app > b->AtOf("report", "Success! "), "app starts when filters and report are built");
+    Regex^ lane = gcnew Regex("^(\\d+)> \\w+: ");
     bool inRange = true;
     HashSet<int>^ level0Lanes = gcnew HashSet<int>();
     for each (String^ l in b->lines)
@@ -574,9 +596,9 @@ static void Levels(String^ example)
         if (!m->Success) continue;
         int k = Int32::Parse(m->Groups[1]->Value);
         if (k < 1 || k > 4) inRange = false;
-        if (l->Contains("[1/3] compile") && !l->StartsWith("filters") && !l->StartsWith("app")) level0Lanes->Add(k);
+        if (l->Contains(L" c90 \u2192 ") && Built::ProjectOf(l) != "filters" && Built::ProjectOf(l) != "app") level0Lanes->Add(k);
     }
-    check(inRange, "every lane mark is 1> .. 4>: the four lanes are shared, no more steps run at once than four");
+    check(inRange, "every worker's mark is 1> .. 4>: the four are shared, no more steps run at once than four");
     check(level0Lanes->Count >= 2, "the level's compiles ran on different lanes: " + level0Lanes->Count.ToString() + " lanes");
     bool ordered = true;
     for each (String^ n in signal) if (!InOwnOrder(b, n, "Windows")) ordered = false;
@@ -584,8 +606,9 @@ static void Levels(String^ example)
     String^ firLog = Path::Combine(ws, "filters\\fir\\obj\\Debug\\Win\\fir.build.log");
     String^ log = File::Exists(firLog) ? File::ReadAllText(firLog) : String::Empty;
     check(log->StartsWith("GRIDE rebuild  fir ") && log->Contains("fir.c") && !log->Contains("iir.c") && !log->Contains("window.c") &&
-          !log->Contains("report.c") && log->TrimEnd()->Substring(log->TrimEnd()->LastIndexOf(L'\n') + 1)->StartsWith("built "),
-          "fir's kept log is fir's alone, whole, from its head to its built line");
+          !log->Contains("report.c") && log->TrimEnd()->Substring(log->TrimEnd()->LastIndexOf(L'\n') + 1)->StartsWith("Success! ") &&
+          log->Contains(L"c90 \u2192 masm - 0 errors") && !Regex::IsMatch(log, "\\[\\d+/\\d+\\]"),
+          "fir's kept log is fir's alone, whole, with no counter, from its head to its Success! line\n" + log);
     String^ exe = Path::Combine(ws, "app\\out\\Debug\\Win\\app.exe");
     String^ said = String::Empty;
     int rc = -1;
@@ -601,10 +624,13 @@ static void Levels(String^ example)
     check(rc == 0 && said == "ws-signal: 5 libraries and 1 prebuilt, checksum 16331", "app.exe, linked after its libraries, runs: " + said);
 
     // ---- the Output pane's reading of a marked line
-    check(BuildMessageParser::Unmarked("fir> 1> [1/3] compile   fir.c        c90 - 0 errors") == "[1/3] compile   fir.c        c90 - 0 errors", "Unmarked: the project's and the lane's marks taken off");
-    check(BuildMessageParser::Unmarked("app> ------ Skipped: Project app - iir failed ------") == "------ Skipped: Project app - iir failed ------", "Unmarked: a skipped line read as it is (its colour)");
-    BuildMessage^ at = BuildMessageParser::TryParseLocation(BuildMessageParser::Unmarked("iir>       iir.c:4:5: error: x"), nullptr);
+    check(BuildMessageParser::Unmarked(L"1> fir: fir.c        c90 \u2192 masm - 0 errors") == L"fir.c        c90 \u2192 masm - 0 errors", "Unmarked: the worker's and the project's marks taken off");
+    check(BuildMessageParser::Unmarked("app: ------ Skipped: Project app - iir failed ------") == "------ Skipped: Project app - iir failed ------", "Unmarked: a skipped line read as it is (its colour)");
+    BuildMessage^ at = BuildMessageParser::TryParseLocation(BuildMessageParser::Unmarked("2> iir: iir.c:4:5: error: x"), nullptr);
     check(at != nullptr && at->File == "iir.c" && at->Line == 4 && at->Column == 5, "a marked diagnostic still names its place: iir.c:4:5");
+    BuildMessage^ single = BuildMessageParser::TryParseLocation(BuildMessageParser::Unmarked("1> account.c:27:43: error: x"), nullptr);
+    check(single != nullptr && single->File == "account.c" && single->Line == 27 && single->Column == 43, "a project built alone: the worker's mark alone taken off");
+    check(BuildMessageParser::Unmarked("1> c-bank.exe: error: unresolved") == "c-bank.exe: error: unresolved", "a file named first is no project: its name stays");
     check(BuildMessageParser::Unmarked("      a.c:3: note: a -> b") == "      a.c:3: note: a -> b" && BuildMessageParser::Unmarked("> c90.exe -S a.c") == "> c90.exe -S a.c",
           "Unmarked leaves a tool's line and a command line as they are");
 
@@ -614,10 +640,15 @@ static void Levels(String^ example)
     File::WriteAllText(iir, good + "\nthis is not C;\n");
     b = BuildSpace(grws, Target::Windows, BuildAction::Rebuild, 4, nullptr);
     check(b->Closing() == "========== Rebuild All: 3 succeeded, 1 failed, 0 up-to-date, 2 skipped ==========", "iir broken: " + b->Closing());
-    check(b->At("filters> ------ Skipped: Project filters - iir failed ------") >= 0 && b->At("app> ------ Skipped: Project app - iir failed ------") >= 0,
+    check(b->At("filters: ------ Skipped: Project filters - iir failed ------") >= 0 && b->At("app: ------ Skipped: Project app - iir failed ------") >= 0,
           "filters and app skipped, each naming iir");
-    check(b->Count("filters> ") == 1 && b->Count("app> ") == 1, "nothing of filters or app is built: one line each");
-    check(b->At("report> built ") >= 0 && b->At("fir> built ") >= 0 && b->At("window> built ") >= 0, "report, fir and window, which do not reach iir, are built");
+    check(b->CountOf("filters", "") == 1 && b->CountOf("app", "") == 1, "nothing of filters or app is built: one line each");
+    check(b->AtOf("report", "Success! ") >= 0 && b->AtOf("fir", "Success! ") >= 0 && b->AtOf("window", "Success! ") >= 0, "report, fir and window, which do not reach iir, are built");
+    int iirFile = b->AtOf("iir", "iir.c ");
+    check(iirFile >= 0 && Regex::IsMatch(b->lines[iirFile], "^\\d+> iir: iir\\.c +c90 - \\d+ errors?(, \\d+ warnings?)?$") && iirFile + 1 < b->lines->Count &&
+          Regex::IsMatch(b->lines[iirFile + 1], "^\\d+> iir: iir\\.c:\\d+:\\d+: (error|warning): "),
+          "iir.c's line says its errors, and the first message is the line under it, after the same marks: " +
+          (iirFile >= 0 ? b->lines[iirFile] + " / " + (iirFile + 1 < b->lines->Count ? b->lines[iirFile + 1] : "none") : "none"));
     bool listed = b->messages->Count > 0, iirOnly = true;
     for each (BuildMessage^ m in b->messages)
         if (m->Project != "iir") iirOnly = false;
@@ -630,7 +661,7 @@ static void Levels(String^ example)
     File::WriteAllText(iir, good);
     b = BuildSpace(grws, Target::Windows, BuildAction::Build, 4, nullptr);
     check(b->Closing() == "========== Build: 2 succeeded, 0 failed, 4 up-to-date, 0 skipped ==========", "iir mended, a Build: " + b->Closing());
-    check(b->At("iir> built ") >= 0 && b->At("app> built ") >= 0 && b->At("app> ------ Build started") > b->At("iir> built "),
+    check(b->AtOf("iir", "Success! ") >= 0 && b->AtOf("app", "Success! ") >= 0 && b->AtOf("app", "------ Build started") > b->AtOf("iir", "Success! "),
           "iir built, and app linked again after it");
 
     // ---- one lane: one project after another, as 1.10.47 wrote it - no marks
@@ -641,7 +672,7 @@ static void Levels(String^ example)
     for each (String^ l in b->lines)
     {
         if (l->StartsWith("------ Rebuild All started: Project ")) starts->Add(l->Substring(36, l->IndexOf(L',') - 36));
-        for each (String^ n in signal) if (l->StartsWith(n + "> ")) bare = false;
+        for each (String^ n in signal) if (Built::ProjectOf(l) == n) bare = false;
     }
     check(bare && String::Join(", ", starts) == "fir, iir, window, filters, report, app", "one lane: in the build order, no marks - " + String::Join(", ", starts));
 
@@ -650,14 +681,15 @@ static void Levels(String^ example)
     check(b->Closing() == "========== Rebuild All: 6 succeeded, 0 failed, 0 up-to-date, 0 skipped ==========", "Rebuild for the C6747: " + b->Closing());
     ordered = true;
     for each (String^ n in signal) if (!InOwnOrder(b, n, "TMS320C6747")) ordered = false;
-    filters = b->At("filters> ------ Rebuild All started");
-    app = b->At("app> ------ Rebuild All started");
-    check(ordered && filters > b->At("iir> built ") && app > b->At("filters> built ") && app > b->At("report> built "),
+    filters = b->AtOf("filters", "------ Rebuild All started");
+    app = b->AtOf("app", "------ Rebuild All started");
+    check(ordered && filters > b->AtOf("iir", "Success! ") && app > b->AtOf("filters", "Success! ") && app > b->AtOf("report", "Success! "),
           "the C6747: each project's lines in order, filters after its three, app after filters and report");
     int archives = 0;
-    for each (String^ l in b->lines) if (l->Contains("] archive ") && l->Contains(" ar6x ")) archives++;
+    for each (String^ l in b->lines) if (Regex::IsMatch(BuildMessageParser::Unmarked(l), "^\\w+\\.lib +ar6x - 0 errors$")) archives++;
     check(archives == 5, "the C6747's five libraries written by ar6x: " + archives.ToString());
-    check(File::Exists(Path::Combine(ws, "app\\out\\Debug\\C6747\\app.out")) && b->At("app> built         out\\Debug\\C6747\\app.out") >= 0, "app.out linked by lnk6x");
+    check(File::Exists(Path::Combine(ws, "app\\out\\Debug\\C6747\\app.out")) && b->AtOf("app", "Success!      out\\Debug\\C6747\\app.out") >= 0 &&
+          b->AtOf("app", "app.out      lnk6x - 0 errors") >= 0, "app.out linked by lnk6x");
 
     // ---- Build > Cancel while the first level builds: the projects building stop, nothing more starts
     {
@@ -672,10 +704,10 @@ static void Levels(String^ example)
         r->Projects = w->BuildOrder(); r->Config = "Debug"; r->TargetKind = Target::Windows; r->Action = BuildAction::Rebuild;
         r->WorkspaceDir = w->Directory; r->Space = w;
         engine->StartAsync(r);
-        for (int i = 0; i < 2000 && c->At("fir> ------") < 0 && !c->done->WaitOne(0); i++) System::Threading::Thread::Sleep(5);
+        for (int i = 0; i < 2000 && c->AtOf("fir", "------") < 0 && !c->done->WaitOne(0); i++) System::Threading::Thread::Sleep(5);
         engine->Cancel();
         bool ended = c->done->WaitOne(60000);
-        check(ended && c->Closing() == "========== Rebuild All cancelled ==========" && c->At("filters> ------ Rebuild All started") < 0 && c->At("app> ------ Rebuild All started") < 0,
+        check(ended && c->Closing() == "========== Rebuild All cancelled ==========" && c->AtOf("filters", "------ Rebuild All started") < 0 && c->AtOf("app", "------ Rebuild All started") < 0,
               "Cancel during the first level: the build ends cancelled, filters and app never start - " + c->Closing());
     }
 
@@ -690,8 +722,7 @@ static void Levels(String^ example)
     HashSet<String^>^ seen = gcnew HashSet<String^>();
     for (int i = 1; i < b->lines->Count && !b->lines[i]->StartsWith("=========="); i++)
     {
-        int gt = b->lines[i]->IndexOf("> ");
-        String^ who = gt > 0 ? b->lines[i]->Substring(0, gt) : String::Empty;
+        String^ who = Built::ProjectOf(b->lines[i]);
         if (who != last) { if (seen->Contains(who)) alone = false; seen->Add(who); last = who; }
     }
     check(alone && seen->Count == 4, "built alone: each project's lines all together, one project after another");

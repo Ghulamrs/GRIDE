@@ -56,7 +56,7 @@
 // project whose sources and headers hold one C++ file - .cpp .cc .cxx .c++, or a .hpp .hh .hxx header - is a C++
 // project, and its .c files go to the C++ compiler as C++ (cpp11 -xc++), where c90 compiled them beside cpp11's
 // objects; a project of .c files, with .h headers and assembly, stays c90's. A compiler named for a group or the
-// project keeps its files (c90 named compiles C), and a target whose C++ compiler cannot be told a file is C++ (cl,
+// project keeps its files (c90 named compiles C; since 1.24 a group's word for C or C++ gives way to the project's), and a target whose C++ compiler cannot be told a file is C++ (cl,
 // clang, cl6x) is as before. The compile line says which file made the project C++.
 //
 // 1.13 (2026-12-14): Workspace::userNames(), the names of settings.json's "paths" with their $(NAME)s and %NAME%s
@@ -174,8 +174,19 @@
 // written beside the program's assembly, assembles each and links them with the program and the project's libraries;
 // each function is checked against the header beside the file that declares it. A Shalimar program's C stays C beside
 // its C++, and one that calls neither links as before.
-#define GRIDE_COMPILE_MINOR 23
-#define GRIDE_COMPILE_NUMBER "1.23"
+// 1.24 (2026-12-29, Setup 1.10.50; the user's decision: "the project's pick win, logs overrides"): one compiler to a
+// project. A group that names a compiler of C or C++ (c90, cpp11, cl) gives way to the project's choice - the
+// project's word, else the settings', else Automatic - and the build says so once a group, in a note, where its files
+// then go to another compiler. A group naming the Shalimar compiler keeps its files, and a CCS 3.x project is compiled
+// as CCS compiled it. Also (the user, 2026-12-29) the build log is one line a file: a compile and the assemble of what
+// it wrote are one item, "1> account.c    c90 \u2192 masm - 0 errors" (the arrow U+2192 in UTF-8), a link or an archive
+// one by the file it writes, "1> c-bank.exe   link - 0 errors"; under it each error and warning its tools wrote, one
+// line each after the same worker, and where a tool that failed wrote none, what it said. No [n/m] counter, on the
+// screen or in the kept log, which has the same lines with every reason, command and all the tools wrote under them.
+// A build ends "Success!" or "Failed!". Command lines are off the screen unless asked for (showCommands; gride-plan
+// -commands), and gride-plan writes a console in UTF-16 so that the arrow shows whatever its code page.
+#define GRIDE_COMPILE_MINOR 24
+#define GRIDE_COMPILE_NUMBER "1.24"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -441,15 +452,15 @@ public:
     std::string dryRun() const;                      // the build as a script: "DRY RUN ONLY", then every command whole -
                                                      // a plan holds every step, whatever is up to date
     void showCommands(bool onScreen);                // whether the lines handed back hold each command line (the kept
-                                                     // text always does; a step that fails shows its command anyway)
+                                                     // text always does); off unless asked for (1.24)
     std::vector<std::string> begin();                // the head
     std::vector<std::string> finished(int step, int exitCode, const std::string &output, double seconds);
                                                      // a step ended: the lines now due, in order - none while an
                                                      // earlier step is still running, several once it has ended
     std::vector<std::string> finished(int step, int exitCode, const std::string &output, double seconds, int lane);
                                                      // the same, with the runner's worker that ran it, 1, 2, 3 ... -
-                                                     // its lines on the screen begin "1> " (1.22). A compile that ended
-                                                     // well is one line there, and the assembles of a build one
+                                                     // its lines on the screen begin "1> " (1.22). One line a file
+                                                     // (1.24): a compile and its assemble together, a link by its file
     std::vector<std::string> upToDate(int step);     // a step that did not need to run
     std::vector<std::string> end(double elapsed = -1);   // the closing lines; `elapsed`: the build's seconds by the clock
                                                      // (the block reads none) - without it, the steps' own, added up

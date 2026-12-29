@@ -1328,6 +1328,10 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
         }
 
         const Group& group = groups_[at];
+        // One compiler to a project (compile 1.24, the user's decision of 2026-12-29): a group's word for C or C++ gives
+        // way to the project's choice; a group naming the Shalimar compiler keeps its files, and a CCS project is compiled
+        // as CCS compiled it
+        const ToolchainKind own = group.toolchain == ToolShc || ccs_ ? group.toolchain : ToolAuto;
 
         std::vector<std::string> byLanguage[LangCount];
         bool sawShalimar = false, sawOther = false;
@@ -1349,8 +1353,8 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
             // to c90 by name. Elsewhere one C++ file binds the whole project to cpp11, c90 named or not, and cpp11 named
             // takes every .c as C++, in a project of .c files alone too (compile 1.21, the user's decision of 2026-12-23:
             // the compiler the user selects wins)
-            const bool namesCpp11 = !ccs_ && (group.toolchain == ToolCxx1 || (group.toolchain == ToolAuto && toolchain_ == ToolCxx1));
-            if (lang == LangC && (namesCpp11 || (cAsCpp && (!ccs_ || (group.toolchain != ToolCc1 && toolchain_ != ToolCc1))))) lang = LangCpp;
+            const bool namesCpp11 = !ccs_ && (own == ToolCxx1 || (own == ToolAuto && toolchain_ == ToolCxx1));
+            if (lang == LangC && (namesCpp11 || (cAsCpp && (!ccs_ || (own != ToolCc1 && toolchain_ != ToolCc1))))) lang = LangCpp;
             if (lang == LangShalimar) sawShalimar = true; else sawOther = true;
             std::string full = absolute(group.files[f]);
             if (!path::exists(full)) gone.push_back(group.files[f]);
@@ -1368,10 +1372,10 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
             return false;
         }
 
-        if (group.toolchain != ToolAuto) {
+        if (own != ToolAuto) {
             Part part;
             part.group = group.name;
-            part.toolchain = group.toolchain;
+            part.toolchain = own;
             part.lang = LangPlain;
             for (int l = 0; l < LangCount; ++l) {
                 if (byLanguage[l].empty()) continue;

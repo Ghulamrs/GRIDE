@@ -748,13 +748,6 @@ namespace Gride { namespace UI {
             status = ToolchainRules::Name(shown) + (chosen == 0 ? "*" : "");
             tip = p != nullptr ? "The compiler of " + p->Name + ", kept in its project as Project > Properties > Compiler keeps it"
                                : "The compiler of " + Path::GetFileName(d->FilePath) + " built alone, for this session";
-            // a folder's own choice stays its own, and is named
-            if (p != nullptr)
-                for each (KeyValuePair<String^, String^> kv in p->FolderToolchains)
-                {
-                    CompilerKind own = ToolchainRules::FromWord(kv.Value);
-                    if (own != CompilerKind::Auto && own != named) tip += "\n" + kv.Key + " keeps " + ToolchainRules::Name(own) + " (Project > Properties > Compiler per folder)";
-                }
         }
         compilerStatus = status;
         String^ key = String::Format("{0}#{1}#{2}#{3}", String::Join("|", items), chosen, open, tip);
@@ -800,15 +793,8 @@ namespace Gride { namespace UI {
                     catch (Exception^ ex) { output->Append("Tools", "Could not save " + p->FilePath + ": " + ex->Message); bottomArea->ShowPane(output); }
                 }
             }
-            String^ said = "Compiler of " + p->Name + ": " + name;
-            List<String^>^ kept = gcnew List<String^>();
-            for each (KeyValuePair<String^, String^> kv in p->FolderToolchains)
-            {
-                CompilerKind own = ToolchainRules::FromWord(kv.Value);
-                if (own != CompilerKind::Auto && own != ToolchainRules::FromWord(word)) kept->Add(kv.Key + " keeps " + ToolchainRules::Name(own));
-            }
-            if (kept->Count > 0) said += " - " + String::Join(", ", kept) + " (Project > Properties > Compiler per folder)";
-            SetStatus(said);
+            // one compiler to a project: every C and C++ file of it goes to the one chosen here
+            SetStatus("Compiler of " + p->Name + ": " + name);
         }
         compilerBoxShown = nullptr;
         RefreshCompilerBox();

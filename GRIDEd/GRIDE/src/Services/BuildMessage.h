@@ -182,14 +182,31 @@ namespace Gride { namespace Services {
             return t->Contains("G. R. Akhtar - ") || banner->IsMatch(t);
         }
 
-        // a line of the Output pane without what a build of several projects at once puts before it (1.10.48) - the
-        // project's name, "fir> " (BuildEngine::MarkOf) - and without a step's lane, "1> ": what the line itself says,
-        // for its colour and for the place it names. A tool's own line never begins with a word and "> ".
+        // a line of the Output pane without the worker that ran its step, "1> ", and without the project's name that a
+        // build of several projects at once puts after it, "1> fir: " (compile 1.24; BuildEngine::MarkOf): what the line
+        // itself says, for its colour and for the place it names. A tool's own line never begins with a number and "> ";
+        // a project's name is taken off only where it is the name of a project built beside others.
         static String^ Unmarked(String^ line)
         {
             if (String::IsNullOrEmpty(line)) return line;
             Match^ m = marks->Match(line);
-            return m->Success ? line->Substring(m->Length) : line;
+            String^ rest = m->Success ? line->Substring(m->Length) : line;
+            int colon = rest->IndexOf(": ");
+            if (colon > 0)
+            {
+                System::Threading::Monitor::Enter(projects);
+                try { if (projects->Contains(rest->Substring(0, colon))) rest = rest->Substring(colon + 2); }
+                finally { System::Threading::Monitor::Exit(projects); }
+            }
+            return rest;
+        }
+
+        // a project's name that marks its lines in a build of several at once, so that Unmarked takes it off
+        static void MarksProject(String^ name)
+        {
+            System::Threading::Monitor::Enter(projects);
+            try { projects->Add(name); }
+            finally { System::Threading::Monitor::Exit(projects); }
         }
 
         // a toolchain's custom error pattern; null when empty or not a valid regex
@@ -222,7 +239,8 @@ namespace Gride { namespace Services {
 
         static initonly Dictionary<String^, Regex^>^ custom = gcnew Dictionary<String^, Regex^>();
         static initonly Regex^ shalimar = gcnew Regex("^Error: line (?<line>\\d+):\\s*(?<msg>.*)$", RegexOptions::Compiled);
-        static initonly Regex^ marks = gcnew Regex("^(?:[^\\s>]+> )+", RegexOptions::Compiled);
+        static initonly Regex^ marks = gcnew Regex("^\\d+> ", RegexOptions::Compiled);
+        static initonly HashSet<String^>^ projects = gcnew HashSet<String^>(StringComparer::OrdinalIgnoreCase);
         static initonly Regex^ location = gcnew Regex(
             "^\\s*(?<file>[^:(]*(?::[\\\\/][^:(]*)?)(?::(?<line>\\d+)(?::(?<col>\\d+))?:|\\((?<line>\\d+)(?:,(?<col>\\d+))?\\)\\s*:)",
             RegexOptions::Compiled);

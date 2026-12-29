@@ -1034,10 +1034,12 @@ namespace Gride { namespace Services {
             SessionDefinition^ own = shc == nullptr ? nullptr : shc->Session;
             l->WorkDir = p->ProjectDir;
             l->Program = program;
-            // a part (a folder with its own compiler) that writes no line table: the debugger cannot stop in it
+            // a part (a folder with its own compiler - the Shalimar compiler's; one of C or C++ gives way to the project's)
+            // that writes no line table: the debugger cannot stop in it
             for each (KeyValuePair<String^, String^> kv in p->FolderToolchains)
             {
                 CompilerKind part = ToolchainRules::Resolve(ToolchainRules::FromWord(kv.Value), p->Lang);
+                if (part != CompilerKind::Shalimar) continue;
                 if (!ToolchainRules::EmitsDebugInfo(part, t)) l->Blind->Add(kv.Key + " (" + ToolchainRules::Name(part) + ")");
             }
             if (!cfg->IsDebug)

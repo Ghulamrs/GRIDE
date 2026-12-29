@@ -332,7 +332,7 @@ private:
     std::string wordFor(const std::string &group, std::string *from = 0, bool *settingsWord = 0) const {
         const Group *g = p_.group(group);
         if (settingsWord) *settingsWord = false;
-        if (g && !g->toolchain.empty() && !same(g->toolchain, "auto")) { if (from) *from = "the group " + g->name + " names " + g->toolchain; return g->toolchain; }
+        if (g && !g->toolchain.empty() && !same(g->toolchain, "auto") && !groupGivesWay(*g)) { if (from) *from = "the group " + g->name + " names " + g->toolchain; return g->toolchain; }
         if (!p_.toolchain.empty() && !same(p_.toolchain, "auto")) { if (from) *from = "the project names " + p_.toolchain; return p_.toolchain; }
         if (!cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto")) {
             if (from) *from = "the settings name " + cx_.settings.compiler;
@@ -340,6 +340,16 @@ private:
             return cx_.settings.compiler;
         }
         return std::string();
+    }
+    // **The project's compiler wins over a group's** (1.24, the user's decision of 2026-12-29: "the project's pick win,
+    // logs overrides"). A group that names a compiler of C or C++ - c90, cpp11, cl - gives way to the project's choice
+    // (the project's word, else the settings', else Automatic) for its files: one compiler to a project. Said once a
+    // group, in a note, where its files then go to another compiler (choose). A group naming a compiler of neither (the
+    // Shalimar compiler) keeps its files, and a CCS 3.x project is compiled as CCS compiled it.
+    bool groupGivesWay(const Group &g) const {
+        if (same(extension(p_.file), ".pjt")) return false;
+        const ToolDef *named = d_.toolOfWord(g.toolchain);
+        return named && (named->takes("C") || named->takes("C++"));
     }
     // **The compiler the user selects wins** (1.21, the user's decision of 2026-12-23: "When I selected cpp11 as
     // compiler ... IT fails to run cpp11, instead telling me the first file I encountering is .c and c90 would be
@@ -374,6 +384,7 @@ private:
     Words includeFlags(const ToolDef &tool);
 
     const ToolDef *choose(Source &s);
+    const ToolDef *chooseFor(Source &s);
     static std::string bridgeFile(const std::string &file, size_t number) {
         return combine(parent(file), stem(file) + ".bridge" + std::to_string(number) + extension(file));
     }
@@ -575,7 +586,20 @@ Words Planner::includeFlags(const ToolDef &tool) {
 // language's on the target. A named compiler that does not take the language is refused, except one that takes
 // several languages (cl): a file of another language then goes to its own compiler. And (1.21) a compiler of C alone
 // named in a project that has a C++ file: the project is bound to its C++ compiler, and a note says so.
+// a group that names another compiler of C or C++ than its files get says so once, in a note (1.24)
 const ToolDef *Planner::choose(Source &s) {
+    const ToolDef *chosen = chooseFor(s);
+    const Group *g = p_.group(s.file.group);
+    if (chosen && g && !g->toolchain.empty() && !same(g->toolchain, "auto") && groupGivesWay(*g) && d_.toolOfWord(g->toolchain) != chosen) {
+        const std::string choice = !p_.toolchain.empty() && !same(p_.toolchain, "auto") ? "the project names " + p_.toolchain
+                                 : !cx_.settings.compiler.empty() && !same(cx_.settings.compiler, "auto") ? "the settings name " + cx_.settings.compiler
+                                 : "the project's compiler is Automatic";
+        note("the group " + g->name + " names " + g->toolchain + ", but a project has one compiler (" + choice + "): its files are compiled by " + chosen->name);
+    }
+    return chosen;
+}
+
+const ToolDef *Planner::chooseFor(Source &s) {
     const LanguageDef &lang = *s.language;
     std::string from;
     bool settingsWord = false;

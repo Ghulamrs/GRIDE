@@ -33,10 +33,24 @@ std::string narrow(const std::wstring &w) {
     return s;
 }
 
-void out(const std::string &line) {
-    fwrite(line.data(), 1, line.size(), stdout);
-    fputc('\n', stdout);
+// Text for the console in its own letters, whatever its code page - the log's "c90 \u2192 masm" (compile 1.24), a
+// file's Urdu name; into a file or a pipe as UTF-8, as the kept log is written
+void put(const std::string &text) {
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD mode = 0;
+    if (h != INVALID_HANDLE_VALUE && h != 0 && GetConsoleMode(h, &mode)) {
+        fflush(stdout);
+        const std::wstring w = wide(text);
+        DWORD written = 0;
+        WriteConsoleW(h, w.data(), static_cast<DWORD>(w.size()), &written, 0);
+        return;
+    }
+    fwrite(text.data(), 1, text.size(), stdout);
 }
+
+void out(const std::string &line) { put(line + "\n"); }
+
+bool commandLines = false;      // -commands: each step's command line under its line on the screen (compile 1.24)
 
 std::string fullPath(const std::string &path) {
     wchar_t buffer[4096];
@@ -144,11 +158,12 @@ int one(Workspace &workspace, const Request &request, const std::string &outlook
     BuildLog log(workspace, request, plan, outlook, now());
     if (mode != "-build") {
         std::string text = mode == "-dry" ? log.dryRun() : log.planned();
-        fwrite(text.data(), 1, text.size(), stdout);
+        put(text);
         return plan.runnable() ? 0 : 1;
     }
 
     for (size_t i = 0; i < plan.cleans.size(); ++i) emptyFolder(plan.cleans[i]);
+    log.showCommands(commandLines);
     std::vector<std::string> lines = log.begin();
     for (size_t i = 0; i < lines.size(); ++i) out(lines[i]);
     bool failed = !plan.runnable();
@@ -287,6 +302,7 @@ int usage() {
     out("             [-steps | -files | -build | -dry | -patterns]");
     out("  gride-plan <project.pro> -references | <workspace.grws>  [-config ..] [-target ..] [-rebuild | -clean]");
     out("             [-tools ..] [-settings .. | -no-settings] [-order | -steps | -build | -dry]");
+    out("  -build takes -commands: each step's command line under its line, as the kept log has it");
     out("  gride-plan -compat [-tools <folder>]");
     out("");
     out("  (nothing)  the build log as it is planned before anything runs");
@@ -358,6 +374,7 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == "-outlook" && more) outlook = args[++i];
         else if (a == "-native") request.native = true;
         else if (a == "-references") references = true;
+        else if (a == "-commands") commandLines = true;
         else if (a == "-edits" && more) {
             const std::string file = fullPath(args[++i]);
             if (!systemFileSystem().read(file, request.edits)) { out("gride-plan: cannot read " + file); return 2; }
