@@ -17,7 +17,11 @@ void GnuSpelling::op(const Op &x) {
         o_ += x.text;
         o_ += ')';
         return;
-    case Op::Rip: o_ += x.text; o_ += "(%rip)"; return;
+    case Op::Rip:
+        o_ += x.text;
+        if (x.hasDisp && x.disp != 0) { if (x.disp > 0) o_ += '+'; appendNum(o_, x.disp); }
+        o_ += "(%rip)";
+        return;
     case Op::Ind: o_ += '*'; o_ += x.text; return;
     case Op::Lbl: o_ += x.text; return;
     }

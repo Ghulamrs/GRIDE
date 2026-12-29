@@ -223,6 +223,24 @@ struct Packet {
     unsigned long at;
     Encoded e;
     bool named;         /* the source named its unit: not moved */
+    bool caret;         /* ||^: masked by the packet's SPMASK, which takes the unit it ends up on */
+    unsigned spmask;    /* SPMASK, SPMASKR: the units written as its operands, a bit each, L1 L2 S1 S2 D1 D2 M1 M2 */
+    int section;
+    int line;
+};
+
+/* the software pipelined loop the source is in, as the execute packets close (SPRUFE8 chapter 7): from the packet
+   after an SPLOOP, SPLOOPD or SPLOOPW to the one holding its SPKERNEL(R) */
+struct LoopBody {
+    bool open;
+    int kind;               /* 0 SPLOOP, 1 SPLOOPD, 2 SPLOOPW */
+    int ii;
+    bool conditional;
+    int cycle;              /* the body's cycles so far, every packet one or its multi-cycle NOP's count */
+    std::vector<unsigned> slots;    /* the units each of the ii cycles of the buffer holds, unit_bit's way */
+    bool lastMulti;         /* the packet before this one held a multi-cycle NOP */
+    bool reloadPending;     /* a conditional SPLOOP(D)'s kernel has ended: an SPMASKR may start the reload */
+    bool reloadSeen;        /* an SPMASKR or SPKERNELR has: none may follow before the next SPLOOP */
 };
 
 
@@ -243,6 +261,9 @@ private:
     unsigned units;     /* the units the open packet has taken, a bit per unit and side */
     std::map<std::string, std::vector<Token> > aliases;     /* .asg: a name for a piece of text */
     std::vector<Packet> packet;     /* the instructions of the open packet, for moving one to another unit */
+    LoopBody loop;
+
+    void close_packet(Unit &u);
 
     bool directive(Unit &u, const std::vector<Token> &t, size_t i);
     void instruction(Unit &u, const std::vector<Token> &t, size_t i);

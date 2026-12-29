@@ -8,6 +8,12 @@
 #include "Preprocessor.h"
 #include "Source.h"
 #include "Type.h"
+#include "optimizer/Interp.h"
+#include "optimizer/Pipeline.h"
+#include "optimizer/Build.h"
+#include "optimizer/Target.h"
+#include "optimizer/lower/Lowering.h"
+#include "optimizer/c6x/C6xSched.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -22,6 +28,7 @@
 #include <cctype>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -253,7 +260,43 @@ void Driver::standardIncludeDirectory(const std::string &argv0) {
 // 1.33 (2026-12-23, with cpp11 2.13): the C6747 scheduler c90 shares reads the stretch between two labels for its free
 // registers once for the runs in it, not once for each: a switch of 16,384 labels written in C took 209 seconds at
 // -O2, now 5. Its cases and kernels.c are compiled to the code 1.32 wrote.
-const char *cc1Version() { return "1.33"; }
+// 1.34 (2026-12-24, Setup 1.10.48's speed round, toward cl on Windows): x86-64 only - the C6747's code is the code 1.33
+// wrote. A small leaf is walked in place of its call at -O1 as well as at -O2, as cl's /O1 does. Its locals whose
+// address is never formed are kept in the registers the caller's own locals leave over (pushed by the caller's
+// prologue with the others; the leaf's parameters are put there from the arguments), and a parameter the call gives a
+// constant that the leaf never writes is that constant; a leaf whose body is one `return e;` is e, with no jump and
+// no label after it. `c ? a : b` choosing between two leaves - constants or locals in registers, the comparison one of
+// two such - is a cmov at -O1 and -O2, an arm being such a choice itself allowed (a clamp): nothing is guessed, where
+// a min or a max of numbers in no order had the processor guess wrong half the time. At -O1 a function and a loop's
+// first instruction start on a sixteen-byte line, as at -O2: where code shrank before it, a quicksort's loops came to
+// share one 32-byte block and ran at half speed. kernels.c's small_calls at -O1 went from 6.2 times cl /O1's time to
+// 1.4. cases\fast34a.c, at all three levels on both targets. Then the loops taken four elements a turn and the short
+// loops written out turn by turn at -O1 as well (they were -O2 only), as cl's /O1 takes a saxpy four floats a turn:
+// on x86-64, -O1 and -O2 now write the same code. kernels.c at -O1 beside cl /O1: saxpy 3.2 to 0.9, matmul 2.5 to
+// 0.6, dot16 1.7 to 0.4, small_calls 1.4 to 0.6, absdiff 0.8 to 0.2. cases\fast31x*.c, run at -O1 already, now test
+// these loops there.
+// 1.35 (2026-12-24, toward cl on Windows, with masm 1.3): x86-64 only. A loop taken four lanes a turn whose lanes
+// take an abs, a minimum or a maximum (`a < b ? a : b`, a clamp between two constants) is written twice on Windows -
+// with SSSE3's PABSD and SSE4.1's PMINSD and PMAXSD, and with SSE2 alone - and CPUID, asked the first time such a
+// loop is reached and its answer kept in the file, chooses which runs: every x86-64 processor runs the second. The
+// answer is the file's own and not a run-time library's, as c90's driver links with the VC++ libraries.
+// cases\fast35a.c, at all three levels.
+// 1.36 (2026-12-28, Setup 1.10.49): the optimizer group (--ir: the IR built at -O1 and -O2, its passes, and the
+// generator lowering it) is the rule on the C6747 and no longer asked for there (the user's choice for this Setup: its
+// programs are the faster ones, and every case is held to the walker's output by run-c90.ps1's ir49 round). On x86-64 the walker stays the rule and --ir asks for the IR as before. --no-ir, or
+// C90_IR=0 in the environment, gives the walker on any target; --ir or C90_IR=1 the IR on any; the command line is
+// heard after the environment. The loop buffer (SPLOOP) stays behind C90_C6XSPLOOP=1, and C90_C6XSPLOOP=0 now means
+// off, where any value turned it on. Windows' code is the code 1.35 wrote.
+// 1.37 (2026-12-28, Setup 1.10.50): on the C6747 the loop buffer (SPLOOP) is the rule - a wide loop of an interval
+// the buffer holds runs from it with no branch (the user's decision, after c90's whole gate passed with
+// C90_C6XSPLOOP=1: its own suite to the end, the examples, the random check, and asm6x's, vm6747's and sim6747's
+// loop-buffer suites). --no-sploop, or C90_C6XSPLOOP=0 in the environment, keeps every loop out of it as 1.36 did;
+// --sploop or C90_C6XSPLOOP=1 lets them in; the command line is heard after the environment. And the compiler's own
+// time on a C6747 file's loops, liveness and branch slots (optimizer\c6x, backend\Tms6747.cpp: the work of the
+// other copy's commit 35320fb): the code written is byte for byte what it was, and the C tests for the C6747 at -O2
+// compile in under a third of 1.36's time with --no-sploop and in about half of it as the rule now is - a loop tried
+// for the buffer is scheduled at each interval and each width. Windows' code is the code 1.35 wrote.
+const char *cc1Version() { return "1.37"; }
 
 // The line printed before each compile and by --version. `-nologo` omits it.
 const char *Driver::bannerLine() { return "©2026 G. R. Akhtar - ISO C 90"; }
@@ -302,7 +345,16 @@ void Driver::usage(char *file) {
         "         with -masm=gnu through clang, in the MASM spelling as the .FILE and\n"
         "         .LINE directives GRIDE's masm reads (C90_AS, or the one beside\n"
         "         this program; ml64 has no such words)\n"
-        "       -time reports how long each phase took\n", program::kName, cc1Version(), file);
+        "       -time reports how long each phase took\n"
+        "       --ir compiles through the optimizer's IR at -O1 and -O2, which\n"
+        "         is the default for tms6747; --no-ir has the older generator\n"
+        "         write every function, the default for the other targets.\n"
+        "         C90_IR=1 or C90_IR=0 in the environment says the same, and\n"
+        "         the command line is heard after it\n"
+        "       --no-sploop keeps tms6747's loops out of the C674x's loop\n"
+        "         buffer (SPLOOP), where they run by default at -O2; --sploop\n"
+        "         lets them in. C90_C6XSPLOOP=0 or =1 in the environment says\n"
+        "         the same, and the command line is heard after it\n", program::kName, cc1Version(), file);
 }
 
 static std::string workingDirectory() {
@@ -942,6 +994,13 @@ bool Driver::parseArguments(int argc, char **argv) {
     std::vector<std::string> inputs;
     std::string output;
 
+    // C90_IR=1: the IR at -O1/-O2 as with --ir, so that a whole suite (the random check, the examples) runs through it
+    // C90_IR=0: the walker, as with --no-ir. Unsaid, the target decides once the options are read.
+    if (const char *ir = std::getenv("C90_IR")) {
+        if (std::strcmp(ir, "1") == 0) { ir_ = true; irSaid_ = true; }
+        else if (std::strcmp(ir, "0") == 0) { ir_ = false; irSaid_ = true; }
+    }
+
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "-o") == 0) {
             if (++i == argc) {
@@ -1058,6 +1117,35 @@ bool Driver::parseArguments(int argc, char **argv) {
             debug_ = true;
         } else if (std::strcmp(argv[i], "-nologo") == 0) {
             quiet_ = true;
+        // **The optimizer group's hidden options** (Setup 1.10.49, its design's section 2: the IR is dark until it is no
+        // slower than the walker on every kernel). --ir builds each function's IR at -O1 and -O2, verifies it and runs
+        // the level's passes; until a generator lowers it the walker still writes the code. --dump-ir=<pass>, build or
+        // all prints the IR after it on stderr; --opt-time each pass's time; --ir-verify the verifier after every pass.
+        } else if (std::strcmp(argv[i], "--ir") == 0) {
+            ir_ = true;
+            irSaid_ = true;
+        } else if (std::strcmp(argv[i], "--no-ir") == 0) {
+            // the walker writes every function, as before 1.36 on the C6747
+            ir_ = false;
+            irSaid_ = true;
+        } else if (std::strcmp(argv[i], "--sploop") == 0) {
+            // 1.37: the C674x's loop buffer for tms6747's loops, the rule there; said after C90_C6XSPLOOP=0 it wins
+            c6xLoopBuffer(true);
+        } else if (std::strcmp(argv[i], "--no-sploop") == 0) {
+            // no loop runs in the loop buffer, as before 1.37 (C90_C6XSPLOOP=0 says the same)
+            c6xLoopBuffer(false);
+        } else if (std::strncmp(argv[i], "--dump-ir=", 10) == 0) {
+            dumpIr_ = argv[i] + 10;
+        } else if (std::strcmp(argv[i], "--opt-time") == 0) {
+            optTime_ = true;
+        } else if (std::strcmp(argv[i], "--ir-verify") == 0) {
+            irVerify_ = true;
+        } else if (std::strcmp(argv[i], "--ir-ra") == 0) {
+            // a test of the optimizer group alone: out of SSA and the allocation checked even without --ir-verify
+            ir_ = irRa_ = irSaid_ = true;
+        } else if (std::strcmp(argv[i], "--ir-exec") == 0) {
+            // a test of the optimizer group alone: the program run from its IR here, after the passes (Interp.h)
+            ir_ = irExec_ = irSaid_ = true;
         } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
             std::fprintf(stderr, "%s: unknown option %s\n", argv[0], argv[i]);
             return false;
@@ -1066,6 +1154,9 @@ bool Driver::parseArguments(int argc, char **argv) {
             return false;
         }
     }
+
+    // 1.36: the IR is the rule on the C6747 at -O1 and -O2; elsewhere the walker, until --ir or C90_IR=1 asks
+    if (!irSaid_) ir_ = targetIsTi();
 
     const std::size_t givenDirectories = searchPath_.size();
     standardIncludeDirectory(argv[0]);
@@ -1272,9 +1363,45 @@ bool Driver::compile(const Job &job) {
     auto t3 = Clock::now();
 
     bool ok = true;
+    // the IR (--ir, -O1 and -O2): built, verified and optimized, then out of SSA and allocated with the generator's
+    // description, and handed to the generator (optimizer/lower/Lowering.h). A generator that does not lower it - and
+    // every function the IR declined - is written by the walker as before. -O0 never uses it.
+    std::unique_ptr<ir::LoweredUnit> lowered;
+    if (ir_ && optimize_ > 0) {
+        std::unique_ptr<ir::TargetInfo> ti = backend_->irTarget(ir::layoutFor(target));
+        if (!ti) ti = ir::defaultTargetInfo(backend_->name(), ir::layoutFor(target));
+        ir::OptimizerOptions oo;
+        oo.target = ti.get();
+        oo.level = optimize_;
+        oo.debug = debug_;
+        oo.verifyEach = irVerify_;
+        oo.dumpAfter = dumpIr_;
+        oo.time = optTime_;
+        std::ostringstream diag;
+        std::unique_ptr<ir::Module> m = ir::optimizeUnit(program, target, backend_->name(), oo, diag);
+        const std::string said = diag.str();
+        if (!said.empty()) std::fprintf(stderr, "%s", said.c_str());
+        if (!m) return false;
+        if (irExec_) {
+            std::string why;
+            const int code = ir::interpret(*m, program, target, &why);
+            if (!why.empty()) {
+                std::fprintf(stderr, "%s: --ir-exec: %s\n", program_.c_str(), why.c_str());
+                std::exit(125);
+            }
+            std::exit(code);
+        }
+        std::ostringstream ldiag;
+        const auto l0 = Clock::now();
+        lowered = ir::lowerUnit(std::move(m), std::move(ti), irVerify_ || irRa_, ldiag, dumpIr_ == "ra", optimize_);
+        if (!ldiag.str().empty()) std::fprintf(stderr, "%s", ldiag.str().c_str());
+        if (!lowered) return false;
+        if (optTime_) std::fprintf(stderr, "c90 --opt-time: out of SSA and allocation %.3f ms\n", ms(l0, Clock::now()));
+    }
     if (job.output.empty()) {
         std::unique_ptr<CodeGen> gen = backend_->codegen(std::cout);
         gen->setOptimize(optimize_);
+        gen->setIr(lowered.get());
         if (debug_) gen->setLineSource(&src, workingDirectory());
         gen->run(program);
     } else {
@@ -1286,6 +1413,7 @@ bool Driver::compile(const Job &job) {
         }
         std::unique_ptr<CodeGen> gen = backend_->codegen(file);
         gen->setOptimize(optimize_);
+        gen->setIr(lowered.get());
         if (debug_) gen->setLineSource(&src, workingDirectory());
         gen->run(program);
     }

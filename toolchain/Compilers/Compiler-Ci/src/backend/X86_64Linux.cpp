@@ -325,10 +325,12 @@ X86_64Linux::Leaf X86_64Linux::leafOf(const Expr &e) const {
     }
     const Var *v = dynamic_cast<const Var *>(x);
     if (v == nullptr) return l;
-    if (v->isLocal() && !inPlace_ && !constOf_.empty()) {
-        // the counter of a loop written out turn by turn (loopInFull): the turn's number
-        const std::map<int, long long>::const_iterator k = constOf_.find(v->offset());
-        if (k != constOf_.end()) {
+    // the counter of a loop written out turn by turn (loopInFull): the turn's number; or a parameter of a leaf walked
+    // in place that its call gives a constant and that it never writes (1.34)
+    const std::map<int, long long> &consts = inPlace_ ? inlineConstOf_ : constOf_;
+    if (v->isLocal() && !consts.empty()) {
+        const std::map<int, long long>::const_iterator k = consts.find(v->offset());
+        if (k != consts.end()) {
             const long long now = k->second;
             if (to != nullptr && (to->size(target_) < 4 || (now < 0 && !to->isPointer() && !to->isSigned(target_)))) return l;
             l.isImm = true;
@@ -365,6 +367,123 @@ X86_64Linux::Leaf X86_64Linux::leafOf(const Expr &e) const {
 Op X86_64Linux::leafOp(const Leaf &l, int width) const {
     if (l.isImm) return imm(l.imm);
     return reg(narrower(l.reg, width));
+}
+
+// ---- `c ? a : b` without a branch (1.34) --------------------------------------
+// **A choice between two leaves is a cmov**, as cl and gcc write it: `a < b ? a : b` with a and b in registers or
+// constants, and the comparison one of two such leaves, is the one arm in rax, the other moved over it where the
+// comparison says - no branch for the processor to guess wrong, which a min or a max of numbers that follow no
+// pattern has it do half the time (small_calls, 6 times cl's at -O1 in 1.33). An arm may itself be such a choice
+// (`v < lo ? lo : v > hi ? hi : v`), worked out first into rax; the other arm is then a leaf. Nothing that reads
+// memory or calls is worked out here: an arm not taken is never evaluated, so it must be one that costs nothing
+// and cannot fault. Whole numbers and pointers only, each arm of the choice's own type, at -O1 and -O2.
+
+// An arm a cmov can take: a constant or a register holding all eight bytes of a value of type t.
+bool X86_64Linux::cmovArm(const Expr &e, const Type *t) const {
+    const Type *a = e.type();
+    if (a == nullptr || a->isFloating() || a->size(target_) != t->size(target_) || a->isPointer() != t->isPointer() ||
+        (!a->isPointer() && a->isSigned(target_) != t->isSigned(target_)))
+        return false;
+    const Leaf l = leafOf(e);
+    return l.isImm || (l.reg != nullptr && l.full);
+}
+
+bool X86_64Linux::cmovable(const Conditional &q, int depth) const {
+    if (!optimizing() || depth > 3) return false;
+    const Type *t = q.type();
+    if (t == nullptr || !(t->isInteger() || t->isPointer())) return false;
+    const int size = t->size(target_);
+    if (size != 1 && size != 2 && size != 4 && size != 8) return false;
+    const Binary *c = dynamic_cast<const Binary *>(&q.cond());
+    if (c == nullptr) return false;
+    switch (c->op()) {
+    case BinOp::Eq: case BinOp::Ne: case BinOp::Lt: case BinOp::Le: case BinOp::Gt: case BinOp::Ge: break;
+    default: return false;
+    }
+    const Type *ct = c->lhs().type(), *rt = c->rhs().type();
+    if (ct == nullptr || rt == nullptr || ct->isFloating() || rt->isFloating() || !(ct->isInteger() || ct->isPointer()) ||
+        ct->size(target_) != rt->size(target_))
+        return false;
+    const int width = ct->size(target_) == 8 ? 8 : 4;
+    if (ct->size(target_) != width) return false;
+    const Leaf l = leafOf(c->lhs()), r = leafOf(c->rhs());
+    if (!l.ok(width) || !r.ok(width) || (l.isImm && r.isImm)) return false;
+    const bool yes = cmovArm(q.thenArm(), t), no = cmovArm(q.elseArm(), t);
+    if (yes && no) return true;
+    // one arm a choice of its own, the other a leaf
+    const Conditional *inner = dynamic_cast<const Conditional *>(yes ? &q.elseArm() : &q.thenArm());
+    if ((!yes && !no) || inner == nullptr || inner->type() == nullptr || inner->type()->size(target_) != size ||
+        inner->type()->isPointer() != t->isPointer() || (!t->isPointer() && inner->type()->isSigned(target_) != t->isSigned(target_)))
+        return false;
+    return cmovable(*inner, depth + 1);
+}
+
+// The choice into rax, extended to 64 bits as its type says (each arm is held so already).
+void X86_64Linux::emitCmov(const Conditional &q) {
+    const Type *t = q.type();
+    const Binary &c = dynamic_cast<const Binary &>(q.cond());
+    // the arm left in rax first: a leaf, or the inner choice; the other is moved over it where the condition holds
+    bool swap = !cmovArm(q.thenArm(), t);
+    const Expr &over = swap ? q.elseArm() : q.thenArm();
+    const Expr &under = swap ? q.thenArm() : q.elseArm();
+    if (const Conditional *inner = dynamic_cast<const Conditional *>(&under)) {
+        if (!cmovArm(under, t)) emitCmov(*inner);
+        else {
+            const Leaf u = leafOf(under);
+            if (u.isImm) a_->ins("mov", imm(u.imm), reg("%rax")); else a_->ins("mov", reg(u.reg), reg("%rax"));
+        }
+    } else {
+        const Leaf u = leafOf(under);
+        if (u.isImm) a_->ins("mov", imm(u.imm), reg("%rax")); else a_->ins("mov", reg(u.reg), reg("%rax"));
+    }
+    const Leaf o = leafOf(over);
+    const char *from = o.reg;
+    if (o.isImm) { a_->ins("mov", imm(o.imm), reg("%r11")); from = "%r11"; }
+    // the comparison, a register on its left: `k < x` is `x > k`
+    const Type *ct = c.lhs().type();
+    const int width = ct->size(target_) == 8 ? 8 : 4;
+    const bool sign = !ct->isPointer() && ct->isSigned(target_);
+    Leaf l = leafOf(c.lhs()), r = leafOf(c.rhs());
+    BinOp op = c.op();
+    if (l.isImm) {
+        std::swap(l, r);
+        switch (op) {
+        case BinOp::Lt: op = BinOp::Gt; break;
+        case BinOp::Le: op = BinOp::Ge; break;
+        case BinOp::Gt: op = BinOp::Lt; break;
+        case BinOp::Ge: op = BinOp::Le; break;
+        default: break;
+        }
+    }
+    a_->ins("cmp", leafOp(r, width), leafOp(l, width));
+    // where the then-arm is the one in rax, it is kept where the condition holds: the else-arm moves over it
+    // where the condition fails
+    if (swap) {
+        switch (op) {
+        case BinOp::Eq: op = BinOp::Ne; break;
+        case BinOp::Ne: op = BinOp::Eq; break;
+        case BinOp::Lt: op = BinOp::Ge; break;
+        case BinOp::Le: op = BinOp::Gt; break;
+        case BinOp::Gt: op = BinOp::Le; break;
+        case BinOp::Ge: op = BinOp::Lt; break;
+        default: break;
+        }
+    }
+    const char *m = nullptr;
+    switch (op) {
+    case BinOp::Eq: m = "cmove"; break;
+    case BinOp::Ne: m = "cmovne"; break;
+    case BinOp::Lt: m = sign ? "cmovl" : "cmovb"; break;
+    case BinOp::Le: m = sign ? "cmovle" : "cmovbe"; break;
+    case BinOp::Gt: m = sign ? "cmovg" : "cmova"; break;
+    default:        m = sign ? "cmovge" : "cmovae"; break;
+    }
+    a_->ins(m, reg(from), reg("%rax"));
+}
+
+void X86_64Linux::visit(const Conditional &n) {
+    if (cmovable(n, 0)) { emitCmov(n); return; }
+    Walker::visit(n);
 }
 
 // **An lvalue as an operand**: `*(p + i * 4)`, `p->m`, `a[i].m` are base, index, scale and displacement where the
@@ -629,7 +748,7 @@ void X86_64Linux::visit(const Num &n) {
 }
 
 void X86_64Linux::visit(const Var &n) {
-    if (!constOf_.empty()) {
+    if (!constOf_.empty() || !inlineConstOf_.empty()) {
         const Leaf k = leafOf(n);
         if (k.isImm) { a_->ins("mov", imm(k.imm), reg("%rax")); return; }
     }
@@ -661,7 +780,14 @@ std::string X86_64Linux::pooledScalar(const Type *t, long double v) {
 
 // Each at a multiple of its own size, the 16-byte ones first; the text section is the one open after it, as it was.
 void X86_64Linux::emitPool() {
-    if (poolOrder_.empty()) return;
+    if (poolOrder_.empty() && !sse41Flag_) return;
+    if (sse41Flag_) {
+        a_->dataSection();
+        a_->align(4);
+        a_->defLabel(".L.sse41");
+        a_->dataInt(4, 0);
+        sse41Flag_ = false;
+    }
     a_->rodataSection();
     for (int size = 16; size >= 4; size /= 2) {
         bool aligned = false;
@@ -807,9 +933,34 @@ Op X86_64Linux::floatOperand(FSrc &s) {
 
 // ---- locals in registers (1.30) ---------------------------------------------
 const char *X86_64Linux::regFor(const Var &v) const {
-    if (regOf_.empty() || inPlace_ || !v.isLocal()) return nullptr;
-    const std::map<int, const char *>::const_iterator it = regOf_.find(v.offset());
-    return it == regOf_.end() ? nullptr : it->second;
+    if (!v.isLocal()) return nullptr;
+    // inside a leaf walked in place its own locals are named, by its own frame's offsets (1.34)
+    const std::map<int, const char *> &of = inPlace_ ? inlineRegOf_ : regOf_;
+    if (of.empty()) return nullptr;
+    const std::map<int, const char *>::const_iterator it = of.find(v.offset());
+    return it == of.end() ? nullptr : it->second;
+}
+
+// A leaf's locals a register can hold where it is walked in place, the most used first: whole numbers and pointers
+// whose address is never formed, by the same scan and on the same terms as a function's own (planRegisters). None
+// where the leaf touches volatile storage or holds an asm line, as none of a function's own are then.
+const std::vector<int> &X86_64Linux::leafSlots(const Function &fn) const {
+    const auto known = leafSlots_.find(&fn);
+    if (known != leafSlots_.end()) return known->second;
+    std::vector<int> &slots = leafSlots_[&fn];
+    if (fn.touchesVolatile() || fn.isVariadic() || fn.hasAsm() || fn.regSaveSlot() != 0) return slots;
+    LocalScan scan(target_);
+    scan.scan(fn);
+    if (scan.returnsTwice) return slots;
+    std::vector<std::pair<long, int> > order;      // (-weight, offset)
+    for (std::map<int, LocalUse>::const_iterator it = scan.slots.begin(); it != scan.slots.end(); ++it) {
+        const LocalUse &u = it->second;
+        if (u.addressed || u.floating || (u.size != 1 && u.size != 2 && u.size != 4 && u.size != 8)) continue;
+        order.push_back(std::make_pair(-u.weight, it->first));
+    }
+    std::sort(order.begin(), order.end());
+    for (const std::pair<long, int> &o : order) slots.push_back(o.second);
+    return slots;
 }
 
 const char *X86_64Linux::xmmFor(const Var &v) const {
@@ -834,6 +985,8 @@ void X86_64Linux::planRegisters(const Function &fn) {
     saved_.clear();
     xmmOf_.clear();
     savedXmm_.clear();
+    inlinePool_.clear();
+    inlineRegOf_.clear();
     fnVolatile_ = fn.touchesVolatile();
     uses_.clear();
     planned_ = false;
@@ -872,7 +1025,14 @@ void X86_64Linux::planRegisters(const Function &fn) {
         else                     regOf_[order[k].second] = pool[k];
         saved_.push_back(pool[k]);
     }
-    if (take % 2 != 0) saved_.push_back(pool[take]);
+    // the leaves walked in place have what is left (1.34), the count pushed still even
+    std::size_t total = std::min(take + inlineNeed_, poolSize);
+    if (total == poolSize && poolSize % 2 != 0) total--;
+    for (std::size_t k = take; k < total; k++) {
+        inlinePool_.push_back(pool[k]);
+        saved_.push_back(pool[k]);
+    }
+    if (total % 2 != 0) saved_.push_back(pool[total]);
 
     // `float` and `double` locals, the most used first, in the XMM registers nothing else here writes
     if (lineSource() != nullptr || (!ms && callsOut(fn))) return;
@@ -1899,10 +2059,39 @@ bool X86_64Linux::inlinable(const Function &fn) const {
     return ok;
 }
 
-// The call walked in place: -O2, no -g (an inlined line would be another function's), not inside a body already
-// walked in place, and every argument of its parameter's kind and width.
+// What a leaf's locals are where this call walks it in place (1.34): a parameter the call gives a constant, a whole
+// number of four or eight bytes that the leaf never writes, is that constant (consts, by frame offset) - as the
+// accumulator would hold it, so a negative one only for a signed parameter; the rest of leafSlots want registers
+// (slots), the most used first.
+void X86_64Linux::inlinePlan(const Call &n, const Function &fn, std::map<int, long long> &consts, std::vector<int> &slots) const {
+    consts.clear();
+    slots.clear();
+    for (int o : leafSlots(fn)) {
+        bool constant = false;
+        for (std::size_t i = 0; i < fn.params().size() && i < n.args().size(); i++) {
+            if (fn.params()[i].offset != o) continue;
+            const Type *t = fn.params()[i].type;
+            const Leaf k = leafOf(*n.args()[i]);
+            if (!k.isImm || t == nullptr || !t->isInteger() || t->isPointer() || (t->size(target_) != 4 && t->size(target_) != 8) ||
+                (k.imm < 0 && !t->isSigned(target_)))
+                break;
+            InlineScan s;
+            s.watch = o;
+            s.scan(fn.body());
+            if (s.written) break;
+            consts[o] = k.imm;
+            constant = true;
+            break;
+        }
+        if (!constant) slots.push_back(o);
+    }
+}
+
+// The call walked in place: -O1 or -O2 (-O2 only before 1.34; cl's /O1 walks such leaves in place too), no -g (an
+// inlined line would be another function's), not inside a body already walked in place, and every argument of its
+// parameter's kind and width.
 const Function *X86_64Linux::inlineTarget(const Call &n) const {
-    if (optLevel_ < 2 || inPlace_ || lineSource() != nullptr || n.callee() != nullptr || n.isAlloca() ||
+    if (optLevel_ < 1 || inPlace_ || lineSource() != nullptr || n.callee() != nullptr || n.isAlloca() ||
         n.isVariadic())
         return nullptr;
     const auto it = bodies_.find(n.name());
@@ -1918,17 +2107,51 @@ const Function *X86_64Linux::inlineTarget(const Call &n) const {
     return &fn;
 }
 
+static const Return *soleReturn(const Function &fn);
+
 void X86_64Linux::walkInPlace(const Call &n, const Function &fn) {
     const int base = inlineAt_;
-    for (const ExprPtr &arg : n.args()) {
+    // the leaf's locals the caller's spare registers hold (planRegisters), the most used first (1.34)
+    // and those of its parameters given a constant, which are that constant and are not worked out at all
+    std::map<int, const char *> regs;
+    std::map<int, long long> consts;
+    std::vector<int> slots;
+    inlinePlan(n, fn, consts, slots);
+    for (std::size_t k = 0; k < slots.size() && k < inlinePool_.size(); k++) regs[slots[k]] = inlinePool_[k];
+    // An argument goes straight into its parameter's register where no argument after it holds a call: a leaf walked
+    // in place there would have the same registers. The others are pushed and put in their places after the last.
+    const std::size_t count = n.args().size();
+    std::vector<bool> callAfter(count, false);
+    for (std::size_t i = count; i-- > 1; ) {
+        InlineScan s;
+        s.scan(*n.args()[i]);
+        callAfter[i - 1] = callAfter[i] || !s.calls.empty();
+    }
+    std::vector<bool> direct(count, false);
+    for (std::size_t i = 0; i < count; i++) {
+        const ExprPtr &arg = n.args()[i];
+        if (consts.count(fn.params()[i].offset) != 0) { direct[i] = true; continue; }
         arg->accept(*this);
+        const Type *t = fn.params()[i].type;
+        const std::map<int, const char *>::const_iterator r = regs.find(fn.params()[i].offset);
+        if (r != regs.end() && !callAfter[i] && !t->isFloating()) {
+            canonicalise(t);
+            a_->ins("mov", reg("%rax"), reg(r->second));
+            direct[i] = true;
+            continue;
+        }
         if (arg->type()->isFloating()) pushF(); else push();
     }
-    for (std::size_t i = n.args().size(); i-- > 0; ) {
+    for (std::size_t i = count; i-- > 0; ) {
+        if (direct[i]) continue;
         const Type *t = fn.params()[i].type;
         if (t->isFloating()) popF("%xmm0"); else pop("%rax");
-        storeAt(t, base + fn.params()[i].offset);
+        const std::map<int, const char *>::const_iterator r = regs.find(fn.params()[i].offset);
+        if (r != regs.end() && !t->isFloating()) { canonicalise(t); a_->ins("mov", reg("%rax"), reg(r->second)); }
+        else storeAt(t, base + fn.params()[i].offset);
     }
+    inlineRegOf_ = regs;
+    inlineConstOf_ = consts;
     const std::string savedReturn = returnLabel_;
     const Return *savedFinal = finalReturn_;
     const Call *savedCall = finalCall_;
@@ -1941,12 +2164,20 @@ void X86_64Linux::walkInPlace(const Call &n, const Function &fn) {
     finalCall_ = nullptr;
     inPlace_ = true;
     inlineBase_ = base;
-    fn.body().accept(*this);
-    // Falling off the end returns what emit()'s does.
-    if (fn.returns()->isFloating())  a_->ins("pxor", reg("%xmm0"), reg("%xmm0"));
-    else if (!fn.returns()->isVoid()) a_->ins("mov", immText("0"), reg("%rax"));
-    a_->defLabel(returnLabel_);
+    if (const Return *only = soleReturn(fn)) {
+        // **A body of one `return e;` is e** (1.34): no jump to an end and no label there, which would cut the code
+        // round it in two for the optimizer - a value pushed before the call and popped after it stays in memory
+        only->value().accept(*this);
+    } else {
+        fn.body().accept(*this);
+        // Falling off the end returns what emit()'s does.
+        if (fn.returns()->isFloating())  a_->ins("pxor", reg("%xmm0"), reg("%xmm0"));
+        else if (!fn.returns()->isVoid()) a_->ins("mov", immText("0"), reg("%rax"));
+        a_->defLabel(returnLabel_);
+    }
     inPlace_ = false;
+    inlineRegOf_.clear();
+    inlineConstOf_.clear();
     inlineBase_ = 0;
     returnLabel_ = savedReturn;
     finalReturn_ = savedFinal;
@@ -2335,12 +2566,14 @@ void X86_64Linux::visit(const VaStart &n) {
 }
 
 void X86_64Linux::defineLabel(const std::string &l) { a_->defLabel(l); }
-// **A loop's first instruction at a multiple of 16, at -O2** (1.30). A short loop then sits in one 32-byte block of
-// code; without it a quicksort's two scanning loops ran at half speed, a compare and its jump lying across the end
-// of such a block (measured: 74 ms to 37 on the same instructions). Not at -O1, which keeps the code small, and not
-// under -g, so that -g changes no instruction.
+// **A loop's first instruction at a multiple of 16, at -O2 and -O1** (1.30; -O1 from 1.34). A short loop then sits in
+// one 32-byte block of code; without it a quicksort's two scanning loops ran at half speed, a compare and its jump
+// lying across the end of such a block (measured: 74 ms to 37 on the same instructions). 1.33 left it out at -O1 to
+// keep the code small, and the same quicksort ran at half speed again at -O1 (1.16 times cl /O1's time to 2.2) once
+// small_calls before it was written shorter in 1.34: its two scanning loops had come to share one 32-byte block - by
+// chance, as any change to the code before a loop can move it. Not under -g, so that -g changes no instruction.
 void X86_64Linux::alignLoop() {
-    if (optLevel_ >= 2 && optimizing() && lineSource() == nullptr) a_->alignCode(16);
+    if (optLevel_ >= 1 && optimizing() && lineSource() == nullptr) a_->alignCode(16);
 }
 void X86_64Linux::jump(const std::string &l) { a_->ins("jmp", lbl(l)); }
 void X86_64Linux::branchIfZero(const std::string &l) {
@@ -2432,6 +2665,8 @@ void X86_64Linux::finishChunk() {
 }
 
 void X86_64Linux::emit(const Function &fn) {
+    // 1.10.49: from the optimizer group's IR where it has the function and the lowering takes it (X86_64Lower.cpp)
+    if (ir_ != nullptr && emitFromIr(fn)) return;
     depth_ = 0;
     clean_ = 0;
     resetLabels();
@@ -2439,8 +2674,9 @@ void X86_64Linux::emit(const Function &fn) {
     returnLabel_ = ".L.return." + fn.name();
 
     // At -O2 a function starts on a sixteen-byte line, as cl's and gcc's do: where its loops and branches fall is
-    // then its own affair and not that of the functions written before it.
-    if (optLevel_ >= 2 && lineSource() == nullptr) {
+    // then its own affair and not that of the functions written before it. At -O1 too from 1.34, with its loops'
+    // first instructions (alignLoop): the padding between functions is never run.
+    if (optLevel_ >= 1 && lineSource() == nullptr) {
         a_->textSection();
         a_->alignCode(16);
     }
@@ -2476,8 +2712,15 @@ void X86_64Linux::emit(const Function &fn) {
         InlineScan s;
         s.scan(fn.body());
         int reserve = 0;
+        inlineNeed_ = 0;
         for (const Call *c : s.calls)
-            if (const Function *callee = inlineTarget(*c)) reserve = std::max(reserve, callee->frameSize());
+            if (const Function *callee = inlineTarget(*c)) {
+                reserve = std::max(reserve, callee->frameSize());
+                std::map<int, long long> consts;
+                std::vector<int> slots;
+                inlinePlan(*c, *callee, consts, slots);
+                inlineNeed_ = std::max(inlineNeed_, slots.size());
+            }
         if (reserve > 0) frame = inlineAt_ + alignTo(reserve, 16);
     }
     planRegisters(fn);
@@ -2797,7 +3040,7 @@ void X86_64Linux::run(const Program &program) {
     for (const Function &fn : program.functions) emit(fn);
     // the constants the functions named, in read-only data - written last and put before the first function, where
     // every assembler has them defined before they are used
-    if (!poolOrder_.empty()) {
+    if (!poolOrder_.empty() || sse41Flag_) {
         const std::size_t first = chunks_.size() - program.functions.size();
         emitPool();
         finishChunk();
@@ -2969,6 +3212,85 @@ bool X86_64Linux::vecInvariant(const Var &var, int d) {
 
 // e in every lane of xmm d, the registers above d free for working it out. False where e is not something the
 // lanes can hold exactly as the scalar code would; the first pass (emit off) asks only that and writes nothing.
+// A leaf's parameter is its argument, in the env of the call (VecEnv).
+const Expr *X86_64Linux::vecResolve(const Expr *e, const VecEnv *&env) const {
+    for (;;) {
+        const Var *var = dynamic_cast<const Var *>(e);
+        if (var == nullptr || env == nullptr || !var->isLocal()) return e;
+        const std::map<int, const Expr *>::const_iterator it = env->args.find(var->offset());
+        if (it == env->args.end()) return e;
+        e = it->second;
+        env = env->outer;
+    }
+}
+
+// Whether two expressions are one value in each lane: the same node, the same constant, the same variable.
+bool X86_64Linux::vecSame(const Expr &a, const VecEnv *ea, const Expr &b, const VecEnv *eb) const {
+    const Expr *p = vecResolve(&a, ea), *q = vecResolve(&b, eb);
+    if (p == q && ea == eb) return true;
+    const Num *m = dynamic_cast<const Num *>(p), *n = dynamic_cast<const Num *>(q);
+    if (m != nullptr && n != nullptr) return m->value() == n->value();
+    const Var *u = dynamic_cast<const Var *>(p), *w = dynamic_cast<const Var *>(q);
+    if (u == nullptr || w == nullptr || u->isLocal() != w->isLocal()) return false;
+    return u->isLocal() ? u->offset() == w->offset() && ea == eb : u->name() == w->name();
+}
+
+// **A minimum or a maximum of dwords** (1.35, with SSE4.1): `a < b ? a : b` is PMINSD, `a > b ? a : b` PMAXSD (and
+// with < and > the other way round, or <= and >=), each lane signed; and a clamp, `v < lo ? lo : v > hi ? hi : v`
+// (or the other way round) with constants lo <= hi, is the maximum of lo and the minimum of v and hi. -1 where
+// the choice is none of these, else whether it was taken four lanes a turn.
+int X86_64Linux::vecMinMax(const Conditional &q, int d, const VecEnv *env) {
+    const Binary *c = dynamic_cast<const Binary *>(&q.cond());
+    if (c == nullptr || d > 3) return -1;
+    const bool less = c->op() == BinOp::Lt || c->op() == BinOp::Le;
+    if (!less && c->op() != BinOp::Gt && c->op() != BinOp::Ge) return -1;
+    const Type *lt = c->lhs().type(), *rt = c->rhs().type();
+    for (const Type *t : { lt, rt, q.thenArm().type(), q.elseArm().type() })
+        if (t == nullptr || !t->isInteger() || t->size(target_) > 4 || (t->size(target_) == 4 && !t->isSigned(target_))) return -1;
+    const Vec &v = *vec_;
+    if (v.kind != 0) return -1;
+    const char *x = kVecReg[d], *x1 = kVecReg[d + 1];
+    // the comparison's two sides, the second as a constant where it is one
+    auto both = [&](const char *op) -> int {
+        std::string k16;
+        const VecEnv *ke = env;
+        const Expr *k = vecResolve(&c->rhs(), ke);
+        if (!vecExpr(c->lhs(), d, env)) return 0;
+        if (dynamic_cast<const Num *>(k) != nullptr && vecConstant(*k, k16)) { if (v.emit) a_->ins(op, rip(Str(k16)), reg(x)); }
+        else {
+            if (!vecExpr(c->rhs(), d + 1, env)) return 0;
+            if (v.emit) a_->ins(op, reg(x1), reg(x));
+        }
+        used41_ = true;
+        return 1;
+    };
+    if (vecSame(q.thenArm(), env, c->lhs(), env) && vecSame(q.elseArm(), env, c->rhs(), env)) return both(less ? "pminsd" : "pmaxsd");
+    if (vecSame(q.thenArm(), env, c->rhs(), env) && vecSame(q.elseArm(), env, c->lhs(), env)) return both(less ? "pmaxsd" : "pminsd");
+    // a clamp: v < lo ? lo : min(v, hi), or v > hi ? hi : max(v, lo), lo <= hi
+    const Conditional *inner = dynamic_cast<const Conditional *>(&q.elseArm());
+    const VecEnv *ke = env;
+    const Num *k1 = dynamic_cast<const Num *>(vecResolve(&c->rhs(), ke));
+    if (inner == nullptr || k1 == nullptr || k1->value() == 0 || !vecSame(q.thenArm(), env, c->rhs(), env)) return -1;
+    const Binary *ic = dynamic_cast<const Binary *>(&inner->cond());
+    if (ic == nullptr || !vecSame(ic->lhs(), env, c->lhs(), env)) return -1;
+    const bool innerLess = ic->op() == BinOp::Lt || ic->op() == BinOp::Le;
+    if (!innerLess && ic->op() != BinOp::Gt && ic->op() != BinOp::Ge) return -1;
+    const VecEnv *ke2 = env;
+    const Num *k2 = dynamic_cast<const Num *>(vecResolve(&ic->rhs(), ke2));
+    if (k2 == nullptr) return -1;
+    // the inner choice: a minimum of v and k2 where the outer keeps at least k1, a maximum where it keeps at most
+    const bool innerMin = (vecSame(inner->thenArm(), env, ic->rhs(), env) && vecSame(inner->elseArm(), env, ic->lhs(), env)) ? !innerLess
+                        : (vecSame(inner->thenArm(), env, ic->lhs(), env) && vecSame(inner->elseArm(), env, ic->rhs(), env)) ? innerLess : less;
+    if (innerMin != less) return -1;
+    if (less ? k1->value() > k2->value() : k1->value() < k2->value()) return -1;
+    const int r = vecMinMax(*inner, d, env);
+    if (r <= 0) return r < 0 ? -1 : 0;
+    std::string k16;
+    if (!vecConstant(*k1, k16)) return 0;
+    if (v.emit) a_->ins(less ? "pmaxsd" : "pminsd", rip(Str(k16)), reg(x));
+    return 1;
+}
+
 bool X86_64Linux::vecExpr(const Expr &e, int d, const VecEnv *env) {
     Vec &v = *vec_;
     const Type *t = e.type();
@@ -3023,6 +3345,11 @@ bool X86_64Linux::vecExpr(const Expr &e, int d, const VecEnv *env) {
             const Type *a = c->args()[0]->type();
             if (!whole4 || a == nullptr || a->size(target_) != 4 || x1 == nullptr) return false;
             if (!vecExpr(*c->args()[0], d, env)) return false;
+            if (sse41_) {
+                used41_ = true;
+                if (emit) a_->ins("pabsd", reg(x), reg(x));
+                return true;
+            }
             if (emit) {
                 a_->ins("movdqa", reg(x), reg(x1));
                 a_->ins("psrad", imm(31), reg(x1));
@@ -3133,6 +3460,10 @@ bool X86_64Linux::vecExpr(const Expr &e, int d, const VecEnv *env) {
         return true;
     }
     if (const Conditional *q = dynamic_cast<const Conditional *>(&e)) {
+        if (sse41_ && whole4) {
+            const int mm = vecMinMax(*q, d, env);
+            if (mm >= 0) return mm != 0;
+        }
         // c ? a : b as (a & m) | (b & ~m), m the comparison in every bit of its lane
         const Binary *c = dynamic_cast<const Binary *>(&q->cond());
         if (!whole4 || c == nullptr || x2 == nullptr) return false;
@@ -3275,13 +3606,13 @@ bool X86_64Linux::stepsByOne(const Expr &step, int offset) const {
     return false;
 }
 
-// **A short loop of a known count written out turn by turn** (-O2): `for (k = 2; k < 18; k++) s += a[k] * b[k * 16 + j];`
+// **A short loop of a known count written out turn by turn** (-O2, and -O1 from 1.34): `for (k = 2; k < 18; k++) s += a[k] * b[k * 16 + j];`
 // is its body sixteen times, k a constant in each - so what is indexed by k is at a displacement, and nothing
 // counts or tests. Up to sixteen turns of a body of expression statements that does not write the counter; the
 // counter is still given each turn's value where it lives (the optimizer drops the ones nothing reads) and the
 // value it leaves with. Not a loop taken four elements a turn, and never under -g.
 bool X86_64Linux::loopInFull(const For &n) {
-    if (optLevel_ < 2 || !optimizing() || lineSource() != nullptr || inPlace_ || !planned_ || fnVolatile_) return false;
+    if (optLevel_ < 1 || !optimizing() || lineSource() != nullptr || inPlace_ || !planned_ || fnVolatile_) return false;
     if (n.init() == nullptr || n.cond() == nullptr || n.step() == nullptr || !constOf_.empty()) return false;
     const ExprStmt *first = dynamic_cast<const ExprStmt *>(n.init());
     const Assign *set = first != nullptr ? dynamic_cast<const Assign *>(&first->expr()) : nullptr;
@@ -3315,6 +3646,7 @@ bool X86_64Linux::loopInFull(const For &n) {
     scan.scan(n.body());
     if (scan.bad || scan.written || scan.nodes == 0 || scan.nodes * turns > 640) return false;
     if (vecLoop(n, false)) return false;
+    if (dryLoop_) return true;
     const char *r = regFor(*k);
     for (long long t = 0; t <= turns; t++) {
         const long long now = from.imm + t;
@@ -3329,9 +3661,11 @@ bool X86_64Linux::loopInFull(const For &n) {
     return true;
 }
 
-// Whether the loop is one to take four elements a turn - and, with `write`, that loop written.
+// Whether the loop is one to take four elements a turn - and, with `write`, that loop written. At -O1 as well as at
+// -O2 from 1.34, as cl's /O1 takes a saxpy four floats a turn: c90 -O1 was 3.2 times cl /O1's time on it, and the
+// loop written out (loopInFull) with it, a matmul's inner loop of sixteen turns 2.5 times; with both, 0.9 and 0.6.
 bool X86_64Linux::vecLoop(const For &n, bool write) {
-    if (optLevel_ < 2 || !optimizing() || lineSource() != nullptr || inPlace_ || !planned_ || fnVolatile_) return false;
+    if (optLevel_ < 1 || !optimizing() || lineSource() != nullptr || inPlace_ || !planned_ || fnVolatile_) return false;
     if (n.cond() == nullptr || n.step() == nullptr) return false;
     struct Plain {
         // a local int whose address is never formed
@@ -3445,6 +3779,18 @@ bool X86_64Linux::vecLoop(const For &n, bool write) {
     }
     if (!write) return true;
 
+    // Twice where an abs, a minimum or a maximum is taken, on Windows (1.35): with PABSD, PMINSD and PMAXSD where the
+    // processor has SSSE3 and SSE4.1 (CPUID 1:ECX bits 9 and 19), with SSE2 elsewhere. The answer is the file's own
+    // (.L.sse41: 0 not asked yet, 1 no, 2 yes), not the run-time's: c90's own driver links with the VC++ libraries.
+    bool dispatch = false;
+    if (ms && lineSource() == nullptr) {
+        sse41_ = true;
+        used41_ = false;
+        v.emit = false;
+        dispatch = vecExpr(*value, 0, nullptr) && used41_;
+        sse41_ = false;
+    }
+    auto writeOut = [&]() {
     v.emit = true;
     const int id = nextLabel();
     const std::string body = label("four", id), test = label("fours", id);
@@ -3507,5 +3853,37 @@ bool X86_64Linux::vecLoop(const For &n, bool write) {
             canonicaliseIn(sum->type(), r);
         } else a_->ins("addl", reg("%eax"), mem(-sum->offset(), "%rbp"));
     }
+    };
+    if (!dispatch) {
+        writeOut();
+        return true;
+    }
+    const int did = nextLabel();
+    const std::string plain = label("sse2", did), joined = label("sse41", did);
+    sse41Flag_ = true;
+    const std::string known = label("cpu", did);
+    a_->ins("cmpl", imm(0), rip(".L.sse41"));
+    a_->ins("jne", lbl(known));
+    // CPUID writes ebx, which may hold a local: r11 keeps it
+    a_->ins("mov", reg("%rbx"), reg("%r11"));
+    a_->ins("mov", imm(1), reg("%eax"));
+    a_->ins("cpuid");
+    a_->ins("mov", reg("%r11"), reg("%rbx"));
+    a_->ins("and", imm(0x80200), reg("%ecx"));
+    a_->ins("cmp", imm(0x80200), reg("%ecx"));
+    a_->ins("sete", reg("%al"));
+    a_->ins("movzbl", reg("%al"), reg("%eax"));
+    a_->ins("add", imm(1), reg("%eax"));
+    a_->ins("movl", reg("%eax"), rip(".L.sse41"));
+    defineLabel(known);
+    a_->ins("cmpl", imm(2), rip(".L.sse41"));
+    a_->ins("jne", lbl(plain));
+    sse41_ = true;
+    writeOut();
+    sse41_ = false;
+    jump(joined);
+    defineLabel(plain);
+    writeOut();
+    defineLabel(joined);
     return true;
 }

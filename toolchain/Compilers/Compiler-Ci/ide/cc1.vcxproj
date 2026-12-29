@@ -82,12 +82,40 @@
     <ClCompile Include="..\src\backend\Optimizer.cpp" />
     <ClCompile Include="..\src\backend\Spelling.cpp" />
     <ClCompile Include="..\src\backend\Tms6747.cpp" />
+    <ClCompile Include="..\src\backend\Tms6747Lower.cpp" />
     <ClCompile Include="..\src\backend\Walker.cpp" />
     <!-- cpp11's C6000 scheduler, one source for both compilers: c90's tms6747 -O1 and -O2 -->
-    <ClCompile Include="..\..\C++Optimize\src\optimizer\C6xSched.cpp" />
-    <ClCompile Include="..\..\C++Optimize\src\optimizer\C6xPipe.cpp" />
+    <ClCompile Include="..\src\optimizer\c6x\C6xSched.cpp" />
+    <ClCompile Include="..\src\optimizer\c6x\C6xPipe.cpp" />
     <ClCompile Include="..\src\backend\X86_64Linux.cpp" />
+    <ClCompile Include="..\src\backend\X86_64Lower.cpp" />
     <ClCompile Include="..\src\backend\X86_64Windows.cpp" />
+    <ClCompile Include="..\src\optimizer\Build.cpp" />
+    <ClCompile Include="..\src\optimizer\Interp.cpp" />
+    <ClCompile Include="..\src\optimizer\Ir.cpp" />
+    <ClCompile Include="..\src\optimizer\Pipeline.cpp" />
+    <ClCompile Include="..\src\optimizer\Print.cpp" />
+    <ClCompile Include="..\src\optimizer\Target.cpp" />
+    <ClCompile Include="..\src\optimizer\Verify.cpp" />
+    <ClCompile Include="..\src\optimizer\lower\OutOfSsa.cpp" />
+    <ClCompile Include="..\src\optimizer\lower\RegAlloc.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Cfg.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Cse.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Dce.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Inline.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Sccp.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Simplify.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Switch.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\TailRec.cpp" />
+    <ClCompile Include="..\src\optimizer\analysis\Alias.cpp" />
+    <ClCompile Include="..\src\optimizer\analysis\Dom.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Jam.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Unroll.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\IndVars.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Scev.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Licm.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Rotate.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Loops.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\Ast.h" />
@@ -109,6 +137,21 @@
     <ClInclude Include="..\src\backend\Walker.h" />
     <ClInclude Include="..\src\backend\X86_64Linux.h" />
     <ClInclude Include="..\src\backend\X86_64Windows.h" />
+    <ClInclude Include="..\src\optimizer\Build.h" />
+    <ClInclude Include="..\src\optimizer\Declines.h" />
+    <ClInclude Include="..\src\optimizer\FlatMap.h" />
+    <ClInclude Include="..\src\optimizer\Interp.h" />
+    <ClInclude Include="..\src\optimizer\Ir.h" />
+    <ClInclude Include="..\src\optimizer\Pipeline.h" />
+    <ClInclude Include="..\src\optimizer\SmallVec.h" />
+    <ClInclude Include="..\src\optimizer\Target.h" />
+    <ClInclude Include="..\src\optimizer\analysis\Alias.h" />
+    <ClInclude Include="..\src\optimizer\analysis\Dom.h" />
+    <ClInclude Include="..\src\optimizer\lower\Lowering.h" />
+    <ClInclude Include="..\src\optimizer\lower\RegAlloc.h" />
+    <ClInclude Include="..\src\optimizer\scalar\Passes.h" />
+    <ClInclude Include="..\src\optimizer\loop\Scev.h" />
+    <ClInclude Include="..\src\optimizer\loop\Loops.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <!-- The C headers an installation ships beside c90.exe, one set with cpp11's (toolchain\include, docs\

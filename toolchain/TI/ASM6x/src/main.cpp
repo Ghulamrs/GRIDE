@@ -78,11 +78,13 @@ int main(int argc, char **argv)
     std::vector<std::string> inputs;
     std::string output;
     bool compress = true;
+    // 1.11 (2026-12-24): the C674x's loop buffer - SPLOOP, SPLOOPD, SPLOOPW, SPKERNEL(R), SPMASK(R) with the ^ marks,
+    // BDEC and BPOS - in cl6x's words and with its rules (tests/sploop.ps1); ZERO .D, SUB of a constant on .L/.S, CALLRET
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) output = argv[++i];
         else if (strcmp(argv[i], "--compress") == 0) compress = true;
         else if (strcmp(argv[i], "--no_compress") == 0) compress = false;
-        else if (strcmp(argv[i], "--version") == 0) { printf("asm6x 1.10 - TMS320C6000 assembler, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }   // name, number and what it is, then the copyright: every program's shape
+        else if (strcmp(argv[i], "--version") == 0) { printf("asm6x 1.11 - TMS320C6000 assembler, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }   // name, number and what it is, then the copyright: every program's shape
         else if (argv[i][0] == '-') return usage();
         else if (!expand(argv[i], inputs)) { fprintf(stderr, "asm6x: no file matches %s\n", argv[i]); return 2; }
     }

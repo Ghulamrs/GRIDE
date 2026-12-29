@@ -132,7 +132,8 @@ int main(int argc, char **argv) {
             // 1.18 (2026-12-22): a section whose segment loads apart from where it runs (load = DDR, run = L2RAM) is put
             // at its load address, as a loader puts it, and the program's copy table moves it (lnk6x 1.16, RTS6x 1.13
             // copy_in); it was put where it runs. With it the changes of GRIDE1's d3c7716 merge, which kept 1.17.
-            std::printf("sim6747 1.18 - TMS320C6747 simulator, runs .out\n\xc2\xa9" "2026 G. R. Akhtar\n");
+            // 1.19 (2026-12-24): cl6x's SPLOOP code run and timed (tests/programs spl-*); MPY2 and ROTL in assembly.
+            std::printf("sim6747 1.19 - TMS320C6747 simulator, runs .out\n\xc2\xa9" "2026 G. R. Akhtar\n");
             return 0;
         }
         if (isDirectory(a)) {

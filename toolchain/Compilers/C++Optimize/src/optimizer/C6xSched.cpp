@@ -2008,11 +2008,13 @@ void inductionPointers(std::vector<Line> &v) {
             }
             return body.size();
         };
-        // Whether the value r holds at b is read again after b, before the loop writes r anew.
+        // Whether the value r holds at b is read again after b, before the loop writes r anew. A write under a predicate
+        // is no new value where the predicate is false: `k = i * 4; s += *(int *)((char *)a + k); if (a[i] & 1) k = 1;
+        // t += k;` lost its SHL at -O2 in 2.13, t summing whatever the register held.
         auto readAgain = [&](const std::string &r, std::size_t b) -> bool {
             for (std::size_t k = b + 1; k < body.size(); k++) {
                 if (has(reads[k], r)) return true;
-                if (has(writes[k], r)) return false;
+                if (has(writes[k], r) && v[body[k]].pred.empty()) return false;
             }
             return (liveAtExits & bitOf(r)) != 0 || (headIn & bitOf(r)) != 0;
         };
@@ -2576,6 +2578,10 @@ bool foldScaledIndex(std::vector<Line> &v, std::size_t i, const std::set<std::st
         std::vector<std::string> r2, w2;
         readsAndWrites(v[j], r2, w2);
         if (has(w2, I)) iWritten = true;
+        // A write of T under a predicate is no end of it: where the predicate is false T still holds I scaled, and what
+        // comes after may read it (`k = i * 4; x = *(int *)((char *)a + k); if (c) k = 0; return x + k;` lost its SHL at
+        // -O2 in 2.13, k left whatever the register held where c was 0).
+        if (has(w2, T) && !v[j].pred.empty()) { if (has(r2, T)) unfolded.push_back(j); tLive = true; break; }
         if (has(r2, T) && has(w2, T)) { unfolded.push_back(j); tLive = false; break; }   // reads T, then ends it
         if (has(w2, T)) { tLive = false; break; }                 // T written over: nothing after reads this value
         if (!has(r2, T)) continue;

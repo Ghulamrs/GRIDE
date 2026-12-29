@@ -34,6 +34,7 @@ static const IsaEntry kIsa[] = {
     { "ADDDP", Op::ADDDP, 6 }, { "SUBDP", Op::SUBDP, 6 }, { "MPYDP", Op::MPYDP, 9 },
     { "CMPEQDP", Op::CMPEQDP, 1 }, { "CMPLTDP", Op::CMPLTDP, 1 }, { "CMPGTDP", Op::CMPGTDP, 1 },
     { "ABSDP", Op::ABSDP, 1 }, { "INTDP", Op::INTDP, 4 }, { "INTDPU", Op::INTDPU, 4 },
+    { "MPY2", Op::MPY2, 3 }, { "ROTL", Op::ROTL, 1 },
     { "DPINT", Op::DPINT, 3 }, { "DPTRUNC", Op::DPTRUNC, 3 }, { "DPSP", Op::DPSP, 3 }, { "RCPDP", Op::RCPDP, 1 },
 };
 
@@ -141,7 +142,7 @@ bool isaCheck(const Instr &in, std::string &why) {
     case Op::STB: case Op::STH: case Op::STW: case Op::STNW:
         ok = n == 2 && isReg(o[0]) && isMem(o[1]); break;
     case Op::STDW: case Op::STNDW: ok = n == 2 && isPair(o[0]) && isMem(o[1]); break;
-    case Op::MPY32U: case Op::MPY32SU: case Op::MPY32US: case Op::MPYLI:
+    case Op::MPY32U: case Op::MPY32SU: case Op::MPY32US: case Op::MPYLI: case Op::MPY2:
         ok = n == 3 && isReg(o[0]) && isReg(o[1]) && isPair(o[2]); break;
     case Op::ADDU: case Op::SUBU:
         ok = n == 3 && (isReg(o[0]) || isImm(o[0]) || isPair(o[0])) && (isReg(o[1]) || isImm(o[1]) || isPair(o[1])) && isPair(o[2]); break;

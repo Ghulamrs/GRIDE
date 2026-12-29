@@ -5,3 +5,6 @@ d16-8.2.2	d16-main.c d16-dot16-cl6x-8.2.2.obj	d16.expected	pass	C5: cl6x 8.2.2 -
 d16-8.3.13	d16-main.c d16-dot16-cl6x-8.3.13.obj	d16.expected	pass	C5: the same from cl6x 8.3.13
 d16-8.5.0	d16-main.c d16-dot16-cl6x-8.5.0.obj	d16.expected	pass	C5: the same from cl6x 8.5.0 LTS
 d16-c90	d16-main.c d16-dot16.c	d16.expected	pass	the same two files, both by c90: the sums the TI objects must give
+spl-8.2.2	spl-main-cl6x-8.2.2.obj spl-k-cl6x-8.2.2-O2.obj	spl.expected	pass	sim6747 1.19: the loop buffer - dot16, saxpy, absdiff (SPLOOPD 4, 2, 3 with SPMASK) and dot16n, saxpyn, absdiffn (SPLOOP 1, 2, 2) by cl6x 8.2.2 -O2: checksums and cycles
+spl-8.5.0	spl-main-cl6x-8.2.2.obj spl-k-cl6x-8.5.0-O2.obj	spl-8.5.0.expected	pass	the same kernels by cl6x 8.5.0 LTS -O2: absdiff 2 cycles more than 8.2.2's
+spl-8.2.2-asm6x	spl-main-cl6x-8.2.2.obj spl-k-cl6x-8.2.2-O2.s	spl.expected	pass	cl6x 8.2.2 -O2's -k listing of spl-k.c assembled by GRIDE's asm6x 1.11 (16-bit instructions, its own layout): the same output as cl6x's object

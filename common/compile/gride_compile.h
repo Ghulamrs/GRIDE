@@ -168,8 +168,14 @@
 // and one for the assembles of a build that all ended well; the kept log holds every line as before. finished() takes
 // the worker that ran the step (1, 2 ...), whose number begins the step's lines; Black, Grey and White number their
 // workers, gride-plan runs one at a time as worker 1.
-#define GRIDE_COMPILE_MINOR 22
-#define GRIDE_COMPILE_NUMBER "1.22"
+// 1.23 (2026-12-28, Setup 1.10.49; GRIDE1's work for Shalimar 2.0, which left the number at 1.22): a Shalimar program's
+// calls to C and C++ go through bridges. The planner asks the compiler which there are (toolchain.json's "listBridges",
+// shalimar --bridge; Host::output runs it and reads what it prints), gives the compile step the <name>.bridge<N> files
+// written beside the program's assembly, assembles each and links them with the program and the project's libraries;
+// each function is checked against the header beside the file that declares it. A Shalimar program's C stays C beside
+// its C++, and one that calls neither links as before.
+#define GRIDE_COMPILE_MINOR 23
+#define GRIDE_COMPILE_NUMBER "1.23"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and

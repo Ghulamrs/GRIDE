@@ -18,3 +18,4 @@ toolchain/TI/RTS6x/tests/review/eptr01.cpp
 toolchain/TI/RTS6x/tests/review/floatmath.cpp
 toolchain/TI/RTS6x/tests/review/interrupts.c
 toolchain/TI/RTS6x/tests/review/interrupts_cpp.cpp
+toolchain/TI/RTS6x/tests/review/atan2tiny.c

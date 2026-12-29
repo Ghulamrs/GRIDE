@@ -1,0 +1,35 @@
+while 245 0 -7
+do 245 -7
+down 449887214 0
+by3 241 56 56
+le 3928 0
+uns 3212032 0
+ne 544 0
+neg 1050 -3 0
+wrap 3187611541
+brk 14 0 64
+skip 1056
+goto 72 0
+find 3 1
+ret 3400 -1
+nest 128 -3
+tri 3928
+never 15 51
+exitval 9022 -1000
+ptr 245 0
+strlen 12 0
+inv 8314 0
+stores 245
+global 245 245
+callin 122
+fsum 179.0000
+swap 1673 12
+whilecall 8
+sw -1022
+dobrk 114 15
+bytes 6912
+inf 102 3
+twoexits 24564 -197
+mod 57
+widen 22426078
+-7 31 76 105 141 184 211 245 

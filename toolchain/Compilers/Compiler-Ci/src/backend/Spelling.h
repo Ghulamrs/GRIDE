@@ -75,6 +75,8 @@ inline Op mem(Str base) { return { Op::Mem, base, 0, false, 0, false, false }; }
 inline Op mem(long long d, Str base)
                                    { return { Op::Mem, base, d, true, 0, false, false }; }
 inline Op rip(Str sym) { return { Op::Rip, sym, 0, false, 0, false, false }; }
+// 1.10.49: a symbol and a displacement from it, `sym+8(%rip)` - an element of a global the IR's lowering names
+inline Op rip(Str sym, long long d) { return { Op::Rip, sym, d, d != 0, 0, false, false }; }
 inline Op ind(Str r)   { return { Op::Ind, r, 0, false, 0, false, false }; }
 inline Op lbl(Str l)   { return { Op::Lbl, l, 0, false, 0, false, false }; }
 

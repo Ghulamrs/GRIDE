@@ -66,6 +66,19 @@
 #             pointers, a variadic function, _alloca, division by powers of two), each as cl prints it
 #   pragmasection  DATA_SECTION and CODE_SECTION ignored with a warning that says where the object goes instead - the
 #             section c90 gives it, which the linker command file places - and not that every section is in one memory
+#   fast34    c90 1.34, at -O0, -O1 and -O2 on both targets, as cl /Od prints it (fast34a.c): small functions walked in
+#             place at -O1 too, their locals in the registers the caller leaves over or in their slots where it leaves
+#             none, parameters given constants (and one the function writes), and `c ? a : b` between two leaves -
+#             int, unsigned, long long, char, short and pointer choices, nested ones, a call inside another's arguments
+#   fast35    c90 1.35, the same way (fast35a.c): loops taken four lanes a turn with an abs, a minimum, a maximum or a
+#             clamp, PABSD, PMINSD and PMAXSD where the processor has them
+#   ir49      the optimizer group's IR (Setup 1.10.49): ir49a.c, ir49b.c, ir49c.c (GVN's loads across blocks,
+#             division by constants as multiplies, switches as bit tests, calls of many arguments) and ir49d.c (an
+#             inlined callee's addressed locals beside the caller's) as cl's (ir49c's and ir49d's as c90 -O0's
+#             walker), on Windows also run from their IR
+#             (--ir-exec); every case compiled with --ir --ir-ra --ir-verify: the same exit and, for a case with an
+#             .expected, a program printing what the walker's prints (both generators lower the IR: X86_64Lower,
+#             Tms6747Lower)
 # A program that cannot be started ("Access is denied" - the machine's antivirus) or that has gone after its build is
 # built and run once more; if that fails the same way it is reported "blocked (antivirus?)", not as a wrong output
 # (the audit, C27). -SelfTest proves it: a program locked against execution must come out blocked.
@@ -189,6 +202,12 @@ foreach ($target in "windows", "tms6747") {
     } }
     # regs30: locals in registers (1.30), at all three levels
     foreach ($name in "regs30a", "regs30b") { foreach ($lv in "-O0", "-O1", "-O2") {
+        $b = Run $c90 ($arch + @("-nologo", $lv, (Join-Path $cases "$name.c"), "-o", (Join-Path $w "$name$lv$ext")))
+        Say ($b.Code -eq 0) "$target $name $($lv): built" $b.Text
+        if ($b.Code -eq 0) { $got = Program (Join-Path $w "$name$lv$ext"); Say ($got -eq (Expected $name)) "$target $name $($lv): as cl's" "got: $got" }
+    } }
+    # fast34: small functions in place at -O1, their locals in registers, a choice between two leaves a cmov (1.34)
+    foreach ($name in "fast34a", "fast35a") { foreach ($lv in "-O0", "-O1", "-O2") {
         $b = Run $c90 ($arch + @("-nologo", $lv, (Join-Path $cases "$name.c"), "-o", (Join-Path $w "$name$lv$ext")))
         Say ($b.Code -eq 0) "$target $name $($lv): built" $b.Text
         if ($b.Code -eq 0) { $got = Program (Join-Path $w "$name$lv$ext"); Say ($got -eq (Expected $name)) "$target $name $($lv): as cl's" "got: $got" }
@@ -369,6 +388,49 @@ foreach ($target in "windows", "tms6747") {
         Say ($wrong.Count -eq 0) "$target warnings25clean $($lv): none of the three warnings" ($wrong -join "`n")
         if ($b.Code -eq 0) { $got = Program (Join-Path $w "warnings25clean$lv$ext"); Say ($got -eq (Expected "warnings25clean")) "$target warnings25clean $($lv): as cl's" "got: $got" }
     }
+
+    # ir49 (Setup 1.10.49, the optimizer group): ir49a.c (every statement and expression form the IR's build takes)
+    # and ir49b.c (what the scalar passes change) at all three levels, as cl's; on Windows both also run from their IR
+    # after the passes (--ir-exec) at -O1 and -O2. Then the IR round: every case at -O1 and -O2 with --ir --ir-ra
+    # --ir-verify - the IR built, verified after each pass, out of SSA, its allocation checked - and, while the IR is dark (no generator lowers it yet), the assembly
+    # byte for byte what it is without --ir, and the same exit
+    foreach ($name in "ir49a", "ir49b", "ir49c", "ir49d") {
+        foreach ($lv in "-O0", "-O1", "-O2") {
+            $b = Run $c90 ($arch + @("-nologo", $lv, (Join-Path $cases "$name.c"), "-o", (Join-Path $w "$name$lv$ext")))
+            Say ($b.Code -eq 0) "$target $name $($lv): built" $b.Text
+            if ($b.Code -eq 0) { $got = Program (Join-Path $w "$name$lv$ext"); Say ($got -eq (Expected $name)) "$target $name $($lv): as cl's" "got: $got" }
+        }
+        if ($target -eq "windows") {
+            foreach ($lv in "-O1", "-O2") {
+                $r = Run $c90 @("-nologo", $lv, "--ir-exec", "--ir-verify", (Join-Path $cases "$name.c"))
+                $got = (($r.Text -split "`n") | Where-Object { $_ -notmatch '^\s*Assembling:' }) -join "`n"
+                Say ($r.Code -eq 0 -and $got.TrimEnd() -eq (Expected $name)) "$target $name $($lv): run from its IR as cl's" "exit $($r.Code): $got"
+            }
+        }
+    }
+    $irFiles = @(Get-ChildItem (Join-Path $cases "*.c")) + @(Get-ChildItem (Join-Path $cases "audit\*.c"))
+    $irSame = 0; $irDiff = @()
+    foreach ($f in $irFiles) { foreach ($lv in "-O1", "-O2") {
+        $plain = Join-Path $w "irr-$($f.BaseName)$lv.s"; $withIr = Join-Path $w "iry-$($f.BaseName)$lv.s"
+        $a = Run $c90 ($arch + @("-nologo", $lv, "--no-ir", "-S", $f.FullName, "-o", $plain))
+        $b = Run $c90 ($arch + @("-nologo", $lv, "--ir", "--ir-ra", "--ir-verify", "-S", $f.FullName, "-o", $withIr))
+        $same = ($a.Code -eq $b.Code) -and $b.Text -notmatch 'is wrong'
+        if ($same -and $a.Code -eq 0) {
+            # a generator lowers the IR on both targets (X86_64Lower, Tms6747Lower), so the assembly differs by
+            # design: a case with an .expected is built both ways and each program must print what the other does
+            if (Test-Path ([IO.Path]::ChangeExtension($f.FullName, ".expected"))) {
+                $pe = Join-Path $w "irr-$($f.BaseName)$lv$ext"; $ye = Join-Path $w "iry-$($f.BaseName)$lv$ext"
+                $a = Run $c90 ($arch + @("-nologo", $lv, "--no-ir", $f.FullName, "-o", $pe))
+                $b = Run $c90 ($arch + @("-nologo", $lv, "--ir", "--ir-ra", "--ir-verify", $f.FullName, "-o", $ye))
+                $same = $a.Code -eq $b.Code
+                if ($same -and $a.Code -eq 0) { $same = (Program $pe) -eq (Program $ye) }
+            }
+        }
+        if ($same) { $irSame++ } else { $irDiff += "$($f.Name) $($lv): $(($b.Text -split "`n")[0])" }
+    } }
+    $how = "the same exit, and the programs with an .expected printing the same"
+    # c90 1.36: the IR is the C6747's default, so the walker's side of the pair is asked for with --no-ir
+    Say ($irDiff.Count -eq 0) "$target ir49: $irSame compiles with --ir --ir-ra --ir-verify, $how as with --no-ir" ($irDiff -join "`n      ")
 
     # suffix
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "CPLUS.CPP"), "-o", (Join-Path $w "cplus.s")))

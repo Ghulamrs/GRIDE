@@ -1,0 +1,13 @@
+loops 11558 358
+gotos 1 243 1005
+negative zero small small large large large large large large large ten-ish ten-ish large 
+0 3 2 0 0 10 0 -1 0 
+logic 10 1101 1100
+conds -2.250 4.500 7.500
+arith 248 65604 4186505998
+floats 15.000000 78.079960
+pointers 5097
+structs 1232
+addressed 32
+calls 6 42 100 101
+rec 6538 two 7

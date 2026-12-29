@@ -1,0 +1,677 @@
+; sploop-errors.txt - the loop buffer's rules as TI's asm6x 8.2.2 holds them, a case each: === name: what asm6x 1.11 says, or ok.
+; sploop.ps1 assembles each; with -Ti cl6x 8.2.2 must refuse the same cases (the cases marked ti-only: cl6x refuses, asm6x does not).
+=== ii0: SPLOOP's ii 0 is out of range
+	.text
+f:
+	SPLOOP 0
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== ii15: SPLOOP's ii 15 is out of range
+	.text
+f:
+	SPLOOP 15
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== iineg: SPLOOP's ii is a constant
+	.text
+f:
+	SPLOOP -1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== iisym: SPLOOP's ii is a constant
+	.text
+f:
+	SPLOOP g
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== iinone: SPLOOP takes the loop's ii
+	.text
+f:
+	SPLOOP
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== unitnamed: SPLOOP takes no unit
+	.text
+f:
+	SPLOOP.S1 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== wnopred: SPLOOPW must be predicated
+	.text
+f:
+	SPLOOPW 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== predA3: a predicate is
+	.text
+f:
+	[A3] SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== fstg: stage 64 is out of range for ii 1
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL 64,0
+	NOP
+=== fstg2: stage 32 is out of range for ii 2
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL 32,0
+	NOP
+=== ii3s16: stage 16 is out of range for ii 3
+	.text
+f:
+	SPLOOP 3
+	ADD .L1 A1,A2,A3
+	NOP
+	NOP
+	SPKERNEL 16,0
+	NOP
+=== kneg: stage -1 is out of range
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL -1,0
+	NOP
+=== fcyc: cycle 2 is out of range for ii 2
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL 0,2
+	NOP
+=== fcyc1: cycle 1 is out of range for ii 1
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL 0,1
+	NOP
+=== ii3c3: cycle 3 is out of range for ii 3
+	.text
+f:
+	SPLOOP 3
+	ADD .L1 A1,A2,A3
+	NOP 2
+	SPKERNEL 0,3
+	NOP
+=== fstg31: ok
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL 31,1
+	NOP
+=== ii3s15: ok
+	.text
+f:
+	SPLOOP 3
+	ADD .L1 A1,A2,A3
+	NOP
+	NOP
+	SPKERNEL 15,2
+	NOP
+=== kone: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL 3
+	NOP
+=== krarg: SPKERNELR takes no operands
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNELR 1
+	NOP
+=== kpred: SPKERNEL must be unconditional
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	[A1] SPKERNEL
+	NOP
+=== maskpred: SPMASK must be unconditional
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	[A1] SPMASK L1
+=== kernelonly: SPKERNEL without an SPLOOP
+	.text
+f:
+	SPKERNEL
+	NOP
+=== twokernels: SPKERNEL without an SPLOOP
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPKERNEL
+	NOP
+=== x: SPKERNEL without an SPLOOP
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	.text
+	SPKERNEL
+=== nokernel: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	NOP
+=== nested: SPLOOP inside a loop body
+	.text
+f:
+	SPLOOP 1
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== kernelpar: only one loop buffer instruction
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+||	SPMASK
+=== branch: an unmasked branch in a loop body
+	.text
+f:
+	SPLOOP 2
+	B f
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== mvcbody: an unmasked MVC in a loop body
+	.text
+f:
+	SPLOOP 2
+	MVC .S2 B1,AMR
+	NOP
+	SPKERNEL
+	NOP
+=== idle: IDLE has no unit
+	.text
+f:
+	SPLOOP 2
+	IDLE
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== maskbranch: ok
+	.text
+f:
+	SPLOOP 2
+	SPMASK S1
+||	B .S1 f
+	ADD .L1 A1,A2,A4
+	SPKERNEL
+	NOP
+=== maskbody: ok
+	.text
+f:
+	SPLOOP 2
+	SPMASK L1
+||	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A4
+	SPKERNEL
+	NOP
+=== maskcnt: ok
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK
+||^	ADD .S1 A1,A2,A3
+	ADD .S1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== mvkbody: ok
+	.text
+f:
+	SPLOOP 2
+	MVK .S1 1,A1
+	STW .D1T1 A1,*A4
+	SPKERNEL
+	NOP
+=== crossconf: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1X B1,A2,A3
+	ADD .S1X B1,A2,A4
+	SPKERNEL
+	NOP
+=== sploopinpar: ok
+	.text
+f:
+	SPLOOP 1
+||	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== unitconf: L1 is taken twice in cycle 0
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	ADD .L1 A4,A5,A6
+	SPKERNEL
+	NOP
+=== unitconf2: L1 is taken twice in cycle 0
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	ADD .L1 A4,A5,A6
+	SPKERNEL
+	NOP
+=== nopbody: L1 is taken twice in cycle 0
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A4
+	NOP 3
+	ADD .L1 A1,A2,A4
+	SPKERNEL
+	NOP
+=== eps: L1 is taken twice in cycle 0
+	.text
+f:
+	SPLOOP 14
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+||	ADD .L1 A1,A2,A3
+	NOP
+=== bodyshort: the loop body is 2 cycles: it must be longer than its ii, 3
+	.text
+f:
+	SPLOOP 3
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== dyneq: the loop body is 2 cycles: it must be longer than its ii, 2
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== long: more than the buffer's 48
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	NOP 9
+	NOP 9
+	NOP 9
+	NOP 9
+	NOP 9
+	NOP 4
+	NOP
+	SPKERNEL
+	NOP
+=== long2: more than the buffer's 48
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	NOP 9
+	NOP 9
+	NOP 9
+	NOP 9
+	NOP 9
+	NOP 3
+	NOP
+	SPKERNEL
+	NOP
+=== nopk: a multi-cycle NOP in the execute packet before SPKERNEL
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	NOP 2
+||	ADD .S1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== bnopk: a multi-cycle NOP in the execute packet before SPKERNEL
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	BNOP .S1 f,2
+	SPKERNEL
+	NOP
+=== nopink: a multi-cycle NOP beside SPKERNEL
+	.text
+f:
+	SPLOOP 2
+	NOP
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+||	NOP 2
+	NOP
+=== wfetch: delays no fetch
+	.text
+f:
+	[A0] SPLOOPW 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL 0,1
+	NOP
+=== kr: ok
+	.text
+f:
+	[A1] SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNELR
+	NOP
+=== kr2: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNELR
+	NOP
+=== r2: ok
+	.text
+f:
+	[A1] SPLOOP 2
+b:	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	SPMASKR
+||	ADD .S1 A1,A2,A4
+	NOP
+=== r5: ok
+	.text
+f:
+	[A1] SPLOOP 2
+b:	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNELR
+	NOP
+	NOP
+=== spmaskbad: SPMASK's operands are units
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPMASK X1
+=== spmask5: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPMASK L1,L2,S1,S2,D1
+=== spmask6: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPMASK L1,L2,S1,S2,D1,D2
+=== spmask7: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPMASK L1,L2,S1,S2,D1,D2,M1
+=== spmaskdup: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPMASK L1,L1
+=== spmaskout: ok
+	.text
+f:
+	SPMASK L1
+||	ADD .L1 A1,A2,A3
+=== caretunits: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPMASK S1
+||^	ADD .L1 A1,A2,A3
+=== maskunused: ok
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	SPMASK S1
+||	ADD .L1 A1,A2,A3
+=== caretnomask: ^ masks an instruction
+	.text
+f:
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+||^	ADD .L1 A1,A2,A3
+=== bdecnounit: ok
+	.text
+f:
+	BDEC f,B1
+	BDEC f,A1
+	BPOS f,B2
+	NOP 5
+=== bdecext: ok
+	.text
+f:
+	.ref g
+	BDEC .S1 g,A1
+	NOP 5
+=== bdecS2A: BDEC is not on the named unit
+	.text
+f:
+	BDEC .S2 f,A1
+	NOP 5
+=== bdecX: BDEC is not on the named unit
+	.text
+f:
+	BDEC .S1X f,B1
+	NOP 5
+=== bdecfar: is too far
+	.text
+f:
+	BDEC .S1 g,A1
+	NOP 5
+	.space 4096
+g:	NOP
+=== mvcilc: ok
+	.text
+f:
+	MVC .S2 B1,ILC
+	MVC .S2 B1,RILC
+	MVC .S2 ILC,B1
+=== r6: ti-only
+	.text
+f:
+	[A1] SPLOOP 2
+b:	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	SPMASKR
+||	B f
+	NOP 5
+=== r7: ok
+	.text
+f:
+	[A1] SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNELR
+	NOP
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== r8: a second SPMASKR
+	.text
+f:
+	[A1] SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	SPMASKR
+	SPMASKR
+=== r9: SPMASKR with no reload pending
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	SPMASKR
+=== r10: SPKERNELR after SPLOOPW
+	.text
+f:
+	[A0] SPLOOPW 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNELR
+	NOP
+=== r11: ok
+	.text
+f:
+	[A1] SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	SPMASKR
+	NOP
+	SPLOOP 1
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP
+=== r12: ti-only
+	.text
+f:
+	[A1] SPLOOP 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	SPMASKR
+||	ADD .S1 A1,A2,A4
+	NOP
+	NOP
+	[B1] SPLOOPD 2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	NOP
+=== bn0: ok
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	BNOP .S1 f,0
+	SPKERNEL
+	NOP
+=== bn1: a multi-cycle NOP in the execute packet before SPKERNEL
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	BNOP .S1 f,1
+	SPKERNEL
+	NOP
+=== bn2: L1 is taken twice in cycle 0
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	BNOP .S1 f,2
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	NOP
+=== bn3: ok
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	BNOP .S1 f,3
+	ADD .L1 A1,A2,A3
+	NOP
+	SPKERNEL
+	NOP
+=== cp1: ok
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	CALLP .S1 f,A3
+	SPKERNEL
+	NOP
+=== cp2: ok
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	CALLP .S1 f,A3
+	NOP
+	SPKERNEL
+	NOP
+=== cp3: ok
+	.text
+f:
+	SPLOOP 2
+	ADD .L1 A1,A2,A3
+	SPMASK S1
+||	CALLP .S1 f,A3
+	ADD .L1 A1,A2,A3
+	SPKERNEL
+	NOP

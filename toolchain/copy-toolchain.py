@@ -9,7 +9,7 @@ SRC = r"D:\GRA\My Documents\GRIDEdworking"
 MANIFEST = {
     r"Compilers\Compiler-Ci":   [r"ide\cc1.vcxproj", r"ide\cc1.vcxproj.filters", "src", "msvc", "lib"],
     r"Compilers\C++Optimize":   [r"ide\cxx1.vcxproj", r"ide\cxx1.vcxproj.filters", "src", "msvc", "include", "lib"],
-    r"Compilers\Compiler-Sn":   [r"ide\shalimar.vcxproj", r"ide\shalimar.vcxproj.filters", "shalimar", "runtime"],
+    r"Compilers\Compiler-Sn":   [r"ide\shalimar.vcxproj", r"ide\shalimar.vcxproj.filters", "shalimar", "runtime", "docs"],
     r"Compilers\Converter-C2S": ["c2s.vcxproj", "src"],
     r"TI\ASM6x":                ["asm6x.vcxproj", "src"],
     r"TI\LNK6x":                ["lnk6x.vcxproj", "src"],

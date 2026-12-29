@@ -98,8 +98,13 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (a == "--version") {
-            // as every program of the toolchain answers it: its name, its number and what it is, then the copyright
-            std::printf("vm6747 1.13 - TMS320C6000 emulator, runs assembly\n\xc2\xa9" "2026 G. R. Akhtar\n");
+            // as every program of the toolchain answers it: its name, its number and what it is, then the copyright.
+            // 1.14 (2026-12-24): cl6x's MPY2 and ROTL, to run its SPLOOP listings (tests/sploop.ps1).
+            // 1.15 (2026-12-28, Setup 1.10.49; GRIDE1's work, made there on 1.13 without a number, joined to 1.14): the
+            // stack's size is given to the program as __TI_STACK_SIZE, the name a linker gives it (Shalimar 2.0's runtime
+            // asks for it), from one heap end; std::set_terminate and get_terminate, the program's handler run first.
+            // And errno is 0 when first asked for, where its word was a freed block's (tests\shalimar\all\input.shl).
+            std::printf("vm6747 1.15 - TMS320C6000 emulator, runs assembly\n\xc2\xa9" "2026 G. R. Akhtar\n");
             return 0;
         }
         if (isDirectory(a)) {

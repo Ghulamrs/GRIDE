@@ -12,5 +12,10 @@
 // the UCRT's __stdio_common_* behind <stdio.h>'s inline wrappers (compat\stdio_common.cpp; the full-scale audit of
 // 2026-12-16, C20).
 //
+// 1.4 (2026-12-28, Setup 1.10.49; the code is GRIDE1's, which left the number at 1.3): tan, atan, atan2, asin and acos,
+// which grt takes from RTS6x's sources, are RTS6x 1.14's new kernels - for cpp11's programs tan 463 ns a call to 76,
+// asin 690 to 20, acos 730 to 18, atan 384 to 29, atan2 92 to 31, within 1 ulp as before; c90's programs, which link
+// Microsoft's library, are unchanged.
+//
 // C++ and not C: c90 refuses a file that defines no function, and this one defines none.
-extern "C" const char __grt_version[] = "grt 1.3 - GRIDE's Windows x64 run-time";
+extern "C" const char __grt_version[] = "grt 1.4 - GRIDE's Windows x64 run-time";

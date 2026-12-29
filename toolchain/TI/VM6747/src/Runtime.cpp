@@ -93,7 +93,9 @@ static const char *errorText(uint32_t code) {
 
 // ---- errno: one word on the heap, handed out by address -----------------------
 uint32_t Runtime::errnoAt(Cpu &cpu) {
-    if (errno_ == 0) errno_ = allocate(cpu, 4);
+    // 0 until something sets it: the word may be a block the program freed, with what it held (vm6747 1.15 - a
+    // Shalimar 2.0 program's perror said "Unknown error" where nothing had failed)
+    if (errno_ == 0) { errno_ = allocate(cpu, 4); cpu.store32(errno_, 0); }
     return errno_;
 }
 void Runtime::setErrno(Cpu &cpu, uint32_t v) { cpu.store32(errnoAt(cpu), v); }

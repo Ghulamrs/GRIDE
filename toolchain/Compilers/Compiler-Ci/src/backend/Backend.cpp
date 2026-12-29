@@ -4,6 +4,8 @@
 #include "X86_64Linux.h"
 #include "X86_64Windows.h"
 
+#include "../optimizer/Target.h"
+
 #include <ctime>
 #include <ostream>
 #include <string>
@@ -111,4 +113,10 @@ std::string backendNames() {
         all += b->name();
     }
     return all;
+}
+
+// the default: the optimizer group keeps its own description from the ABI (optimizer/Target.h, defaultTargetInfo)
+std::unique_ptr<ir::TargetInfo> Backend::irTarget(const ir::DataLayout &layout) const {
+    (void)layout;
+    return nullptr;
 }

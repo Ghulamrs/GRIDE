@@ -29,6 +29,7 @@ public:
     bool emits() const override { return true; }
     const char *const *identityMacros() const override;
     bool emitsLineTable() const override;
+    std::unique_ptr<ir::TargetInfo> irTarget(const ir::DataLayout &layout) const override;     // X86_64Lower.cpp
     std::unique_ptr<CodeGen> codegen(std::ostream &sink) const override;
 private:
     WindowsX86_64Target target_;

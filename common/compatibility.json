@@ -14,7 +14,7 @@
   "interfaces": {
     "c6x-asm": {
       "what": "the C6747 assembly the compilers write and asm6x reads",
-      "levels": { "1": "as first released", "2": "the entries of interrupt functions", "3": "control registers by name (cregister)", "4": "a C name that is also a register's, written ||name||" }
+      "levels": { "1": "as first released", "2": "the entries of interrupt functions", "3": "control registers by name (cregister)", "4": "a C name that is also a register's, written ||name||", "5": "the loop buffer: SPLOOP, SPLOOPD, SPLOOPW, SPKERNEL, SPKERNELR, SPMASK, SPMASKR, and BDEC and BPOS" }
     },
     "c6x-object": {
       "what": "the C6747 object files asm6x writes and lnk6x and ar6x read",
@@ -30,7 +30,7 @@
     },
     "win-asm": {
       "what": "the x64 assembly the compilers write and masm reads",
-      "levels": { "1": "as first released", "2": "the packed SSE2 operations of loops written several elements a turn" }
+      "levels": { "1": "as first released", "2": "the packed SSE2 operations of loops written several elements a turn", "3": "SSSE3's PABSD and SSE4.1's PMINSD and PMAXSD" }
     },
     "win-object": {
       "what": "the x64 object files masm writes and link reads",
@@ -53,8 +53,8 @@
   "tools": {
     "c90": {
       "needs": {
-        "c6x-asm":   { "1.0": 1, "1.10": 2, "1.11": 3, "1.19": 4 },
-        "win-asm":   { "1.0": 1, "1.31": 2 },
+        "c6x-asm":   { "1.0": 1, "1.10": 2, "1.11": 3, "1.19": 4, "1.36": 5 },
+        "win-asm":   { "1.0": 1, "1.31": 2, "1.35": 3 },
         "win-debug": { "1.0": 1, "1.26": 2 }
       }
     },
@@ -82,7 +82,7 @@
         "win-object": { "1.0": 1 }
       },
       "has": {
-        "win-asm": { "1.0": 1, "1.2": 2 }
+        "win-asm": { "1.0": 1, "1.2": 2, "1.3": 3 }
       }
     },
     "link": {
@@ -95,7 +95,7 @@
         "c6x-object": { "1.0": 1 }
       },
       "has": {
-        "c6x-asm": { "1.0": 1, "1.5": 2, "1.6": 3, "1.9": 4 }
+        "c6x-asm": { "1.0": 1, "1.5": 2, "1.6": 3, "1.9": 4, "1.11": 5 }
       }
     },
     "lnk6x": {

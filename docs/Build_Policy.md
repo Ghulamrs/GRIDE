@@ -75,6 +75,33 @@ gate. A release of a compiler also runs the harnesses of what it builds, on the 
 
 A change that should not touch generated code, such as these link settings, must leave that assembly byte-identical.
 
+`c90` builds none of the runtimes, but since c90 1.36 (Setup 1.10.49) it has two ways to its code - the optimizer's
+IR, the rule on the C6747 at `-O1` and `-O2`, and the former generator, the rule elsewhere - and a release of it
+holds each to the other: `toolchain/Compilers/Compiler-Ci/tests/run-c90.ps1`'s `ir49` round compiles every case
+with `--ir --ir-ra --ir-verify` and with `--no-ir`, and a case with an `.expected` must print the same both ways, on
+Windows and on the C6747. Its C6000 scheduler and pipeliner are its own copies since 1.34
+(`Compiler-Ci/src/optimizer/c6x`), so a change to them is c90's gate alone, and a mend made in one compiler's copy
+is looked for in the other's (cpp11 2.15's four mends were found that way). A default that changes - the IR on a
+new target, the loop buffer (`C90_C6XSPLOOP`) - passes the whole gate with the new default before it ships; the
+loop buffer did so for c90 1.37 (Setup 1.10.50), with the three loop-buffer suites of the next paragraph, and
+`--no-sploop` is the way back.
+
+A release of `asm6x`, `sim6747` or `vm6747` that touches the loop buffer runs `toolchain/TI/ASM6x/tests/sploop.ps1`
+and `toolchain/TI/VM6747/tests/sploop.ps1`, and sim6747's `tests/programs.ps1` (cl6x's own SPLOOP programs, run and
+timed); a release of `masm` its `tests` (`sse41.asm` for 1.3's instructions). A release of `shalimar` runs
+`toolchain/Windows/RT/tests/shalimar/access.ps1` with and without `-DebugRuntime` - Shalimar 2.0 has no test folder
+of its own in this tree - and the examples' Shalimar programs on both targets.
+
+RTS6x's hand-scheduled mathematics (`toolchain/TI/RTS6x/src/math/*.s`, RTS6x 1.14) is written by
+`toolchain/TI/RTS6x/tools/mathfast.py` and committed: a build does not run the script, and the development machine has
+no Python. A change to one of those functions is made in its `-reference.cpp` and the script run elsewhere, and the
+`.s` committed with it; grt's `math99`, RTS6x's `c6747.ps1` and `oracle-ti.ps1` are its checks.
+
+**A number moves with the change.** A part whose code changes gets its next number and a line of history where the
+number is written, in the same commit (`toolchain/MANIFEST.md`'s table says where each is). Setup 1.10.49 took in
+work that had changed RTS6x, printf6x, grt, vm6747, c2s and compile under their old numbers; the merge moved them
+(commit 8cb5820).
+
 A release of `cpp11` that touches the C6000 back end or its optimizer also runs
 `toolchain/Compilers/C++Optimize/tests/volatile/run-volatile-c6747.ps1`: thirty shapes of access to volatile
 objects, whose loads and stores - counted and listed by `sim6747 --watch` - must be the same at `-O1` and `-O2` as at

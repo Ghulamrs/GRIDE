@@ -1341,7 +1341,11 @@ void renameWebs(Loop &L, std::vector<std::string> &pool) {
         bool hasDest = !l.ops.empty() && !isStore(l.mnem) && l.mnem != "B" && l.ops.back()[0] != '*';
         for (int pass = 0; pass < 2; pass++) {
             if (pass == 1) for (std::size_t w = 0; w < writes.size(); w++) {
-                if (!rmw || !cur.count(writes[w])) { Web nw; nw.reg = writes[w]; cur[writes[w]] = static_cast<int>(webs.size()); webs.push_back(nw); }
+                // A write that keeps what was there (under a predicate, or half a constant) and is the turn's first
+                // sight of the register goes on from the turn before, and keeps its name: `[!A1] MV A4, A11 ..
+                // ADD A11, A5, A11` (`if (v > t) s = v; s += b[i];`) gave the move a name of its own in 2.13, and the
+                // sum read a register nothing had set where the test failed.
+                if (!rmw || !cur.count(writes[w])) { Web nw; nw.reg = writes[w]; nw.keep = rmw; cur[writes[w]] = static_cast<int>(webs.size()); webs.push_back(nw); }
                 opWebs[o].push_back(std::make_pair(cur[writes[w]], 1));
             }
             for (std::size_t k = 0; k < l.ops.size(); k++) {
@@ -2103,6 +2107,25 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     if (L.stepped) { if (!steppedTest(L, out, L.bounds[0], L.wide ? L.bounds[1] : "", xt, xtb, why)) return false; }
     else out.push_back(v[L.cmp]);
     out.push_back(rebuilt("B", std::vector<std::string>(1, L.exitName), L.negated ? L.P : "!" + L.P));
+    return true;
+}
+
+// The loop pipelined, and every predicate still a register that can be one (cpp11 2.14, after c90's copy): a condition
+// made in the body and read under a turn or more later is carried in copies, and a copy's name comes from the pool,
+// which holds no A0-A2 or B0-B2 - `CMPGTSP A19, A5, A24` then `[A24] MV A19, A5`, which the assembler refuses. Such a
+// loop stays as written. Not met in cpp11's own cases (its schedules kept every condition within II of its reader);
+// the code that makes the copies is the same as c90's, which met it.
+bool pipelined(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::string &why) {
+    if (!pipeline(v, L, out, why)) return false;
+    for (std::size_t k = 0; k < out.size(); k++) {
+        const std::string pred = parse(out[k].raw).pred;         // as the text has it, which is what is assembled
+        if (pred.empty()) continue;
+        const std::string r = pred[0] == '!' ? pred.substr(1) : pred;
+        if (r == "A0" || r == "A1" || r == "A2" || r == "B0" || r == "B1" || r == "B2") continue;
+        why = "a condition carried in a register no instruction can stand under";
+        out.clear();
+        return false;
+    }
     return true;
 }
 
@@ -2997,12 +3020,12 @@ void pipelineLoops(std::vector<Line> &v) {
         std::vector<Line> code;
         Loop kept = L;
         kept.ivKeep = true;
-        bool made = pipeline(v, kept, code, why);
+        bool made = pipelined(v, kept, code, why);
         if (!L.stepped && (!made || kept.II > 1)) {
             Loop summed = L;
             std::vector<Line> code2;
             std::string why2;
-            if (pipeline(v, summed, code2, why2) && summed.ivFree && (!made || summed.II < kept.II)) { code.swap(code2); made = true; }
+            if (pipelined(v, summed, code2, why2) && summed.ivFree && (!made || summed.II < kept.II)) { code.swap(code2); made = true; }
         }
         if (!made) { if (tracing()) std::fprintf(stderr, "pipe %s: %s\n", L.label.c_str(), why.c_str()); continue; }
         for (std::size_t k = copied; k < L.head; k++) out.push_back(v[k]);

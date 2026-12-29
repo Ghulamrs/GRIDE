@@ -1,6 +1,7 @@
 #include "asm.h"
 #include "forms.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -168,8 +169,15 @@ void data_item(Unit &u, const std::vector<Token> &t, size_t a, size_t b, int wid
 
 }
 
+static void no_loop(LoopBody &l)
+{
+    l.open = false; l.kind = 0; l.ii = 0; l.conditional = false; l.cycle = 0; l.slots.clear(); l.lastMulti = false;
+    l.reloadPending = false; l.reloadSeen = false;
+}
+
 C6xTarget::C6xTarget() : done(false), pass(0), last_at(0), last_section(-1), units(0)
 {
+    no_loop(loop);
 }
 
 void C6xTarget::begin_pass(int n)
@@ -180,6 +188,8 @@ void C6xTarget::begin_pass(int n)
     last_section = -1;
     units = 0;
     aliases.clear();
+    packet.clear();
+    no_loop(loop);
 }
 
 /* the end: a label still waiting takes the end of its section; asm6x pads every section
@@ -187,6 +197,7 @@ void C6xTarget::begin_pass(int n)
    (R_C6000_NOCMP against the section itself) */
 void C6xTarget::end_of_file(Unit &u)
 {
+    close_packet(u);
     u.placeLabel();
     for (size_t i = 0; i < u.sections.size(); i++) {
         Section &s = u.sections[i];
@@ -457,7 +468,8 @@ bool C6xTarget::directive(Unit &u, const std::vector<Token> &t, size_t i)
     /* 1.5: .nocmp is the section's it is written in (SPRUI03, "Compressing C64x+ code"): read and dropped until then,
        and the section compressed all the same */
     if (d == ".NOCMP") { u.sections[(size_t)u.current].noCompress = true; return true; }
-    if (d == ".CLINK" || d == ".RETAIN" || d == ".COMPILER_OPTS" || d == ".FILE" ||
+    /* .battr: the build attributes cl6x writes at the end of every file - dropped, as GRIDE's objects carry none (1.11) */
+    if (d == ".CLINK" || d == ".RETAIN" || d == ".COMPILER_OPTS" || d == ".FILE" || d == ".BATTR" ||
         d == ".LIST" || d == ".NOLIST" || d == ".TITLE" || d == ".OPTION" || d == ".LENGTH" || d == ".WIDTH")
         return true;
     #undef ITEM
@@ -846,6 +858,18 @@ bool encode(Unit &u, std::string m, const UnitName &un, std::vector<Operand> &o,
         e.w = 0x1001E000ul | ((unsigned long)o[0].v << 18);
         return true;
     }
+    /* BDEC label, reg and BPOS label, reg (1.11): the C64x+ branches on a register - BDEC branches while it is not
+       negative and counts it down, BPOS while it is not negative - on .S of the register's side, no cross path, a
+       10-bit displacement in words from the fetch packet at 13-22 (R_C6000_PCR_S10 out of the section). The words,
+       read from TI's asm6x 8.2.2: BDEC 0x1020 and BPOS 0x0020, the register at 23 and its side at 1. */
+    if (m == "BDEC" || m == "BPOS") {
+        if (n != 2 || !SYM(0) || !REG(1)) { u.error(m + " takes a label and a register"); return false; }
+        if (!unit_is(u, m, un, 'S', o[1].side, false)) return false;
+        e.w = (m == "BDEC" ? 0x1020ul : 0x0020ul) | ((unsigned long)o[1].reg << 23) | ((unsigned long)o[1].side << 1);
+        e.unit = 'S'; e.side = o[1].side;
+        e.fixSym = o[0].val.sym; e.fixKind = R_PCR_S10; e.fixAdd = o[0].v;
+        return true;
+    }
     if (m == "B" || m == "RET" || m == "CALLP" || m == "BNOP" || m == "RETNOP") return encode_branch(u, m, un, o, creg, e);
     if (mem_form(m) != 0xFFFF) return encode_memory(u, m, un, o, e);
     if (m == "MVK" || m == "MVKL" || m == "MVKH" || m == "MVKLH") return encode_mvk(u, m, un, o, e);
@@ -864,6 +888,10 @@ bool encode(Unit &u, std::string m, const UnitName &un, std::vector<Operand> &o,
         if (PAIR(0)) {
             if (!unit_is(u, m, un, 'L', e.side, false)) return false;
             e.w = 0x4F8ul | ((unsigned long)o[0].reg << 23) | ((unsigned long)e.side << 1); e.unit = 'L';
+        } else if (un.letter == 'D') {
+            /* 1.11: ZERO .D is asm6x's MVK .D 0, as cl6x writes it in a loop's SPMASK packets */
+            if (!unit_is(u, m, un, 'D', e.side, false)) return false;
+            e.w = 0x40ul | ((unsigned long)o[0].reg << 23) | ((unsigned long)e.side << 1); e.unit = 'D';
         } else if (un.letter == 'S') {
             if (!unit_is(u, m, un, 'S', e.side, false)) return false;
             e.w = 0x28ul | ((unsigned long)o[0].reg << 23) | ((unsigned long)e.side << 1); e.unit = 'S';
@@ -920,6 +948,12 @@ bool encode(Unit &u, std::string m, const UnitName &un, std::vector<Operand> &o,
             }
         }
     }
+    /* 1.11: SUB r,c on a named .L or .S is asm6x's ADD -c,r there, the signed five-bit form, across too - cl6x writes
+       SUB .L2X A6,1,B5 and SUB .L2 B7,2,B7 before its loops */
+    if (m == "SUB" && n == 3 && REG(0) && CST(1) && REG(2) && (un.letter == 'L' || un.letter == 'S') && o[1].v >= -15 && o[1].v <= 16) {
+        m = "ADD";
+        o[1].v = -o[1].v;
+    }
     if (n == 3 && REG(0) && CST(1) && REG(2) && m.compare(0, 3, "CMP") == 0) {
         std::string tm = turned(m);
         Operand x = o[0]; o[0] = o[1]; o[1] = x;
@@ -960,6 +994,194 @@ unsigned unit_bit(const Encoded &e)
     return 1u << ((e.unit == 'D' ? 0 : e.unit == 'L' ? 2 : e.unit == 'M' ? 4 : 6) + e.side);
 }
 
+/* The software pipelined loop buffer's instructions (1.11; SPRUFE8 3.8, 7): unitless words of the form
+   0x00020000 with an op at 13-16. Every word was read from TI's asm6x 8.2.2 (tests/sploop.ps1):
+     SPLOOP ii     0x00038000 | (ii - 1) << 23       op 12, predicable
+     SPLOOPD ii    0x0003A000 | (ii - 1) << 23       op 13, predicable
+     SPLOOPW ii    0x0003E000 | (ii - 1) << 23       op 15, must be predicated
+     SPKERNEL f,c  0x00034000 | field << 22          op 10
+     SPKERNELR     0x00036000                        op 11
+     SPMASK units  0x00030000 | mask << 18           op 8
+     SPMASKR units 0x00032000 | mask << 18           op 9
+   SPKERNEL's six bits hold the cycle in the low log2(ii) bits (rounded up; none for ii 1, four past 8) and the
+   stage above them, its bits in the reverse order - stage 1 of an ii 2 loop is bit 5. The mask: L1 L2 S1 S2 D1 D2 M1
+   M2, bit 0 first. */
+bool loop_ctl(const std::string &m)
+{
+    return m == "SPLOOP" || m == "SPLOOPD" || m == "SPLOOPW" || m == "SPKERNEL" || m == "SPKERNELR" || m == "SPMASK" || m == "SPMASKR";
+}
+
+int cycle_bits(int ii) { return ii <= 1 ? 0 : ii <= 2 ? 1 : ii <= 4 ? 2 : ii <= 8 ? 3 : 4; }
+
+bool encode_loop(Unit &u, const std::string &m, const UnitName &un, const std::vector<Operand> &o, unsigned creg, int ii, Encoded &e)
+{
+    if (un.letter) { u.error(m + " takes no unit"); return false; }
+    if (m == "SPLOOP" || m == "SPLOOPD" || m == "SPLOOPW") {
+        if (o.size() != 1) { u.error(m + " takes the loop's ii, 1 to 14"); return false; }
+        if (o[0].kind != O_CST || o[0].v < 0 || o[0].v > 31) { u.error(m + "'s ii is a constant, 1 to 14"); return false; }
+        if (o[0].v < 1 || o[0].v > 14) { u.error(m + "'s ii " + std::to_string(o[0].v) + " is out of range, 1 to 14"); return false; }
+        if (m == "SPLOOPW" && !creg) { u.error("SPLOOPW must be predicated: its condition ends the loop"); return false; }
+        e.w = (m == "SPLOOP" ? 0x38000ul : m == "SPLOOPD" ? 0x3A000ul : 0x3E000ul) | ((unsigned long)(o[0].v - 1) << 23);
+        return true;
+    }
+    if (creg) { u.error(m + " must be unconditional"); return false; }
+    if (ii < 0) { u.error(m + " without an SPLOOP before it"); return false; }
+    if (m == "SPKERNELR") {
+        if (!o.empty()) { u.error("SPKERNELR takes no operands"); return false; }
+        e.w = 0x36000ul;
+        return true;
+    }
+    /* SPKERNEL [fstg[, fcyc]]: the stage and cycle of the epilog at which program fetch resumes */
+    if (o.size() > 2) { u.error("SPKERNEL takes a stage and a cycle"); return false; }
+    for (size_t k = 0; k < o.size(); k++)
+        if (o[k].kind != O_CST) { u.error("SPKERNEL's stage and cycle are constants"); return false; }
+    long long fstg = o.size() > 0 ? o[0].v : 0, fcyc = o.size() > 1 ? o[1].v : 0;
+    int fb = cycle_bits(ii);
+    if (fstg < 0 || fstg >= (1LL << (6 - fb))) { u.error("stage " + std::to_string(fstg) + " is out of range for ii " + std::to_string(ii)); return false; }
+    if (fcyc < 0 || fcyc >= ii) { u.error("cycle " + std::to_string(fcyc) + " is out of range for ii " + std::to_string(ii)); return false; }
+    unsigned long field = (unsigned long)fcyc;
+    for (int j = 0; j < 6 - fb; j++) if ((fstg >> j) & 1) field |= 1ul << (5 - j);
+    e.w = 0x34000ul | (field << 22);
+    return true;
+}
+
+/* SPMASK's and SPMASKR's operands: units by name, none or up to seven of them as asm6x takes them; the units its
+   packet marks with ^ are added when the packet closes */
+bool encode_mask(Unit &u, const std::string &m, const std::vector<Token> &t, const std::vector<size_t> &cuts, size_t n,
+                 const UnitName &un, unsigned creg, unsigned &mask, Encoded &e)
+{
+    static const char *const names[8] = { "L1", "L2", "S1", "S2", "D1", "D2", "M1", "M2" };
+    if (un.letter) { u.error(m + " takes no unit"); return false; }
+    if (creg) { u.error(m + " must be unconditional"); return false; }
+    if (n > 7) { u.error(m + " takes at most seven units"); return false; }
+    mask = 0;
+    for (size_t k = 0; k < n; k++) {
+        int bit = -1;
+        if (cuts[k + 1] - 1 == cuts[k] + 1 && t[cuts[k]].kind == T_NAME)
+            for (int b = 0; b < 8; b++) if (upper(t[cuts[k]].text) == names[b]) bit = b;
+        if (bit < 0) { u.error(m + "'s operands are units: L1, L2, S1, S2, D1, D2, M1, M2"); return false; }
+        mask |= 1u << bit;
+    }
+    e.w = (m == "SPMASK" ? 0x30000ul : 0x32000ul) | ((unsigned long)mask << 18);
+    return true;
+}
+
+/* a unit_bit as SPMASK's mask has it */
+unsigned mask_bit(const Encoded &e)
+{
+    if (!e.unit) return 0;
+    return 1u << ((e.unit == 'L' ? 0 : e.unit == 'S' ? 2 : e.unit == 'D' ? 4 : 6) + e.side);
+}
+
+bool branch_mn(const std::string &m)
+{
+    return m == "B" || m == "BNOP" || m == "RET" || m == "RETNOP" || m == "CALLP" || m == "BDEC" || m == "BPOS";
+}
+
+}
+
+/* An execute packet is complete: the next instruction starts another, or the file ends. SPMASK takes the units its
+   packet marks with ^, now that every instruction has its unit, and the loop buffer's rules are held to as TI's
+   asm6x holds them, each read from it (tests/sploop-errors): one buffer instruction a packet; ^ only beside an
+   SPMASK; in the body no unmasked branch, MVC or unitless instruction, and no unit twice in one of the ii cycles
+   of the buffer; no multi-cycle NOP in the packet before SPKERNEL's or beside it; a body longer than ii and no
+   longer than 48 cycles; SPLOOPW neither reloaded nor delaying fetch; SPMASKR only after a conditional SPLOOP(D)'s
+   kernel, once. asm6x also checks the outer loop's branch around a reload ("missing the outer loop branch", "illegal
+   branch after SPKERNEL"): its rule could not be read from it in full, and is not held to here - a source it refuses
+   for that is taken (tests/sploop-errors.txt, the ti-only cases). */
+void C6xTarget::close_packet(Unit &u)
+{
+    if (packet.empty()) return;
+    const int was = u.line;
+    int ctl = -1, mask = -1, kernel = -1, sploop = -1;
+    unsigned masked = 0;
+    unsigned cycles = 1, nops = 1;
+    for (size_t k = 0; k < packet.size(); k++) {
+        const Packet &p = packet[k];
+        if (loop_ctl(p.mnemonic)) {
+            if (ctl >= 0) { u.line = p.line; u.error("only one loop buffer instruction may be in an execute packet"); }
+            ctl = (int)k;
+            if (p.mnemonic == "SPMASK" || p.mnemonic == "SPMASKR") mask = (int)k;
+            else if (p.mnemonic == "SPKERNEL" || p.mnemonic == "SPKERNELR") kernel = (int)k;
+            else sploop = (int)k;
+        }
+        /* BNOP n fills n of the branch's delay slots: n + 1 cycles, as cl6x's assembler counts them (tests/sploop-errors.txt
+           bn1-bn3); CALLP fills all five, six cycles, but is not a multi-cycle NOP to its SPKERNEL rules (cp1-cp3) */
+        if (p.mnemonic == "NOP") nops = std::max(nops, (unsigned)((p.e.w >> 13) & 15) + 1);
+        if (p.mnemonic == "BNOP" || p.mnemonic == "RETNOP") nops = std::max(nops, (unsigned)((p.e.w >> 13) & 7) + 1);
+        cycles = std::max(cycles, p.mnemonic == "CALLP" ? 6u : nops);
+    }
+    for (size_t k = 0; k < packet.size(); k++) {
+        if (!packet[k].caret) continue;
+        if (mask < 0) { u.line = packet[k].line; u.error("^ masks an instruction for the SPMASK of its packet, and there is none"); break; }
+        masked |= mask_bit(packet[k].e);
+    }
+    if (mask >= 0) {
+        Packet &p = packet[(size_t)mask];
+        masked |= p.spmask;
+        std::vector<unsigned char> &b = u.sections[(size_t)p.section].bytes;
+        if (p.at + 4 <= b.size()) {
+            unsigned long w = (p.e.w & ~(0xFFul << 18)) | ((unsigned long)masked << 18) | (b[p.at] & 1u);
+            for (int j = 0; j < 4; j++) b[p.at + (unsigned long)j] = (unsigned char)(w >> (8 * j));
+        }
+    }
+    if (sploop >= 0) {
+        const Packet &p = packet[(size_t)sploop];
+        if (loop.open) { u.line = p.line; u.error(p.mnemonic + " inside a loop body"); }
+        else {
+            no_loop(loop);
+            loop.open = true;
+            loop.kind = p.mnemonic == "SPLOOP" ? 0 : p.mnemonic == "SPLOOPD" ? 1 : 2;
+            loop.ii = (int)((p.e.w >> 23) & 31) + 1;
+            loop.conditional = p.creg != 0;
+            loop.slots.assign((size_t)loop.ii, 0);
+        }
+    } else if (loop.open) {
+        unsigned mbits = mask >= 0 ? masked : 0;
+        for (size_t k = 0; k < packet.size(); k++) {
+            const Packet &p = packet[k];
+            if (loop_ctl(p.mnemonic) || p.mnemonic == "NOP") continue;
+            if (mask_bit(p.e) & mbits) continue;
+            u.line = p.line;
+            if (branch_mn(p.mnemonic)) { u.error("an unmasked branch in a loop body"); continue; }
+            if (p.mnemonic == "MVC") { u.error("an unmasked MVC in a loop body"); continue; }
+            if (!p.e.unit) { u.error(p.mnemonic + " has no unit; it cannot be in a loop body"); continue; }
+            int slot = loop.cycle % loop.ii;
+            unsigned b = unit_bit(p.e);
+            if (loop.slots[(size_t)slot] & b) {
+                u.error("the loop buffer's " + std::string(1, p.e.unit) + std::to_string(p.e.side + 1) + " is taken twice in cycle " +
+                        std::to_string(slot) + " of the ii (at cycle " + std::to_string(loop.cycle) + " of the body)");
+                continue;
+            }
+            loop.slots[(size_t)slot] |= b;
+        }
+        if (kernel >= 0) {
+            const Packet &p = packet[(size_t)kernel];
+            u.line = p.line;
+            int length = loop.cycle + (int)cycles;
+            if (loop.lastMulti) u.error("a multi-cycle NOP in the execute packet before SPKERNEL's");
+            if (nops > 1) u.error("a multi-cycle NOP beside SPKERNEL");
+            if (length <= loop.ii) u.error("the loop body is " + std::to_string(length) + " cycles: it must be longer than its ii, " + std::to_string(loop.ii));
+            if (length > 48) u.error("the loop body is " + std::to_string(length) + " cycles, more than the buffer's 48");
+            bool reload = p.mnemonic == "SPKERNELR";
+            if (reload && loop.kind == 2) u.error("SPKERNELR after SPLOOPW: a loop that ends early cannot reload");
+            if (!reload && loop.kind == 2 && ((p.e.w >> 22) & 63)) u.error("SPKERNEL after SPLOOPW delays no fetch: its stage and cycle are 0");
+            loop.open = false;
+            loop.reloadPending = loop.conditional && loop.kind != 2;
+            loop.reloadSeen = reload;
+        } else {
+            loop.cycle += (int)cycles;
+            loop.lastMulti = nops > 1;
+        }
+    }
+    if (mask >= 0 && packet[(size_t)mask].mnemonic == "SPMASKR") {
+        u.line = packet[(size_t)mask].line;
+        if (loop.reloadSeen) u.error("a second SPMASKR, or one after SPKERNELR: the reload has started");
+        else if (!loop.reloadPending) u.error("SPMASKR with no reload pending: it follows the kernel of a conditional SPLOOP or SPLOOPD");
+        else loop.reloadSeen = true;
+    }
+    u.line = was;
+    packet.clear();
 }
 
 /* another unit for an instruction of a packet, free among `taken`: the units in asm6x's
@@ -1012,6 +1234,10 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
     bool par = false;
     unsigned creg = 0, z = 0;
     if (i < t.size() && t[i].kind == T_PUNCT && t[i].text == "||") { par = true; i++; }
+    /* ^: SPMASK masks this one, on whatever unit it takes (1.11) */
+    bool caret = false;
+    if (is_punct(t, i, '^')) { caret = true; i++; }
+    if (!par) close_packet(u);
     if (is_punct(t, i, '[')) {
         i++;
         bool neg = false;
@@ -1030,6 +1256,9 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
     if (i >= t.size() || t[i].kind != T_NAME) { u.error("an instruction is expected"); return; }
     std::string m = upper(t[i].text);
     i++;
+    /* CALLRET, cl6x's tail call, is a B (1.11): asm6x writes the same word */
+    if (m == "CALLRET") m = "B";
+    else if (m.compare(0, 8, "CALLRET.") == 0) m = "B" + m.substr(7);
     UnitName un;
     un.letter = 0; un.side = -1; un.cross = false; un.dataSide = -1; un.loose = false;
     std::string why;
@@ -1059,8 +1288,11 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
     Encoded e;
     e.w = 0; e.unit = 0; e.side = -1; e.fixSym = -1; e.fixKind = R_NONE; e.fixAdd = 0;
     std::vector<Operand> operands;
+    unsigned spmask = 0;
     if (m == "MVC") {
         if (!encode_mvc(u, t, cuts, n, un, e)) return;
+    } else if (m == "SPMASK" || m == "SPMASKR") {
+        if (!encode_mask(u, m, t, cuts, n, un, creg, spmask, e)) return;
     } else if ((m == "B" || m == "RET") && n == 1 && cuts[1] - 1 == cuts[0] + 1 && t[cuts[0]].kind == T_NAME &&
                (t[cuts[0]].text == "IRP" || t[cuts[0]].text == "NRP")) {
         /* 1.5: B IRP and B NRP, how an interrupt service routine and the NMI's return (SPRUFE8 4.33, 4.34): on .S2,
@@ -1076,8 +1308,10 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
             operands.push_back(x);
         }
         std::vector<Operand> o(operands);
-        if (!encode(u, m, un, o, creg, e)) return;
+        if (loop_ctl(m)) { if (!encode_loop(u, m, un, o, creg, loop.open ? loop.ii : -1, e)) return; }
+        else if (!encode(u, m, un, o, creg, e)) return;
     }
+    if (caret && loop_ctl(m)) { u.error("^ marks an instruction for SPMASK; " + m + " cannot be masked"); return; }
     if (creg && (m == "NOP" || m == "SWE" || m == "IDLE" || m == "SWBP")) { u.error(m + " cannot be predicated"); return; }
     /* the unit the word takes, for a packet. When two instructions of one packet want one
        unit, asm6x moves one of them to a unit that is free and has a form for it: the later
@@ -1087,9 +1321,10 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
     unsigned want = unit_bit(e);
     if (par) {
         /* asm6x: "Too many branches to a label in this packet" - a second one is refused before any unit moves. */
-        if ((m == "B" || m == "BNOP") && e.fixSym >= 0)
+        if ((m == "B" || m == "BNOP" || m == "BDEC" || m == "BPOS") && e.fixSym >= 0)
             for (size_t k = 0; k < packet.size(); k++)
-                if ((packet[k].mnemonic == "B" || packet[k].mnemonic == "BNOP") && packet[k].e.fixSym >= 0) { u.error("too many branches to a label in this packet"); return; }
+                if ((packet[k].mnemonic == "B" || packet[k].mnemonic == "BNOP" || packet[k].mnemonic == "BDEC" || packet[k].mnemonic == "BPOS") &&
+                    packet[k].e.fixSym >= 0) { u.error("too many branches to a label in this packet"); return; }
         if (units & want) {
             Packet mine;
             mine.mnemonic = m; mine.operands = operands; mine.creg = creg; mine.z = z; mine.at = u.here(); mine.e = e;
@@ -1112,10 +1347,11 @@ void C6xTarget::instruction(Unit &u, const std::vector<Token> &t, size_t i)
         }
         sec->bytes[last_at] |= 1;
         units |= want;
-    } else { units = want; packet.clear(); }
+    } else units = want;
     unsigned long w = e.w | ((unsigned long)creg << 29) | ((unsigned long)z << 28);
     Packet entry;
     entry.mnemonic = m; entry.operands = operands; entry.creg = creg; entry.z = z; entry.at = u.here(); entry.e = e; entry.named = un.letter != 0;
+    entry.caret = caret; entry.spmask = spmask; entry.section = u.current; entry.line = u.line;
     packet.push_back(entry);
     last_at = u.here();
     last_section = u.current;

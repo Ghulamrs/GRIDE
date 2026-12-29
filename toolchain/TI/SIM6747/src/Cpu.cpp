@@ -401,6 +401,12 @@ void Cpu::execute(const Instr &in, std::vector<Pending> &w, bool &branched, uint
     // MPYLI: src1's signed 16 LSBs by src2's signed 32 bits, the 48-bit product in a pair (SPRUFE8's example: 13,463 x 570,380,455)
     case Op::MPYLI: writePair(w, dst, static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(s1)) * static_cast<int32_t>(s2)), d); return;
 
+    // MPY2 src1, src2, dst_o:dst_e: the low halves' signed product in dst_e, the high halves' in dst_o
+    case Op::MPY2: writePair(w, dst, uint64_t(static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(s1)) * static_cast<int16_t>(s2))) |
+                                     (uint64_t(static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(s1 >> 16)) * static_cast<int16_t>(s2 >> 16))) << 32), d); return;
+    // ROTL src2, src1, dst: src2 rotated left by src1's five low bits
+    case Op::ROTL: { uint32_t c = s2 & 31; write(w, dst, c ? (s1 << c) | (s1 >> (32 - c)) : s1, d); return; }
+
     case Op::LDB:  { uint32_t a = address(in, o[0], 1, w); write(w, dst, static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(load8(a)))), d); return; }
     case Op::LDBU: { uint32_t a = address(in, o[0], 1, w); write(w, dst, load8(a), d); return; }
     case Op::LDH:  { uint32_t a = address(in, o[0], 2, w); write(w, dst, static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(load16(a)))), d); return; }

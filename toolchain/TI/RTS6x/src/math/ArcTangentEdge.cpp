@@ -33,7 +33,15 @@ double ArcTangent::edge(double y, double x)
         int d = a.exponent() - b.exponent();
         if (d < -60) {
             // |y/x| < 2^-59: atan of it rounds to the quotient itself (a subnormal one included).
+#if defined(__TMS320C6X__)
+            // By the bits, not by '/': the C674x's division reads a subnormal y as a zero and writes a subnormal
+            // quotient as one (RTS6x 1.8, FloatDivisionEntry.cpp), and atan2(1e-310, 1) was 0 where the angle is
+            // 1e-310 - as atan(1e-310), which answers its argument (RTS6x 1.15).
+            double q = MathBits::from(FloatArithmetic::divide(FloatFormat::binary64(), uy & MathBits::magnitudeMask(),
+                                                              ux & MathBits::magnitudeMask()));
+#else
             double q = MathBits::absolute(y) / MathBits::absolute(x);
+#endif
             if (!xNegative) {
                 // Below the least normal the quotient has underflowed: a range error (7.12.1/6).
                 if (MathBits::below(q, -1022)) MathError::range();

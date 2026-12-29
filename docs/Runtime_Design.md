@@ -687,6 +687,8 @@ no-op), reads through a 512-byte buffer with a position query per text fill, and
   dropped part is a half or more.
 - `exp`, `log`, `sin`, `cos` and `pow` keep RTS6x's accuracy (within 1 ulp of the UCRT today). Each gets a
   faster kernel where the benchmark shows it slower than Microsoft's, with that accuracy kept.
+- `tan`, `atan`, `atan2`, `asin` and `acos` are RTS6x's C++, compiled by cpp11 for grt; since grt 1.4 (Setup 1.10.49)
+  it is RTS6x 1.14's new kernels, three to forty times faster than the ones before (section 16's last entry).
 
 ### 10.5 The benchmark harness
 `toolchain\Windows\RT\bench\` holds the benchmarks. Each is a C program (c90 -O2) that times itself with
@@ -1467,6 +1469,62 @@ entry of 2026-11-05 left, each its own commit:
   ones refused, no regression against 1.63's baseline, and 9 of 9 diagnostics cases. **Not completed on this machine**: `filing.ps1`, whose clean-up between sections finds `bin2`
   (where `system()` has just run a copied `cmd.exe`) held by another process, with the libraries from before these
   changes as well; and `ctrlc.cpp`, whose hidden console receives no Ctrl+C here on Microsoft's runtime either.
+
+**The faster mathematics of Setup 1.10.49 (RTS6x and printf6x 1.14, grt 1.4; 2026-12-28).** The work came with the
+copy of the sources that brought Shalimar 2.0 (GRIDE1), which left both numbers where they were; the merge for
+Setup 1.10.49 moved them and wrote this record, which that copy did not have.
+
+- **RTS6x, on the C6747.** `sin` and `cos` (`math\TrigonometricEvaluate.s`), `tan` (`TrigonometricTangent.s`), `atan`
+  and `atan2` (`ArcTangentArcTangent.s`, `ArcTangentArcTangent2.s`), `exp` (`ExponentialNatural.s`), `log`
+  (`LogarithmNatural.s`) and `pow` (`PowerRaise.s`) are assembly. Each is written by
+  `toolchain\TI\RTS6x\tools\mathfast.py` from the method of the `-reference.cpp` beside it: the function as a graph
+  of instructions, packed into execute packets by a list scheduler under the C674x's rules (units, how long a
+  double-precision instruction holds one, delay slots, cross and data paths), many times over with other priorities,
+  the shortest kept. A register takes a new value only once the old one is read for the last time, so an interrupt
+  may come between any two packets. The special cases (NaN, infinities, range errors, huge arguments) stay in C++
+  beside them, and the `-reference.cpp` files are compiled only off the C674x and are not members of `rts6x.lib`.
+  `asin` and `acos` are C++ still, on a power series of their own (`ArcTangentArcSeries.cpp`) with `sqrt` above 1/2,
+  where they went through the arctangent. None of it is TI's code. The `.s` files are committed: writing them again
+  needs Python, which the development machine does not have.
+- **grt, on Windows.** grt takes RTS6x's `math\*.cpp` through `rts6x-c.sources`, so its `tan`, `atan`, `atan2`,
+  `asin` and `acos` are the same new kernels, from their C++ (the `-reference.cpp` files are the code off the C674x),
+  compiled by cpp11. `exp`, `log`, `sin`, `cos` and `pow` stay `c\mathfast.asm`, as before. A program of c90's driver
+  links Microsoft's library where Visual Studio is installed, and is unchanged.
+- **Measured** (2026-12-28, in the comparison of the two copies; `D:\gra\Claude Test\judge-1.10.49`, its
+  `tools\mathcheck.c`): cycles a call on the C6747, from a c90 program, RTS6x 1.13 and 1.14, and TI's own library
+  (cl6x 8.2.2) for scale.
+
+  | function | RTS6x 1.13 | RTS6x 1.14 | TI 8.2.2 |
+  |---|---:|---:|---:|
+  | sin / cos | 1,166 / 1,168 | 970 / 980 | 322 / 361 |
+  | tan | 4,973 | 2,265 | 529 |
+  | asin / acos | 6,542 / 6,827 | 915 / 909 | 485 / 486 |
+  | atan / atan2 | 3,872 / 1,233 | 438 / 493 | 501 / 782 |
+  | exp / log | 697 / 816 | 441 / 391 | 504 / 640 |
+  | pow | 1,318 | 854 | 885 |
+  | sqrt | 641 | 641 | 246 |
+
+  On Windows, cpp11's programs, ns a call on a busy machine, grt 1.3 and 1.4: tan 463 and 76, asin 690 and 20, acos
+  730 and 18, atan 384 and 29, atan2 92 and 31; Microsoft's take 6.7, 6.6, 6.9, 6.7 and 10.9.
+- **Accuracy kept.** Eleven functions on 400 inputs each - special values, edges, random - in ulps from Microsoft's
+  library: RTS6x within 1 ulp on every input but one, as before, and one result more exact in each of `tan`, `acos`
+  and `exp`; grt within 1 ulp, two and three results more exact in `asin` and `acos`. The one is old and not this
+  work's: `atan2(1e-310, 1)` gives 0 on the C6747, which has no subnormal numbers, where the answer is 1e-310.
+  **Mended in RTS6x 1.15 (Setup 1.10.50).** The 0 was the division's: where `|y/x| < 2^-59` the angle is the quotient,
+  `ArcTangent::edge` formed it with `/`, and `__c6xabi_divd` reads a subnormal operand as a zero and writes a subnormal
+  quotient as one since 1.8 (`helpers\FloatDivisionEntry.cpp`, as the C674x's own arithmetic and TI's library do).
+  On the C6747 `edge` now forms that quotient by the bits (`FloatArithmetic::divide`, no flush), so a subnormal `y`
+  or a quotient under the least normal number answers the IEEE quotient, as `atan` of a subnormal answers its
+  argument. On 3,236 pairs - 34 special values against each other, exponents 55 to 65 apart at six heights,
+  subnormals against everything, 1,000 random - 3,226 results have Microsoft's bits and 10 are one ulp from them,
+  none further (before: 289 further, every one a subnormal case); the 297 results that changed are those cases and
+  no other. The one-ulp case worth knowing: `atan2(4.9e-324, 2)`, half the least subnormal, is 0 here (the tie
+  rounds to even) and 4.9e-324 with Microsoft's. TI's rts6740 (cl6x 8.2.2) answers 0 for all of these, and 0 for
+  `atan(1e-310)`: RTS6x parts from the master oracle here on purpose. grt's code is unchanged (the `#if` is the
+  C6747's), so grt stays 1.4. The check is `tests\review\atan2tiny.c` in `tests.list`, its expectation Microsoft's.
+- **Left**: `sin`, `cos` and `tan` are still two to four times TI's cycles, and `sqrt` 2.6 times; the float
+  functions (`sinf` and the rest) are as they were. This entry's figures are the comparison's; the tests of this
+  work that the other copy ran (its own gate's records) did not come with its sources.
 
 ---
 

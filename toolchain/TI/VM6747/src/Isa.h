@@ -33,6 +33,8 @@ enum class Op {
     ADDDP, SUBDP, MPYDP, CMPEQDP, CMPLTDP, CMPGTDP, ABSDP, INTDP, INTDPU, DPINT, DPTRUNC, DPSP, RCPDP,
     // the software breakpoint, SWBP n (vm6747 1.7, sim6747 1.10): TI's board libraries stop the program with it
     SWBP,
+    // cl6x -O2's: two 16 x 16 products at once into a pair, and ROTL .M x,0,y as a move through .M (vm6747 1.14, sim6747 1.19)
+    MPY2, ROTL,
     Count
 };
 

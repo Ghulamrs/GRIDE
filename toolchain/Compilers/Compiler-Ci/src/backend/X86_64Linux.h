@@ -12,6 +12,12 @@
 #include <string>
 #include <vector>
 
+namespace ir { struct DataLayout; class TargetInfo; struct LoweredUnit; }
+
+// **The x86-64 description the optimizer group allocates registers by** (1.10.49, X86_64Lower.cpp): Microsoft's
+// convention or System V's, r10, r11 and xmm15 kept out of the allocator as the lowering's scratch registers.
+std::unique_ptr<ir::TargetInfo> x86TargetInfo(const ir::DataLayout &layout, bool windows);
+
 class LinuxX86_64Target final : public Target {
 public:
     int sizeOf(Kind) const override;
@@ -31,6 +37,7 @@ public:
     const char *const *identityMacros() const override;
     std::unique_ptr<CodeGen> codegen(std::ostream &sink) const override;
     bool emitsLineTable() const override { return true; }
+    std::unique_ptr<ir::TargetInfo> irTarget(const ir::DataLayout &layout) const override;     // X86_64Lower.cpp
 private:
     LinuxX86_64Target target_;
 };
@@ -56,6 +63,9 @@ public:
     void visit(const VaArg &) override;
     void visit(const MemberAccess &) override;
     void visit(const Return &) override;
+    void visit(const Conditional &) override;
+    // the optimizer group's IR for the unit (1.10.49): each function it holds is written from it (X86_64Lower.cpp)
+    void setIr(const ir::LoweredUnit *unit) override { ir_ = unit; }
 
 protected:
 
@@ -86,6 +96,15 @@ protected:
     Optimizer opt_;
 
 private:
+    friend class X86Lower;
+    const ir::LoweredUnit *ir_ = nullptr;
+    // **A function written from the IR** (1.10.49, X86_64Lower.cpp): false where the walker writes it - the IR
+    // declined it, the lowering does not take one of its instructions, or the walker has a loop of its own for it
+    // (four elements a turn, or written out turn by turn) that the IR has not yet.
+    bool emitFromIr(const Function &fn);
+    bool walkerLoops(const Function &fn);
+    bool loopInFullFits(const For &n);
+    bool dryLoop_ = false;                  // loopInFull only asked whether it would write the loop out
     std::vector<std::string> chunks_;
     std::vector<DwarfFunction> dwarfFns_;
     std::vector<DwarfGlobal> dwarfGlobals_;
@@ -96,8 +115,9 @@ private:
     const Abi &abi_;
     int depth_ = 0;
     std::string returnLabel_;
-    // **A small leaf walked in place of its call at -O2**: its locals sit below the caller's frame, at inlineBase_
-    // further down, its parameters are stored there from the arguments, and its return jumps to a label after it.
+    // **A small leaf walked in place of its call at -O1 and -O2** (-O2 only before 1.34): its locals sit below the
+    // caller's frame, at inlineBase_ further down, its parameters are stored there from the arguments, and its return
+    // jumps to a label after it - save those of its locals given a register (inlinePool_, 1.34).
     int optLevel_ = 0;
     std::map<std::string, const Function *> bodies_;
     mutable std::map<const Function *, bool> inlinable_;
@@ -108,12 +128,23 @@ private:
     // never formed (LocalScan) live in the registers a callee preserves - rbx and r12 to r15, and rsi and rdi where
     // Microsoft's convention preserves them - for the whole function, each holding its variable as the accumulator
     // would: extended to 64 bits as its type says. None in a function that touches volatile storage, takes `...`,
-    // calls setjmp or holds an asm line; and none of a leaf's walked in place of its call.
+    // calls setjmp or holds an asm line.
+    // **A leaf's locals walked in place, in registers too** (1.34): the registers of that pool the caller's own locals
+    // leave over, as many as the largest leaf walked in it has locals a register can hold (leafSlots), are pushed by
+    // the prologue with the others and lent to each leaf in turn while it is walked - its parameters are put there
+    // from the arguments, not in its slots. Leaves are never walked inside one another, so one set serves them all.
     std::map<int, const char *> regOf_;        // frame offset -> the register
+    std::size_t inlineNeed_ = 0;               // the most locals of a leaf walked in place a register can hold
+    std::vector<const char *> inlinePool_;     // the registers planned for them
+    std::map<int, const char *> inlineRegOf_;  // while a leaf is walked: its frame offset -> the register
+    std::map<int, long long> inlineConstOf_;   // while a leaf is walked: its parameters that are constants
+    mutable std::map<const Function *, std::vector<int> > leafSlots_;
+    const std::vector<int> &leafSlots(const Function &fn) const;
+    void inlinePlan(const Call &n, const Function &fn, std::map<int, long long> &consts, std::vector<int> &slots) const;
     std::vector<std::string> saved_;           // what the prologue pushes: those, made an even count
     void alignLoop() override;
     void alignAfterLoop() override { alignLoop(); }
-    // **Loops that take several elements a turn** (-O2; see loopAhead): what the function's locals are used for
+    // **Loops that take several elements a turn** (-O2, and -O1 from 1.34; see loopAhead): what the function's locals are used for
     // (planRegisters' scan), and the loop being written.
     std::map<int, LocalUse> uses_;
     bool planned_ = false;
@@ -145,6 +176,16 @@ private:
     bool vecInvariant(const Var &var, int d);
     bool vecConstant(const Expr &e, std::string &label16);
     bool vecExpr(const Expr &e, int d, const VecEnv *env);
+    // **SSSE3 and SSE4.1 where the processor has them** (1.35, Windows): a loop whose lanes take an abs, a minimum or
+    // a maximum is written twice - with PABSD, PMINSD and PMAXSD, and with SSE2 alone - and the processor's answer to
+    // CPUID, asked the first time such a loop is reached and kept in the file's own .L.sse41, chooses; sse41_ while
+    // the first is written, used41_ where an expression took one of them, sse41Flag_ where the file needs .L.sse41
+    bool sse41_ = false;
+    bool used41_ = false;
+    bool sse41Flag_ = false;
+    const Expr *vecResolve(const Expr *e, const VecEnv *&env) const;
+    bool vecSame(const Expr &a, const VecEnv *ea, const Expr &b, const VecEnv *eb) const;
+    int vecMinMax(const Conditional &q, int d, const VecEnv *env);
     void planRegisters(const Function &fn);
     const char *regFor(const Var &v) const;
     std::map<std::string, const char *> globalReg_;   // a global array's address kept in one, loaded by the prologue
@@ -177,6 +218,10 @@ private:
         bool ok(int width) const { return isImm || (reg != nullptr && (full || width == 4)); }
     };
     Leaf leafOf(const Expr &e) const;
+    // **`c ? a : b` without a branch** (1.34): see visit(const Conditional &)
+    bool cmovArm(const Expr &e, const Type *t) const;
+    bool cmovable(const Conditional &q, int depth) const;
+    void emitCmov(const Conditional &q);
     Op leafOp(const Leaf &l, int width) const;
     struct Mode {
         bool ok = false;

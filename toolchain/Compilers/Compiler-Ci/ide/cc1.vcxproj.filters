@@ -5,6 +5,16 @@
     <Filter Include="Header Files\backend"><UniqueIdentifier>{DA402ED2-5280-A303-1883-541A88579ED4}</UniqueIdentifier></Filter>
     <Filter Include="Source Files"><UniqueIdentifier>{17D24EA4-A08E-901F-6B67-41767BC0C46F}</UniqueIdentifier></Filter>
     <Filter Include="Source Files\backend"><UniqueIdentifier>{BAC44DA1-1890-263F-43B6-2DBBD19F7288}</UniqueIdentifier></Filter>
+    <Filter Include="Header Files\optimizer\lower"><UniqueIdentifier>{CAF6D6F9-8DAE-D86D-8497-8962DD6327E2}</UniqueIdentifier></Filter>
+    <Filter Include="Source Files\optimizer\lower"><UniqueIdentifier>{02AD2D8D-F0B2-AE85-A3BE-330E350DCD96}</UniqueIdentifier></Filter>
+    <Filter Include="Source Files\optimizer\scalar"><UniqueIdentifier>{1D07A1FA-765E-1E82-519E-4DE2501CF425}</UniqueIdentifier></Filter>
+    <Filter Include="Header Files\optimizer\scalar"><UniqueIdentifier>{C39446C8-8AA9-8BD8-D9CF-73A8E040B7A1}</UniqueIdentifier></Filter>
+    <Filter Include="Header Files\optimizer\analysis"><UniqueIdentifier>{56C48A1C-82C8-9A2D-B11B-0595220560E2}</UniqueIdentifier></Filter>
+    <Filter Include="Header Files\optimizer"><UniqueIdentifier>{48EDF719-8308-B9A5-2EE3-04CBAC5D92E7}</UniqueIdentifier></Filter>
+    <Filter Include="Source Files\optimizer\analysis"><UniqueIdentifier>{73AD254F-250B-5EFA-FE66-B670D84A6CA4}</UniqueIdentifier></Filter>
+    <Filter Include="Source Files\optimizer"><UniqueIdentifier>{60EFCF72-4F15-8C93-3D1C-DE9E89442476}</UniqueIdentifier></Filter>
+    <Filter Include="Header Files\optimizer\loop"><UniqueIdentifier>{B81D6F43-2E95-4A7C-9D38-61F0C2E7A4B9}</UniqueIdentifier></Filter>
+    <Filter Include="Source Files\optimizer\loop"><UniqueIdentifier>{5A3C1E27-9B44-4D1F-8E62-7C0B4F9D2A51}</UniqueIdentifier></Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\src\Driver.cpp"><Filter>Source Files</Filter></ClCompile>
@@ -24,7 +34,34 @@
     <ClCompile Include="..\src\backend\Tms6747.cpp"><Filter>Source Files\backend</Filter></ClCompile>
     <ClCompile Include="..\src\backend\Walker.cpp"><Filter>Source Files\backend</Filter></ClCompile>
     <ClCompile Include="..\src\backend\X86_64Linux.cpp"><Filter>Source Files\backend</Filter></ClCompile>
+    <ClCompile Include="..\src\backend\X86_64Lower.cpp"><Filter>Source Files\backend</Filter></ClCompile>
     <ClCompile Include="..\src\backend\X86_64Windows.cpp"><Filter>Source Files\backend</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\analysis\Alias.cpp"><Filter>Source Files\optimizer\analysis</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\lower\RegAlloc.cpp"><Filter>Source Files\optimizer\lower</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\lower\OutOfSsa.cpp"><Filter>Source Files\optimizer\lower</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Switch.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Sccp.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\TailRec.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Inline.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Dce.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Cse.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Cfg.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Simplify.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\analysis\Dom.cpp"><Filter>Source Files\optimizer\analysis</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\Verify.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\Target.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\Print.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\Pipeline.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\Ir.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\Interp.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\Build.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Loops.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Rotate.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Licm.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Scev.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\IndVars.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Unroll.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Jam.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\Ast.h"><Filter>Header Files</Filter></ClInclude>
@@ -46,5 +83,20 @@
     <ClInclude Include="..\src\backend\Walker.h"><Filter>Header Files\backend</Filter></ClInclude>
     <ClInclude Include="..\src\backend\X86_64Linux.h"><Filter>Header Files\backend</Filter></ClInclude>
     <ClInclude Include="..\src\backend\X86_64Windows.h"><Filter>Header Files\backend</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\analysis\Alias.h"><Filter>Header Files\optimizer\analysis</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\SmallVec.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\FlatMap.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\lower\RegAlloc.h"><Filter>Header Files\optimizer\lower</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\lower\Lowering.h"><Filter>Header Files\optimizer\lower</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\scalar\Passes.h"><Filter>Header Files\optimizer\scalar</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\analysis\Dom.h"><Filter>Header Files\optimizer\analysis</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\Target.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\Pipeline.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\Ir.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\Interp.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\Declines.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\Build.h"><Filter>Header Files\optimizer</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\loop\Loops.h"><Filter>Header Files\optimizer\loop</Filter></ClInclude>
+    <ClInclude Include="..\src\optimizer\loop\Scev.h"><Filter>Header Files\optimizer\loop</Filter></ClInclude>
   </ItemGroup>
 </Project>

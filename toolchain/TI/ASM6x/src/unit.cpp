@@ -329,18 +329,20 @@ void Unit::resolve()
                 sec.bytes[f.at + (unsigned long)k] = (unsigned char)((unsigned long long)d >> (8 * k));
             continue;
         }
-        if (s.defined && s.section < 0 && f.kind != R_PCR_S21 && f.kind != R_PCR_S12) {
+        /* the branches with a displacement field: B and CALLP (21 bits at 7), BNOP (12 at 16), and since 1.11 BDEC and
+           BPOS (10 at 13) */
+        const bool branch = f.kind == R_PCR_S21 || f.kind == R_PCR_S12 || f.kind == R_PCR_S10;
+        const int bits = f.kind == R_PCR_S21 ? 21 : f.kind == R_PCR_S12 ? 12 : 10, shift = f.kind == R_PCR_S21 ? 7 : f.kind == R_PCR_S12 ? 16 : 13;
+        if (s.defined && s.section < 0 && !branch) {
             error("'" + s.name + "' is a constant, not an address");
             continue;
         }
-        bool branch = f.kind == R_PCR_S21 || f.kind == R_PCR_S12;
         if (branch && s.defined && (s.section == f.section || s.section < 0) && s.bind != B_WEAK) {
             /* in the section - or a .set alias of a label, which asm6x takes as an offset here */
             long long target = s.value + f.addend;
             int unit = f.half ? 2 : 4;
             if (target % unit) { error("branch to '" + s.name + "' is not word-aligned"); continue; }
             long long disp = (target - (long long)(f.at & ~31ul)) / unit;
-            int bits = f.kind == R_PCR_S21 ? 21 : 12, shift = f.kind == R_PCR_S21 ? 7 : 16;
             if (disp < -(1LL << (bits - 1)) || disp >= (1LL << (bits - 1))) { error("branch to '" + s.name + "' is too far"); continue; }
             put_word(sec, f.at, word_at(sec, f.at) | (((unsigned long)disp & ((1ul << bits) - 1)) << shift));
             continue;
@@ -356,7 +358,6 @@ void Unit::resolve()
             /* the addend in the displacement field, in words */
             if (f.addend % 4) { error("a branch addend must be a multiple of 4"); continue; }
             long long disp = f.addend / 4;
-            int bits = f.kind == R_PCR_S21 ? 21 : 12, shift = f.kind == R_PCR_S21 ? 7 : 16;
             if (disp < -(1LL << (bits - 1)) || disp >= (1LL << (bits - 1))) { error("a branch addend does not fit its field"); continue; }
             put_word(sec, f.at, word_at(sec, f.at) | (((unsigned long)disp & ((1ul << bits) - 1)) << shift));
         } else if (f.kind == R_ABS_L16 || f.kind == R_ABS_H16 || f.kind == R_ABS_S16) {

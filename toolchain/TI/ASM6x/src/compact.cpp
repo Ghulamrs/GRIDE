@@ -91,6 +91,18 @@ static void forms16(unsigned long w, std::vector<Form16> &out)
         if (n <= 8) add(out, 0x0C6E | ((n - 1) << 13));
         return;
     }
+    if ((w & 0x00021FFCul) == 0x20000ul) {   /* the loop buffer's instructions (1.11), as asm6x 8.2.2 compacts them */
+        unsigned op = (unsigned)(w >> 13) & 15, ii1 = dst, spm = (unsigned)(w >> 18) & 0xFF, field = (unsigned)(w >> 22) & 63;
+        bool plain = !creg && !z;
+        if ((op == 12 || op == 13) && plain && src2 == 0) add(out, 0x0C66 | (op & 1) | ((ii1 & 7) << 7) | ((ii1 >> 3) << 14));     /* Uspl */
+        else if (op == 13 && !z && (creg == 6 || creg == 1) && src2 == 0)                                    /* Uspldr: [A0] or [B0] SPLOOPD */
+            add(out, 0x8C66 | (creg == 1 ? 1u : 0u) | ((ii1 & 7) << 7) | ((ii1 >> 3) << 14));
+        else if (op == 10 && plain && ((w >> 18) & 15) == 0)                                                /* Uspk */
+            add(out, 0x1C66 | ((field & 7) << 7) | (((field >> 3) & 3) << 14) | ((field >> 5) & 1));
+        else if ((op == 8 || op == 9) && plain && spm < 64 && ((w >> 26) & 3) == 0)                         /* Uspm: no M unit */
+            add(out, (op == 8 ? 0x2C66 : 0x3C66) | (spm & 1) | (((spm >> 1) & 7) << 7) | (((spm >> 4) & 3) << 14));
+        return;
+    }
     if (creg || z) return;                              /* predicated: stays 32-bit */
     if (((w >> 2) & 3) == 1) {                          /* a load or store */
         unsigned form = (unsigned)(w >> 2) & 0x5F, mode = (unsigned)(w >> 9) & 15, y = (unsigned)(w >> 7) & 1;
@@ -260,7 +272,7 @@ bool is_load(unsigned long w)
 bool is_branch(unsigned long w)
 {
     return (w & 0x7C) == 0x10 || (w & 0x1FFC) == 0x120 || (w & 0x0F83EFFCul) == 0x360 || (w & 0x0F830FFCul) == 0x800360 ||
-           (w & 0x7FEFFC) == 0x1800E0 || (w & 0x7FEFFC) == 0x1C00E0;
+           (w & 0x7FEFFC) == 0x1800E0 || (w & 0x7FEFFC) == 0x1C00E0 || (w & 0x1FFC) == 0x1020 || (w & 0x1FFC) == 0x20;   /* ... BDEC, BPOS */
 }
 
 /* the cycles an execute packet takes, for the delay slots of a branch */

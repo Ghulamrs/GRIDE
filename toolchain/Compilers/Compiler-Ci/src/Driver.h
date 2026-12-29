@@ -37,6 +37,15 @@ private:
     bool debug_ = false;
     // -O0, -O1 or -O2: how hard the code generator optimizes.
     int optimize_ = 0;
+    // the optimizer group's hidden options (1.10.49): --ir, --dump-ir=, --opt-time, --ir-verify
+    // --ir or C90_IR=1, --no-ir or C90_IR=0; where neither is said the target decides (1.36: on for tms6747)
+    bool ir_ = false;
+    bool irSaid_ = false;
+    std::string dumpIr_;
+    bool optTime_ = false;
+    bool irVerify_ = false;
+    bool irExec_ = false;
+    bool irRa_ = false;
     bool objectOnly_ = false;
     unsigned threads_ = 0;
     std::string linkTo_;

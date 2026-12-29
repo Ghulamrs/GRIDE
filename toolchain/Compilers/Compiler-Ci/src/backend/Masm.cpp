@@ -201,6 +201,12 @@ const Rule kRules[] = {
     { "seta", "seta", 0 }, { "setae", "setae", 0 },
     { "setb", "setb", 0 }, { "setbe", "setbe", 0 },
     { "setp", "setp", 0 }, { "setnp", "setnp", 0 },
+    // a choice between two leaves (X86_64Linux::emitCmov, 1.34)
+    { "cmove", "cmove", 0 }, { "cmovne", "cmovne", 0 },
+    { "cmovl", "cmovl", 0 }, { "cmovle", "cmovle", 0 },
+    { "cmovg", "cmovg", 0 }, { "cmovge", "cmovge", 0 },
+    { "cmovb", "cmovb", 0 }, { "cmovbe", "cmovbe", 0 },
+    { "cmova", "cmova", 0 }, { "cmovae", "cmovae", 0 },
 
     { "movsd", "movsd", 8 }, { "movss", "movss", 4 },
     { "movapd", "movapd", 16 }, { "movaps", "movaps", 16 },
@@ -211,6 +217,8 @@ const Rule kRules[] = {
     { "paddd", "paddd", 16 }, { "psubd", "psubd", 16 }, { "pmaddwd", "pmaddwd", 16 }, { "pmuludq", "pmuludq", 16 },
     { "pand", "pand", 16 }, { "pandn", "pandn", 16 }, { "por", "por", 16 },
     { "pcmpgtd", "pcmpgtd", 16 }, { "pcmpeqd", "pcmpeqd", 16 },
+    // SSSE3 and SSE4.1, where grt finds them (1.35, masm 1.3)
+    { "pabsd", "pabsd", 16 }, { "pminsd", "pminsd", 16 }, { "pmaxsd", "pmaxsd", 16 }, { "cpuid", "cpuid", 0 },
     { "punpcklbw", "punpcklbw", 16 }, { "punpcklwd", "punpcklwd", 16 }, { "punpckldq", "punpckldq", 16 },
     { "punpcklqdq", "punpcklqdq", 16 },
     { "psrad", "psrad", 0 }, { "psrld", "psrld", 0 }, { "pslld", "pslld", 0 },
@@ -225,6 +233,7 @@ const Rule kRules[] = {
     { "ucomisd", "ucomisd", 8 }, { "ucomiss", "ucomiss", 4 },
     { "pxor", "pxor", 16 }, { "xorpd", "xorpd", 16 }, { "xorps", "xorps", 16 },
     { "cvtsi2sdq", "cvtsi2sd", 8 }, { "cvtsi2ssq", "cvtsi2ss", 8 },
+    { "cvtsi2sdl", "cvtsi2sd", 4 }, { "cvtsi2ssl", "cvtsi2ss", 4 },     // a 32-bit source (the IR's lowering, 1.10.49)
     { "cvttsd2si", "cvttsd2si", 0 }, { "cvttss2si", "cvttss2si", 0 },
     { "cvtss2sd", "cvtss2sd", 4 }, { "cvtsd2ss", "cvtsd2ss", 8 },
     { "andps", "andps", 16 },
@@ -338,7 +347,9 @@ MasmSpelling::Rendered MasmSpelling::render(const Op &x) {
 
         std::string sym(x.text);
         referenced_.insert(sym);
-        return { "[" + mangle(sym) + "]", true, false, false };
+        std::string at = "[" + mangle(sym);
+        if (x.hasDisp && x.disp != 0) at += (x.disp > 0 ? "+" : "") + std::to_string(x.disp);
+        return { at + "]", true, false, false };
     }
     case Op::Ind:
         return { std::string(x.text.substr(1)), false, false, false };

@@ -1006,7 +1006,27 @@
 // specialization was used is a function of its own; and a class made in a trailing return type leaves the function's
 // default arguments alone, where a std::vector and more parameters were refused. The code of the other cases and of
 // the examples is as 2.13 wrote it, but for unnamed enumerations in five cases and three example files.
-#define CXX1_VERSION      "2.14"
+// 2.15 (2026-12-28): two pieces of work that were each numbered 2.14, made one compiler for Setup 1.10.49.
+// The first is GRIDE1's 2.14: the front-end work of the line above, and with it, which that line does not say,
+// faster programs - on x86-64 at -O2 simple counted loops over arrays take several elements a turn, sums of integers,
+// min, max and clamp among them, behind a test that the arrays do not overlap, with the scalar loop kept for the rest
+// (backend/Vectorize.cpp; floating-point sums are not reassociated); char, bool, short, float and double variables
+// are kept in registers (OptFloats.cpp, MirWebs.cpp, MirLocals.cpp); functions and tight loops' heads are aligned
+// (OptAlign.cpp); and lists fill an aggregate with class members, a new array zeroes the elements its list leaves
+// out, and an unnamed class has its special members. kernels.c at -O2 beside cl /O2: 3.03 to 1.38 on Windows, beside
+// cl6x 1.94 to 1.69 on the C6747; one program is slower, sieve on Windows at -O2 (1.05 to 1.20), not mended.
+// The second is this repository's 2.14 (2026-12-24), four mends of
+// wrong code on the C6747 at -O2 - a scaled index read as an address, then written under a predicate
+// and read after it. foldScaledIndex took the predicated write (`if (c) k = 0;` as `[c] MVK 0, k`) for the index's end
+// and dropped its SHL; in a loop inductionPointers did the same, its pointer stepped in the SHL's place. Where the
+// predicate was false k was whatever its register held (C6xSched.cpp; the first found by c90's C6747 work in its own
+// copy). m214/codegen/cg01 holds both. And the pipeliner (C6xPipe.cpp, renameWebs) gave a write under a predicate
+// that was a turn's first sight of a carried value a register of its own: `if (v > t) s = v; s += b[i];` summed a
+// register nothing had set where the test failed (m214/codegen/cg02). A pipelined loop whose carried condition would
+// stand in a register that cannot be a predicate now stays as written (not met in cpp11's cases; c90's copy met it).
+// GRIDE1's 2.14 alone gave the wrong answers of cg01 and cg02; with the mends it gives the right ones at every level
+// and the same C6747 cycles as without them.
+#define CXX1_VERSION      "2.15"
 #define CXX1_SEAL_DATE    "22-12-2026"
 #define CXX1_SEAL_FILE    "cxx1-2.9.dat"
 

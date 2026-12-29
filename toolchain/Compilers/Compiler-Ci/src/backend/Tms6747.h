@@ -28,6 +28,7 @@ public:
 class Tms6747Backend final : public Backend {
 public:
     const char *name() const override { return "tms6747"; }
+    std::unique_ptr<ir::TargetInfo> irTarget(const ir::DataLayout &layout) const override;      // Tms6747Lower.cpp
     const Target &target() const override { return target_; }
     const Abi &abi() const override;
     bool emits() const override { return true; }
@@ -48,7 +49,11 @@ public:
     void run(const Program &program) override;
     // -O1 and above: each function's code through cpp11's C6000 scheduler (C6xSched.cpp, compiled in from its folder).
     void setOptimize(int level) override { optimize_ = level; }
+    // 1.10.49: the optimizer group's IR for the unit; a function it holds is written from it (Tms6747Lower.cpp)
+    void setIr(const ir::LoweredUnit *unit) override;
     bool absInPlace(const Call &n);
+    bool sqrtInPlace(const Call &n) const;      // 1.34: the call goes to the unit's own root (Tms6747.cpp, sqrtRoutine)
+    bool usesSqrt_ = false;
     std::set<std::string> defined_;   // the functions this unit defines
     const std::map<std::string, std::string> *codeSections_ = nullptr;   // #pragma CODE_SECTION (1.29): function -> section
     std::set<std::string> exidxSections_;     // the code sections an unwind entry was written for: .text, .text:fast (1.29)
@@ -70,6 +75,10 @@ public:
     void visit(const Return &) override;
 
 private:
+    friend class C6747Lower;
+    const ir::LoweredUnit *unit_ = nullptr;
+    int lowerExtra_ = 0;        // a lowered function's frame bytes below the AST's: the passes' objects, the spill slots
+    bool lowerFunction(const Function &fn, int saveBytes);
     std::ostringstream out_;    // the piece being emitted (one function at a time)
     std::string file_;          // the finished pieces, in order
     std::ostream &sink_;
@@ -189,6 +198,7 @@ private:
     // waits one for `MV R, B3`. B3 is still stored in the frame, where the unwinder looks for it.
     std::string returnReg_;
     void planHeld(const Function &fn);
+    bool sixteenBits(const Expr &e) const;
     bool smallConst(const Expr &e, long long &v) const;
     std::string aSide(const char *reg, const char *scratch);   // reg if it is an A register, else a copy in scratch
     bool operandAt(const Expr &pointer, const Type *t, bool store, std::string &operand);

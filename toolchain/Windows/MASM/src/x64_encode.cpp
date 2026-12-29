@@ -275,6 +275,11 @@ static const SseOp sse_ops[] = {
     {"CVTDQ2PS", 0x00, 0x5B, S_LOAD, 16, 4}, {"CVTTPS2DQ", 0xF3, 0x5B, S_LOAD, 16, 4},
     /* SSE4.1's rounding: 66 0F 3A 0B (sd) and 0A (ss), the mode in the constant */
     {"ROUNDSD", 0x66, 0x0B, S_LOAD, 16, 8, 0x3A, true}, {"ROUNDSS", 0x66, 0x0A, S_LOAD, 16, 4, 0x3A, true},
+    /* SSSE3's PABSD and SSE4.1's minimum and maximum of dwords, 66 0F 38 op: c90 1.35's loops where the processor
+       has them (masm 1.3) */
+    {"PABSD", 0x66, 0x1E, S_LOAD, 16, 4, 0x38}, {"PMINSD", 0x66, 0x39, S_LOAD, 16, 4, 0x38},
+    {"PMAXSD", 0x66, 0x3D, S_LOAD, 16, 4, 0x38}, {"PMINUD", 0x66, 0x3B, S_LOAD, 16, 4, 0x38},
+    {"PMAXUD", 0x66, 0x3F, S_LOAD, 16, 4, 0x38}, {"PMULLD", 0x66, 0x40, S_LOAD, 16, 4, 0x38},
 };
 
 static int lookup(const Name *list, int n, const std::string &name)
