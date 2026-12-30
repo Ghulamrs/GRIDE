@@ -1,5 +1,6 @@
 // X86.cpp - x86-64 MASM code generation.
 #include "X86.hpp"
+#include "AsmWords.hpp"
 #include "CvNames.hpp"
 #include "EhClFunclets.hpp"
 #include "EhRegions.hpp"
@@ -122,7 +123,31 @@ std::string replacedAllocationName(const std::string& irName)
 
 } // namespace
 
+// a symbol as the text writes it: a C name that is a register or a word of the assembly text quoted (`cx`, rows G317 and
+// G320; AsmWords.hpp), noted for the listing's .ERR line (ml64 reads no quotes)
+void X86Module::quote(std::string& sym)
+{
+    if (!asmReserved(sym)) return;
+    Lock l(m_quoteMutex);
+    m_quotedNames.insert(sym);
+    sym = "`" + sym + "`";
+}
+
 std::string X86Module::symbol(const std::string& irName)
+{
+    std::string sym = bareSymbol(irName);
+    quote(sym);
+    return sym;
+}
+
+std::string X86Module::globalSymbol(const std::string& name)
+{
+    std::string sym = bareGlobalSymbol(name);
+    quote(sym);
+    return sym;
+}
+
+std::string X86Module::bareSymbol(const std::string& irName)
 {
     if (startsWith(irName, "__")) return runtimeName(irName);                                  // __new, __throw, ...
     if (endsWith(irName, "?")) return lastComponent(irName.substr(0, irName.size() - 1));       // unknown library function: its C name
@@ -135,17 +160,20 @@ std::string X86Module::symbol(const std::string& irName)
         std::map<std::string, std::string>::const_iterator it = m_functionNames.find(irName);
         if (it != m_functionNames.end()) return it->second;
     }
+    // the unit's own functions (IrGen's initialisers and exit thunks) are "cppparse@...", which no name of a program can
+    // spell (row G316); mangle() keeps no '@'
+    if (startsWith(irName, "cppparse@")) return "cppparse@" + mangle(irName.substr(9));
     return mangle(irName);
 }
 
-std::string X86Module::globalSymbol(const std::string& name)
+std::string X86Module::bareGlobalSymbol(const std::string& name)
 {
     // first: a static local's IR name ("f(int)::n#0") contains its function's parentheses
     if (m_msvc) {
         std::map<std::string, std::string>::const_iterator it = m_globalNames.find(name);
         if (it != m_globalNames.end()) return it->second;
     }
-    if (name.find('(') != std::string::npos || m_cFunctions.count(name)) return symbol(name);   // address of a function (an extern "C" one has no parameter list)
+    if (name.find('(') != std::string::npos || m_cFunctions.count(name)) return bareSymbol(name);   // address of a function (an extern "C" one has no parameter list)
     if (startsWith(name, "vtable@")) return m_msvc ? msvcMangleVtable(name.substr(7)) : "vtable_" + mangle(name.substr(7));
     return "g_" + mangle(name);
 }
@@ -235,7 +263,7 @@ private:
         const int off = m_localOffset[static_cast<size_t>(local)];
         return off < 0 ? "[rbp+" + intToString(-off) + "]" : "[rbp-" + intToString(off) + "]";
     }
-    std::string label(int b) const { return m_label + "_B" + intToString(b); }
+    std::string label(int b) const { return localLabel(m_label, "B" + intToString(b)); }
     std::string catchType(int hb) const;
     std::string nextPad();
     int         regionPadBlock(long region);
@@ -288,7 +316,7 @@ private:
     struct ByteTest { int kind; int local; IrOperand mem; std::string name; ByteTest() : kind(0), local(-1) {} };   // kind 1: a call's result, 2: the local, 3: memory at mem, 4: the global name
     std::map<int, ByteTest> m_byteTest;
     bool byteInMemory(int t) const { std::map<int, ByteTest>::const_iterator b = m_byteTest.find(t); return b != m_byteTest.end() && b->second.kind != 1; }   // tested in memory: no register of its own
-    int                 m_parityLabels;   // the local labels of the setcc sequences of floating ==, != (_P1, _P2...)
+    int                 m_parityLabels;   // the local labels of the setcc sequences of floating ==, != (<symbol>@P1, @P2...)
     int                 m_lastLine;       // the source line of the last ;@line marker written (-1: none yet)
     // -g (docs/design-codeview.md 5.4): the block scope of the code from the last ;@scope marker on (-1: the entry
     // sequence, an epilogue, a funclet's entry), and whether ;@prologend is written
@@ -1225,7 +1253,7 @@ std::string floatName(double v)
 {
     unsigned long half[2];
     std::memcpy(half, &v, sizeof half);
-    return "fconst_" + hex32(half[1]) + hex32(half[0]);
+    return "fconst@" + hex32(half[1]) + hex32(half[0]);
 }
 
 // label for a string literal from two independent 32-bit hashes of its contents
@@ -1237,7 +1265,7 @@ std::string stringName(const std::string& text)
         fnv = (fnv ^ c) * 16777619UL;
         djb = djb * 33UL + c;
     }
-    return "str_" + hex32(fnv) + "_" + hex32(djb);
+    return "str@" + hex32(fnv) + "_" + hex32(djb);
 }
 
 } // namespace
@@ -1694,7 +1722,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             std::string a = use(in.args[0], "xmm0");
             std::string rd = def(in.dst, true, "xmm0", spill);
             if (rd != a) line("movsd " + rd + ", " + a);
-            line("xorpd " + rd + ", xmmword ptr [sign_mask]");
+            line("xorpd " + rd + ", xmmword ptr [sign@mask]");
             finish(in.dst, spill, true, rd);
             break;
         }
@@ -1722,7 +1750,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             if (!m_fusedCmp.count(in.dst) && (cc == "fe" || cc == "fne")) {
                 // rd = unordered (PF) ? the != result : ZF's; mov leaves the flags alone
                 std::string rd = def(in.dst, false, "rax", spill);
-                const std::string skip = m_label + "_P" + intToString(++m_parityLabels);
+                const std::string skip = localLabel(m_label, "P" + intToString(++m_parityLabels));
                 line("mov " + reg32(rd) + ", " + (cc == "fne" ? "1" : "0"));
                 line("jp " + skip);
                 line(std::string(cc == "fne" ? "setne " : "sete ") + reg8(rd));
@@ -1754,8 +1782,8 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             if (s == "uitofp" && typeSize(in.args[0].type) == 8) {
                 // unsigned long long as cl: with the top bit set, half of it (the lost bit kept as a sticky bit)
                 // converted and doubled
-                const std::string big = m_label + "_U" + intToString(in.dst) + "b", even = m_label + "_U" + intToString(in.dst) + "e",
-                                  done = m_label + "_U" + intToString(in.dst) + "d";
+                const std::string big = localLabel(m_label, "U" + intToString(in.dst) + "b"), even = localLabel(m_label, "U" + intToString(in.dst) + "e"),
+                                  done = localLabel(m_label, "U" + intToString(in.dst) + "d");
                 line("test " + a + ", " + a);
                 line("js " + big);
                 line(cvt + rd + ", " + a);
@@ -1788,7 +1816,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             if (to == 8 && uns) {
                 // x < 2^63 (or NaN): cvttsd2si x; else y = x - 2^63 and cvttsd2si y, plus 2^63 when y < 2^63
                 if (isSingle(in.args[0].type)) { line("cvtss2sd xmm0, " + a); a = "xmm0"; }
-                const std::string small = m_label + "_U" + intToString(in.dst) + "s", done = m_label + "_U" + intToString(in.dst) + "d";
+                const std::string small = localLabel(m_label, "U" + intToString(in.dst) + "s"), done = localLabel(m_label, "U" + intToString(in.dst) + "d");
                 line("movsd xmm1, real8 ptr [" + floatConst(9223372036854775808.0) + "]");
                 line("comisd " + a + ", xmm1");
                 line("jb " + small);
@@ -1907,7 +1935,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         }
         // the exit code follows the last instruction of the last block: no jump needed there
         const IrBlock& last = m_f.blocks[static_cast<size_t>(m_order[m_hotCount > 0 ? m_hotCount - 1 : 0])];
-        if (last.insts.empty() || &in != &last.insts.back()) line("jmp " + m_label + "_exit");
+        if (last.insts.empty() || &in != &last.insts.back()) line("jmp " + localLabel(m_label, "exit"));
         break;
     }
     case IrInst::Throw: {
@@ -2236,13 +2264,13 @@ void X86Function::emitBody()
     if (m_frameless) {
         // nothing lives in memory and nothing is called: no frame, the parameters stay in their registers
         for (size_t o = 0; o < m_order.size(); ++o) {
-            if (o == m_hotCount) { m_out << m_label << "_exit:\n"; debugEpilog(); line("ret"); }
+            if (o == m_hotCount) { m_out << localLabel(m_label, "exit") << ":\n"; debugEpilog(); line("ret"); }
             const size_t b = static_cast<size_t>(m_order[o]);
             m_out << label(static_cast<int>(b)) << ":" << (m_f.blocks[b].label.empty() ? "" : "        ; " + m_f.blocks[b].label) << "\n";
             debugBlockStart(b);
             for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitInst(m_f.blocks[b].insts[i], static_cast<int>(b));
         }
-        if (m_hotCount >= m_order.size()) { m_out << m_label << "_exit:\n"; debugEpilog(); line("ret"); }
+        if (m_hotCount >= m_order.size()) { m_out << localLabel(m_label, "exit") << ":\n"; debugEpilog(); line("ret"); }
         debugCloseAll();
         if (m_openEnd) line("int 3");
         m_out << m_label << " ENDP\n\n";
@@ -2315,7 +2343,7 @@ void X86Function::emitBody()
     }
     if (m_cl) { m_clStack.clear(); m_clf.endStates(*this); }
     else if (m_tableEh) m_ranges.set(std::vector<long>(), *this);
-    m_out << m_label << "_exit:\n";
+    m_out << localLabel(m_label, "exit") << ":\n";
     debugEpilog();
     for (std::map<int, int>::iterator r = m_savedFloatOffset.begin(); r != m_savedFloatOffset.end(); ++r) line("movdqu xmm" + intToString(kFloatRegBase + r->first) + ", xmmword ptr [rbp-" + intToString(r->second) + "]");
     if (m_usedIntRegs.empty()) line("leave");
@@ -2829,15 +2857,15 @@ void X86Module::emitVtables()
             if (t.vbptrOffset >= 0) {
                 // through a virtual base, as cl: the vbptr in the result, the base's entry of its vbtable, then the rest
                 const int vb = t.vbptrOffset;
-                if (!t.reference) code += "        test rax, rax\n        je " + sym + "_null\n";
+                if (!t.reference) code += "        test rax, rax\n        je " + localLabel(sym, "null") + "\n";
                 code += "        mov rcx, qword ptr [rax" + (vb ? "+" + intToString(vb) : std::string()) + "]\n        movsxd rcx, dword ptr [rcx+" + intToString(t.entryOffset) + "]\n        add rax, rcx\n";
                 if (vb + t.returnAdjust) code += "        add rax, " + intToString(vb + t.returnAdjust) + "\n";
-                if (!t.reference) code += sym + "_null:\n";
+                if (!t.reference) code += localLabel(sym, "null") + ":\n";
             }
             else if (t.returnAdjust) {
-                if (!t.reference) code += "        test rax, rax\n        je " + sym + "_null\n";
+                if (!t.reference) code += "        test rax, rax\n        je " + localLabel(sym, "null") + "\n";
                 code += "        add rax, " + intToString(t.returnAdjust) + "\n";
-                if (!t.reference) code += sym + "_null:\n";
+                if (!t.reference) code += localLabel(sym, "null") + ":\n";
             }
             m_code += code + "        add rsp, " + intToString(frame) + "\n        ret\n" + sym + " ENDP\n\n";
             continue;
@@ -2953,8 +2981,10 @@ std::string X86Module::finish()
     if (m_tlsUsed) s << "EXTERN " << TargetTls::indexSymbol() << ":DWORD\n";
     s << "\n.data\n" << m_data;
     s << "\n.const\n";
-    s << "sign_mask DQ 8000000000000000h, 8000000000000000h\n";
-    // the label spells the constant's IEEE bits (fconst_<16 hex digits>): emitted as they are, so that no
+    // the module's own names carry '@', which no name of a program can spell (row G316): sign@mask, fconst@<bits>,
+    // str@<hashes>
+    s << "sign@mask DQ 8000000000000000h, 8000000000000000h\n";
+    // the label spells the constant's IEEE bits (fconst@<16 hex digits>): emitted as they are, so that no
     // decimal formatting can round the value (17 fixed digits lose small constants such as 1e-20)
     for (std::map<std::string, double>::const_iterator fi = m_floats.begin(); fi != m_floats.end(); ++fi)
         s << fi->first << " DQ 0" << fi->first.substr(7) << "h\n";
@@ -2972,7 +3002,7 @@ std::string X86Module::finish()
             s << "\n";
         }
     }
-    s << m_rdata;   // after the literals: sign_mask keeps the section's 16-byte alignment
+    s << m_rdata;   // after the literals: sign@mask keeps the section's 16-byte alignment
     // the thread-locals' initial values: .tls$, which the linker merges into the image's .tls (TargetTls)
     if (!m_tls.empty()) s << "\n" << TargetTls::segmentBegin() << "\n" << m_tls << TargetTls::segmentEnd() << "\n";
     if (!m_initializers.empty() || !m_comdatInitializers.empty()) {
@@ -2993,15 +3023,28 @@ std::string X86Module::finish()
     for (std::set<std::string>::iterator d = m_defined.begin(); d != m_defined.end(); ++d)
         if (!m_dataSymbols.count(*d) && !m_internal.count(*d)) s << "PUBLIC " << *d << "\n";
     s << "\n" << m_code << "END\n";
-    return s.str();
+    std::string text = s.str();
+    // a C name that is a register or a word of the assembly text is quoted (`cx`), which ml64 does not read (it took the
+    // name for the register or the directive): it stops at this line with the names, the object writer skips the line
+    // and reads the quotes (rows G317, G320)
+    if (!m_quotedNames.empty()) {
+        std::string names;
+        size_t n = 0;
+        for (std::set<std::string>::const_iterator q = m_quotedNames.begin(); q != m_quotedNames.end() && n < 4; ++q, ++n) names += (n ? ", " : "") + *q;
+        if (m_quotedNames.size() > 4) names += ", ...";
+        const std::string at = "OPTION CASEMAP:NONE\n\n";
+        text.insert(text.find(at) + at.size(), ".ERR <C names that are registers or words of MASM, quoted (" + names + "): only cppparse's own object writer (--obj) reads them>\n\n");
+    }
+    return text;
 }
 
 void X86Module::describeSymbols(const std::vector<IrFunction*>& functions, std::map<std::string, std::string>& out)
 {
-    for (size_t i = 0; i < functions.size(); ++i) out[definitionLabel(*functions[i])] = functions[i]->name;
-    for (size_t i = 0; i < m_globals.size(); ++i) out[globalSymbol(m_globals[i].name)] = m_globals[i].name;
-    for (size_t i = 0; i < m_vtables.size(); ++i) out[globalSymbol("vtable@" + m_vtables[i].className)] = m_vtables[i].className + "::`vftable'";
-    for (size_t i = 0; i < m_thunks.size(); ++i) out[symbol(m_thunks[i].name)] = "[thunk] " + m_thunks[i].name;
+    // (keyed by the object's names: without the quotes of a name that is a word of the text)
+    for (size_t i = 0; i < functions.size(); ++i) out[bareSymbol(functions[i]->name) + (functions[i]->replaceable ? "$default" : "")] = functions[i]->name;
+    for (size_t i = 0; i < m_globals.size(); ++i) out[bareGlobalSymbol(m_globals[i].name)] = m_globals[i].name;
+    for (size_t i = 0; i < m_vtables.size(); ++i) out[bareGlobalSymbol("vtable@" + m_vtables[i].className)] = m_vtables[i].className + "::`vftable'";
+    for (size_t i = 0; i < m_thunks.size(); ++i) out[bareSymbol(m_thunks[i].name)] = "[thunk] " + m_thunks[i].name;
     for (std::map<std::string, double>::const_iterator fi = m_floats.begin(); fi != m_floats.end(); ++fi) {
         std::ostringstream v;
         v.precision(17);
@@ -3010,7 +3053,7 @@ void X86Module::describeSymbols(const std::vector<IrFunction*>& functions, std::
     }
     for (std::map<std::string, std::string>::const_iterator si = m_strings.begin(); si != m_strings.end(); ++si)
         out[si->first] = "string literal " + (si->second.size() > 48 ? si->second.substr(0, 45) + "...\"" : si->second);
-    out["sign_mask"] = "sign mask for floating-point negation";
+    out["sign@mask"] = "sign mask for floating-point negation";
 }
 
 } // namespace cppparse

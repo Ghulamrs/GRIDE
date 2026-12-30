@@ -91,8 +91,8 @@ public:
     void        registerGlobalName(const std::string& irGlobalName, const std::string& decorated);
     // a function whose IR name is a plain C name (extern "C", main): an address of that name is the function's
     void        registerCFunction(const std::string& irName) { m_cFunctions.insert(irName); }
-    std::string symbol(const std::string& irName);          // symbol of an IR function or callee name
-    std::string globalSymbol(const std::string& irName);    // symbol of a variable, vtable or function address
+    std::string symbol(const std::string& irName);          // symbol of an IR function or callee name, as the text writes it
+    std::string globalSymbol(const std::string& irName);    // symbol of a variable, vtable or function address, as the text writes it
     void        addFunction(const IrFunction& f, LowerStats& stats);     // codeFor + appendCode
     std::string codeFor(const IrFunction& f, LowerStats& stats);         // safe to call from several threads
     std::string definitionLabel(const IrFunction& f);                    // the label of f's code: its symbol, "<symbol>$default" for a replaceable function
@@ -105,6 +105,11 @@ public:
 private:
     void emitGlobals();
     void emitVtables();
+    std::string bareSymbol(const std::string& irName);          // the symbol itself (the object's name)
+    std::string bareGlobalSymbol(const std::string& irName);
+    void quote(std::string& sym);                                // `cx`: a name that is a word of the text (AsmWords.hpp)
+    Mutex                    m_quoteMutex;      // guards m_quotedNames (symbol() is called with m_mutex held)
+    std::set<std::string>    m_quotedNames;     // the names quoted: the listing's .ERR line names them
 
     std::string              m_code;
     std::string              m_data;

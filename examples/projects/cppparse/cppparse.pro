@@ -36,7 +36,9 @@
       "cppparse/frontend/*.hpp",
       "cppparse/middle/*.hpp"
     ],
-    "Input": ["sample.cpp"]
+    "self-host library": ["include/*"],
+    "self-host runtime": ["libcpp/*.cpp", "runtime/*.cpp", "platform/*.h", "platform/sys/*.h"],
+    "Input": ["sample.cpp", "selfhost.txt", "selfhost.ps1"]
   },
   "build": {
     "target": "cppparse",

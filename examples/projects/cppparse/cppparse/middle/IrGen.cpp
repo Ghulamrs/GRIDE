@@ -1,5 +1,6 @@
 // IrGen.cpp - version 6 stage 4: IR generation from the analysed syntax tree. See IrGen.hpp.
 #include "IrGen.hpp"
+#include "AsmWords.hpp"
 #include "CvFromSema.hpp"
 #include "EhClThrowInfo.hpp"
 #include "Literal.hpp"
@@ -7100,7 +7101,7 @@ void IrGen::emitVtables(Symbol* s)
         }
         x86.addVtable(v);
         if (msvc) x86.registerGlobalName(name, msvcMangleVtableSymbol(*s, names[t]));
-        if (m_cv) m_cv->vftable(s, v.entries.size(), x86.globalSymbol(name));   // -g: its S_GDATA32, as cl lists the table
+        if (m_cv) m_cv->vftable(s, v.entries.size(), asmUnquoted(x86.globalSymbol(name)));   // -g: its S_GDATA32, as cl lists the table
     }
 }
 
@@ -7181,7 +7182,7 @@ void IrGen::registerMetadata(X86Module& x86, bool msvc)
             if (dynamic && g.linkOnce) m_comdatGlobals.push_back(s);
             else if (dynamic) m_dynamicGlobals.push_back(s);
             x86.addGlobal(g);
-            if (m_cv) m_cv->variable(s, x86.globalSymbol(name), g.internal);   // -g: its S_GDATA32 or S_LDATA32
+            if (m_cv) m_cv->variable(s, asmUnquoted(x86.globalSymbol(name)), g.internal);   // -g: its S_GDATA32 or S_LDATA32 (the object's name: `cx` is cx)
         }
         if (msvc && s->kind == Symbol::Function && !s->isExternC) x86.registerSymbolName(irName(s), msvcMangleSymbol(*s));
         // a function whose IR name has no parameter list (extern "C", main): its address names the function, not a variable
@@ -7213,7 +7214,8 @@ void IrGen::addComdatInitializer(Symbol* g)
     std::string unique = base;
     for (long n = 2; !m_initNames.insert(unique).second; ++n) unique = base + "_" + numText(n);
     base = unique;
-    Symbol* f = m_prog.newSymbol(Symbol::Function, "cppparse_init_" + base, m_prog.global);
+    // ('@': no name of a program can spell it, row G316; X86Module::symbol keeps it)
+    Symbol* f = m_prog.newSymbol(Symbol::Function, "cppparse@init_" + base, m_prog.global);
     f->type = m_semaTypes.function(m_semaTypes.basic(sema::Type::Void), std::vector<const sema::Type*>(), false, false);
     f->isInline = true;
     f->hasBody = true;
@@ -7289,7 +7291,7 @@ void IrGen::initGlobal(Symbol* g, Symbol* comdatInit)
     if (id) initObject(lv, g->type, g, *id, line);
     else constructDefault(g->type, addressOf(lv, line), line);
     endFullExpr(line);
-    if (!isReference(g->type) && needsDtor(g->type)) registerAtExit(lv.global, lv.type, line, comdatInit ? g : 0, comdatInit ? "cppparse_exit_" + comdatInit->name.substr(14) : std::string());   // (after "cppparse_init_")
+    if (!isReference(g->type) && needsDtor(g->type)) registerAtExit(lv.global, lv.type, line, comdatInit ? g : 0, comdatInit ? "cppparse@exit_" + comdatInit->name.substr(14) : std::string());   // (after "cppparse@init_")
 }
 
 // a global initialised by constants, string literals and addresses of globals and functions is emitted as static
@@ -7711,9 +7713,10 @@ bool IrGen::readOnlyObject(const sema::Type* t) const
 void IrGen::registerAtExit(const std::string& global, const sema::Type* t, int line, Symbol* comdat, const std::string& comdatName)
 {
     ExitThunk x;
-    // a C++ name ("cppparse_atexit_0()"), so that its address and its definition get the same symbol; internal:
+    // a C++ name ("cppparse@atexit_0()": '@', which no name of a program can spell, row G316), so that its address and its
+    // definition get the same symbol; internal:
     // a static local of an inline function registers the thunk of the unit that built it
-    x.fn = m_prog.newSymbol(Symbol::Function, comdat ? comdatName : "cppparse_atexit_" + numText(static_cast<long>(m_exitThunks.size())), m_prog.global);
+    x.fn = m_prog.newSymbol(Symbol::Function, comdat ? comdatName : "cppparse@atexit_" + numText(static_cast<long>(m_exitThunks.size())), m_prog.global);
     x.fn->type = m_semaTypes.function(m_semaTypes.basic(sema::Type::Void), std::vector<const sema::Type*>(), false, false);
     // a COMDAT variable's thunk is a COMDAT as its initialiser is, cl's "dynamic atexit destructor for 'Box<int>::made'"
     // (??__F...@@YAXXZ): in the unit's own code it would keep the variable, and with it the initialiser, in a program

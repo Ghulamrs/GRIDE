@@ -10,13 +10,13 @@ void EhRanges::set(const std::vector<long>& now, EhEmitter& out)
     const long inner = now.empty() ? -1 : now.back();
     if (inner == m_open) return;
     if (m_open >= 0) {
-        m_ranges.back().end = m_label + "_R" + intToString(static_cast<int>(m_ranges.size())) + "e";
+        m_ranges.back().end = localLabel(m_label, "R" + intToString(static_cast<int>(m_ranges.size())) + "e");
         out.ehText(m_ranges.back().end + ":\n");
     }
     m_open = inner;
     if (inner >= 0) {
         Range r;
-        r.begin = m_label + "_R" + intToString(static_cast<int>(m_ranges.size()) + 1) + "b";
+        r.begin = localLabel(m_label, "R" + intToString(static_cast<int>(m_ranges.size()) + 1) + "b");
         r.region = inner;
         m_ranges.push_back(r);
         out.ehText(r.begin + ":\n");
@@ -25,7 +25,7 @@ void EhRanges::set(const std::vector<long>& now, EhEmitter& out)
 
 std::string EhRanges::stubLabel(const std::string& functionLabel, long region)
 {
-    return functionLabel + "_T" + intToString(static_cast<int>(region));
+    return localLabel(functionLabel, "T" + intToString(static_cast<int>(region)));
 }
 
 void EhRanges::write(EhEmitter& out, const std::map<long, std::string>& padLabel) const
@@ -40,7 +40,7 @@ void EhRanges::write(EhEmitter& out, const std::map<long, std::string>& padLabel
 void EhPads::stubBegin(EhEmitter& out, const std::string& functionLabel, long region)
 {
     const std::string id = intToString(static_cast<int>(region));
-    out.ehText(functionLabel + "_T" + id + ":        ; handlers of try region " + id + "\n");
+    out.ehText(EhRanges::stubLabel(functionLabel, region) + ":        ; handlers of try region " + id + "\n");
     out.ehExtern("cppparse_match");
     out.ehExtern("cppparse_rethrow");
 }

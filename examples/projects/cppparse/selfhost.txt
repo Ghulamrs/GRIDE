@@ -1,0 +1,30 @@
+# selfhost.txt - cppparse compiles itself: cppparse @selfhost.txt, run in this folder.
+# Its own sources, its library and its runtime, with its own headers and nothing else, into out,
+# which a build of the project has made.
+--compile6 --obj --msvc-mangling --listing=none -q
+-O2
+-o out
+-I include
+-I platform
+-I cppparse/driver
+-I cppparse/common
+-I cppparse/frontend
+-I cppparse/middle
+-I cppparse/backend
+-I cppparse/eh
+-I cppparse/cv
+-I cppparse/target
+-I cppparse/analyzer
+-I cppparse/analyzer/report
+cppparse/driver/*.cpp
+cppparse/common/*.cpp
+cppparse/frontend/*.cpp
+cppparse/middle/*.cpp
+cppparse/backend/*.cpp
+cppparse/eh/*.cpp
+cppparse/cv/*.cpp
+cppparse/target/*.cpp
+cppparse/analyzer/*.cpp
+cppparse/analyzer/report/*.cpp
+libcpp/iostream.cpp
+runtime/cppparse_rt.cpp

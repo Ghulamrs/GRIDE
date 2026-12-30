@@ -3,6 +3,7 @@
 #include "Optimizer.hpp"
 #include "PathUtil.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <set>
@@ -381,6 +382,23 @@ int gvn(IrFunction& f)
 void fromSsa(IrFunction& f, SsaStats& stats)
 {
     f.computeCfg();
+    // a phi's value for a block that does not branch to the phi's block gets no copy: put before that block's branch
+    // elsewhere, the copy would write over a value still live there (rows G85, G322). constantFold leaves such a
+    // value when it folds a condbr, and simplifyCfg takes it out later in the same round, so there is none here
+    // unless that pass is switched off (--opt-off, --opt-only): without those switches this loop changes nothing.
+    // (A phi left without a value stands in a block that nothing branches to. It gets no copy below, and its
+    // result, which then has no definition, can be read only in blocks nothing reaches)
+    for (size_t b = 0; b < f.blocks.size(); ++b) {
+        const std::vector<int>& preds = f.blocks[b].preds;
+        for (size_t i = 0; i < f.blocks[b].insts.size(); ++i) {
+            IrInst& phi = f.blocks[b].insts[i];
+            if (phi.op != IrInst::Phi) continue;
+            std::vector<IrOperand> live;
+            for (size_t x = 0; x + 1 < phi.args.size(); x += 2)
+                if (phi.args[x + 1].kind != IrOperand::Block || std::find(preds.begin(), preds.end(), phi.args[x + 1].id) != preds.end()) { live.push_back(phi.args[x]); live.push_back(phi.args[x + 1]); }
+            if (live.size() != phi.args.size()) phi.args.swap(live);
+        }
+    }
     // split critical edges into blocks that hold phis
     for (size_t b = 0; b < f.blocks.size(); ++b) {
         if (f.blocks[b].insts.empty() || f.blocks[b].insts[0].op != IrInst::Phi) continue;

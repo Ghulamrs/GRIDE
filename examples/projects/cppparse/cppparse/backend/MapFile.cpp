@@ -33,7 +33,7 @@ std::string typeOf(const CoffSymbolInfo& y, const std::string& readable)
 {
     if (y.isFunction) return "function";
     if (readable.compare(0, 14, "string literal") == 0) return "string";
-    if (readable.compare(0, 15, "double constant") == 0 || y.name == "sign_mask") return "constant";
+    if (readable.compare(0, 15, "double constant") == 0 || y.name == "sign@mask") return "constant";
     const std::string vftable = "`vftable'";
     if (readable.size() > vftable.size() && readable.compare(readable.size() - vftable.size(), vftable.size(), vftable) == 0) return "vtable";
     return "data";

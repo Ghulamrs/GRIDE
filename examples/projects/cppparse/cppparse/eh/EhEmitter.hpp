@@ -8,9 +8,18 @@
 #ifndef CPPPARSE_EHEMITTER_HPP
 #define CPPPARSE_EHEMITTER_HPP
 
+#include "AsmWords.hpp"
+
 #include <string>
 
 namespace cppparse {
+
+// The name of a label inside a function or a thunk: its symbol, '@', and a tag ("B12", "exit", "T3"). No identifier of
+// a program contains '@' and no decorated name ends in '@' and such a tag, so a label never meets another symbol's name
+// (row G316: "f_exit" was the label of f's exit and could be a C function's name as well). Every local label of the
+// back end and of the exception models is made here. A symbol the text quotes (`cx`, a C name that is a word of the
+// assembly text: backend\AsmWords.hpp) gives its labels without the quotes: cx@B0 is no such word.
+inline std::string localLabel(const std::string& symbol, const std::string& tag) { return asmUnquoted(symbol) + "@" + tag; }
 
 class EhEmitter {
 public:

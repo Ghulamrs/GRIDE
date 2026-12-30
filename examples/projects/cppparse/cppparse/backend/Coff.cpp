@@ -15,6 +15,7 @@
 //
 // Strict C++98.
 #include "Coff.hpp"
+#include "AsmWords.hpp"
 #include "CvCheck.hpp"
 #include "CvRegisters.hpp"
 #include "CvModule.hpp"
@@ -156,26 +157,8 @@ bool isNumberText(const std::string& t)
 }
 
 
-struct RegInfo { const char* name; int num; int size; };
-
-const RegInfo kRegs[] = {
-    {"rax",0,8},{"rcx",1,8},{"rdx",2,8},{"rbx",3,8},{"rsp",4,8},{"rbp",5,8},{"rsi",6,8},{"rdi",7,8},
-    {"r8",8,8},{"r9",9,8},{"r10",10,8},{"r11",11,8},{"r12",12,8},{"r13",13,8},{"r14",14,8},{"r15",15,8},
-    {"eax",0,4},{"ecx",1,4},{"edx",2,4},{"ebx",3,4},{"esp",4,4},{"ebp",5,4},{"esi",6,4},{"edi",7,4},
-    {"r8d",8,4},{"r9d",9,4},{"r10d",10,4},{"r11d",11,4},{"r12d",12,4},{"r13d",13,4},{"r14d",14,4},{"r15d",15,4},
-    {"ax",0,2},{"cx",1,2},{"dx",2,2},{"bx",3,2},{"sp",4,2},{"bp",5,2},{"si",6,2},{"di",7,2},
-    {"r8w",8,2},{"r9w",9,2},{"r10w",10,2},{"r11w",11,2},{"r12w",12,2},{"r13w",13,2},{"r14w",14,2},{"r15w",15,2},
-    {"al",0,1},{"cl",1,1},{"dl",2,1},{"bl",3,1},{"spl",4,1},{"bpl",5,1},{"sil",6,1},{"dil",7,1},
-    {"r8b",8,1},{"r9b",9,1},{"r10b",10,1},{"r11b",11,1},{"r12b",12,1},{"r13b",13,1},{"r14b",14,1},{"r15b",15,1},
-    {"r8l",8,1},{"r9l",9,1},{"r10l",10,1},{"r11l",11,1},{"r12l",12,1},{"r13l",13,1},{"r14l",14,1},{"r15l",15,1}
-};
-
-bool lookupReg(const std::string& lname, int& num, int& size)
-{
-    for (size_t i = 0; i < sizeof(kRegs) / sizeof(kRegs[0]); ++i)
-        if (lname == kRegs[i].name) { num = kRegs[i].num; size = kRegs[i].size; return true; }
-    return false;
-}
+// the registers are AsmWords.hpp's, the one list the code generator quotes names by (rows G317, G320)
+bool lookupReg(const std::string& lname, int& num, int& size) { return asmRegister(lname, num, size); }
 
 struct Operand {
     enum Kind { None, Reg, Xmm, Imm, Mem, Sym };
@@ -230,9 +213,9 @@ bool parseMemory(const std::string& innerText, Operand& op, std::string& err)
             long v;
             if (!parseLong(lp, v)) { err = "bad displacement in [" + inner + "]"; return false; }
             op.disp += sign * v;
-        } else if (isIdentStart(piece[0])) {
+        } else if (isIdentStart(piece[0]) || piece[0] == '`') {   // `cx`: a symbol named as a register (AsmWords.hpp)
             if (!op.symbol.empty()) { err = "two symbols in [" + inner + "]"; return false; }
-            op.symbol = piece;
+            op.symbol = asmUnquoted(piece);
         } else { err = "bad memory operand [" + inner + "]"; return false; }
     }
     if (!op.symbol.empty() && (op.base >= 0 || op.index >= 0)) { err = "symbol with registers is not RIP-addressable: [" + inner + "]"; return false; }
@@ -246,7 +229,7 @@ bool parseOperand(const std::string& text, Operand& op, std::string& err)
     std::string l = lowerText(t);
     int num, size;
     if (lookupReg(l, num, size)) { op.kind = Operand::Reg; op.reg = num; op.size = size; return true; }
-    if (l.size() >= 4 && l.compare(0, 3, "xmm") == 0 && isdigit(static_cast<unsigned char>(l[3]))) {
+    if (asmXmmName(l)) {   // xmm and digits only: a symbol xmm2nd is no register
         long n = atol(l.c_str() + 3);
         if (n < 0 || n > 15) { err = "bad register " + t; return false; }
         op.kind = Operand::Xmm; op.reg = static_cast<int>(n); op.size = 16; return true;
@@ -274,9 +257,9 @@ bool parseOperand(const std::string& text, Operand& op, std::string& err)
     }
     if (l.compare(0, 7, "offset ") == 0) t = trimWs(t.substr(7));
     else if (l.compare(0, 11, "sectionrel ") == 0) { t = trimWs(t.substr(11)); op.secRel = true; }
-    if (!t.empty() && isIdentStart(t[0])) {
-        for (size_t i = 0; i < t.size(); ++i) if (!isIdentChar(t[i])) { err = "bad operand " + t; return false; }
-        op.kind = Operand::Sym; op.symbol = t; return true;
+    if (!t.empty() && (isIdentStart(t[0]) || t[0] == '`')) {   // a backquote: a symbol whatever its name (AsmWords.hpp)
+        for (size_t i = 0; i < t.size(); ++i) if (!isIdentChar(t[i]) && t[i] != '`') { err = "bad operand " + t; return false; }
+        op.kind = Operand::Sym; op.symbol = asmUnquoted(t); return true;
     }
     err = "bad operand " + t;
     return false;
@@ -551,7 +534,7 @@ bool Encoder::codeLine(const std::string& raw, int line)
     if (text.empty()) return true;
     m_line = text;
     if (text[text.size() - 1] == ':' && text.find(' ') == std::string::npos) {   // label
-        std::string name = text.substr(0, text.size() - 1);
+        std::string name = asmUnquoted(text.substr(0, text.size() - 1));
         if (m_c.labels.count(name)) return fail("duplicate label " + name, line);
         m_c.labels[name] = pos();
         return true;
@@ -652,7 +635,7 @@ bool Encoder::unwindDirective(const std::string& mn, const std::vector<std::stri
         long adjectives = 0;
         if (opText.size() != 5 || m_c.cl.tries.empty() || !parseLong(opText[0], adjectives) || !parseLong(opText[2], h.dispObject) || !parseLong(opText[4], h.dispFrame))
             return fail(".ehcatch needs adjectives, type descriptor, object offset, handler, frame offset, after an .ehtry", line);
-        h.adjectives = static_cast<unsigned long>(adjectives); h.type = opText[1]; h.handler = opText[3];
+        h.adjectives = static_cast<unsigned long>(adjectives); h.type = asmUnquoted(opText[1]); h.handler = opText[3];
         m_c.cl.tries.back().catches.push_back(h);
         return true;
     }
@@ -1125,9 +1108,9 @@ bool Encoder::dataLine(const std::string& raw, int line)
     std::string u0 = upperText(words[0]);
     bool firstIsDir = false;
     for (int k = 0; k < 8; ++k) if (u0 == kDirs[k]) firstIsDir = true;
-    if (!firstIsDir) {
+    if (!firstIsDir) {   // a name: quoted where it is a directive word ("`db` DD 11", AsmWords.hpp)
         if (words.size() < 2) return fail("bad data line: " + text, line);
-        name = words[0];
+        name = asmUnquoted(words[0]);
         di = 1;
     }
     std::string dir = upperText(words[di]);
@@ -1143,7 +1126,7 @@ bool Encoder::dataLine(const std::string& raw, int line)
     if (!name.empty()) m_c.symbols.push_back(std::make_pair(name, pos()));
     if (dir == "LABEL") return true;
     // searched after the name: a decorated name may end in the directive's letters ("?p@@3QBQEBDB DB ...")
-    size_t valuesAt = text.find(words[di], name.size()) + words[di].size();
+    size_t valuesAt = text.find(words[di], di ? words[0].size() : 0) + words[di].size();
     std::vector<std::string> values;
     splitOperands(text.substr(valuesAt), values);
     if (values.empty()) return fail("missing value after " + dir, line);
@@ -1179,13 +1162,13 @@ bool Encoder::dataLine(const std::string& raw, int line)
         if (lv.compare(0, 9, "imagerel ") == 0) {
             // an image-relative address (cl's RTTI descriptors reference each other so): a 32-bit ADDR32NB relocation
             if (size != 4) return fail("IMAGEREL needs DD: " + val, line);
-            Reloc rl; rl.offset = pos(); rl.symbol = trimWs(val.substr(9)); rl.type = RelAddr32Nb;
+            Reloc rl; rl.offset = pos(); rl.symbol = asmUnquoted(trimWs(val.substr(9))); rl.type = RelAddr32Nb;
             m_c.relocs.push_back(rl);
             for (int i = 0; i < 4; ++i) byte(0);
             continue;
         }
-        if (lv.compare(0, 7, "offset ") == 0 || (!val.empty() && isIdentStart(val[0]) && !isNumberText(val))) {
-            std::string sym = trimWs(lv.compare(0, 7, "offset ") == 0 ? val.substr(7) : val);
+        if (lv.compare(0, 7, "offset ") == 0 || (!val.empty() && (isIdentStart(val[0]) || val[0] == '`') && !isNumberText(val))) {
+            std::string sym = asmUnquoted(trimWs(lv.compare(0, 7, "offset ") == 0 ? val.substr(7) : val));
             if (size != 8) return fail("an address needs DQ: " + val, line);
             Reloc rl; rl.offset = pos(); rl.symbol = sym; rl.type = RelAddr64;
             m_c.relocs.push_back(rl);
@@ -1456,6 +1439,7 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
             std::string type;
             CvStaticLocal st;
             fields >> st.block >> type >> st.symbol;
+            st.symbol = asmUnquoted(st.symbol);
             std::getline(fields, st.name);
             st.name = trimWs(st.name);
             st.type = type.size() > 1 && type[0] == 'T' ? atoi(type.c_str() + 1) : 0;
@@ -1469,8 +1453,8 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
             const std::string rest = trimWs(marker.substr(7));
             const size_t sp = rest.find(' ');
             if (sp != std::string::npos) {
-                const std::string name = rest.substr(0, sp);
-                weakDefaults[name] = trimWs(rest.substr(sp + 1));
+                const std::string name = asmUnquoted(rest.substr(0, sp));
+                weakDefaults[name] = asmUnquoted(trimWs(rest.substr(sp + 1)));
                 if (externSet.insert(name).second) externs.push_back(name);
             }
             continue;
@@ -1480,7 +1464,7 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
             size_t al = marker.find(" align ");                  // ";@comdat any align 32": the item's section alignment
             comdatAlign = al == std::string::npos ? 0UL : static_cast<unsigned long>(atol(marker.c_str() + al + 7));
             size_t as = marker.find(" assoc ");                  // ";@comdat assoc <symbol>": an associative data item
-            comdatAssoc = as == std::string::npos ? std::string() : marker.substr(as + 7, marker.find(' ', as + 7) == std::string::npos ? std::string::npos : marker.find(' ', as + 7) - (as + 7));
+            comdatAssoc = as == std::string::npos ? std::string() : asmUnquoted(marker.substr(as + 7, marker.find(' ', as + 7) == std::string::npos ? std::string::npos : marker.find(' ', as + 7) - (as + 7)));
             continue;
         }
         size_t sc = raw.find(';');
@@ -1502,18 +1486,20 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
         if (u1 == "SEGMENT") { section = u0 == "CRT$XCU" ? 4 : TargetTls::isSegmentName(u0) ? 5 : 0; currentPiece = 0; if (section == 0) globalErrors.push_back("line " + numText(lineNo) + ": unknown segment " + w0); continue; }
         if (u1 == "ENDS") { section = 0; currentPiece = 0; continue; }
         if (u0[0] == '.' || u0 == "OPTION" || u0 == "END" || u0 == "INCLUDE" || u0 == "INCLUDELIB") continue;
-        if (u0 == "PUBLIC") { publics.insert(w1); if (currentPiece && currentPiece->comdat) currentPiece = 0; continue; }
+        // (a symbol named as a directive word is quoted, "`end` DD 13", "call `proc`": its line is no directive; the
+        // fields that name a symbol drop the quotes, AsmWords.hpp)
+        if (u0 == "PUBLIC") { publics.insert(asmUnquoted(w1)); if (currentPiece && currentPiece->comdat) currentPiece = 0; continue; }
         if (u0 == "EXTERN" || u0 == "EXTRN") {
-            std::string name = w1.substr(0, w1.find(':'));
+            std::string name = asmUnquoted(w1.substr(0, w1.find(':')));
             if (externSet.insert(name).second) externs.push_back(name);
             continue;
         }
         if (u1 == "PROC") {
             blocks.push_back(CodeBlock());
-            blocks.back().name = w0;
+            blocks.back().name = asmUnquoted(w0);
             blocks.back().comdat = comdatNext;
             blocks.back().frame = upperText(w2.substr(0, 5)) == "FRAME" && (w2.size() == 5 || w2[5] == ':');
-            if (blocks.back().frame && w2.size() > 6) blocks.back().handler = w2.substr(6);
+            if (blocks.back().frame && w2.size() > 6) blocks.back().handler = asmUnquoted(w2.substr(6));
             if (!blocks.back().handler.empty() && externSet.insert(blocks.back().handler).second) externs.push_back(blocks.back().handler);
             comdatNext = false;
             comdatAlign = 0;

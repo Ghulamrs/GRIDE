@@ -49,7 +49,7 @@ bool EhClFunclets::compute(const IrFunction& f, EhRegions& regions, const std::s
                     while (first < hi.size() && hi[first].op == IrInst::Nop) ++first;
                     fc.isCatch = first < hi.size() && hi[first].op == IrInst::CatchParam;
                     const int index = static_cast<int>(m_funclets.size());
-                    fc.label = m_label + "_F" + intToString(index);
+                    fc.label = localLabel(m_label, "F" + intToString(index));
                     m_funclets.push_back(fc);
                     funcletOf[h] = index;
                     m_regionFunclets[in.extra].push_back(index);
@@ -233,7 +233,7 @@ void EhClFunclets::state(int s, bool force, EhEmitter& out)
 {
     if (s == m_stateNow && !force) return;
     m_stateNow = s;
-    const std::string label = m_label + "_S" + intToString(static_cast<int>(m_ips.size()));
+    const std::string label = localLabel(m_label, "S" + intToString(static_cast<int>(m_ips.size())));
     out.ehText(label + ":\n");
     m_ips.push_back(std::make_pair(label, s));
 }

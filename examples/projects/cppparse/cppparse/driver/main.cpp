@@ -71,8 +71,8 @@ using namespace cppparse;
 
 namespace {
 
-const char* const kVersion = "6.1.62";   // the release: --version prints it, crc32.txt at the repository root lists the files of it
-const char* const kUsageLine = "cppparse 6.1.62 - C++98 project reader and report generator\n\nusage: cppparse [options] <input>...\n";
+const char* const kVersion = "6.1.68";   // the release: --version prints it, crc32.txt at the repository root lists the files of it
+const char* const kUsageLine = "cppparse 6.1.68 - C++98 project reader and report generator\n\nusage: cppparse [options] <input>...\n";
 
 // -g: the preprocessor tells of every file it reads; each one's SHA-256, of those very bytes, goes into the module's
 // description under the name a line table gives the file, and from there into the object's file table (CvFiles)
@@ -104,7 +104,7 @@ void usage()
         "  <input>          .sln | .vcxproj | .vcproj | folder | header/source files\n"
         "\n"
         "options:\n"
-        "  --version        print the release (6.1.62) and exit\n"
+        "  --version        print the release (6.1.68) and exit\n"
         "  -o <dir>         output directory (default: next to the first input)\n"
         "  -n <name>        base name of the output files (default: input name)\n"
         "  --exclude <dir>  a folder input's scan skips this folder and everything under it (may be repeated;\n"
@@ -177,6 +177,30 @@ void usage()
         "  --times          print one line for each unit that is compiled, with the milliseconds of its phases:\n"
         "                   preprocessing, parsing, semantic analysis, IR generation, local optimisation, inlining, the\n"
         "                   SSA passes, code generation, the object writer, the listings and the rest, and the total\n"
+        "\n"
+        "for finding a faulty pass of the optimiser (version 6, --compile6):\n"
+        "  --opt-off=<passes>  these passes are not applied, with commas between them: constantFold,\n"
+        "                   copyPropagation, algebraic, localCse, deadCode, deadStores, simplifyCfg, licm, inlineCalls,\n"
+        "                   removeDeadRegions, unrollLoops, ssa (the SSA phase as a whole), simplifyPhis, gvn; all; or\n"
+        "                   none, which is the compiler without the option. The level decides as ever where a pass\n"
+        "                   would be applied. With inlineCalls off, what follows an inlining (removeDeadRegions and\n"
+        "                   licm after it) is left out too\n"
+        "  --opt-only=<passes>  only these passes are applied; all is the compiler without the option, none applies\n"
+        "                   nothing. simplifyPhis and gvn work in the SSA form and bring ssa with them. Not together\n"
+        "                   with --opt-off. The last of each on the line counts; <name>-opt6.log says what was\n"
+        "                   switched. The two are for finding a fault, not for tuning: a program must be right\n"
+        "                   with every choice of passes, and nothing more is promised of its code\n"
+        "  --opt-limit=<N>  only the first N applications of passes that change something are made, counted over\n"
+        "                   the unit in the order of the work; behind them no pass is applied (0: none). The unit's\n"
+        "                   line says how many there are, or names application N. sandbox\\scripts\\bisect.ps1 finds\n"
+        "                   with it the application that makes a program go wrong. The last on the line counts\n"
+        "  --verify-ir      a checked run: the IR of every function is verified behind IrGen, behind every pass that\n"
+        "                   changed it and behind the last one (the shape of blocks and phis, definitions and uses,\n"
+        "                   operations and their operands, locals, try regions, calls, the volatile mark). A fault is\n"
+        "                   an error of cppparse, reported with the pass and the function; the function's IR before\n"
+        "                   and behind the pass goes to <name>-verify6.txt, the unit is not compiled, the exit code\n"
+        "                   is 1. A unit that passes is compiled to the bytes it has without the option.\n"
+        "                   CPPPARSE_VERIFY=1 in the environment: --verify-ir for a run without the option\n"
         "\n"
         "The version 6 outputs of an input are named after its stem (two_a.cpp -> two_a6.obj); -n names them,\n"
         "numbered (name-0, name-1, ...) when there are several inputs\n";
@@ -284,6 +308,35 @@ bool parseListing(const std::string& text, int& set, std::string& bad)
     }
 }
 
+// The optimiser's passes by name (--opt-off=<passes>, --opt-only=<passes>): "licm,gvn" as a set, a bit for each
+// Optimizer::Pass; all and none are words too. false and the word that is none of them
+bool parsePasses(const std::string& text, unsigned& set, std::string& bad)
+{
+    set = 0;
+    size_t at = 0;
+    for (;;) {
+        const size_t comma = text.find(',', at);
+        const std::string word = text.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+        if (word == "all") set |= Optimizer::allPasses();
+        else if (word != "none") {
+            const int pass = Optimizer::passNamed(word);
+            if (pass < 0) { bad = word; return false; }
+            set |= 1u << pass;
+        }
+        if (comma == std::string::npos) return true;
+        at = comma + 1;
+    }
+}
+
+// the names of a set of passes, with commas; "none" for the empty set
+std::string passNames(unsigned set)
+{
+    std::string s;
+    for (int p = 0; p < Optimizer::PassCount; ++p)
+        if ((set >> p) & 1u) { if (!s.empty()) s += ", "; s += Optimizer::passName(p); }
+    return s.empty() ? "none" : s;
+}
+
 // a listing that is not written leaves no file either: one of an earlier run would be taken for this one's
 void removeUnlisted(const std::string& base, int listing, int kinds)
 {
@@ -373,6 +426,7 @@ int cppparseMain(int argc, char* argv[])
     const char* const ehFromEnvironment = std::getenv("CPPPARSE_EH");
     const char* const debugFromEnvironment = std::getenv("CPPPARSE_G");
     const char* const listFromEnvironment = std::getenv("CPPPARSE_LIST");
+    const char* const verifyFromEnvironment = std::getenv("CPPPARSE_VERIFY");
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
@@ -397,6 +451,13 @@ int cppparseMain(int argc, char* argv[])
         std::string bad;
         if (!parseListing(listFromEnvironment, listing, bad)) { listEnvironmentBad = true; listing = ListAll; }
     }
+    // --verify-ir (and the hidden --verify-count and --verify-break=<n>, which are checked runs too)
+    bool verifyAsked = false, verifyCount = false;
+    int  verifyBreak = 0;
+    // --opt-off, --opt-only: the sets as the command line names them
+    unsigned optOff = 0, optOnly = 0;
+    bool optOffAsked = false, optOnlyAsked = false;
+    long optLimit = -1;   // --opt-limit=<N> (-1: not asked)
     // response files (@list.txt) are expanded into the argument list first
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
@@ -438,6 +499,30 @@ int cppparseMain(int argc, char* argv[])
             listingAsked = true;
         }
         else if (a == "--times") times = true;
+        else if (a == "--verify-ir") verifyAsked = true;
+        else if (a == "--verify-count") verifyAsked = verifyCount = true;
+        else if (a.compare(0, 15, "--verify-break=") == 0) {
+            verifyAsked = true; verifyBreak = std::atoi(a.substr(15).c_str());
+            if (verifyBreak < 1 || verifyBreak > 10) { std::cerr << "error: --verify-break=" << a.substr(15) << ": the checks are 1 to 10\n"; return 2; }
+        }
+        else if (a.compare(0, 12, "--opt-limit=") == 0) {
+            const std::string digits = a.substr(12);
+            bool number = !digits.empty() && digits.size() <= 9;
+            for (size_t k = 0; number && k < digits.size(); ++k) number = digits[k] >= '0' && digits[k] <= '9';
+            if (!number) { std::cerr << "error: --opt-limit=" << digits << ": a number of applications is wanted, 0 to 999999999\n"; return 2; }
+            optLimit = std::atol(digits.c_str());
+        }
+        else if (a.compare(0, 10, "--opt-off=") == 0 || a.compare(0, 11, "--opt-only=") == 0) {
+            const bool off = a.compare(0, 10, "--opt-off=") == 0;
+            const std::string names = a.substr(off ? 10 : 11);
+            std::string bad;
+            unsigned set = 0;
+            if (!parsePasses(names, set, bad)) {
+                std::cerr << "error: " << (off ? "--opt-off=" : "--opt-only=") << names << ": '" << bad << "' is no pass; they are " << passNames(Optimizer::allPasses()) << ", all or none\n";
+                return 2;
+            }
+            if (off) { optOff = set; optOffAsked = true; } else { optOnly = set; optOnlyAsked = true; }
+        }
         else if (a == "--eh=table") copt.eh = EhModelTable;
         else if (a == "--eh=sjlj") copt.eh = EhModelSjlj;
         else if (a == "--eh=cl") { copt.eh = EhModelCl; ehClAsked = true; }
@@ -494,6 +579,33 @@ int cppparseMain(int argc, char* argv[])
     if (!compile6 && (listingAsked || times)) { std::cerr << "error: " << (listingAsked ? "--listing" : "--times") << " needs --compile6\n"; return 2; }
     if (compile6 && listEnvironmentBad && !listingAsked) { std::cerr << "error: CPPPARSE_LIST=" << listFromEnvironment << ": the listings are " << kListingWords << "\n"; return 2; }
     if (!compile6) listing = ListAll;   // (CPPPARSE_LIST is for the runs that can have it: --parse6 and --sema6 write their files as ever)
+    // the passes' switches are the version 6 compiler's too. passes: what may be applied; passNote: what was switched,
+    // for the optimiser's log and the unit's line ("" where the choice is the compiler's own: --opt-off=none,
+    // --opt-only=all)
+    if (!compile6 && (optOffAsked || optOnlyAsked)) { std::cerr << "error: " << (optOffAsked ? "--opt-off" : "--opt-only") << " needs --compile6\n"; return 2; }
+    if (optOffAsked && optOnlyAsked) { std::cerr << "error: --opt-off and --opt-only do not go together\n"; return 2; }
+    if (!compile6 && optLimit >= 0) { std::cerr << "error: --opt-limit needs --compile6\n"; return 2; }
+    // a checked run (--verify-ir; CPPPARSE_VERIFY=1 in the environment for a run without the option, 0 or nothing:
+    // none). The variable is for the runs that can have it, as CPPPARSE_LIST is
+    if (!compile6 && verifyAsked) { std::cerr << "error: --verify-ir needs --compile6\n"; return 2; }
+    if (verifyBreak && verifyCount) { std::cerr << "error: --verify-break damages the IR, --verify-count would let it be compiled: not together\n"; return 2; }
+    bool verify = verifyAsked;
+    if (compile6 && !verify) {
+        const std::string v = verifyFromEnvironment ? verifyFromEnvironment : "";
+        if (v == "1") verify = true;
+        else if (!v.empty() && v != "0") { std::cerr << "error: CPPPARSE_VERIFY=" << v << ": 1 is a checked run (--verify-ir), 0 is none\n"; return 2; }
+    }
+    unsigned passes = Optimizer::allPasses();
+    std::string passNote;
+    if (optOffAsked) passes &= ~optOff;
+    if (optOnlyAsked) passes = optOnly;
+    if (passes != Optimizer::allPasses()) {
+        const unsigned inSsa = (1u << Optimizer::PassSimplifyPhis) | (1u << Optimizer::PassGvn);
+        const bool broughtSsa = optOnlyAsked && (passes & inSsa) != 0 && (passes & (1u << Optimizer::PassSsa)) == 0;
+        if (broughtSsa) passes |= 1u << Optimizer::PassSsa;
+        passNote = optOnlyAsked ? "  passes applied (--opt-only): " + passNames(passes) : "  passes not applied (--opt-off): " + passNames(Optimizer::allPasses() & ~passes);
+        if (broughtSsa) passNote += "; ssa with them: simplifyPhis and gvn work in its form";
+    }
     const Target& target = ppOpt.target ? *ppOpt.target : defaultTarget();
     if (compile6 && !target.hasBackEnd) {
         std::cerr << "error: no back end for target " << target.name << " yet: -E, --parse6 and --sema6 work for it, --compile6 does not\n";
@@ -707,13 +819,46 @@ int cppparseMain(int argc, char* argv[])
                     bo.optLevel = copt.optLevel; bo.threads = copt.threads; bo.x86 = copt.x86;
                     bo.irText = (listing & ListIr) != 0;   // the IR's dumps and the VM64 lowering are made for their listings alone
                     bo.vmText = (listing & ListVm) != 0;
+                    bo.passes = passes; bo.passNote = passNote;
+                    bo.verify = verify; bo.verifyCount = verifyCount; bo.verifyBreak = verifyBreak;
+                    bo.limit = optLimit;
                     BackEndResult br;
+                    if (verify) std::remove((base + "-verify6.txt").c_str());   // (a checked run leaves no report of an earlier one)
                     runBackEnd(functions, &x86, bo, br);
+                    if (!br.verifyReports.empty()) {
+                        // the verifier found a function broken: an error of cppparse, not of the unit. Each line names
+                        // the pass and the function; the file holds the function's IR before and behind the pass
+                        std::string text;
+                        for (size_t k = 0; k < br.verifyReports.size(); ++k) {
+                            const IrVerifyReport& r = br.verifyReports[k];
+                            if (k < 10) std::cerr << "internal error: IR verifier, after " << r.pass << " in " << r.function << ": " << r.message << "\n";
+                            text += "internal error: IR verifier, after " + r.pass + " in " + r.function + ": " + r.message + "\n";
+                            if (!r.before.empty()) text += "--- the function when it was last found whole ---\n" + r.before;
+                            text += "--- the function after " + r.pass + " ---\n" + r.after + "\n";
+                        }
+                        std::cerr << "  " << base << "6.obj not written (an error of cppparse, please report it with the unit; the function's IR is in " << base << "-verify6.txt)\n";
+                        writeOut(base + "-verify6.txt", text, true, written);
+                        totalErrors += static_cast<int>(br.verifyReports.size());
+                        removeUnitOutputs(base);
+                        removeUnlisted(base, listing, backEndListings | (namedOutputs ? ListAst : 0));   // (the tree's dump below is not reached)
+                        for (size_t k = 0; k < functions.size(); ++k) delete functions[k];
+                        continue;
+                    }
                     msLocal = br.msLocal; msInter = br.msInter; msSsa = br.msSsa; msCode = br.msCode;
                     if (!quiet) {
+                        if (!passNote.empty() && bo.optLevel > 0) std::cout << passNote << "\n";   // (at -O0 no pass is applied, with or without a switch)
                         std::cout << "  compile6: " << gen.functionsGenerated() << " function(s), IR " << br.irBefore << " -> " << br.irAfter << " instructions";
                         if (bo.vmText) std::cout << ", assembly " << br.asmInstructions << ", spills " << br.spills;   // the VM64's two counts
                         std::cout << "\n";
+                        if (optLimit >= 0) {
+                            // (the line bisect.ps1 reads: the unit's count, or the application the limit stopped behind)
+                            std::cout << "  opt-limit: " << br.limitApplied << " application(s) of passes changed something";
+                            if (!br.limitCut) std::cout << "; the limit of " << optLimit << " kept none from its work";
+                            else if (br.limitApplied == 0) std::cout << "; the limit of 0: no pass is applied";
+                            else std::cout << "; no pass is applied behind the last of them, " << br.limitLast;
+                            std::cout << "\n";
+                        }
+                        if (verify) std::cout << "  verify-ir: " << br.verifyNote << (gen.notes().empty() ? std::string() : "; " + intToString(static_cast<int>(gen.notes().size())) + " note(s) of IrGen") << "\n";
                     }
                     for (size_t k = 0; k < gen.notes().size() && k < 10; ++k) std::cout << "  note: " << gen.notes()[k] << "\n";
                     removeUnlisted(base, listing, backEndListings);

@@ -268,8 +268,10 @@ void replaceTempUses(IrFunction& f, int from, const IrOperand& to)
 
 } // namespace
 
-Optimizer::Optimizer(int level, const std::map<std::string, IrFunction*>& functions)
-    : m_level(level), m_functions(functions), m_inlined(0)
+Optimizer::Optimizer(int level, const std::map<std::string, IrFunction*>& functions, unsigned passes)
+    : m_level(level), m_passes(passes), m_functions(functions), m_inlined(0),
+      m_verify(false), m_count(false), m_break(0), m_broken(false), m_form(IrFormPlain), m_haveBefore(false),
+      m_limit(-1), m_applied(0), m_withheld(0)
 {
 }
 
@@ -1529,18 +1531,125 @@ int Optimizer::unrollLoops(IrFunction& f, int maxTrip, int maxBody)
 
 // ---- driver ---------------------------------------------------------------------------------
 
+namespace {
+
+// the passes' names, in the order of Optimizer::Pass
+const char* const kPassNames[Optimizer::PassCount] = {
+    "constantFold", "copyPropagation", "algebraic", "localCse", "deadCode", "deadStores", "simplifyCfg",
+    "licm", "inlineCalls", "removeDeadRegions", "unrollLoops", "ssa", "simplifyPhis", "gvn"
+};
+
+} // namespace
+
+const char* Optimizer::passName(int pass)
+{
+    return pass >= 0 && pass < PassCount ? kPassNames[pass] : "";
+}
+
+int Optimizer::passNamed(const std::string& name)
+{
+    for (int p = 0; p < PassCount; ++p) if (name == kPassNames[p]) return p;
+    return -1;
+}
+
+// ---- a checked run (--verify-ir) ----
+
+void Optimizer::checkGenerated(IrFunction& f)
+{
+    if (!m_verify) return;
+    ++m_counts.functions;
+    if (m_break >= 1 && m_break <= 9 && !m_broken) m_broken = breakIr(f, m_break, &m_functions);
+    m_form = IrFormPlain;
+    m_haveBefore = false;
+    check(f, "IrGen", false, "", false, false);
+}
+
+void Optimizer::enter(IrFunction& f)
+{
+    m_form = IrFormPlain;
+    if (m_count) return;
+    m_before = f;
+    m_haveBefore = true;
+}
+
+bool Optimizer::check(IrFunction& f, const std::string& pass, bool last, const std::string& found, bool strictPhis, bool keep)
+{
+    const std::string message = !found.empty() ? found : verifyIr(f, m_form, &m_functions, last, strictPhis, &m_counts, m_count ? &m_tally : 0);
+    if (m_count) { if (!found.empty()) ++m_tally[found.substr(0, found.find(':', 9))]; return true; }
+    if (message.empty()) { if (keep) { m_before = f; m_haveBefore = true; } return true; }
+    IrVerifyReport r;
+    r.function = f.name; r.pass = pass; r.message = message;
+    if (m_haveBefore) r.before = printIr(m_before);
+    r.after = printIr(f);
+    m_reports.push_back(r);
+    m_failed.insert(&f);
+    return false;
+}
+
+// ---- --opt-limit ----
+
+void Optimizer::countApplied(const char* pass, const IrFunction& f, const std::string& line)
+{
+    ++m_applied;
+    size_t from = 0;
+    while (from < line.size() && line[from] == ' ') ++from;
+    m_last = std::string(pass) + " in " + f.name + ": " + line.substr(from);
+}
+
+int Optimizer::apply(Pass pass, IrFunction& f, std::vector<std::string>& log, const char* line, int a, int b)
+{
+    if (!on(pass)) return 0;
+    if (limited()) { ++m_withheld; return 0; }
+    if (m_verify && failed(f)) return 0;
+    const int volatiles = m_verify ? countVolatile(f) : 0;
+    int n = 0;
+    switch (pass) {
+    case PassConstantFold:      n = constantFold(f); break;
+    case PassCopyPropagation:   n = copyPropagation(f); break;
+    case PassAlgebraic:         n = algebraic(f); break;
+    case PassLocalCse:          n = localCse(f); break;
+    case PassDeadCode:          n = deadCode(f); break;
+    case PassDeadStores:        n = deadStores(f); break;
+    case PassSimplifyCfg:       n = simplifyCfg(f); break;
+    case PassLicm:              n = licm(f); break;
+    case PassInlineCalls:       n = inlineCalls(f, a, b); break;
+    case PassRemoveDeadRegions: n = removeDeadRegions(f); break;
+    case PassUnrollLoops:       n = unrollLoops(f, a, b); break;
+    case PassSimplifyPhis:      n = simplifyPhis(f); break;
+    case PassGvn:               n = gvn(f); break;
+    case PassSsa:               break;   // the phase as a whole: runSsa asks on(PassSsa) itself
+    case PassCount:             break;
+    }
+    if (n) log.push_back(line + intToString(n));
+    if (n && m_limit >= 0) countApplied(kPassNames[pass], f, log.back());
+    // a checked run: the function is verified behind a pass that changed it (simplifyPhis also moves phis to the
+    // front of their block, which it does not count). Check 9's second half is asked here, where the pass is
+    // known: only inlining, unrolling and the passes that remove blocks may change how many volatile loads and
+    // stores the function holds
+    if (m_verify && (n || pass == PassSimplifyPhis)) {
+        std::string found;
+        if (pass != PassInlineCalls && pass != PassUnrollLoops && pass != PassSimplifyCfg && pass != PassRemoveDeadRegions) {
+            const int now = countVolatile(f);
+            if (now != volatiles) found = "check 9: the pass changed the number of volatile loads and stores: " + intToString(volatiles) + " before it, " + intToString(now) + " behind it";
+        }
+        // (behind simplifyCfg no phi has a value for a block that does not branch to its block: IrVerify.hpp, check 2)
+        check(f, kPassNames[pass], false, found, pass == PassSimplifyCfg);
+    }
+    return n;
+}
+
 int Optimizer::level1(IrFunction& f, std::vector<std::string>& log)
 {
     int total = 0;
     for (int round = 0; round < 6; ++round) {
-        int c = 0, n;
-        n = constantFold(f);   c += n; if (n) log.push_back("    constant-fold: " + intToString(n));
-        n = copyPropagation(f); c += n; if (n) log.push_back("    copy-propagation / store-load forwarding: " + intToString(n));
-        n = algebraic(f);      c += n; if (n) log.push_back("    algebraic simplification / strength reduction: " + intToString(n));
-        n = localCse(f);       c += n; if (n) log.push_back("    local CSE: " + intToString(n));
-        n = deadCode(f);       c += n; if (n) log.push_back("    dead code elimination: " + intToString(n));
-        n = deadStores(f);     c += n; if (n) log.push_back("    dead store elimination: " + intToString(n));
-        n = simplifyCfg(f);    c += n; if (n) log.push_back("    branch folding / block merging / unreachable removal: " + intToString(n));
+        int c = 0;
+        c += apply(PassConstantFold, f, log, "    constant-fold: ");
+        c += apply(PassCopyPropagation, f, log, "    copy-propagation / store-load forwarding: ");
+        c += apply(PassAlgebraic, f, log, "    algebraic simplification / strength reduction: ");
+        c += apply(PassLocalCse, f, log, "    local CSE: ");
+        c += apply(PassDeadCode, f, log, "    dead code elimination: ");
+        c += apply(PassDeadStores, f, log, "    dead store elimination: ");
+        c += apply(PassSimplifyCfg, f, log, "    branch folding / block merging / unreachable removal: ");
         total += c;
         if (!c) break;
     }
@@ -1550,32 +1659,37 @@ int Optimizer::level1(IrFunction& f, std::vector<std::string>& log)
 void Optimizer::runLocal(IrFunction& f, std::vector<std::string>& log)
 {
     if (m_level <= 0) return;
+    if (m_verify) { if (failed(f)) return; enter(f); }
     log.push_back("  " + f.name + "  (" + intToString(f.instCount()) + " instructions, -O" + intToString(m_level) + ")");
     level1(f, log);
-    if (m_level >= 2) { int n = licm(f); if (n) log.push_back("    loop-invariant code motion: " + intToString(n)); }
+    if (m_level >= 2) apply(PassLicm, f, log, "    loop-invariant code motion: ");
+    if (m_verify && !failed(f)) check(f, "the local passes", false, "", false, false);
 }
 
 void Optimizer::runInterprocedural(IrFunction& f, std::vector<std::string>& log)
 {
     if (m_level < 2) return;
+    if (m_verify) { if (failed(f)) return; enter(f); }
     // by the callee's lowered size: accessors of a line or two (rows(), cols(): 1 or 2) everywhere; in a loop also
     // operators of a few lines (operator()(r, c) with index(r, c) inlined into it: about 10, sameSize: 11). The
     // limits were 8 and 24 on the count of the IR before the SSA passes (24 everywhere made the matrix sample 31 %
     // faster and 66 % larger, 8 everywhere slower than no change); on the lowered size 8 and 24 inline more (the
     // sample units 1.2 % larger, the matrix sample's code 17 %), 6 and 16 less (0.3 % and 1.4 % smaller, 2026-10-29)
-    int n = inlineCalls(f, 6, 16); if (n) log.push_back("    inlining (small functions): " + intToString(n));
+    // (with inlineCalls switched off n is 0, and what follows an inlining here is left out with it)
+    const int n = apply(PassInlineCalls, f, log, "    inlining (small functions): ", 6, 16);
     level1(f, log);
     // the calls inlined away may have been the only ones that could throw inside a region
-    if (n) { const int d = removeDeadRegions(f); if (d) log.push_back("    try regions nothing can throw into removed: " + intToString(d)); }
+    if (n) apply(PassRemoveDeadRegions, f, log, "    try regions nothing can throw into removed: ");
     // the code inlined into a loop brings loop-invariant work with it (b.cols(), i * cols, data pointers)
-    if (n) { int h = licm(f); if (h) { log.push_back("    loop-invariant code motion after inlining: " + intToString(h)); level1(f, log); } }
+    if (n) { if (apply(PassLicm, f, log, "    loop-invariant code motion after inlining: ")) level1(f, log); }
     if (m_level >= 3) {
-        n = inlineCalls(f, 24, 24); if (n) log.push_back("    inlining (larger functions): " + intToString(n));
-        n = unrollLoops(f, 8, 40); if (n) log.push_back("    loop unrolling: " + intToString(n));
+        apply(PassInlineCalls, f, log, "    inlining (larger functions): ", 24, 24);
+        apply(PassUnrollLoops, f, log, "    loop unrolling: ", 8, 40);
         level1(f, log);
-        n = licm(f); if (n) log.push_back("    loop-invariant code motion: " + intToString(n));
+        apply(PassLicm, f, log, "    loop-invariant code motion: ");
         level1(f, log);
     }
+    if (m_verify && !failed(f)) check(f, "inlining and unrolling", false, "", false, false);
 }
 
 void Optimizer::run(IrFunction& f, std::vector<std::string>& log, std::string* ssaForm)
@@ -1703,9 +1817,15 @@ bool handlersSelfContained(IrFunction& f)
 void Optimizer::runSsa(IrFunction& f, std::vector<std::string>& log, std::string* ssaForm)
 {
     if (m_level <= 0) return;
+    if (m_verify) { if (failed(f)) return; enter(f); }
     int before = f.instCount();
     // SSA phase last: promote scalars, value-number over the dominator tree, fold, leave SSA, clean up
-    if (!f.hasTry || pinHandlerLocals(f)) {
+    if (!on(PassSsa)) {
+        log.push_back("    SSA skipped: ssa is switched off");
+    } else if (limited()) {
+        ++m_withheld;
+        log.push_back("    SSA skipped: the limit of --opt-limit is reached");
+    } else if (!f.hasTry || pinHandlerLocals(f)) {
         // with try regions: no global value numbering (it would hand a handler a value computed after the
         // setjmp), and the result is checked; the function is kept as it was if a handler still needs one
         const bool guarded = f.hasTry;
@@ -1714,40 +1834,54 @@ void Optimizer::runSsa(IrFunction& f, std::vector<std::string>& log, std::string
         SsaStats ss;
         toSsa(f, ss);
         log.push_back("    SSA construction: " + intToString(ss.promotedLocals) + " locals promoted, " + intToString(ss.phisInserted) + " phis");
+        if (m_limit >= 0) countApplied(kPassNames[PassSsa], f, log.back());
+        if (m_verify) { m_form = IrFormSsa; if (!check(f, "toSsa", false, "")) return; }
         for (int round = 0; round < 6; ++round) {
-            int c = 0, n;
-            n = constantFold(f);   c += n; if (n) log.push_back("    [ssa] constant-fold: " + intToString(n));
-            n = copyPropagation(f); c += n; if (n) log.push_back("    [ssa] copy-propagation: " + intToString(n));
-            n = algebraic(f);      c += n; if (n) log.push_back("    [ssa] algebraic simplification: " + intToString(n));
-            n = guarded ? 0 : gvn(f); c += n; if (n) log.push_back("    [ssa] global value numbering: " + intToString(n));
-            n = simplifyPhis(f);   c += n; if (n) log.push_back("    [ssa] phi simplification: " + intToString(n));
-            n = deadCode(f);       c += n; if (n) log.push_back("    [ssa] dead code elimination: " + intToString(n));
-            n = simplifyCfg(f);    c += n; if (n) log.push_back("    [ssa] branch folding / block merging: " + intToString(n));
+            int c = 0;
+            c += apply(PassConstantFold, f, log, "    [ssa] constant-fold: ");
+            c += apply(PassCopyPropagation, f, log, "    [ssa] copy-propagation: ");
+            c += apply(PassAlgebraic, f, log, "    [ssa] algebraic simplification: ");
+            if (!guarded) c += apply(PassGvn, f, log, "    [ssa] global value numbering: ");
+            c += apply(PassSimplifyPhis, f, log, "    [ssa] phi simplification: ");
+            c += apply(PassDeadCode, f, log, "    [ssa] dead code elimination: ");
+            c += apply(PassSimplifyCfg, f, log, "    [ssa] branch folding / block merging: ");
             if (!c) break;
         }
         if (m_level >= 2) {
             // in SSA form a value is assigned once, so invariance is exact: what inlining stored into a local copy
             // in every iteration (the callee's 'this') is now the value from outside the loop it always was
-            int h = licm(f);
-            if (h) {
-                log.push_back("    [ssa] loop-invariant code motion: " + intToString(h));
-                int n;
-                n = copyPropagation(f); if (n) log.push_back("    [ssa] copy-propagation: " + intToString(n));
-                n = deadCode(f);        if (n) log.push_back("    [ssa] dead code elimination: " + intToString(n));
+            if (apply(PassLicm, f, log, "    [ssa] loop-invariant code motion: ")) {
+                apply(PassCopyPropagation, f, log, "    [ssa] copy-propagation: ");
+                apply(PassDeadCode, f, log, "    [ssa] dead code elimination: ");
             }
         }
+        // (broken in SSA form: it is not led out of it. Before it leaves the form its phis are held strictly: a value
+        // for a block that no longer branches to the phi's block would mean that simplifyCfg lost its duty. With that
+        // pass switched off, or kept from its work by --opt-limit, such values stay, are counted, and fromSsa drops
+        // them: row G322)
+        if (m_verify && (failed(f) || !check(f, "the SSA passes", false, "", on(PassSimplifyCfg) && !limited()))) return;
         if (ssaForm) *ssaForm = printIr(f);
         fromSsa(f, ss);
         log.push_back("    SSA destruction: " + intToString(ss.phisRemoved) + " phis replaced by " + intToString(ss.copiesInserted) + " copies, " + intToString(ss.edgesSplit) + " critical edges split");
         if (guarded && !handlersSelfContained(f)) {
             f = saved;
             log.push_back("    SSA undone: a handler would read a value computed after its setjmp");
+            if (m_verify) { ++m_counts.ssaUndone; m_form = IrFormPlain; }
         }
+        else if (m_verify) m_form = IrFormAfterSsa;
+        if (m_verify && !check(f, "fromSsa", false, "")) return;
     } else {
         log.push_back("    SSA skipped: a catch handler resumes the normal code");
+        if (m_verify) ++m_counts.ssaSkipped;
     }
     level1(f, log);
     verifyDebugTemps(f);
+    if (m_verify) {
+        if (failed(f)) return;
+        // (--verify-break=10: an entry of debugTemps that names nothing, behind the function's own check of them)
+        if (m_break == 10 && !m_broken) { IrDebugTemp none; none.temp = f.nextTemp + 1000; f.debugTemps[static_cast<int>(f.locals.size()) + 1000] = none; m_broken = true; }
+        if (!check(f, "the last pass", true, "", false, false)) return;
+    }
     int after = f.instCount();
     log.push_back("    result: " + intToString(before) + " -> " + intToString(after) + " instructions in the final phase, " + intToString(static_cast<int>(f.blocks.size())) + " blocks");
 }
