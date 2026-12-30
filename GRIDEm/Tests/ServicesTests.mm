@@ -100,6 +100,11 @@ static BuildMessagePtr Parse(const std::string& line)
     XCTAssertTrue(Parse("") == nullptr);
 }
 
+- (void)testLongCaretLineIsNoMessage
+{
+    XCTAssertTrue(BuildMessageParser::TryParse(std::string(400, ' ') + "^ no more than 7 words", "/w") == nullptr);
+}
+
 - (void)testShalimarDiagnosticNamesTheSource
 {
     BuildMessagePtr m = BuildMessageParser::TryParseShalimar("Error: line 7: unknown name 'q'", "/w/a.shl");

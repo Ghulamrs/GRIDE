@@ -96,14 +96,18 @@ namespace GRIDEm { namespace Services {
         return true;
     }
 
+    // std::regex_search throws where a line asks for too many tries (a long run of blanks before a caret):
+    // such a line is no message
     bool MessagePattern::Match(const std::string& line, std::smatch& m) const
     {
-        return std::regex_search(line, m, rx);
+        try { return std::regex_search(line, m, rx); }
+        catch (const std::regex_error&) { m = std::smatch(); return false; }
     }
 
     bool MessagePattern::Matches(const std::string& line) const
     {
-        return std::regex_search(line, rx);
+        std::smatch m;
+        return Match(line, m);
     }
 
     bool MessagePattern::Group(const std::smatch& m, const std::string& name, std::string& out) const
