@@ -89,7 +89,22 @@ void Cpu::takeInterrupt() {
 }
 
 // ---- memory ------------------------------------------------------------------
+// A frame's access - at or above B15 - while B15 is under the stack's floor (the gate of 1.10.50). Before, a recursion with no end
+// ran down into Timer0's registers and faulted as "a register of Timer0 ... is read and written as an aligned 32-bit
+// word" at its first byte store, or wrote the timer's registers by its word stores; sim6747 names the same run a
+// stack overflow.
+void Cpu::checkStack(uint32_t a) {
+    const uint32_t sp = r_[B15];
+    if (sp < stackFloor_ && a >= sp) {
+        char at[80];
+        std::snprintf(at, sizeof at, "B15 = 0x%x, under the stack's bottom 0x%x by %u bytes", sp, stackFloor_, stackFloor_ - sp);
+        fault(std::string("stack overflow: ") + at + " (the stack is the " + std::to_string((prog_.memory.size() - stackFloor_) / 1024) +
+              " KB above the " + (stackFloor_ > heapEnd_ ? "Timer0's registers" : "heap") + "; -m gives more memory)", "SIGSEGV");
+    }
+}
+
 void Cpu::check(uint32_t a, int size, bool aligned) {
+    checkStack(a);
     if (a + size > prog_.memory.size() || a + size < a)
         fault("memory access at " + std::to_string(a) + " is outside memory", "SIGSEGV");
     // Nothing lives below the text - the C6747 has nothing at 0 either - so
@@ -105,14 +120,14 @@ void Cpu::check(uint32_t a, int size, bool aligned) {
 uint8_t Cpu::load8(uint32_t a) { check(a, 1, false); return prog_.memory[a]; }
 uint16_t Cpu::load16(uint32_t a) { check(a, 2, true); return rd16(prog_.memory, a); }
 uint32_t Cpu::load32(uint32_t a) {
-    if (C6747Devices::owns(a) && (a & 3) == 0) { syncDevices(); return dev_.read(a); }
+    if (C6747Devices::owns(a) && (a & 3) == 0) { checkStack(a); syncDevices(); return dev_.read(a); }
     check(a, 4, true); return rd32(prog_.memory, a);
 }
 uint64_t Cpu::load64(uint32_t a) { check(a, 8, true); return rd32(prog_.memory, a) | (uint64_t(rd32(prog_.memory, a + 4)) << 32); }
 void Cpu::store8(uint32_t a, uint8_t v) { check(a, 1, false); prog_.memory[a] = v; }
 void Cpu::store16(uint32_t a, uint16_t v) { check(a, 2, true); wr16(prog_.memory, a, v); }
 void Cpu::store32(uint32_t a, uint32_t v) {
-    if (C6747Devices::owns(a) && (a & 3) == 0) { syncDevices(); r_[IFR] |= dev_.write(a, v); devCycle_ = cycle_; return; }
+    if (C6747Devices::owns(a) && (a & 3) == 0) { checkStack(a); syncDevices(); r_[IFR] |= dev_.write(a, v); devCycle_ = cycle_; return; }
     check(a, 4, true); wr32(prog_.memory, a, v);
 }
 void Cpu::store64(uint32_t a, uint64_t v) { check(a, 8, true); wr32(prog_.memory, a, uint32_t(v)); wr32(prog_.memory, a + 4, uint32_t(v >> 32)); }

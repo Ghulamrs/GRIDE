@@ -92,8 +92,15 @@ public:
     uint64_t interrupts() const { return interrupts_; }
     // Returns from an interrupt's routine since the start: one more after the step in which a B IRP (or B NRP) landed.
     uint64_t interruptReturns() const { return interruptReturns_; }
+    // The stack's room (the gate of 1.10.50): from the top of memory down to its floor - the end of the device registers where they
+    // lie above the heap's end, else the heap's end. B15 under the floor is a stack that has run into the
+    // registers, the heap or the program (no program here moves its stack into the heap): a frame's access then is a
+    // fault named so. Until it is set (the floor 0), nothing is checked.
+    void setStack(uint32_t heapEnd, uint32_t floor) { heapEnd_ = heapEnd; stackFloor_ = floor; }
 
 private:
+    uint32_t heapEnd_ = 0, stackFloor_ = 0;
+    void checkStack(uint32_t a);
     Program &prog_;
     Runtime &rt_;
     uint32_t r_[RegCount];

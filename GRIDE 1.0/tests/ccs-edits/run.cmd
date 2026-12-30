@@ -31,4 +31,26 @@ set HOMEPATH=%T:~2%\home
 "%T%\ccs-edits.exe" "%T%\proj\Hello" "%T%\home\AppData\Roaming\GRIDE\settings.json"
 set RESULT=%errorlevel%
 if exist "%T%\proj\Hello\.gride" icacls "%T%\proj\Hello\.gride" /remove:d "%USERNAME%" /t >nul 2>nul
+rem A CCS project's build and its console (Setup 1.10.50): the same program in %T%\bin with GRIDE's tools beside it - the
+rem full build's x64\Release, or the folder GRIDE_TOOLS names - and the settings.json GRIDE 1.0 ships; skipped, and said,
+rem where the tools are not built. A copy of Hello (made c-bank, two files) is built for Windows and the C6747, and copies
+rem of MathLib (a library), Timer (its own vectors.asm) and Sample (C++) for the C6747.
+set TOOLS=%GRIDE_TOOLS%
+if "%TOOLS%"=="" set TOOLS=%ROOT%\x64\Release
+if not exist "%TOOLS%\c90.exe" ( echo ccs-edits: the builds are not checked - GRIDE's tools are not built: %TOOLS%\c90.exe & exit /b %RESULT% )
+mkdir "%T%\bin" "%T%\builds"
+copy /y "%T%\ccs-edits.exe" "%T%\bin" >nul
+copy /y "%BLOCK%\compile.dll" "%T%\bin" >nul
+copy /y "%ROOT%\common\toolchain.json" "%T%\bin" >nul
+copy /y "%ROOT%\common\compatibility.json" "%T%\bin" >nul
+copy /y "%ROOT%\GRIDE 1.0\settings.json" "%T%\bin" >nul
+copy /y "%TOOLS%\*.exe" "%T%\bin" >nul
+xcopy /e /i /q "%TOOLS%\include" "%T%\bin\include" >nul
+xcopy /e /i /q "%TOOLS%\lib" "%T%\bin\lib" >nul
+xcopy /e /i /q /h "%ROOT%\examples\projects\ccs\Hello" "%T%\builds\c-bank" >nul
+xcopy /e /i /q /h "%ROOT%\examples\projects\ccs\MathLib" "%T%\builds\MathLib" >nul
+xcopy /e /i /q /h "%ROOT%\examples\projects\ccs\Timer" "%T%\builds\Timer" >nul
+xcopy /e /i /q /h "%ROOT%\examples\projects\ccs\Sample" "%T%\builds\Sample" >nul
+"%T%\bin\ccs-edits.exe" --builds "%T%\builds"
+if errorlevel 1 set RESULT=1
 exit /b %RESULT%

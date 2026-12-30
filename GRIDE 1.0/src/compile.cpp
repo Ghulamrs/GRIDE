@@ -6,6 +6,8 @@
 #include "settings.h"
 
 #include <atomic>
+#include <chrono>
+#include <cstddef>
 #include <mutex>
 #include <condition_variable>
 #include <algorithm>
@@ -213,6 +215,13 @@ Diagnostic parseDiagnostic(const std::string& text, const std::string& source, b
         std::string line = text.substr(at, end == std::string::npos ? std::string::npos
                                                                     : end - at);
         if (!line.empty() && line[line.size() - 1] == '\r') line.resize(line.size() - 1);
+        // the console's line of a step names the worker that ran it first, "1> " (compile 1.24, Setup 1.10.50): the place
+        // is after it - the Errors tab reads the console's lines
+        {
+            size_t digits = 0;
+            while (digits < line.size() && line[digits] >= '0' && line[digits] <= '9') ++digits;
+            if (digits > 0 && line.compare(digits, 2, "> ") == 0) line.erase(0, digits + 2);
+        }
 
         const bool read = parseGnu(line, d) || parseMsvc(line, d) || parseShalimar(line, source, d) || parseLineWord(line, d) ||
                           parseCc1Preprocessor(previous, line, d);
@@ -256,14 +265,6 @@ Process* live[kLive];
 
 thread_local unsigned scopeEpoch = 0;
 thread_local int scopeDepth = 0;
-
-// **A part's command stops when a part before it failed** (runParts): nothing will read what it says.
-struct PartStop {
-    const std::atomic<size_t>* failedAt;
-    size_t part;
-    bool now() const { return failedAt != 0 && failedAt->load() < part; }
-};
-thread_local PartStop partStop = {0, 0};
 
 void lockLive() {
     while (liveLock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
@@ -359,7 +360,7 @@ int runOne(const std::string& command, const std::string& directory, std::string
     // keystrokes not yet read, and on Windows the editor's next read saw end of file and quit. The
     // child's input is the null device, as the " < NUL" once on the command made it.
     unsigned epoch = epochNow();
-    if (cancelEpoch.load() != epoch || partStop.now()) return saidStopped(output, sink, context);
+    if (cancelEpoch.load() != epoch) return saidStopped(output, sink, context);
 
     Process child;
     if (!child.startCaptured(command, directory)) {
@@ -381,7 +382,6 @@ int runOne(const std::string& command, const std::string& directory, std::string
         int said = child.readAny(chunk, 0, 200);
         if (said < 0) break;
         if (said > 0) lines.add(chunk);
-        if (partStop.now() && !child.killed()) child.kill();
     }
     lines.end();
 
@@ -454,10 +454,9 @@ void showFailed(const std::string& step, int status, std::string& output, LineSi
     }
 }
 
-}
-
-int runCaptured(const std::string& command, std::string& output,
-                LineSink sink, void* context) {
+// A recipe's line run, what it wrote kept; with tellFailure a step that failed is followed by its command (showFailed).
+// White's own planner runs its steps without it: the console says a step's command nowhere (Setup 1.10.50).
+int runLine(const std::string& command, std::string& output, LineSink sink, void* context, bool tellFailure) {
 #ifdef _WIN32
     const std::vector<std::string> steps = stepsOf(command);
     std::string directory;
@@ -476,14 +475,24 @@ int runCaptured(const std::string& command, std::string& output,
             continue;
         }
         status = runOne(steps[i], directory, output, sink, context);
-        if (status != 0) { showFailed(steps[i], status, output, sink, context); return status; }
+        if (status != 0) {
+            if (tellFailure) showFailed(steps[i], status, output, sink, context);
+            return status;
+        }
     }
     return status;
 #else
     const int status = runOne(command, std::string(), output, sink, context);
-    showFailed(command, status, output, sink, context);
+    if (tellFailure) showFailed(command, status, output, sink, context);
     return status;
 #endif
+}
+
+}
+
+int runCaptured(const std::string& command, std::string& output,
+                LineSink sink, void* context) {
+    return runLine(command, output, sink, context, true);
 }
 
 namespace {
@@ -503,14 +512,6 @@ std::string unwritable(const std::string& program) {
     }
     return dir + " cannot be written to, and the program would go there - "
            "copy the project to a folder of your own, such as Documents, and build it there";
-}
-
-bool refusedUnwritable(const std::string& program, Built& result, LineSink sink, void* context) {
-    std::string why = unwritable(program);
-    if (why.empty()) return false;
-    result.output = why + "\n";
-    if (sink) sink(context, why);
-    return true;
 }
 
 // The front end's way of asking, or none.
@@ -610,41 +611,41 @@ namespace {
 // The build again through the native tools, when the front end says yes to the question; the
 // first build's answer stands otherwise. The recipes read the settings as they go, so forcing
 // native for the retry is the whole switch: assembler(), linker() and tilinker() answer nothing.
+// A line of the build's own after its console's last: on the screen, and among what the tools told.
+void tellAfter(Built& built, const std::string& line, LineSink sink, void* context) {
+    built.output += line + "\n";
+    built.told += line + "\n";
+    if (sink) sink(context, line);
+}
+
 template <class Again>
 Built withNativeFallback(Built first, const std::string& arch, LineSink sink, void* context,
                          Again again) {
     std::string question;
     if (buildCancelled()) return first;
-    if (!nativeFallbackWanted(first.ok, first.diag.present, arch, first.output, question)) {
-        if (!question.empty()) {
-            first.output += question + "\n";
-            if (sink) sink(context, question);
-        }
+    // what the tools wrote, not the console's lines, says whether one of the project's own tools failed it
+    if (!nativeFallbackWanted(first.ok, first.diag.present, arch, first.told, question)) {
+        if (!question.empty()) tellAfter(first, question, sink, context);
         return first;
     }
     if (!askNative) {
         // --build and --run have no one to ask: the build stands as failed,
         // and the line says what an interactive front end would have asked.
-        std::string unasked = question + " (nothing here can ask - the build stands)";
-        first.output += unasked + "\n";
-        if (sink) sink(context, unasked);
+        tellAfter(first, question + " (nothing here can ask - the build stands)", sink, context);
         return first;
     }
     if (!askNative(askNativeContext, question)) return first;
     // The names the question used, so the line and the mark on the result cannot disagree with it (D5).
     std::string ours, theirs;
     nativeNames(arch, ours, theirs);
-    std::string said = "building again with " + theirs + " in place of the project's " + ours + ", as asked";
-    first.output += said + "\n";
-    if (sink) sink(context, said);
+    tellAfter(first, "building again with " + theirs + " in place of the project's " + ours + ", as asked", sink, context);
     settings::forceNative(true);
     Built second = again();
     settings::forceNative(false);
     second.output = first.output + second.output;
-    const std::string mark = second.ok ? "[built with " + theirs + ", not " + product::kName + "'s " + ours + "]"
-                                       : "[not built: " + theirs + " failed as well]";
-    second.output += mark + "\n";
-    if (sink) sink(context, mark);
+    second.told = first.told + second.told;
+    tellAfter(second, second.ok ? "[built with " + theirs + ", not " + product::kName + "'s " + ours + "]"
+                                : "[not built: " + theirs + " failed as well]", sink, context);
     return second;
 }
 
@@ -721,11 +722,6 @@ Build build(const Toolchain& tool, ToolchainKind kind, const std::string& source
 
 namespace {
 
-void makeTiProgram(Built& result, const Toolchain& tool, const std::string& program, Configuration config,
-                   LineSink sink, void* context);
-Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std::string& arch, Configuration config,
-                const std::string& program, LineSink sink, void* context);
-
 // The sources one compiler builds, as the one part of a program.
 std::vector<Part> onePart(ToolchainKind kind, Language lang, const std::vector<std::string>& sources,
                           const std::string& group) {
@@ -743,6 +739,388 @@ unsigned jobs() {
     const size_t named = settings::buildJobs();
     const size_t n = named > 0 ? named : (std::max)(1u, std::thread::hardware_concurrency());
     return static_cast<unsigned>((std::min<size_t>)(n, kLive));
+}
+
+long bytesOf(const std::string& file) {
+    std::FILE* f = path::open(file, "rb");
+    if (!f) return 0;
+    long n = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : 0;
+    std::fclose(f);
+    return n < 0 ? 0 : n;
+}
+
+// ---- White's own planner's console (Setup 1.10.50) ----
+//
+// What a build compile.dll plans prints (common/compile/src/log.cpp - its rules, not its code, which White's own
+// planner does not link): one line a FILE, its compile and the assemble of what it wrote together, the worker that
+// ran it first -
+//     1> account.c    c90 -> masm - 0 errors
+// - a link or an archive one line by the file it writes ("1> c-bank.out   lnk6x - 0 errors", "1> fir.lib      ar6x");
+// under it each error and warning its tools wrote, one line each after the same worker, and nothing else of what they
+// wrote: no banner, no source line and caret, no file written, no exit code, no command. A tool that failed without
+// such a line has what it said shown the same way, as errors. Files the build did not reach are "not run"; no [n/m];
+// the last line Success! or Failed!. The build's own lines - notes, the C runtime chosen, the linker named - stay as
+// they are. A CCS project is always built here (bridge.cpp, whyNotBlock), and its console was the old one.
+
+// between the tools of a file: "c90 -> masm", the -> as U+2192 (in UTF-8)
+const char* const kArrow = " \xE2\x86\x92 ";
+
+std::string padded(const std::string& s, size_t width) { return s.size() + 2 > width ? s + "  " : s + std::string(width - s.size(), ' '); }
+
+// the worker that ran a step, at the line's start: "1> ", "12> "
+std::string laneMark(int lane) {
+    if (lane <= 0) return std::string();
+    char b[16];
+    std::snprintf(b, sizeof b, "%d> ", lane);
+    return b;
+}
+
+std::string bare(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t\r");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+std::string lowered(std::string s) {
+    for (size_t i = 0; i < s.size(); ++i) if (s[i] >= 'A' && s[i] <= 'Z') s[i] = static_cast<char>(s[i] - 'A' + 'a');
+    return s;
+}
+
+// what a tool wrote, line by line, the blank lines at its end left off
+std::vector<std::string> linesOf(const std::string& text) {
+    std::vector<std::string> lines;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        if (!line.empty() && line[line.size() - 1] == '\r') line.resize(line.size() - 1);
+        lines.push_back(line);
+        at = end + 1;
+    }
+    while (!lines.empty() && bare(lines.back()).empty()) lines.pop_back();
+    return lines;
+}
+
+// A line counts when it says "error" or "warning" the way the tools' dialects all do, before a colon or after one; a
+// line set in from the margin - a quoted source line, a message's second line - only where the word begins it (log.cpp).
+int counts(const std::string& line, const char* word) {
+    const std::string l = lowered(line), w = word;
+    if (!l.empty() && (l[0] == ' ' || l[0] == '\t')) {
+        size_t at = l.find_first_not_of(" \t>");
+        if (at != std::string::npos && l[at] == '^') at = l.find_first_not_of(" \t", at + 1);
+        if (at == std::string::npos) return 0;
+        if (l.compare(at, w.size(), w) != 0 && !(l.compare(at, 6, "fatal ") == 0 && l.compare(at + 6, w.size(), w) == 0)) return 0;
+    }
+    for (size_t at = l.find(w); at != std::string::npos; at = l.find(w, at + 1)) {
+        const bool before = at == 0 || l[at - 1] == ' ' || l[at - 1] == ':' || l[at - 1] == '\t';
+        const size_t end = at + w.size();
+        const bool after = end < l.size() && (l[end] == ':' || l[end] == ' ');
+        if (before && after && (l.find(':', end) != std::string::npos || (at > 0 && l.rfind(':', at) != std::string::npos))) return 1;
+    }
+    return 0;
+}
+
+std::string counted(int errors, int warnings) {
+    char b[64];
+    std::snprintf(b, sizeof b, "%d error%s", errors, errors == 1 ? "" : "s");
+    std::string r = b;
+    if (warnings > 0) { std::snprintf(b, sizeof b, ", %d warning%s", warnings, warnings == 1 ? "" : "s"); r += b; }
+    return r;
+}
+
+// What a tool that failed said, where no line of it reads as an error: one message a line, without the tool's name in
+// front - "unresolved symbol: broken" (lnk6x) - and a line ending in ':' with each line set in under it joined to it,
+// "unresolved external symbol: broken" (link). Its banner and its notes are not among them.
+std::vector<std::string> toldOf(const std::vector<std::string>& lines, const std::string& tool) {
+    std::vector<std::string> r;
+    for (size_t k = 0; k < lines.size(); ++k) {
+        const std::string& l = lines[k];
+        if (l.empty() || l[0] == ' ' || l[0] == '\t') continue;
+        std::string t = bare(l);
+        if (t.compare(0, 2, "\xC2\xA9") == 0) continue;                                 // the (c) line
+        if (t.size() > tool.size() + 2 && lowered(t.substr(0, tool.size() + 2)) == lowered(tool + ": ")) t = t.substr(tool.size() + 2);
+        if (t.compare(0, 6, "note: ") == 0 || t.empty()) continue;
+        if (t[t.size() - 1] != ':') { r.push_back(t); continue; }
+        bool any = false;
+        for (size_t n = k + 1; n < lines.size() && !lines[n].empty() && (lines[n][0] == ' ' || lines[n][0] == '\t'); ++n) {
+            r.push_back(t + " " + bare(lines[n]));
+            any = true;
+        }
+        if (!any) r.push_back(t.substr(0, t.size() - 1));
+    }
+    return r;
+}
+
+// A program's name as the console names its tool: "masm" for masm.exe, "ml64" for Visual Studio's
+std::string toolWord(const std::string& program) {
+    std::string name = path::filename(program);
+    const size_t dot = name.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) name.resize(dot);
+    return name;
+}
+
+// One step of a file's: the tool as the console names it, and its command line - and a tool the step runs inside
+// itself, which the console names after it: c90's -c for Windows assembles with masm ("c90 -> masm").
+struct Step6 {
+    std::string tool;
+    std::string command;
+    std::string after;
+};
+
+// **A file's way through the build** - its compile and the assemble of what it wrote - or a link, an archive, an
+// assemble of its own: one line on the console, by what it is about.
+struct Item {
+    std::string what;              // "account.c", "c-bank.out", "fir.lib"
+    std::string source;            // the source it compiles, where it compiles one: the first error is looked for there
+    std::vector<Step6> steps;
+    bool alone;                    // never beside another (cl's Debug compile, whose PDB two cl's cannot share)
+    long bytes;                    // the biggest source starts first
+    std::vector<std::string> wrote;     // of each step that ran
+    std::vector<int> status;
+    int lane;                      // the worker that ran it, 1, 2, 3 ...
+    bool started, done;
+    Item() : alone(false), bytes(0), lane(0), started(false), done(false) {}
+
+    // the tools of its first `ran` steps, all of them for 0; the last of them without the tool it runs inside itself
+    // where it failed before reaching that one
+    std::string tools(size_t ran = 0, bool lastWhole = true) const {
+        if (ran == 0 || ran > steps.size()) ran = steps.size();
+        std::string r;
+        for (size_t i = 0; i < ran; ++i) {
+            r += (i ? kArrow : "") + steps[i].tool;
+            if (!steps[i].after.empty() && (i + 1 < ran || lastWhole)) r += kArrow + steps[i].after;
+        }
+        return r;
+    }
+    bool failed() const {
+        for (size_t i = 0; i < status.size(); ++i) if (status[i] != 0) return true;
+        return false;
+    }
+};
+
+Item oneStep(const std::string& what, const std::string& tool, const std::string& command) {
+    Item item;
+    item.what = what;
+    Step6 step = {tool, command};
+    item.steps.push_back(step);
+    return item;
+}
+
+// **The console of one build of White's own planner.** `screen` is what the Console shows, `told` all the tools wrote
+// and the planner's words about them, for the first error and the native tools' question; a line goes to the sink as
+// it is said.
+class Console {
+public:
+    Console(LineSink sink, void* context)
+        : sink_(sink), context_(context), errors_(0), warnings_(0), quiet_(false), began_(std::chrono::steady_clock::now()) {}
+
+    std::string screen, told;
+    std::string made;       // what the build made, where it is not the program it hands on: a C6747 build's .out
+
+    // a line of the build's own, as it is
+    void say(const std::string& line) {
+        told += line + "\n";
+        show(line);
+    }
+    // a line that stops the build: said, and counted an error
+    void refuse(const std::string& line) {
+        say(line);
+        ++errors_;
+    }
+    // nothing came of the build that the console would count: "nothing to build"
+    void hush() { quiet_ = true; }
+    // what the build will run after what runs now: "not run" if it stops before
+    void plan(const std::string& what, const std::string& tools) { pending_.push_back(std::make_pair(what, tools)); }
+
+    // **An item's lines** (log.cpp, release): the line with the tools that ran and what came of them, then each error
+    // and warning they wrote after the same worker.
+    void release(const Item& item) {
+        for (size_t i = 0; i < pending_.size(); ++i)
+            if (pending_[i].first == item.what) { pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i)); break; }
+        int errors = 0, warnings = 0;
+        size_t ran = 0;
+        bool lastWhole = true;
+        std::vector<std::string> said;
+        for (size_t s = 0; s < item.wrote.size() && s < item.steps.size(); ++s) {
+            const Step6& step = item.steps[s];
+            ++ran;
+            told += item.wrote[s];
+            if (!item.wrote[s].empty() && item.wrote[s][item.wrote[s].size() - 1] != '\n') told += "\n";
+            const std::vector<std::string> lines = linesOf(item.wrote[s]);
+            const int before = errors;
+            for (size_t k = 0; k < lines.size(); ++k) {
+                const int e = counts(lines[k], "error"), w = counts(lines[k], "warning");
+                errors += e;
+                warnings += w;
+                if (e || w) said.push_back(bare(lines[k]));
+            }
+            const int status = item.status[s];
+            if (status == 0) continue;
+            // c90 -c that failed reached its assembler only where what it wrote names it ("c90: masm: ...")
+            lastWhole = step.after.empty() || lowered(item.wrote[s]).find(lowered(step.after)) != std::string::npos;
+            // A program that crashed ends with a Windows stop code, its top bit taken off (process.cpp): said as one.
+            const unsigned code = static_cast<unsigned>(status) | 0x80000000u;
+            const char* crash = status < 0x40000000 ? 0
+                              : code == 0xC00000FDu ? "a stack overflow"
+                              : code == 0xC0000005u ? "an access violation"
+                              : code == 0xC0000409u ? "a stack buffer overrun"
+                              : code == 0xC000001Du ? "an illegal instruction"
+                              : code == 0xC0000094u ? "an integer division by zero"
+                              : code == 0xC000013Au ? "Ctrl+C" : "a Windows exception";
+            // A step that failed is an error whether or not it said so; its own lines that say "error" count instead.
+            if (errors == before) {
+                const std::vector<std::string> what = crash != 0 ? std::vector<std::string>() : toldOf(lines, step.tool);
+                for (size_t k = 0; k < what.size(); ++k) said.push_back(item.what + ": error: " + what[k]);
+                errors += what.empty() ? 1 : static_cast<int>(what.size());
+                if (what.empty())
+                    said.push_back(item.what + ": error: " + step.tool + (crash != 0 ? std::string(" crashed - ") + crash + " stopped it"
+                                                                                      : std::string(" failed")));
+            }
+            // and the command, among what the tools told - not on the screen
+            char returned[64];
+            if (crash != 0) std::snprintf(returned, sizeof returned, "stopped with 0x%08X (it crashed)", code);
+            else std::snprintf(returned, sizeof returned, "returned %d", status);
+            told += "[" + step.tool + " " + returned + " - its command line:]\n> " + step.command + "\n";
+            break;
+        }
+        const std::string mark = laneMark(item.lane);
+        show(mark + padded(item.what, 13) + item.tools(ran, lastWhole) + " - " + counted(errors, warnings));
+        for (size_t k = 0; k < said.size(); ++k) show(mark + said[k]);
+        errors_ += errors;
+        warnings_ += warnings;
+    }
+
+    // **The last line**: "Success!      <program>   0 errors, 0 warnings   0.1 s", or what the build did not reach and
+    // "Failed!       1 error, 0 warnings   0.0 s".
+    void end(bool ok, const std::string& program) {
+        if (quiet_) return;
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count();
+        char count[96];
+        std::snprintf(count, sizeof count, "%d error%s, %d warning%s   %.1f s", errors_, errors_ == 1 ? "" : "s",
+                      warnings_, warnings_ == 1 ? "" : "s", seconds);
+        if (ok) {
+            std::string shown = made.empty() ? program : made;
+#ifdef _WIN32
+            std::replace(shown.begin(), shown.end(), '/', '\\');
+#endif
+            say(padded("Success!", 14) + (shown.empty() ? std::string() : shown + "   ") + count);
+            return;
+        }
+        for (size_t i = 0; i < pending_.size(); ++i) say(padded("not run", 14) + padded(pending_[i].first, 13) + pending_[i].second);
+        pending_.clear();
+        say(padded("Failed!", 14) + count);
+    }
+
+private:
+    void show(const std::string& line) {
+        screen += line + "\n";
+        if (sink_) sink_(context_, line);
+    }
+
+    LineSink sink_;
+    void* context_;
+    int errors_, warnings_;
+    bool quiet_;
+    std::chrono::steady_clock::time_point began_;
+    std::vector<std::pair<std::string, std::string> > pending_;
+};
+
+// **The items at once, jobs() at a time** - the one with the most source first, each one's steps one after another on
+// one worker - and their lines said in the order given, whatever order they end in. The first to fail stops the rest:
+// those running end, no more start; what ran is said, what did not stays "not run". A build stopped says nothing more.
+// True when every item ran and none failed.
+bool runItems(std::vector<Item>& items, Console& console) {
+    if (items.empty()) return true;
+    const unsigned epoch = epochNow();
+    std::vector<size_t> order(items.size());
+    for (size_t k = 0; k < order.size(); ++k) order[k] = k;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return items[a].bytes > items[b].bytes; });
+
+    std::atomic<size_t> next(0);
+    std::atomic<bool> stop(false);
+    std::mutex held, pdb;
+    std::condition_variable ended;
+    auto work = [&](int lane) {
+        // the build's scope, so a Stop before a command starts it runs nothing
+        scopeEpoch = epoch;
+        ++scopeDepth;
+        for (size_t k; (k = next.fetch_add(1)) < order.size();) {
+            Item& item = items[order[k]];
+            std::vector<std::string> wrote;
+            std::vector<int> status;
+            const bool run = !stop.load() && cancelEpoch.load() == epoch;
+            if (run) {
+                std::unique_lock<std::mutex> only(pdb, std::defer_lock);
+                if (item.alone) only.lock();
+                for (size_t s = 0; s < item.steps.size(); ++s) {
+                    std::string out;
+                    const int rc = runLine(item.steps[s].command, out, 0, 0, false);
+                    wrote.push_back(out);
+                    status.push_back(rc);
+                    if (rc != 0) { stop.store(true); break; }
+                }
+            }
+            std::lock_guard<std::mutex> lock(held);
+            item.wrote.swap(wrote);
+            item.status.swap(status);
+            item.lane = lane;
+            item.started = run;
+            item.done = true;
+            ended.notify_all();
+        }
+        --scopeDepth;
+    };
+    std::vector<std::thread> pool;
+    for (size_t t = 0; t < (std::min<size_t>)(items.size(), jobs()); ++t) pool.emplace_back(work, static_cast<int>(t + 1));
+
+    bool failed = false;
+    std::vector<char> said(items.size(), 0);
+    for (size_t i = 0; i < items.size(); ++i) {
+        {
+            std::unique_lock<std::mutex> lock(held);
+            ended.wait(lock, [&] { return items[i].done; });
+        }
+        if (failed || cancelEpoch.load() != epoch) { failed = true; continue; }
+        if (!items[i].started) { failed = true; continue; }
+        console.release(items[i]);
+        said[i] = 1;
+        if (items[i].failed()) failed = true;
+    }
+    for (size_t t = 0; t < pool.size(); ++t) pool[t].join();
+    if (cancelEpoch.load() != epoch) return false;
+    // what ran beside the one that failed, and ended after it
+    for (size_t i = 0; failed && i < items.size(); ++i)
+        if (!said[i] && items[i].started) console.release(items[i]);
+    return !failed;
+}
+
+// A C6747 build's TI program: <program>.out, Windows' .exe taken off
+std::string tiOut(const std::string& program) {
+    std::string out = program;
+    if (out.size() > 4 && path::endsIn(out, ".exe")) out.resize(out.size() - 4);
+    return out + ".out";
+}
+
+// What a tms6747 build runs after the files' items: a CCS project's own assembly, then its link or its archive
+// (makeTiProgram) - "not run" when the build stops before them.
+void planTi(const Toolchain& tool, const std::string& program, Console& console) {
+    if (tool.emulateOnly || tool.emulating) return;
+    std::vector<std::string> own = tool.tiLink.assembly;
+    own.insert(own.end(), tool.ownAssembly.begin(), tool.ownAssembly.end());
+    for (size_t i = 0; i < own.size(); ++i) console.plan(path::filename(own[i]), "asm6x");
+    if (!tool.tiLink.library.empty()) console.plan(path::filename(tool.tiLink.library), "ar6x");
+    else console.plan(path::filename(tiOut(program)), "lnk6x");
+}
+
+void makeTiProgram(Built& result, const Toolchain& tool, const std::string& program, Configuration config,
+                   Console& console, const std::vector<std::string>& assembled);
+Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std::string& arch, Configuration config,
+                const std::string& program, Console& console);
+
+// The console's last line, and the build's screen and what its tools told handed on; a build stopped ends without one.
+void finish(Built& result, Console& console) {
+    if (!buildCancelled()) console.end(result.ok, result.program);
+    result.output = console.screen;
+    result.told = console.told;
 }
 
 }
@@ -777,178 +1155,48 @@ int runStep(const std::string& command, const std::string& directory,
 
 namespace {
 
-// **A recipe's commands at once, on min(commands, jobs) threads (P3).** Each one's output is captured
-// whole and handed on in source order as it completes; the status is the first failure's, in that order.
-int runRecipe(const Recipe& recipe, std::string& output, LineSink sink, void* context) {
-    const size_t n = recipe.commands.size();
-    if (n <= 1) return runCaptured(recipe.command, output, sink, context);
-    const unsigned epoch = epochNow();
-    std::vector<std::string> said(n);
-    std::vector<int> status(n, 0);
-    std::vector<char> done(n, 0);
-    std::atomic<size_t> next(0);
-    std::mutex held;
-    std::condition_variable ended;
-    auto work = [&]() {
-        for (size_t i; (i = next.fetch_add(1)) < n;) {
-            std::string out;
-            int rc = cancelEpoch.load() != epoch ? kStoppedStatus : runCaptured(recipe.commands[i], out);
-            if (rc == kStoppedStatus && out.empty()) out = "[stopped]\n";
-            std::lock_guard<std::mutex> lock(held);
-            said[i] = out; status[i] = rc; done[i] = 1;
-            ended.notify_all();
-        }
-    };
-    std::vector<std::thread> pool;
-    for (size_t t = 0; t < (std::min<size_t>)(n, jobs()); ++t) pool.emplace_back(work);
-    int first = 0;
-    for (size_t i = 0; i < n; ++i) {
-        std::string out;
-        {
-            std::unique_lock<std::mutex> lock(held);
-            ended.wait(lock, [&] { return done[i] != 0; });
-            out = said[i];
-        }
-        Lines lines(output, sink, context);
-        lines.add(out);
-        lines.end();
-        if (first == 0 && status[i] != 0) first = status[i];
-    }
-    for (size_t t = 0; t < pool.size(); ++t) pool[t].join();
-    return first;
+// What stops a build before anything runs, said as the console says it - and counted an error: a list naming what
+// nothing knows (path.h), a program that could not be written where it would go.
+bool refusedNamesHere(const Toolchain& tool, Console& console) {
+    if (tool.namesRefused.empty()) return false;
+    console.refuse(tool.namesRefused);
+    return true;
 }
 
-long bytesOf(const std::string& file) {
-    std::FILE* f = path::open(file, "rb");
-    if (!f) return 0;
-    long n = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : 0;
-    std::fclose(f);
-    return n < 0 ? 0 : n;
+bool refusedUnwritableHere(const std::string& program, Console& console) {
+    const std::string why = unwritable(program);
+    if (why.empty()) return false;
+    console.refuse(why);
+    return true;
 }
 
-// One command of a program's parts (runParts): a part's own, or one of a tms6747 group's per-source compiles.
-struct PartCommand {
-    size_t part;
-    const std::string* command;
-    long bytes;
-    bool alone;
-    std::string output;
-    int status;
-    bool done;
-};
+const char* const kNoVisualStudio = "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools";
 
-// **A program's parts at once (2026-10-26).** Their recipes are made first, in the project's order; their commands
-// - a part's one, or a tms6747 group's one per source - run jobs() at a time, the one with the most source first,
-// each one's output kept whole; then each part is read back in order, its "$ group (compiler)" line and its commands'
-// output as runRecipe hands them on, so what is said is what one part after another said. The first part to fail
-// stops those after it - their commands killed, or never started - as the build stopped there before; those before
-// it finish. A command marked alone (cl's Debug compile, whose PDB two cl's cannot share) never runs beside another.
-// The status is that part's first failure in source order, and `failed` the part.
-int runParts(const std::vector<Part>& parts, const std::vector<Recipe>& recipes, const std::vector<std::string>& headings,
-             const std::vector<char>& alone, std::string& output, LineSink sink, void* context, size_t& failed) {
-    std::vector<PartCommand> all;
-    for (size_t i = 0; i < parts.size(); ++i) {
-        const bool each = recipes[i].commands.size() > 1;
-        for (size_t c = 0; c < (each ? recipes[i].commands.size() : 1); ++c) {
-            PartCommand one;
-            one.part = i;
-            one.command = each ? &recipes[i].commands[c] : &recipes[i].command;
-            one.bytes = 0;
-            for (size_t s = 0; s < parts[i].sources.size(); ++s)
-                if (!each || s == c) one.bytes += bytesOf(parts[i].sources[s]);
-            one.alone = alone[i] != 0;
-            one.status = 0;
-            one.done = false;
-            all.push_back(one);
-        }
-    }
-    std::vector<size_t> order(all.size());
-    for (size_t k = 0; k < order.size(); ++k) order[k] = k;
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return all[a].bytes > all[b].bytes; });
-
-    const unsigned epoch = epochNow();
-    std::atomic<size_t> failedAt(parts.size());
-    auto lower = [&](size_t part) {
-        for (size_t was = failedAt.load(); part < was && !failedAt.compare_exchange_weak(was, part);) {}
-    };
-    std::atomic<size_t> next(0);
-    std::mutex held, pdb;
-    std::condition_variable ended;
-    auto work = [&]() {
-        // the build's scope, so a Stop before a command starts it runs nothing
-        scopeEpoch = epoch;
-        ++scopeDepth;
-        for (size_t k; (k = next.fetch_add(1)) < order.size();) {
-            PartCommand& one = all[order[k]];
-            std::string out;
-            int rc = kStoppedStatus;
-            if (one.part <= failedAt.load() && cancelEpoch.load() == epoch) {
-                std::unique_lock<std::mutex> only(pdb, std::defer_lock);
-                if (one.alone) only.lock();
-                partStop.failedAt = &failedAt;
-                partStop.part = one.part;
-                rc = runCaptured(*one.command, out);
-                partStop.failedAt = 0;
-            }
-            if (rc == kStoppedStatus && out.empty()) out = "[stopped]\n";
-            if (rc != 0) lower(one.part);
-            std::lock_guard<std::mutex> lock(held);
-            one.output.swap(out);
-            one.status = rc;
-            one.done = true;
-            ended.notify_all();
-        }
-        --scopeDepth;
-    };
-    std::vector<std::thread> pool;
-    for (size_t t = 0; t < (std::min<size_t>)(all.size(), jobs()); ++t) pool.emplace_back(work);
-    int first = 0;
-    for (size_t i = 0, at = 0; i < parts.size() && first == 0; ++i) {
-        if (sink) sink(context, headings[i]);
-        for (; at < all.size() && all[at].part == i; ++at) {
-            std::string out;
-            int status;
-            {
-                std::unique_lock<std::mutex> lock(held);
-                ended.wait(lock, [&] { return all[at].done; });
-                out.swap(all[at].output);
-                status = all[at].status;
-            }
-            Lines lines(output, sink, context);
-            lines.add(out);
-            lines.end();
-            if (first == 0 && status != 0) first = status;
-        }
-        if (first != 0) failed = i;
-    }
-    for (size_t t = 0; t < pool.size(); ++t) pool[t].join();
-    return first;
+std::string notRunHint(const Toolchain& tool, ToolchainKind kind) {
+    return std::string(programOf(tool, kind)) + " could not be run - name it with --c90, --cpp11 or --cl, or put it on PATH";
 }
 
-Built buildProgramOnce(const Toolchain& tool, ToolchainKind kind, const std::string& sourcePath,
-                       Language lang, const std::string& arch, Configuration config,
-                       LineSink sink, void* context) {
+Built buildProgramWith(const Toolchain& tool, ToolchainKind kind, const std::string& sourcePath,
+                       Language lang, const std::string& arch, Configuration config, Console& console) {
     Built result;
-    if (refusedNames(tool, result, sink, context)) return result;
+    if (refusedNamesHere(tool, console)) return result;
 
     if (!prepareFor(kind, config, arch)) {
-        result.output = "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools\n";
-        if (sink) sink(context, "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools");
+        console.refuse(kNoVisualStudio);
         return result;
     }
-
 
     Recipe recipe = programRecipe(tool, kind, sourcePath, lang, arch, config);
     result.program = recipe.assemblyPath;
     result.leftovers = recipe.leftovers;
     result.shalimar = kind == ToolShc;
-    if (refusedUnwritable(result.program, result, sink, context)) return result;
+    if (refusedUnwritableHere(result.program, console)) return result;
 
     // The program where the recipe would have put it, linked here (linkedHere): its PDB beside it goes with it.
     if (linkedHere(kind, arch)) {
         Built made = linkParts(tool, onePart(kind, lang, std::vector<std::string>(1, sourcePath), path::filename(sourcePath)),
-                               arch, config, result.program, sink, context);
-        if (!made.ok && !made.diag.present) made.diag = parseDiagnostic(made.output, sourcePath);
+                               arch, config, result.program, console);
+        if (!made.ok && !made.diag.present) made.diag = parseDiagnostic(console.told, sourcePath);
         const std::string stem = result.program.substr(0, result.program.size() - 4);
         made.leftovers.push_back(stem + ".pdb");
         made.leftovers.push_back(stem + ".ilk");
@@ -957,29 +1205,23 @@ Built buildProgramOnce(const Toolchain& tool, ToolchainKind kind, const std::str
     }
 
     const std::string noLines = lineTableNote(kind, arch, config);
-    if (!noLines.empty()) {
-        result.output += noLines + "\n";
-        if (sink) sink(context, noLines);
-    }
+    if (!noLines.empty()) console.say(noLines);
 
-    int made = runCaptured(recipe.command, result.output, sink, context);
-    if (made < 0) {
-        result.output = std::string("could not run ") + programOf(tool, kind);
-        return result;
-    }
-
-    result.diag = parseDiagnostic(result.output, sourcePath);
-    result.ok = (made == 0);
-
-    if (!result.ok && !result.diag.present && looksLikeMissingProgram(result.output)) {
-        std::string hint = std::string(programOf(tool, kind)) +
-                           " could not be run - name it with --c90, --cpp11 or --cl, or put it on PATH";
-        result.output += hint + "\n";
-        if (sink) sink(context, hint);
-    }
     // Run and Verify run the .out: a single file's build links one beside its .s (5.0).
-    if (result.ok && tool.linkSingleFile && isEmulated(arch) && isEmulatedProgram(result.program))
-        makeTiProgram(result, tool, result.program.substr(0, result.program.size() - 2), config, sink, context);
+    const bool tiToo = tool.linkSingleFile && isEmulated(arch) && isEmulatedProgram(result.program);
+    const std::string stem = tiToo ? result.program.substr(0, result.program.size() - 2) : std::string();
+    std::vector<Item> items(1, oneStep(path::filename(sourcePath), toolchainShown(tool, kind), recipe.command));
+    items[0].source = sourcePath;
+    console.plan(items[0].what, items[0].tools());
+    if (tiToo) planTi(tool, stem, console);
+    result.ok = runItems(items, console);
+    if (buildCancelled()) return result;
+
+    result.diag = parseDiagnostic(console.told, sourcePath);
+    if (!result.ok && !items[0].status.empty() &&
+        (items[0].status[0] < 0 || (!result.diag.present && looksLikeMissingProgram(console.told))))
+        console.say(notRunHint(tool, kind));
+    if (result.ok && tiToo) makeTiProgram(result, tool, stem, config, console, std::vector<std::string>());
     return result;
 }
 
@@ -987,7 +1229,10 @@ struct ProgramAgain {
     const Toolchain* tool; ToolchainKind kind; const std::string* source; Language lang;
     const std::string* arch; Configuration config; LineSink sink; void* context;
     Built operator()() const {
-        return buildProgramOnce(*tool, kind, *source, lang, *arch, config, sink, context);
+        Console console(sink, context);
+        Built made = buildProgramWith(*tool, kind, *source, lang, *arch, config, console);
+        finish(made, console);
+        return made;
     }
 };
 
@@ -1056,18 +1301,16 @@ std::vector<std::string> assemblyIn(const std::string& dir) {
 // **A tms6747 build is a TI program** (R5): asm6x makes each .s in <program>.vm a TI object and lnk6x links
 // them against RTS6x, or TI's runtime named under Tools, into <program>.out, which Run hands to sim6747.
 // A refusal, a failed link or no .out at all fails the build (D2), unless emulateOnly or an Emulate asks for none.
+// The .s the files' items assembled already (`assembled`, linkParts) have their objects beside them; every other .s
+// there - a Shalimar program's, its runtime's, a single file's - is assembled here, a line each on the console.
 void makeTiProgram(Built& result, const Toolchain& tool, const std::string& program, Configuration config,
-                   LineSink sink, void* context) {
+                   Console& console, const std::vector<std::string>& assembled) {
     if (!result.ok) return;
-    // A step said as it happens where there is a sink (the console), into the output where there is not (the window).
-    auto tell = [&](const std::string& line) { if (sink) sink(context, line); else result.output += line + "\n"; };
     // **A tms6747 build without a .out is a failed build** (D2), unless the project or the run asks for none.
-    auto fail = [&](const std::string& line) {
-        result.ok = false; result.output += line + "\n"; if (sink) sink(context, line);
-    };
+    auto fail = [&](const std::string& line) { result.ok = false; console.refuse(line); };
     if (tool.emulateOnly || tool.emulating) {
-        tell(tool.emulating ? "[no .out: Emulate on vm6747 runs the assembly]"
-                            : "[no .out: the project says emulateOnly - Run is Emulate on vm6747]");
+        console.say(tool.emulating ? "[no .out: Emulate on vm6747 runs the assembly]"
+                                   : "[no .out: the project says emulateOnly - Run is Emulate on vm6747]");
         return;
     }
     const std::string asMissing = c6xAssemblerMissing();
@@ -1101,45 +1344,48 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
             if (!copyText(theirs[i], to)) { say = "cannot copy the Shalimar runtime's " + path::filename(theirs[i]); break; }
             sources.push_back(to);
         }
-        if (!say.empty()) { result.ok = false; result.output += say + "\n"; if (sink) sink(context, say); return; }
+        if (!say.empty()) { fail(say); return; }
     }
-    std::string command = q(as);
     // compact instructions off is the assembler's to honour (cpp11 -S only passes the word to an asm6x it runs)
-    if (configFlags(tool, ToolCxx1, config, "tms6747").find("--no_compress") != std::string::npos) command += " --no_compress";
-    for (size_t i = 0; i < sources.size(); ++i) command += " " + q(sources[i]);
-    tell("$ asm6x " + std::to_string(sources.size()) + " sources");
-    if (runCaptured(command, result.output, sink, context) != 0) {
+    const std::string compress =
+        configFlags(tool, ToolCxx1, config, "tms6747").find("--no_compress") != std::string::npos ? " --no_compress" : "";
+    std::vector<std::string> done;
+    for (size_t i = 0; i < assembled.size(); ++i) done.push_back(path::lower(path::withSlashes(assembled[i])));
+    std::vector<std::string> objects;
+    std::vector<Item> items;
+    for (size_t i = 0; i < sources.size(); ++i) {
+        const std::string obj = sources[i].substr(0, sources[i].size() - 2) + ".obj";
+        objects.push_back(obj);
+        if (std::find(done.begin(), done.end(), path::lower(path::withSlashes(sources[i]))) != done.end()) continue;
+        Item item = oneStep(path::filename(sources[i]), "asm6x", q(as) + compress + " " + q(sources[i]) + " -o " + q(obj));
+        item.bytes = bytesOf(sources[i]);
+        items.push_back(item);
+    }
+    if (!runItems(items, console)) {
         result.ok = false;
-        std::string hint = "asm6x refused the assembly - the emulator would run it, but it is not a TI program";
-        result.output += hint + "\n";
-        if (sink) sink(context, hint);
+        console.told += "asm6x refused the assembly - the emulator would run it, but it is not a TI program\n";
         return;
     }
-    std::vector<std::string> objects;
-    for (size_t i = 0; i < sources.size(); ++i)
-        objects.push_back(sources[i].substr(0, sources[i].size() - 2) + ".obj");
     // A CCS project's own assembly (a vectors.asm): each assembled where it is, its object put here beside the others,
     // as Black and Grey do it - never beside the source, in the CCS folder. A .pro's the same (compile 1.21).
     std::vector<std::string> own = tool.tiLink.assembly;
     own.insert(own.end(), tool.ownAssembly.begin(), tool.ownAssembly.end());
+    items.clear();
     for (size_t i = 0; i < own.size(); ++i) {
         std::string leaf = path::filename(own[i]);
         size_t dot = leaf.find_last_of('.');
         std::string obj = path::join(dir, (dot == std::string::npos ? leaf : leaf.substr(0, dot)) + ".obj");
         if (std::find(objects.begin(), objects.end(), obj) != objects.end())
             obj = path::join(dir, leaf + ".obj");                   // main.c and main.asm: both kept
-        std::string one = q(as);
-        if (command.find(" --no_compress") != std::string::npos) one += " --no_compress";
-        one += " " + q(own[i]) + " -o " + q(obj);
-        tell("$ asm6x " + leaf);
-        if (runCaptured(one, result.output, sink, context) != 0) {
-            result.ok = false;
-            std::string hint = "asm6x refused " + leaf + " - see its messages above";
-            result.output += hint + "\n";
-            if (sink) sink(context, hint);
-            return;
-        }
+        Item item = oneStep(leaf, "asm6x", q(as) + compress + " " + q(own[i]) + " -o " + q(obj));
+        item.bytes = bytesOf(own[i]);
+        items.push_back(item);
         objects.push_back(obj);
+    }
+    if (!runItems(items, console)) {
+        result.ok = false;
+        console.told += "asm6x refused the project's own assembly - see its messages above\n";
+        return;
     }
 
     // **A CCS library configuration is archived, not linked** (2026-12-17, the user: "If we are compiling a ccs library
@@ -1153,12 +1399,13 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
         path::remove(lib);
         std::string archive = q(ar) + " -r " + q(lib);
         for (size_t i = 0; i < objects.size(); ++i) archive += " " + q(objects[i]);
-        tell("$ ar6x -r " + path::filename(lib) + " " + std::to_string(objects.size()) + " objects");
-        if (runCaptured(archive, result.output, sink, context) != 0 || !path::exists(lib)) {
-            fail("ar6x did not make " + path::filename(lib) + " - see its messages above");
+        std::vector<Item> archiving(1, oneStep(path::filename(lib), "ar6x", archive));
+        const bool archived = runItems(archiving, console);
+        if (!archived || !path::exists(lib)) {
+            if (archived) fail("ar6x did not make " + path::filename(lib));
+            result.ok = false;
             return;
         }
-        tell("[archived " + lib + "]");
         result.program = lib;
         return;
     }
@@ -1189,18 +1436,12 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     // a linker that was named has gone, so that TI's standing in for it is never silent.
     LinkerChoice choice = rts6x ? ourLinker() : tiLinker(settings::tilinker(), settings::namedTilinker(), ti);
     if (choice.path.empty()) {
-        result.ok = false;
-        std::string hint = !choice.say.empty() ? choice.say
-            : rts6x ? std::string("no lnk6x beside the editor - RTS6x's link needs GRIDE's own C6000 linker")
-            : "no lnk6x under " + ti + " - Tools names TI's C6000 compiler directory, the one with bin\\lnk6x";
-        result.output += hint + "\n";
-        if (sink) sink(context, hint);
+        fail(!choice.say.empty() ? choice.say
+             : rts6x ? std::string("no lnk6x beside the editor - RTS6x's link needs GRIDE's own C6000 linker")
+             : "no lnk6x under " + ti + " - Tools names TI's C6000 compiler directory, the one with bin\\lnk6x");
         return;
     }
-    if (!choice.say.empty()) {
-        result.output += choice.say + "\n";
-        if (sink) sink(context, choice.say);
-    }
+    if (!choice.say.empty()) console.say(choice.say);
     std::string lnk = choice.path;
     // **A CCS project's link is the project's**: its .cmd files, sizes, search paths, libraries
     // and initialisation model, as .cproject says them (ccs/ccsproject.h); GRIDE's own flat memory map otherwise.
@@ -1219,15 +1460,11 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     const bool ccsMemory = given.given && !given.cmdFiles.empty();
     const std::string ours6x = config == ConfigDebug && !ccsMemory ? "rts6xd.lib" : "rts6x.lib";
     std::string rts = rts6x ? ours6x : eh ? "rts6740_elf_eh.lib" : "rts6740_elf.lib";
-    std::string out = program;
-    if (out.size() > 4 && path::endsIn(out, ".exe")) out.resize(out.size() - 4);
-    out += ".out";
+    const std::string out = tiOut(program);
     std::string link = q(lnk) + " -mv6740 --abi=eabi -i " + q(lib) + (extra.empty() ? std::string() : " -i " + q(extra));
     for (size_t i = 0; i < given.searchPaths.size(); ++i) {
         if (path::isDirectory(given.searchPaths[i])) { link += " -i " + q(given.searchPaths[i]); continue; }
-        std::string left = "[library search path not on this machine, left out: " + given.searchPaths[i] + "]";
-        result.output += left + "\n";
-        if (sink) sink(context, left);
+        console.say("[library search path not on this machine, left out: " + given.searchPaths[i] + "]");
     }
     if (!given.cmdFiles.empty()) {
         for (size_t i = 0; i < given.cmdFiles.size(); ++i) link += " " + q(given.cmdFiles[i]);
@@ -1244,7 +1481,7 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
     if (!rts6x && (!given.given || given.romModel < 0) && lnk.compare(0, ti.size(), ti) == 0)
         link += " --rom_model";
     for (size_t i = 0; i < objects.size(); ++i) link += " " + q(objects[i]);
-    std::string ownLibs;   // the project's own libraries, for the line the console shows
+    std::string ownLibs;   // the project's own libraries, for the line the kept text has of the link
     if (given.given && !given.libraries.empty()) {
         // With RTS6x a project's TI runtime - libc.a, read as rts6740_elf_eh.lib, or either rts6740 - is RTS6x's
         // for the configuration, rts6x.lib or rts6xd.lib; a project naming rts6x.lib itself gets the same choice.
@@ -1269,7 +1506,6 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
         // TI's runtime was linked with those alone - every printf and _c_int00 unresolved. Named, it stays where the
         // project has it: after the project's own files, as CCS's link line has libc.a (ccs/ccsproject.cpp).
         if (!runtimeNamed) libs.push_back(rts);
-        // the line the console shows names them, as Black's and Grey's do: it named the runtime alone
         for (size_t i = 0; i < libs.size(); ++i)
             if (libs[i] != rts) ownLibs += ", " + path::filename(libs[i]);
         if (shmPacked) link += " -l " + shmLib;
@@ -1296,17 +1532,16 @@ void makeTiProgram(Built& result, const Toolchain& tool, const std::string& prog
             link += " --hex";
     }
     link += " -o " + q(out);
-    tell("$ lnk6x " + std::to_string(objects.size()) + " objects, " + (shmPacked ? shmLib + ", " : std::string()) + rts + ownLibs +
-                    (!given.cmdFiles.empty() ? ", " + path::filename(given.cmdFiles[0]) : std::string()) +
-                    " -o " + path::filename(out));
-    if (runCaptured(link, result.output, sink, context) != 0) {
+    // what the link takes, in a line among what the tools told: the console says the link's file and tool alone
+    console.told += "$ lnk6x " + std::to_string(objects.size()) + " objects, " + (shmPacked ? shmLib + ", " : std::string()) + rts + ownLibs +
+                    (!given.cmdFiles.empty() ? ", " + path::filename(given.cmdFiles[0]) : std::string()) + " -o " + path::filename(out) + "\n";
+    std::vector<Item> linking(1, oneStep(path::filename(out), "lnk6x", link));
+    if (!runItems(linking, console)) {
         result.ok = false;
-        std::string hint = "lnk6x did not link it - see its messages above";
-        result.output += hint + "\n";
-        if (sink) sink(context, hint);
+        console.told += "lnk6x did not link it - see its messages above\n";
         return;
     }
-    tell("[linked " + out + "]");
+    console.made = out;
 }
 
 }
@@ -1348,59 +1583,56 @@ LinkerChoice tiLinker(const std::string& chosen, const std::string& named,
 
 namespace {
 
-Built buildTargetOnce(const Toolchain& tool, ToolchainKind kind,
+Built buildTargetWith(const Toolchain& tool, ToolchainKind kind,
                       const std::vector<std::string>& sources, Language lang,
                       const std::string& arch, Configuration config,
-                      const std::string& program, LineSink sink, void* context) {
+                      const std::string& program, Console& console) {
     Built result;
-    if (refusedNames(tool, result, sink, context)) return result;
+    if (refusedNamesHere(tool, console)) return result;
 
     if (sources.empty()) {
-        result.output = "nothing to build\n";
+        console.say("nothing to build");
+        console.hush();
         return result;
     }
-    if (refusedUnwritable(program, result, sink, context)) return result;
-    if (linkedHere(kind, arch))
-        return linkParts(tool, onePart(kind, lang, sources, std::string()), arch, config, program, sink, context);
+    if (refusedUnwritableHere(program, console)) return result;
+    // linked here; and for the C6747 each source to its .s and a TI object, a line a file - linkParts' items
+    if (linkedHere(kind, arch) || (isEmulated(arch) && kind != ToolShc))
+        return linkParts(tool, onePart(kind, lang, sources, std::string()), arch, config, program, console);
 
     if (!prepareFor(kind, config, arch)) {
-        result.output = "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools\n";
-        if (sink) sink(context, "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools");
+        console.refuse(kNoVisualStudio);
         return result;
     }
 
-
     const std::string noLines = lineTableNote(kind, arch, config);
-    if (!noLines.empty()) {
-        result.output += noLines + "\n";
-        if (sink) sink(context, noLines);
-    }
+    if (!noLines.empty()) console.say(noLines);
 
+    // One command: a Shalimar program's one compilation for the C6747, or a compiler that links what it compiles - a
+    // line by the file it writes.
     Recipe recipe = targetRecipe(tool, kind, sources, lang, arch, config, program);
     result.program = recipe.assemblyPath;
     result.shalimar = kind == ToolShc;
     result.leftovers = recipe.leftovers;
+    const bool emulated = isEmulated(arch);
+    std::vector<Item> items(1, oneStep(path::filename(emulated ? sources[0] : program), toolchainShown(tool, kind), recipe.command));
+    items[0].source = sources[0];
+    for (size_t i = 0; i < sources.size(); ++i) items[0].bytes += bytesOf(sources[i]);
+    console.plan(items[0].what, items[0].tools());
+    if (emulated) planTi(tool, program, console);
 
-    int made = runRecipe(recipe, result.output, sink, context);
-    if (made < 0) {
-        result.output = std::string("could not run ") + programOf(tool, kind);
-        return result;
-    }
+    result.ok = runItems(items, console);
+    if (buildCancelled()) return result;
+    result.diag = parseDiagnostic(console.told, sources[0]);
 
-    result.diag = parseDiagnostic(result.output, sources.empty() ? std::string() : sources[0]);
-    result.ok = (made == 0);
-
-    if (!result.ok && !result.diag.present && looksLikeMissingProgram(result.output)) {
-        std::string hint = std::string(programOf(tool, kind)) +
-                           " could not be run - name it with --c90, --cpp11 or --cl, or put it on PATH";
-        result.output += hint + "\n";
-        if (sink) sink(context, hint);
-    }
+    if (!result.ok && !items[0].status.empty() &&
+        (items[0].status[0] < 0 || (!result.diag.present && looksLikeMissingProgram(console.told))))
+        console.say(notRunHint(tool, kind));
 
     for (size_t i = 0; i < result.leftovers.size(); ++i)
         path::remove(result.leftovers[i]);
     result.leftovers.clear();
-    if (isEmulated(arch)) makeTiProgram(result, tool, program, config, sink, context);
+    if (emulated) makeTiProgram(result, tool, program, config, console, std::vector<std::string>());
     return result;
 }
 
@@ -1408,7 +1640,10 @@ struct TargetAgain {
     const Toolchain* tool; ToolchainKind kind; const std::vector<std::string>* sources; Language lang;
     const std::string* arch; Configuration config; const std::string* program; LineSink sink; void* context;
     Built operator()() const {
-        return buildTargetOnce(*tool, kind, *sources, lang, *arch, config, *program, sink, context);
+        Console console(sink, context);
+        Built made = buildTargetWith(*tool, kind, *sources, lang, *arch, config, *program, console);
+        finish(made, console);
+        return made;
     }
 };
 
@@ -1424,17 +1659,18 @@ Built buildTarget(const Toolchain& tool, ToolchainKind kind,
 
 namespace {
 
-Built buildPartsOnce(const Toolchain& tool, const std::vector<Part>& parts,
+Built buildPartsWith(const Toolchain& tool, const std::vector<Part>& parts,
                      const std::string& arch, Configuration config,
-                     const std::string& program, LineSink sink, void* context) {
+                     const std::string& program, Console& console) {
     Built result;
-    if (refusedNames(tool, result, sink, context)) return result;
+    if (refusedNamesHere(tool, console)) return result;
 
     if (parts.empty()) {
-        result.output = "nothing to build\n";
+        console.say("nothing to build");
+        console.hush();
         return result;
     }
-    if (refusedUnwritable(program, result, sink, context)) return result;
+    if (refusedUnwritableHere(program, console)) return result;
 
     // One part is its compiler's own link - unless the project names libraries, which cc1 and
     // cxx1 do not take: those go to the host's linker below, with the objects. The emulated
@@ -1444,24 +1680,25 @@ Built buildPartsOnce(const Toolchain& tool, const std::vector<Part>& parts,
         ToolchainKind only = toolchainOf(tool, parts[0]);
         // a .pro's own assembly is assembled for the link here on Windows (compile 1.21)
         if ((tool.libraries.empty() || isEmulated(arch) || only == ToolShc) && (tool.ownAssembly.empty() || isEmulated(arch)) && !linkedHere(only, arch))
-            return buildTargetOnce(tool, only, parts[0].sources, parts[0].lang, arch, config,
-                                   program, sink, context);
+            return buildTargetWith(tool, only, parts[0].sources, parts[0].lang, arch, config, program, console);
     }
-    return linkParts(tool, parts, arch, config, program, sink, context);
+    return linkParts(tool, parts, arch, config, program, console);
 }
 
 // **Each part to objects by its compiler, and the objects linked here**: a program of several parts, or of
 // one whose compiler is not to link it. On Windows the link takes the C runtime chosen for it (windowsCrt) -
 // said once - and a Shalimar program the Shalimar runtime built for that runtime, before the project's libraries.
+// **A line a file** (Setup 1.10.50): each source is an item of its own - a compiler's -c of it, which on Windows
+// assembles what it compiled ("c90 -> masm"); for the C6747 its -S and the asm6x of the .s ("c90 -> asm6x") - all
+// of them jobs() at a time; then the project's own assembly, and the link, a line each.
 Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std::string& arch, Configuration config,
-                const std::string& program, LineSink sink, void* context) {
+                const std::string& program, Console& console) {
     Built result;
-    auto say = [&](const std::string& line) { result.output += line + "\n"; if (sink) sink(context, line); };
 
     for (size_t i = 0; i < parts.size(); ++i) {
         const std::string noLines = lineTableNote(toolchainOf(tool, parts[i]), arch, config);
         if (noLines.empty()) continue;
-        say(noLines);
+        console.say(noLines);
         break;
     }
 
@@ -1470,8 +1707,7 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
     for (size_t i = 0; i < parts.size(); ++i) {
         ToolchainKind kind = toolchainOf(tool, parts[i]);
         if (!prepareFor(kind, config, arch)) {
-            result.output = "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools\n";
-            if (sink) sink(context, "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools");
+            console.refuse(kNoVisualStudio);
             return result;
         }
         if (parts[i].lang == LangCpp) withCpp = true;
@@ -1479,6 +1715,7 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
         if (kind == ToolShc) shalimar = true;
         if (debugsWithCodeView(kind, arch, config)) clangCodeView = true;
     }
+    const bool microsoftDebug = clObjects || clangCodeView;
 
     // For the emulated target the parts' assembly is the program: each part
     // writes its .s files straight into <program>.vm, and there is no link.
@@ -1487,54 +1724,103 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
     if (emulated) path::removeTree(objects);
     path::makeDirectories(objects);
 
-    // every part's recipe made first, in the project's order; then one part after another, or all at once (runParts)
-    std::vector<Recipe> recipes(parts.size());
-    std::vector<std::vector<std::string> > theirs(parts.size());
-    std::vector<std::string> headings(parts.size());
-    std::vector<char> alone(parts.size());
+    // The C6747's .s made a TI object in the file's own item, where a TI program is to be made and asm6x is here;
+    // makeTiProgram says why not otherwise, and assembles whatever .s no item did.
+    const bool tiProgram = emulated && !tool.emulateOnly && !tool.emulating && c6xAssemblerMissing().empty();
+    const std::string as6x = tiProgram ? c6xAssembler() : std::string();
+    const std::string compress = tiProgram && configFlags(tool, ToolCxx1, config, "tms6747").find("--no_compress") != std::string::npos
+                                     ? " --no_compress" : "";
+    // c90's and cpp11's -c for Windows assemble what they compile: with GRIDE's masm, or the assembler named under Tools
+    const std::string hostAssembler = settings::assembler().empty() ? std::string("masm") : toolWord(settings::assembler());
+
+    std::vector<Item> items;
+    std::vector<ToolchainKind> kinds;          // each item's compiler
+    std::vector<std::string> made, assembled;
     for (size_t i = 0; i < parts.size(); ++i) {
-        ToolchainKind kind = toolchainOf(tool, parts[i]);
-        headings[i] = "$ " + (parts[i].group.empty() ? std::string() : parts[i].group + " ") +
-                      "(" + toolchainShown(tool, kind) + ")";
-        recipes[i] = objectRecipe(tool, kind, parts[i].sources, parts[i].lang,
-                                  arch, config, objects, theirs[i]);
-        // a Debug build's cl writes the one PDB objectRecipe names for every part
-        alone[i] = kind == ToolMsvc && config == ConfigDebug;
-    }
-    size_t failed = parts.size();
-    int rc = 0;
-    if (parts.size() > 1 && jobs() > 1) {
-        rc = runParts(parts, recipes, headings, alone, result.output, sink, context, failed);
-    } else {
-        for (size_t i = 0; i < parts.size() && rc == 0; ++i) {
-            if (sink) sink(context, headings[i]);
-            rc = runRecipe(recipes[i], result.output, sink, context);
-            if (rc != 0) failed = i;
+        const ToolchainKind kind = toolchainOf(tool, parts[i]);
+        const std::string compiler = toolchainShown(tool, kind);
+        // a Debug build's cl writes the one PDB objectRecipe names for every source
+        const bool alone = kind == ToolMsvc && config == ConfigDebug;
+        const std::vector<std::string>& sources = parts[i].sources;
+        if (emulated || kind == ToolShc) {
+            // the C6747's recipe is one command a source already, each writing its .s (named apart where two
+            // sources share a name); a Shalimar program for Windows is one compilation
+            std::vector<std::string> theirs;
+            const Recipe recipe = objectRecipe(tool, kind, sources, parts[i].lang, arch, config, objects, theirs);
+            made.insert(made.end(), theirs.begin(), theirs.end());
+            if (recipe.commands.size() == sources.size() && theirs.size() == sources.size()) {
+                for (size_t s = 0; s < sources.size(); ++s) {
+                    Item item = oneStep(path::filename(sources[s]), compiler, recipe.commands[s]);
+                    item.source = sources[s];
+                    item.bytes = bytesOf(sources[s]);
+                    item.alone = alone;
+                    if (tiProgram && path::endsIn(theirs[s], ".s")) {
+                        const std::string obj = theirs[s].substr(0, theirs[s].size() - 2) + ".obj";
+                        const Step6 assemble = {"asm6x", q(as6x) + compress + " " + q(theirs[s]) + " -o " + q(obj), std::string()};
+                        item.steps.push_back(assemble);
+                        assembled.push_back(theirs[s]);
+                    }
+                    items.push_back(item);
+                    kinds.push_back(kind);
+                }
+            } else {
+                Item item = oneStep(path::filename(sources[0]), compiler, recipe.command);
+                item.source = sources[0];
+                for (size_t s = 0; s < sources.size(); ++s) item.bytes += bytesOf(sources[s]);
+                item.alone = alone;
+                items.push_back(item);
+                kinds.push_back(kind);
+            }
+            continue;
+        }
+        // a compiler's -c, one source at a time: what it says, and how it ends, is that file's
+        for (size_t s = 0; s < sources.size(); ++s) {
+            std::vector<std::string> theirs;
+            const Recipe recipe = objectRecipe(tool, kind, std::vector<std::string>(1, sources[s]), parts[i].lang, arch, config,
+                                               objects, theirs);
+            made.insert(made.end(), theirs.begin(), theirs.end());
+            Item item = oneStep(path::filename(sources[s]), compiler, recipe.command);
+            if (arch == "x86_64-windows" && usesArch(kind)) item.steps[0].after = hostAssembler;
+            item.source = sources[s];
+            item.bytes = bytesOf(sources[s]);
+            item.alone = alone;
+            items.push_back(item);
+            kinds.push_back(kind);
         }
     }
-    if (rc != 0) {
 
-        result.diag = parseDiagnostic(result.output, parts[failed].sources[0]);
-        if (rc < 0 || (!result.diag.present && looksLikeMissingProgram(result.output))) {
-            std::string hint = std::string(programOf(tool, toolchainOf(tool, parts[failed]))) +
-                               " could not be run - name it with --c90, --cpp11 or --cl, or put "
-                               "it on PATH";
-            result.output += hint + "\n";
-            if (sink) sink(context, hint);
+    // what runs after the files, "not run" if one of them fails
+    for (size_t i = 0; i < items.size(); ++i) console.plan(items[i].what, items[i].tools());
+    const std::string hostAs = settings::assembler().empty() ? path::besideProgram("masm.exe") : settings::assembler();
+    const std::string linker = config == ConfigDebug && microsoftDebug ? std::string("link.exe") : linkerName(withCpp);
+    if (emulated) {
+        planTi(tool, program, console);
+    } else {
+        if (arch == "x86_64-windows")
+            for (size_t i = 0; i < tool.ownAssembly.size(); ++i) console.plan(path::filename(tool.ownAssembly[i]), toolWord(hostAs));
+        console.plan(path::filename(program), toolWord(linker));
+    }
+
+    if (!runItems(items, console)) {
+        if (!buildCancelled()) {
+            size_t failed = 0;
+            while (failed + 1 < items.size() && !(items[failed].started && items[failed].failed())) ++failed;
+            result.diag = parseDiagnostic(console.told, items[failed].source);
+            const Item& it = items[failed];
+            if (!it.status.empty() && it.status.size() == 1 &&
+                (it.status[0] < 0 || (!result.diag.present && looksLikeMissingProgram(console.told))))
+                console.say(notRunHint(tool, kinds[failed]));
         }
         path::removeTree(objects);
         return result;
     }
-    std::vector<std::string> made;
-    for (size_t i = 0; i < parts.size(); ++i)
-        for (size_t o = 0; o < theirs[i].size(); ++o) made.push_back(theirs[i][o]);
 
     if (emulated) {
         result.program = objects;
         result.ok = true;
         for (size_t i = 0; i < parts.size(); ++i)
             if (toolchainOf(tool, parts[i]) == ToolShc) result.shalimar = true;
-        makeTiProgram(result, tool, program, config, sink, context);
+        makeTiProgram(result, tool, program, config, console, assembled);
         return result;
     }
 
@@ -1542,22 +1828,24 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
     // project or .cpp project, would be acceptable to all of the options other than shalimar"): GRIDE's masm - or the
     // assembler named under Tools - makes each .asm an object for this link, as the block plans it. It was left out.
     if (arch == "x86_64-windows" && !tool.ownAssembly.empty()) {
-        const std::string as = settings::assembler().empty() ? path::besideProgram("masm.exe") : settings::assembler();
-        const bool ml64 = path::lower(path::filename(as)).compare(0, 4, "ml64") == 0;
+        const bool ml64 = path::lower(path::filename(hostAs)).compare(0, 4, "ml64") == 0;
+        std::vector<Item> own;
         for (size_t i = 0; i < tool.ownAssembly.size(); ++i) {
             const std::string leaf = path::filename(tool.ownAssembly[i]);
             const size_t dot = leaf.find_last_of('.');
             std::string obj = path::join(objects, (dot == std::string::npos ? leaf : leaf.substr(0, dot)) + ".obj");
             if (std::find(made.begin(), made.end(), obj) != made.end()) obj = path::join(objects, leaf + ".obj");   // main.c and main.asm: both kept
-            const std::string command = ml64 ? q(as) + " /nologo /c /Fo" + q(obj) + " " + q(tool.ownAssembly[i])
-                                             : q(as) + " -t x64 " + q(tool.ownAssembly[i]) + " -o " + q(obj);
-            if (sink) sink(context, "$ " + path::filename(as) + " " + leaf);
-            if (runCaptured(command, result.output, sink, context) != 0) {
-                say(path::filename(as) + " refused " + leaf + " - see its messages above");
-                path::removeTree(objects);
-                return result;
-            }
+            const std::string command = ml64 ? q(hostAs) + " /nologo /c /Fo" + q(obj) + " " + q(tool.ownAssembly[i])
+                                             : q(hostAs) + " -t x64 " + q(tool.ownAssembly[i]) + " -o " + q(obj);
+            Item item = oneStep(leaf, toolWord(hostAs), command);
+            item.bytes = bytesOf(tool.ownAssembly[i]);
+            own.push_back(item);
             made.push_back(obj);
+        }
+        if (!runItems(own, console)) {
+            console.told += path::filename(hostAs) + " refused the project's own assembly - see its messages above\n";
+            path::removeTree(objects);
+            return result;
         }
     }
 
@@ -1565,17 +1853,17 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
     if (arch == "x86_64-windows") {
         const WindowsCrt chosen = windowsCrt(config, clObjects);
         if (!chosen.error.empty()) {
-            say(chosen.error);
+            console.refuse(chosen.error);
             path::removeTree(objects);
             return result;
         }
         for (size_t at = 0; at < chosen.said.size();) {
             size_t end = chosen.said.find('\n', at);
             if (end == std::string::npos) end = chosen.said.size();
-            say(chosen.said.substr(at, end - at));
+            console.say(chosen.said.substr(at, end - at));
             at = end + 1;
         }
-        if (!chosen.warning.empty()) say(chosen.warning);
+        if (!chosen.warning.empty()) console.say(chosen.warning);
         crt = chosen.libraries;
         // the Shalimar runtime built for that C runtime, the session's (-debug) where shalimar was given --debug
         if (shalimar) {
@@ -1583,43 +1871,37 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
             const std::string shm = windowsShalimarRuntime(tool, chosen.crt, session);
             if (path::exists(shm)) {
                 made.push_back(shm);
-                say("[" + path::filename(shm) + " linked first: the Shalimar runtime]");
+                console.say("[" + path::filename(shm) + " linked first: the Shalimar runtime]");
             } else {
-                say("[" + path::filename(shm) + " is not beside " + product::kName + " (" + path::parent(shm) +
-                    ") - the link may miss the Shalimar runtime]");
+                console.say("[" + path::filename(shm) + " is not beside " + product::kName + " (" + path::parent(shm) +
+                            ") - the link may miss the Shalimar runtime]");
             }
         }
     }
-    const bool microsoftDebug = clObjects || clangCodeView;
-
-    if (sink) sink(context, "$ linking with " + (config == ConfigDebug && microsoftDebug ? std::string("link.exe")
-                                                                                       : linkerName(withCpp)));
 
     Recipe link = linkRecipe(tool, made, withCpp, arch, config, program, crt, microsoftDebug);
-    int linked = runCaptured(link.command, result.output, sink, context);
+    std::vector<Item> linking(1, oneStep(path::filename(program), toolWord(linker), link.command));
+    const bool linked = runItems(linking, console);
 
 #ifdef __APPLE__
     // **The DWARF is in the objects, and the objects are about to go.** On a Mac the linker leaves
     // debug information in the objects and maps to them; only a driver that compiled the sources runs dsymutil, and a link of objects gets no bundle however many -g it is given.
     // So the bundle is asked for here, or a breakpoint in a project of two compilers stops nowhere.
-    if (linked == 0 && config == ConfigDebug)
-        runCaptured("dsymutil \"" + program + "\"", result.output, sink, context);
+    if (linked && config == ConfigDebug)
+        runCaptured("dsymutil \"" + program + "\"", console.told);
 #endif
 
     path::removeTree(objects);
 
-    if (linked != 0) {
-
-        if (linked < 0) {
-            std::string hint = linkerName(withCpp) +
-                               " could not be run - it is the host's linker, and on Windows "
-                               "Visual Studio's, found where its installation keeps it";
-            result.output += hint + "\n";
-            if (sink) sink(context, hint);
-        } else if (arch == "x86_64-windows" && linked != kStoppedStatus) {
+    if (!linked) {
+        const int status = linking[0].status.empty() ? kStoppedStatus : linking[0].status[0];
+        if (status < 0) {
+            console.say(linkerName(withCpp) +
+                        " could not be run - it is the host's linker, and on Windows "
+                        "Visual Studio's, found where its installation keeps it");
+        } else if (arch == "x86_64-windows" && status != kStoppedStatus) {
             // said as the compilers say a failed link of their own, so the question of the native tools is put
-            say("the link failed - the command was:");
-            say("  " + link.command);
+            console.told += "the link failed - the command was:\n  " + link.command + "\n";
         }
         return result;
     }
@@ -1634,7 +1916,10 @@ struct PartsAgain {
     const Toolchain* tool; const std::vector<Part>* parts; const std::string* arch;
     Configuration config; const std::string* program; LineSink sink; void* context;
     Built operator()() const {
-        return buildPartsOnce(*tool, *parts, *arch, config, *program, sink, context);
+        Console console(sink, context);
+        Built made = buildPartsWith(*tool, *parts, *arch, config, *program, console);
+        finish(made, console);
+        return made;
     }
 };
 

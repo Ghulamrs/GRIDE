@@ -60,10 +60,13 @@ public:
         Utf8 sourceBytes(source == nullptr ? "" : source);
         array<String^>^ all = (output == nullptr ? "" : output)->Replace("\r\n", "\n")->Split('\n');
         String^ previous = "";
-        for each (String^ line in all) {
+        for each (String^ given in all) {
             // A compiler's banner is not the line before a message: it comes on the other stream, and landing between
             // "file:line: #include ..." and its caret line it lost that message - sometimes.
-            if (line->Contains("G. R. Akhtar - ")) continue;
+            if (given->Contains("G. R. Akhtar - ")) continue;
+            // a build's line names the worker that ran its step first, "1> " (compile 1.24; White's own planner since
+            // Setup 1.10.50): the message is after it
+            String^ line = System::Text::RegularExpressions::Regex::Replace(given, "^\\d+> ", String::Empty);
             if (!Read(line, sourceBytes) && previous->Length > 0) Read(previous + "\n" + line, sourceBytes);
             previous = line;
         }

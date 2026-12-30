@@ -7,7 +7,9 @@
 // toolbar's Compiler box (1.10.47): its word written to a .pro and planned by the block, and a lone file's session word
 // and the settings' word taken by Black's own planner. And (1.10.48) the projects of one level built together: the
 // example ws-signal built for real, Windows and the C6747, its lines marked by project, its order, a failure's skips,
-// the Error List's project, the kept log, one lane, and a project of Black's own planner built alone.
+// the Error List's project, the kept log, one lane, and a project of Black's own planner built alone. And (1.10.50) Black's
+// own planner printing compile 1.24's console: the example c-bank (Windows and the C6747) clean, up to date, with its
+// commands, with a compile error and with a link that fails, a library, and the CCS examples Hello and MathLib.
 // run.cmd builds this against Black's headers into its own TEMP folder, with the tools beside it, and runs it there;
 // every file it reads it writes itself, under <its folder>\case - the example it copies there.
 #include "Services/BuildEngine.h"
@@ -546,6 +548,10 @@ static bool InOwnOrder(Built^ b, String^ name, String^ target)
     return files == 2;
 }
 
+static void Show(String^ title, Built^ b);
+static int Find(Built^ b, String^ pattern);
+static String^ OldLine(Built^ b, bool commands);
+
 static void Levels(String^ example)
 {
     Console::WriteLine("-- the projects of one level built together");
@@ -726,6 +732,189 @@ static void Levels(String^ example)
         if (who != last) { if (seen->Contains(who)) alone = false; seen->Add(who); last = who; }
     }
     check(alone && seen->Count == 4, "built alone: each project's lines all together, one project after another");
+    Show("ws-signal's four libraries, GRIDE_OLD_PLANNER, four lanes", b);
+    check(Find(b, L"^[1-4]> fir: fir\\.c +c90 \u2192 masm - 0 errors$") >= 0 && b->At("fir: Success!      0 errors, 0 warnings   ") >= 0 &&
+          OldLine(b, false) == nullptr, L"Black's own planner in a workspace: the worker, then the project - 1> fir: fir.c        c90 \u2192 masm - 0 errors");
+}
+
+// ---- Black's own planner prints the console of compile 1.24 (Setup 1.10.50) ---------------------------------------------
+// A CCS project, a Visual Studio project, a changed toolchain page or GRIDE_OLD_PLANNER: the build is Black's own planner's,
+// and its screen is the block's - one line a file ("1> account.c    c90 -> masm - 0 errors"), the link's or the archive's
+// line by the file it writes, the tools' errors under it after the same worker, "not run" for what the build did not
+// reach, "Success!" / "Failed!" last; no counter, no banner, no "$ ..." / "[LINK]" / "[built ...]", commands only when
+// asked. Each build's lines are written out, so that the run shows them.
+
+// one project built alone, as Build > Rebuild Project starts it
+static Built^ BuildAlone(GrideProject^ p, Target target, BuildAction action, int jobs, bool commands)
+{
+    GrideSettings^ settings = GrideSettings::FromJson(JsonParser::Parse("{}"));
+    settings->Env->BuildJobs = jobs;
+    settings->Env->ShowCommandLines = commands;
+    Workspace^ w = Workspace::ForSingleProject(p);
+    BuildEngine^ engine = gcnew BuildEngine(settings);
+    Built^ b = gcnew Built();
+    engine->Output += gcnew TextLineHandler(b, &Built::Line);
+    engine->Message += gcnew BuildMessageHandler(b, &Built::Listed);
+    engine->Finished += gcnew BuildFinishedHandler(b, &Built::Ended);
+    BuildRequest^ r = gcnew BuildRequest();
+    r->Projects = w->BuildOrder(); r->Config = "Debug"; r->TargetKind = target; r->Action = action;
+    r->WorkspaceDir = w->Directory; r->Space = w;
+    if (!engine->StartAsync(r)) { b->lines->Add("not started"); return b; }
+    if (!b->done->WaitOne(180000)) b->lines->Add("did not end in 3 minutes");
+    return b;
+}
+
+static void Show(String^ title, Built^ b)
+{
+    Console::WriteLine("      ---- " + title);
+    for each (String^ l in b->lines) Console::WriteLine("      | " + l);
+}
+
+static int Find(Built^ b, String^ pattern)
+{
+    for (int i = 0; i < b->lines->Count; i++) if (Regex::IsMatch(b->lines[i], pattern)) return i;
+    return -1;
+}
+
+// none of the old planner's lines: no counter, no banner, no "$ group" / "[tool]  a.c  ->  ..." / "[LINK]" / "[built ...]"
+// / "[linked ...]" / "[archived ...]" / "------ built" line, no "tool returned n" line, no command unless asked
+static String^ OldLine(Built^ b, bool commands)
+{
+    for each (String^ l in b->lines)
+    {
+        String^ u = BuildMessageParser::Unmarked(l);
+        if (Regex::IsMatch(u, "\\[\\d+/\\d+\\]") || u->Contains(L"\u00A9") || u->StartsWith("$ ") || Regex::IsMatch(u, "^\\[[\\w.-]+\\]  ") ||
+            u->StartsWith("[LINK]") || u->StartsWith("[built ") || u->StartsWith("[linked ") || u->StartsWith("[archived ") ||
+            u->StartsWith("------ built") || u->Contains(" returned ") || u->Contains("did not link it") || u->Contains("did not archive them") ||
+            (!commands && u->StartsWith("> ")))
+            return l;
+    }
+    return nullptr;
+}
+
+static String^ LastLine(Built^ b)
+{
+    int closing = b->At("==========");
+    return closing > 0 ? b->lines[closing - 1] : "none";
+}
+
+static void OwnPlanner(String^ example)
+{
+    Console::WriteLine("-- Black's own planner prints the console of compile 1.24");
+    if (example == nullptr) { check(false, "the examples are there"); return; }
+    String^ examples = Path::GetDirectoryName(Path::GetFullPath(example)->TrimEnd(L'\\'));
+    String^ bank = Case::At("own\\c-bank");
+    CopyFolder(Path::Combine(examples, "c-bank"), bank);
+    String^ account = Path::Combine(bank, "account.c"), ^main = Path::Combine(bank, "main.c");
+    String^ goodAccount = File::ReadAllText(account), ^goodMain = File::ReadAllText(main);
+    String^ arrow = L" \u2192 ";
+    Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", "1");
+    try
+    {
+        for each (Target t in gcnew array<Target>{ Target::Windows, Target::C6747 })
+        {
+            bool win = t == Target::Windows;
+            String^ tw = win ? "Windows" : "C6747";
+            String^ as = win ? "masm" : "asm6x";
+            String^ ld = win ? "link" : "lnk6x";
+            String^ program = win ? "c-bank.exe" : "c-bank.out";
+            String^ out = win ? "out\\\\Debug\\\\Win\\\\" : "out\\\\Debug\\\\C6747\\\\";
+
+            // a clean build
+            Built^ b = BuildAlone(GrideProject::Load(Path::Combine(bank, "c-bank.pro")), t, BuildAction::Rebuild, 2, false);
+            Show("c-bank, " + tw + ", Rebuild, GRIDE_OLD_PLANNER", b);
+            check(b->At("[GRIDE_OLD_PLANNER is set - this build is planned by Black's own planner, not by compile.dll]") >= 0, tw + ": Black's own planner built it, and says so");
+            check(Find(b, "^[12]> account\\.c +c90" + arrow + as + " - 0 errors$") >= 0 && Find(b, "^[12]> main\\.c +c90" + arrow + as + " - 0 errors$") >= 0,
+                  tw + ": one line a file, its worker first: N> account.c    c90" + arrow + as + " - 0 errors");
+            check(Find(b, "^1> " + Regex::Escape(program) + " +" + ld + " - 0 errors$") >= 0, tw + ": the link's line by the file it writes: 1> " + program + "   " + ld + " - 0 errors");
+            check(Regex::IsMatch(LastLine(b), "^Success!      " + out + Regex::Escape(program) + "   0 errors, 0 warnings   \\d+\\.\\d s$"), tw + ": the last line - " + LastLine(b));
+            String^ old = OldLine(b, false);
+            check(old == nullptr, tw + ": none of the old planner's lines, no command - " + (old == nullptr ? "none" : old));
+            if (win)
+            {
+                String^ log = Path::Combine(bank, "obj\\Debug\\Win\\c-bank.build.log");
+                String^ text = File::Exists(log) ? File::ReadAllText(log) : String::Empty;
+                array<String^>^ kept = text->Replace("\r", String::Empty)->TrimEnd(L'\n')->Split(L'\n');
+                check(Regex::IsMatch(text, "(?m)^[12]> account\\.c +c90" + arrow + "masm - 0 errors\\r?$") && text->Contains("\n> ") && !Regex::IsMatch(text, "\\[\\d+/\\d+\\]") &&
+                      kept[kept->Length - 1]->StartsWith("Success!      out\\Debug\\Win\\c-bank.exe   0 errors, 0 warnings   "),
+                      "the kept log: the file's line as on the screen, the commands under it, no counter, Success! last\n" + text);
+
+                // up to date
+                b = BuildAlone(GrideProject::Load(Path::Combine(bank, "c-bank.pro")), t, BuildAction::Build, 2, false);
+                Show("c-bank, Windows, Build again", b);
+                check(b->At("account.c    c90" + arrow + "masm - up to date") >= 0 && b->At("c-bank.exe   link - up to date") >= 0 &&
+                      LastLine(b)->StartsWith("Success!      out\\Debug\\Win\\c-bank.exe   0 errors, 0 warnings   "),
+                      "a Build with nothing to do: each file up to date, the link up to date, Success!");
+
+                // the commands, when asked
+                b = BuildAlone(GrideProject::Load(Path::Combine(bank, "c-bank.pro")), t, BuildAction::Rebuild, 1, true);
+                Show("c-bank, Windows, Rebuild, show command lines", b);
+                int file = Find(b, "^1> account\\.c +c90" + arrow + "masm - 0 errors$");
+                check(file >= 0 && file + 2 < b->lines->Count && b->lines[file + 1]->StartsWith("> ") && b->lines[file + 1]->Contains("c90") &&
+                      b->lines[file + 2]->StartsWith("> ") && b->lines[file + 2]->Contains("masm") && OldLine(b, true) == nullptr,
+                      "show command lines: each command after its file's line");
+            }
+
+            // a compile error: the file's line with its errors, the message under it, what was not reached, Failed!
+            File::WriteAllText(account, goodAccount + "\nthis is not C;\n");
+            b = BuildAlone(GrideProject::Load(Path::Combine(bank, "c-bank.pro")), t, BuildAction::Rebuild, 1, false);
+            File::WriteAllText(account, goodAccount);
+            Show("c-bank, " + tw + ", account.c broken", b);
+            int bad = Find(b, "^1> account\\.c +c90 - \\d+ errors?(, \\d+ warnings?)?$");
+            check(bad >= 0 && bad + 1 < b->lines->Count && Regex::IsMatch(b->lines[bad + 1], "^1> account\\.c:\\d+:\\d+: (error|warning): "),
+                  tw + ": account.c's line with only the tool that ran, its first message under it - " + (bad >= 0 && bad + 1 < b->lines->Count ? b->lines[bad + 1] : "none"));
+            check(b->At("not run       main.c       c90" + arrow + as) >= 0 && b->At("not run       " + program + "   " + ld) >= 0,
+                  tw + ": not run       main.c       c90" + arrow + as + " / not run       " + program + "   " + ld);
+            check(Regex::IsMatch(LastLine(b), "^Failed!       [1-9]\\d* errors?, \\d+ warnings?   \\d+\\.\\d s$"), tw + ": Failed! last - " + LastLine(b));
+            bool placed = false;
+            for each (BuildMessage^ m in b->messages) if (m->Sev == Severity::Error && m->File->EndsWith("account.c", StringComparison::OrdinalIgnoreCase) && m->Line > 0) placed = true;
+            check(placed, tw + ": the Error List still has account.c's error with its line");
+            check(OldLine(b, false) == nullptr, tw + ": none of the old lines in a failed build");
+
+            // a failed link: a name nothing defines
+            File::WriteAllText(main, goodMain + "\nvoid broken(void);\nvoid call_broken(void) { broken(); }\n");
+            b = BuildAlone(GrideProject::Load(Path::Combine(bank, "c-bank.pro")), t, BuildAction::Rebuild, 2, false);
+            File::WriteAllText(main, goodMain);
+            Show("c-bank, " + tw + ", a link that fails", b);
+            int link = Find(b, "^1> " + Regex::Escape(program) + " +" + ld + " - [1-9]\\d* errors?(, \\d+ warnings?)?$");
+            check(link >= 0 && link + 1 < b->lines->Count && b->lines[link + 1]->StartsWith("1> ") && b->lines[link + 1]->Contains("error") &&
+                  b->lines[link + 1]->Contains("broken"), tw + ": the link's line with its errors, what it said under it - " + (link >= 0 && link + 1 < b->lines->Count ? b->lines[link + 1] : "none"));
+            check(Regex::IsMatch(LastLine(b), "^Failed!       [1-9]\\d* errors?, \\d+ warnings?   \\d+\\.\\d s$") && OldLine(b, false) == nullptr,
+                  tw + ": Failed! last, none of the old lines - " + LastLine(b));
+        }
+
+        // a library, Windows: the objects kept (Black's own planner archives a CCS library only)
+        GrideProject^ fir = GrideProject::Load(Case::At("ws-signal\\filters\\fir\\fir.pro"));
+        Built^ b = BuildAlone(fir, Target::Windows, BuildAction::Rebuild, 2, false);
+        Show("fir (a library), Windows, Rebuild, GRIDE_OLD_PLANNER", b);
+        check(Find(b, "^1> fir\\.c +c90" + arrow + "masm - 0 errors$") >= 0 && Regex::IsMatch(LastLine(b), "^Success!      0 errors, 0 warnings   \\d+\\.\\d s$") &&
+              OldLine(b, false) == nullptr, "a library on Windows: its file's line, Success! with no program - " + LastLine(b));
+    }
+    finally { Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", nullptr); }
+
+    // the CCS examples, which Black's own planner builds whatever is set: a program and a library
+    String^ hello = Case::At("own\\ccs\\Hello"), ^mathlib = Case::At("own\\ccs\\MathLib");
+    CopyFolder(Path::Combine(examples, "ccs\\Hello"), hello);
+    CopyFolder(Path::Combine(examples, "ccs\\MathLib"), mathlib);
+    Built^ b = BuildAlone(CcsProjectReader::Read(hello, String::Empty), Target::C6747, BuildAction::Rebuild, 2, false);
+    Show("the CCS example Hello, C6747, Rebuild", b);
+    check(Find(b, "^1> hello\\.c +c90" + arrow + "asm6x - 0 errors$") >= 0 && Find(b, "^1> Hello\\.out +lnk6x - 0 errors$") >= 0 &&
+          Regex::IsMatch(LastLine(b), "^Success!      \\S*Hello\\.out   0 errors, 0 warnings   \\d+\\.\\d s$") && OldLine(b, false) == nullptr,
+          "the CCS program Hello: hello.c's line, Hello.out's by lnk6x, Success! - " + LastLine(b));
+    b = BuildAlone(CcsProjectReader::Read(mathlib, String::Empty), Target::C6747, BuildAction::Rebuild, 2, false);
+    Show("the CCS example MathLib (a library), C6747, Rebuild", b);
+    check(Find(b, "^[12]> mathlib\\.c +c90" + arrow + "asm6x - 0 errors$") >= 0 && Find(b, "^1> MathLib\\.lib +ar6x - 0 errors$") >= 0 &&
+          Regex::IsMatch(LastLine(b), "^Success!      \\S*MathLib\\.lib   0 errors, 0 warnings   \\d+\\.\\d s$") && OldLine(b, false) == nullptr,
+          "the CCS library MathLib: its files' lines, MathLib.lib's by ar6x, Success! - " + LastLine(b));
+    String^ stats = Path::Combine(mathlib, "stats.c");
+    File::AppendAllText(stats, "\nint stats_broken(void) { return undeclared_name; }\n");
+    b = BuildAlone(CcsProjectReader::Read(mathlib, String::Empty), Target::C6747, BuildAction::Build, 1, false);
+    Show("the CCS example MathLib, stats.c broken, C6747, Build", b);
+    int bad = Find(b, "^1> stats\\.c +c90 - [1-9]\\d* errors?(, \\d+ warnings?)?$");
+    check(bad >= 0 && bad + 1 < b->lines->Count && Regex::IsMatch(b->lines[bad + 1], "^1> stats\\.c:\\d+:\\d+: error: ") &&
+          b->At("mathlib.c    c90" + arrow + "asm6x - up to date") >= 0 && b->At("not run       MathLib.lib  ar6x") >= 0 &&
+          Regex::IsMatch(LastLine(b), "^Failed!       [1-9]\\d* errors?, \\d+ warnings?   \\d+\\.\\d s$"),
+          "the CCS library with an error: mathlib.c up to date, stats.c's errors, MathLib.lib not run, Failed! - " + LastLine(b));
 }
 
 int main(array<String^>^ args)
@@ -747,6 +936,7 @@ int main(array<String^>^ args)
         Solution();
         CompilerBox();
         Levels(args->Length > 0 ? args[0] : nullptr);
+        OwnPlanner(args->Length > 0 ? args[0] : nullptr);
     }
     catch (Exception^ ex) { check(false, "no exception: " + ex->ToString()); }
     Console::WriteLine(String::Format("{0} checks, {1} failed", checks, failed));

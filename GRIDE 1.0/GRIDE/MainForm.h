@@ -6282,16 +6282,13 @@ private:
 
         // A build compile.dll plans prints its own log, head and all - the text Black and Grey print - so nothing
         // is said in front of it. White's own planner, which still builds a CCS project and a few others, says
-        // why it is the one building, then its own head.
+        // why it is the one building; then it prints what compile.dll's builds print (Setup 1.10.50): a line a file,
+        // "1> account.c    c90 → asm6x - 0 errors", and Success! or Failed! last - no list of the sources before it.
         String^ whyNotBlock = WhyNotBlock();
         System::Text::StringBuilder^ said = gcnew System::Text::StringBuilder();
         if (whyNotBlock->Length > 0) {
             said->Append("[planned by White's own planner: " + whyNotBlock + "]\r\n");
             if (bound) said->Append("note: c90 is selected, but the project has a C++ file, so the whole project is compiled by cpp11, its .c files as C++\r\n");
-            said->Append("$ " + String::Join(", ", compilers->ToArray()) + " " + howMany +
-                         (howMany == 1 ? " source -o " : " sources -o ") + program + "\r\n");
-            for (int i = 0; i < howMany; ++i)
-                said->Append("    " + FromUtf8(gride_project_target_source(project_, i)) + "\r\n");
         }
         console_->Text = said->ToString();
         panel_->SelectedIndex = 0;
@@ -6341,11 +6338,11 @@ private:
             return;
         }
 
+        // The build's own last line, "Success!      <program>   0 errors, 0 warnings   0.1 s", says it on the Console -
+        // compile.dll's and White's own planner's alike (Setup 1.10.50) - and the status bar says it here.
         String^ succeeded = "Build succeeded: " + System::IO::Path::GetFileNameWithoutExtension(program) + " - " +
                             howMany + (howMany == 1 ? " source" : " sources") + ", 0 errors";
-        Say("\n========== " + succeeded + " ==========\n");
         if (!andRun) {
-            Say(madeProgram + "\n");
             what_->Text = succeeded;
             return;
         }
@@ -7177,8 +7174,13 @@ private:
         array<String^>^ heads = gcnew array<String^>{dir->Replace(L'/', L'\\') + "\\", dir->Replace(L'\\', L'/') + "/"};
         array<String^>^ lines = text->Split('\n');
         for (int i = 0; i < lines->Length; ++i) {
-            String^ t = lines[i]->TrimStart();
-            String^ lead = lines[i]->Substring(0, lines[i]->Length - t->Length);
+            // after the worker that ran the step, "1> " (Setup 1.10.50: White's own planner's lines carry it as
+            // compile.dll's do), and the program a build's Success! line names
+            System::Text::RegularExpressions::Match^ marked =
+                System::Text::RegularExpressions::Regex::Match(lines[i], "^(\\d+> |Success! +)");
+            String^ mark = marked->Success ? marked->Value : "";
+            String^ t = lines[i]->Substring(mark->Length)->TrimStart();
+            String^ lead = mark + lines[i]->Substring(mark->Length, lines[i]->Length - mark->Length - t->Length);
             for each (String^ head in heads)
                 if (t->StartsWith(head, StringComparison::OrdinalIgnoreCase) && t->Length > head->Length) {
                     lines[i] = lead + t->Substring(head->Length);

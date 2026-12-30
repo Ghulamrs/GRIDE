@@ -26,7 +26,9 @@ $work = Join-Path $env:TEMP 'gride-start-entries'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory $work | Out-Null
 function Tool([string]$tool, [string[]]$a) {
-    $o = & (Join-Path $Bin "$tool.exe") @a 2>&1
+    # a warning on stderr is no failure (probe.ps1's Tool says why)
+    $ErrorActionPreference = 'Continue'
+    $o = & (Join-Path $Bin "$tool.exe") @a 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "$tool failed:`n$($o -join "`n")" }
 }
 $names = 'main', 'wmain', 'WinMain', 'wWinMain'

@@ -15,10 +15,14 @@
 //  A part given to cl is Microsoft's: cl writes the object, a Visual Studio
 //  project's own cl settings go with it (toolchain.json's projectSettings), no
 //  installation header directory stands in front of Visual Studio's, and
-//  Microsoft's link.exe links the objects. Each progress line names the program
-//  that runs and the file it writes; its whole command line goes to the Output
-//  pane when Tools > Options asks for it, and always to the project build's log
-//  (<obj folder>\<project>.build.log) with the folder, variables, output and exit code.
+//  Microsoft's link.exe links the objects. The Output pane shows the block's
+//  console (compile 1.24, Setup 1.10.50) whichever planner built: one line a file
+//  after its worker, "1> account.c    c90 -> masm - 0 errors", the link's or the
+//  archive's by the file it writes, the tools' errors and warnings under it,
+//  "not run" for what a failure left, and "Success!" / "Failed!" last. Each tool's
+//  whole command line follows its file's line when Tools > Options asks for it, and
+//  always goes to the project build's log (<obj folder>\<project>.build.log) with
+//  the folder, variables, all the tool wrote and its exit code.
 //  Missing tools give a clear error in the Output pane instead of a crash.
 //  **Several projects** (Setup 1.10.47, the workspace design's 4.3 and 4.8): the request's projects come in the
 //  graph's order; one "Build order:" line says it first; the block's check of the graph (a ring, a reference not
@@ -482,11 +486,16 @@ namespace Gride { namespace Services {
             }
             return false;
         }
-        String^ writes;              // the file the running compiler writes: its echo of the path is not shown
-        int toolLines;               // lines the running tool wrote
-        int toolHidden;              // of them, the ones past MaxToolLines: counted, not shown
-        String^ toolCommand;         // its command line, shown beneath its lines when it fails
+        int toolLines;               // lines the tool being read wrote
+        int toolHidden;              // of them, the ones past MaxToolLines: errors still listed, warnings for a while
+        List<String^>^ capture;      // what the tool RunTool runs writes, kept until it has ended (its two streams, so locked)
         literal int MaxToolLines = 40;
+        // Black's own planner's screen (compile 1.24, Setup 1.10.50): its counts and its last line, as the block's BuildLog
+        int projectErrors;           // the errors and warnings of the project's build: its files' lines and its own reports
+        int projectWarnings;
+        String^ shownProgram;        // what the build wrote, for its "Success!" line: the program, the library, or nothing
+        bool endSaid;                // the "Success!" / "Failed!" line was said: the kept log ends with it
+        bool quietTools;             // a tool's name is only looked up (an "up to date" or "not run" line): nothing reported
         bool clSettingsSaid;         // the project's own cl settings were named (once a project build)
         bool installHeadersSaid;     // an installation header directory kept from cl was named (once)
         bool crtSaid;                // the Windows C runtime of the link was named (once a project build)
@@ -666,12 +675,10 @@ namespace Gride { namespace Services {
             finally { System::Threading::Monitor::Exit(logLock); }
         }
 
-        // a tool's command line before it runs: in the Output pane when Tools > Options asks for it, always in the
-        // log - with the variables GRIDE sets that differ from the command before's, the others named
-        void ShowCommand(String^ command, String^ workDir, ToolRunOptions^ options)
+        // a tool's command line in the log, always - with the variables GRIDE sets that differ from the command before's,
+        // the others named (the Output pane has it after the file's line when Tools > Options asks for it: ShowItem)
+        void LogCommand(String^ command, String^ workDir, ToolRunOptions^ options)
         {
-            toolCommand = command;
-            if (settings->Env->ShowCommandLines) Output("> " + command);
             OpenLog();
             if (logWriter == nullptr) return;
             Log("> " + command);
@@ -696,10 +703,11 @@ namespace Gride { namespace Services {
             Log(String::Format("  exit code {0}{1} ({2:0.00} s)", rc, what, took.TotalSeconds));
         }
 
-        // the project build's last line in its log, which is then closed
+        // the project build's last line in its log, which is then closed: the "Success!" / "Failed!" line where Black's
+        // own planner said one (as on the screen), else how it ended (cancelled, skipped)
         void EndLog(int result)
         {
-            if (logWriter != nullptr)
+            if (logWriter != nullptr && !endSaid)
             {
                 String^ how = result > 0 ? "built" : result == 0 ? "up to date" : result == -2 ? "skipped" : runner->Cancelled ? "cancelled" : "failed";
                 Log(String::Format("------ {0}, {1:0.00} s ------", how, (DateTime::Now - logStart).TotalSeconds));
@@ -719,17 +727,203 @@ namespace Gride { namespace Services {
         }
 
         // a tool's line as the Output pane shows it: a file of the project named by its full path ("C:\...\proj\src\a.c:7:5:
-        // error: ...") from the project's folder ("src\a.c:7:5: error: ..."), so the message stays in view; the Error
-        // List keeps the full path, which double-click navigation uses
+        // error: ...", "\"C:\...\proj\a.c\", line 5: error ...") from the project's folder ("src\a.c:7:5: error: ..."), as
+        // the block's log shortens it (shownPath), so the message stays in view; the Error List keeps the full path
         String^ Shown(String^ line)
         {
             if (String::IsNullOrEmpty(line) || String::IsNullOrEmpty(currentWorkDir)) return line;
             String^ dir = currentWorkDir->TrimEnd(gcnew array<wchar_t>{ L'\\', L'/' });
-            String^ t = line->TrimStart();
-            String^ lead = line->Substring(0, line->Length - t->Length);
             for each (String^ d in gcnew array<String^>{ dir + "\\", dir->Replace(L'\\', L'/') + "/" })
-                if (t->StartsWith(d, StringComparison::OrdinalIgnoreCase) && t->Length > d->Length) return lead + t->Substring(d->Length);
+            {
+                int at = line->IndexOf(d, StringComparison::OrdinalIgnoreCase);
+                if (at >= 0 && line->Length > at + d->Length) return line->Substring(0, at) + line->Substring(at + d->Length);
+            }
             return line;
+        }
+
+        // ---- the screen of Black's own planner: compile 1.24's (common\compile\src\log.cpp), its rules taken over ----
+        //     1> account.c    c90 -> masm - 0 errors
+        //     1> c-bank.exe   link - 0 errors
+        //     Success!      out\Debug\Win\c-bank.exe   0 errors, 0 warnings   0.1 s
+        // One line a file - its compile and the assemble of what it wrote - after the worker that ran it; a link or an
+        // archive by the file it writes; each error and warning the tools wrote under it after the same worker, and
+        // nothing else of what they wrote (the kept log has it all); "not run" for what a failure left; the last line.
+
+        static String^ Padded(String^ s, int width) { return s->Length + 2 > width ? s + "  " : s->PadRight(width); }
+
+        // the worker that ran a step, "1> "; nothing where none did
+        static String^ LaneMark(int lane) { return lane > 0 ? lane.ToString() + "> " : String::Empty; }
+
+        static String^ Counted(int errors, int warnings)
+        {
+            String^ r = errors.ToString() + (errors == 1 ? " error" : " errors");
+            if (warnings > 0) r += ", " + warnings.ToString() + (warnings == 1 ? " warning" : " warnings");
+            return r;
+        }
+
+        literal String^ Arrow = L" \u2192 ";
+
+        static bool WordAt(String^ l, int at, String^ w) { return at >= 0 && at + w->Length <= l->Length && String::CompareOrdinal(l, at, w, 0, w->Length) == 0; }
+
+        static int NotOf(String^ l, String^ chars, int from)
+        {
+            for (int i = from; i < l->Length; i++) if (chars->IndexOf(l[i]) < 0) return i;
+            return -1;
+        }
+
+        // whether a tool's line says "error" (or "warning") the way the tools' dialects all do, before a colon or after one
+        // (log.cpp's counts): a line set in from the margin is a message only where the word begins it
+        static int Counts(String^ line, String^ word)
+        {
+            if (String::IsNullOrEmpty(line)) return 0;
+            String^ l = line->ToLowerInvariant();
+            if (l[0] == L' ' || l[0] == L'\t')
+            {
+                int at = NotOf(l, " \t>", 0);
+                if (at >= 0 && l[at] == L'^') at = NotOf(l, " \t", at + 1);
+                if (at < 0) return 0;
+                if (!WordAt(l, at, word) && !(WordAt(l, at, "fatal ") && WordAt(l, at + 6, word))) return 0;
+            }
+            for (int at = l->IndexOf(word, StringComparison::Ordinal); at >= 0; at = at + 1 < l->Length ? l->IndexOf(word, at + 1, StringComparison::Ordinal) : -1)
+            {
+                bool before = at == 0 || l[at - 1] == L' ' || l[at - 1] == L':' || l[at - 1] == L'\t';
+                int end = at + word->Length;
+                bool after = end < l->Length && (l[end] == L':' || l[end] == L' ');
+                if (before && after && (l->IndexOf(L':', end) >= 0 || (at > 0 && l->LastIndexOf(L':', at) >= 0))) return 1;
+            }
+            return 0;
+        }
+
+        // what a tool that failed said, where no line of it reads as an error: one message a line, without the tool's name
+        // before it - "unresolved symbol: broken" (lnk6x), and a line ending in ':' with each line set in under it,
+        // "unresolved external symbol: broken" (link); its banner and its notes are left to the kept log (log.cpp's toldOf)
+        static List<String^>^ ToldOf(List<String^>^ lines, String^ tool)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            for (int k = 0; k < lines->Count; k++)
+            {
+                String^ l = lines[k];
+                if (String::IsNullOrEmpty(l) || l[0] == L' ' || l[0] == L'\t') continue;
+                String^ t = l->Trim();
+                if (t->StartsWith(L"\u00A9")) continue;
+                if (t->Length > tool->Length + 2 && String::Compare(t->Substring(0, tool->Length + 2), tool + ": ", true) == 0) t = t->Substring(tool->Length + 2);
+                if (t->Length == 0 || t->StartsWith("note: ")) continue;
+                if (t[t->Length - 1] != L':') { r->Add(t); continue; }
+                bool any = false;
+                for (int n = k + 1; n < lines->Count && !String::IsNullOrEmpty(lines[n]) && (lines[n][0] == L' ' || lines[n][0] == L'\t'); n++)
+                {
+                    r->Add(t + " " + lines[n]->Trim());
+                    any = true;
+                }
+                if (!any) r->Add(t->Substring(0, t->Length - 1));
+            }
+            return r;
+        }
+
+        // a program that crashed ends with a Windows status, not a code of its own: what stopped it; null for a code
+        static String^ CrashOf(int code)
+        {
+            unsigned int s = static_cast<unsigned int>(code);
+            if (s == 0xC00000FDu) return "a stack overflow";
+            if (s == 0xC0000005u) return "an access violation";
+            if (s == 0xC0000409u) return "a stack buffer overrun";
+            if (s == 0xC000001Du) return "an illegal instruction";
+            if (s == 0xC0000094u) return "an integer division by zero";
+            if (s == 0xC000013Au) return "Ctrl+C";
+            if ((s & 0xF0000000u) == 0xC0000000u) return "a Windows exception";
+            return nullptr;
+        }
+
+        // **One file's line** (or a link's, an archive's): the passes that ran, read. On the screen the line, the commands
+        // when Tools > Options asks for them, then each error and warning the tools wrote after the same worker - and a
+        // tool that failed saying none, what it said as errors ("1> c-bank.exe: error: unresolved external symbol:
+        // broken"), or that it failed or crashed. In the kept log the same line, then each pass's command, folder,
+        // variables, all it wrote and its exit code. Every line goes through the diagnostics reader for the Error List,
+        // and a tool that failed with nothing the list could read still gets its row. The pass that failed, or null.
+        ref class ToolPass;
+        ToolPass^ ShowItem(String^ what, List<ToolPass^>^ passes, int lane, String^ workDir)
+        {
+            String^ mark = LaneMark(lane);
+            int errors = 0, warnings = 0;
+            List<String^>^ tools = gcnew List<String^>();
+            List<String^>^ said = gcnew List<String^>();
+            List<ToolPass^>^ ran = gcnew List<ToolPass^>();
+            ToolPass^ failedPass = nullptr;
+            for each (ToolPass^ pass in passes)
+            {
+                if (!pass->Ran) break;
+                ran->Add(pass);
+                tools->Add(pass->ToolName);
+                int before = errors;
+                for each (String^ line in pass->Lines)
+                {
+                    int e = Counts(line, "error"), w = Counts(line, "warning");
+                    errors += e;
+                    warnings += w;
+                    if (e + w > 0) said->Add(Shown(line)->Trim());
+                }
+                if (pass->Code == 0) continue;
+                failedPass = pass;
+                // a step that failed is an error, whether or not it said so
+                if (errors == before && pass->Code != ToolRunner::ExitCancelled)
+                {
+                    String^ crash = CrashOf(pass->Code);
+                    List<String^>^ told = crash != nullptr ? gcnew List<String^>() : ToldOf(pass->Lines, pass->ToolName);
+                    for each (String^ t in told) said->Add(what + ": error: " + t);
+                    errors += told->Count == 0 ? 1 : told->Count;
+                    if (told->Count == 0)
+                        said->Add(what + ": error: " + pass->ToolName + (crash != nullptr ? " crashed - " + crash + " stopped it" : " failed") +
+                                  (logPath != nullptr ? " (all it wrote is in " + Path::GetFileName(logPath) + ")" : String::Empty));
+                }
+                break;
+            }
+            // the Error List: every line through the reader, as the tool wrote it
+            for each (ToolPass^ pass in ran)
+            {
+                BeginTool(pass->Source, pass->ToolName);
+                for each (String^ line in pass->Lines) ListLine(line);
+                if (pass->Code == ToolRunner::ExitStartFailed)
+                    Listed(Severity::Error, pass->Source, pass->ToolName + " could not be run - name it under Tools > Options > Toolchains > " + pass->TargetName + ", or put it on PATH");
+                // A tool that failed and said nothing the list could read ("cannot open ...", a crash): the build failed with
+                // "0 error(s)" and an empty Error List. It gets a row, under the file it was given.
+                else if (pass->Code != 0 && pass->Code != ToolRunner::ExitCancelled && reader != nullptr && reader->First == nullptr)
+                    Listed(Severity::Error, pass->Source, String::Format("{0} stopped with code {1} and no message the list could place - the Output pane has what it said", pass->ToolName, pass->Code));
+            }
+            // a tool Build > Cancel stopped has no count of its own to give
+            bool cancelled = failedPass != nullptr && failedPass->Code == ToolRunner::ExitCancelled;
+            String^ head = mark + Padded(what, 13) + String::Join(Arrow, tools) + " - " + (cancelled ? gcnew String("cancelled") : Counted(errors, warnings));
+            OpenLog();
+            Say(head);
+            for each (ToolPass^ pass in ran)
+            {
+                LogCommand(pass->Command, workDir, pass->Options);
+                for each (String^ line in pass->Lines) Keep(line);
+                LogExit(pass->Code, pass->Took);
+            }
+            if (settings->Env->ShowCommandLines) for each (ToolPass^ pass in ran) Output("> " + pass->Command);
+            int shown = 0;
+            for each (String^ s in said)
+                if (++shown <= MaxToolLines) Output(mark + s);
+            if (shown > MaxToolLines)
+                Output(mark + String::Format("[{0} more message(s) not shown - {1} has them all]", shown - MaxToolLines,
+                                             logPath != nullptr ? Path::GetFileName(logPath) : "the build log"));
+            projectErrors += errors;
+            projectWarnings += warnings;
+            return failedPass;
+        }
+
+        // a line of what the build did not reach: "not run       main.c       c90 -> masm"
+        void NotRun(String^ what, String^ tools) { Say(Padded("not run", 14) + Padded(what, 13) + tools); }
+
+        // the project's last line: "Success!      out\Debug\Win\c-bank.exe   0 errors, 0 warnings   0.1 s", or
+        // "Failed!       1 error, 0 warnings   0.0 s"
+        void EndLine(bool ok, double seconds)
+        {
+            String^ count = String::Format(System::Globalization::CultureInfo::InvariantCulture, "{0} error{1}, {2} warning{3}   {4:0.0} s",
+                                           projectErrors, projectErrors == 1 ? "" : "s", projectWarnings, projectWarnings == 1 ? "" : "s", seconds);
+            if (ok) Say(Padded("Success!", 14) + (String::IsNullOrEmpty(shownProgram) ? String::Empty : Shown(shownProgram) + "   ") + count);
+            else Say(Padded("Failed!", 14) + count);
+            endSaid = true;
         }
 
         // the reader for the next tool: its diagnostics are filed under `source` when they name no file
@@ -752,36 +946,26 @@ namespace Gride { namespace Services {
             return o;
         }
 
-        // runs one tool through the reader; a tool that could not be started gets the hint
-        int RunTool(String^ command, String^ workDir, ToolRunOptions^ options, String^ source, String^ toolName, String^ targetName, bool ownCompiler)
+        // Runs one tool of the build thread (a link, an archive) on the worker `lane` names, what it writes kept until it
+        // has ended; then its line, "1> c-bank.exe   link - 0 errors", as a file's (ShowItem). A tool that could not be
+        // started gets the hint.
+        int RunTool(String^ command, String^ workDir, ToolRunOptions^ options, String^ source, String^ toolName, String^ targetName, bool ownCompiler,
+                    String^ what, int lane)
         {
             if (dry) { DryCommand(command, workDir, ToolOptions(options, ownCompiler)); return 0; }
-            BeginTool(source, toolName);
-            ToolRunOptions^ o = ToolOptions(options, ownCompiler);
-            ShowCommand(command, workDir, o);
+            ToolPass^ pass = gcnew ToolPass();
+            pass->Command = command; pass->Options = ToolOptions(options, ownCompiler);
+            pass->Source = source; pass->ToolName = toolName; pass->TargetName = targetName;
+            capture = pass->Lines;
             System::Diagnostics::Stopwatch^ took = System::Diagnostics::Stopwatch::StartNew();
-            int rc = runner->Run(command, workDir, o);
-            LogExit(rc, took->Elapsed);
-            EndTool(rc, source, toolName, targetName);
-            return rc;
-        }
-
-        void EndTool(int rc, String^ source, String^ toolName, String^ targetName)
-        {
-            if (toolHidden > 0) Say(String::Format("[{0}: {1} more line(s) not shown]", toolName, toolHidden));
-            // a tool that failed: the command it was given, beneath what it said, unless the pane showed it before
-            // it ran (Tools > Options); the log has it either way
-            if (rc != 0 && rc != ToolRunner::ExitCancelled && !settings->Env->ShowCommandLines && !String::IsNullOrEmpty(toolCommand))
-            {
-                Output(String::Format("[{0} returned {1} - its command line:]", toolName, rc));
-                Output("> " + toolCommand);
-            }
-            if (rc == ToolRunner::ExitStartFailed)
-                Report(Severity::Error, source, toolName + " could not be run - name it under Tools > Options > Toolchains > " + targetName + ", or put it on PATH");
-            // A tool that failed and said nothing the list could read ("cannot open ...", a crash): the build failed with
-            // "0 error(s)" and an empty Error List. It gets a row, under the file it was given.
-            else if (rc != 0 && rc != ToolRunner::ExitCancelled && reader != nullptr && reader->First == nullptr)
-                Report(Severity::Error, source, String::Format("{0} stopped with code {1} and no message the list could place - the Output pane has what it said", toolName, rc));
+            try { pass->Code = runner->Run(command, workDir, pass->Options); }
+            finally { capture = nullptr; }
+            pass->Took = took->Elapsed;
+            pass->Ran = true;
+            List<ToolPass^>^ one = gcnew List<ToolPass^>();
+            one->Add(pass);
+            ShowItem(what, one, lane, workDir);
+            return pass->Code;
         }
 
         // one tool run of a compile step: decided before any tool runs, run on a worker, read back in project order
@@ -789,13 +973,12 @@ namespace Gride { namespace Services {
         {
         public:
             ToolPass() { Before = gcnew List<String^>(); Lines = gcnew List<String^>(); Code = 0; Ran = false; }
-            List<String^>^ Before;      // said before it: the part's "$ group (compiler)" line, "[cpp11]  a.cpp  ->  obj\a.s"
+            List<String^>^ Before;      // said before it in a dry run: the part's "$ group (compiler)" line, "[cpp11]  a.cpp  ->  obj\a.s"
             String^ Command;
             ToolRunOptions^ Options;
             String^ Source;             // the file its diagnostics are filed under when they name none
             String^ ToolName;
             String^ TargetName;         // the toolchain the hint names when it cannot be started
-            String^ Echo;               // the file a compiler writes: its echo of the path is not shown
             String^ Writes;             // the file it writes, removed when it fails: half an object would look up to date
             String^ Step;               // compile / assemble, the failedStep when it fails
             String^ Refused;            // said after it fails (asm6x refusing assembly on the emulated target), or null
@@ -805,15 +988,35 @@ namespace Gride { namespace Services {
             TimeSpan Took;
         };
 
-        // a source's compile and the assembly of what it wrote, one after the other on a worker
+        // a source's compile and the assembly of what it wrote, one after the other on a worker - one line on the screen
         ref class CompileStep
         {
         public:
-            CompileStep() { Passes = gcnew List<ToolPass^>(); Size = 0; Started = false; Done = false; }
+            CompileStep() { Passes = gcnew List<ToolPass^>(); Size = 0; Started = false; Done = false; UpToDate = false; Lane = 0; }
             List<ToolPass^>^ Passes;
             Int64 Size;                 // its sources' bytes: the largest start first, so the longest compile does not start last
+            String^ What;               // the file its line names: "account.c" (a Shalimar program's files, each named)
+            String^ Tools;              // an up-to-date file's tools, "c90 -> masm", for its line
+            bool UpToDate;              // nothing to run: its line says so
+            int Lane;                   // the worker it was given, 1 .. Jobs(): its line begins "1> "
             bool Started;
             volatile bool Done;
+
+            // its tools, "c90 -> masm"
+            String^ ToolsShown()
+            {
+                if (UpToDate) return Tools;
+                List<String^>^ names = gcnew List<String^>();
+                for each (ToolPass^ p in Passes) names->Add(p->ToolName);
+                return String::Join(Arrow, names);
+            }
+            // it ran to its end, and was not stopped
+            bool Finished()
+            {
+                if (!Done || UpToDate || Passes->Count == 0) return false;
+                for each (ToolPass^ p in Passes) if (p->Code == ToolRunner::ExitCancelled) return false;
+                return Passes[0]->Ran;
+            }
         };
 
         ref class StepWorker
@@ -845,6 +1048,7 @@ namespace Gride { namespace Services {
                 }
                 finally
                 {
+                    engine->lanes->Give(step->Lane);
                     engine->Dismiss(r);
                     step->Done = true;
                     engine->stepDone->Set();
@@ -882,7 +1086,7 @@ namespace Gride { namespace Services {
             finally { System::Threading::Monitor::Exit(workers); }
         }
 
-        static bool Empty(CompileStep^ s) { return s->Passes->Count == 0; }
+        static bool Empty(CompileStep^ s) { return s->Passes->Count == 0 && !s->UpToDate; }
 
         // shalimar -S begins a program's assembly with a line "; bridge <file>" for each C or C++ function it calls
         static bool NamesBridges(String^ assembly)
@@ -915,6 +1119,9 @@ namespace Gride { namespace Services {
         // and those before it are done - so the Output pane, the Error List, the first error and the native question
         // are what one tool after another gave. The first step to fail stops the others (those running are stopped,
         // the rest never start), as the build stopped at it before. -1 when one failed or the build was cancelled, else 0.
+        // A step starts when it takes a lane (LanePool) - the build's, shared with the projects building beside this one,
+        // as the block's steps take them - and its line begins with that lane, "1> " (1.10.50). After a failure, a step
+        // that ended on its own is shown as it ended, the others "not run", as the block's log ends (log.cpp's end).
         int RunSteps(List<CompileStep^>^ steps, String^ workDir)
         {
             if (dry)
@@ -927,7 +1134,7 @@ namespace Gride { namespace Services {
                     }
                 return 0;
             }
-            int jobs = Jobs();
+            if (lanes == nullptr) lanes = gcnew LanePool(Jobs());
             List<CompileStep^>^ order = gcnew List<CompileStep^>(steps);
             order->Sort(gcnew Comparison<CompileStep^>(&BuildEngine::LargerFirst));
             int started = 0, read = 0;
@@ -940,22 +1147,31 @@ namespace Gride { namespace Services {
                 for each (CompileStep^ s in steps) if (s->Started && !s->Done) running++;
                 if (failed || runner->Cancelled)
                 {
-                    if (running == 0) return -1;
+                    if (running > 0) { stepDone->WaitOne(100); continue; }
+                    if (!runner->Cancelled)
+                        for (int i = read; i < steps->Count; i++)
+                        {
+                            CompileStep^ s = steps[i];
+                            if (s->Finished()) ShowItem(s->What, s->Passes, s->Lane, workDir);
+                            else NotRun(s->What, s->ToolsShown());
+                        }
+                    return -1;
                 }
-                else
+                if (read == steps->Count) return 0;
+                while (started < order->Count)
                 {
-                    if (read == steps->Count) return 0;
-                    while (running < jobs && started < order->Count)
-                    {
-                        CompileStep^ next = order[started++];
-                        next->Started = true;
-                        System::Threading::Thread^ t = gcnew System::Threading::Thread(
-                            gcnew System::Threading::ThreadStart(gcnew StepWorker(this, next, workDir), &StepWorker::Run));
-                        t->IsBackground = true;
-                        t->Name = "GRIDE compile";
-                        t->Start();
-                        running++;
-                    }
+                    CompileStep^ next = order[started];
+                    if (next->Started) { started++; continue; }        // an up-to-date file: nothing to run
+                    int lane = lanes->Take();
+                    if (lane == 0) break;           // every lane busy, with this project's steps or another's
+                    started++;
+                    next->Started = true;
+                    next->Lane = lane;
+                    System::Threading::Thread^ t = gcnew System::Threading::Thread(
+                        gcnew System::Threading::ThreadStart(gcnew StepWorker(this, next, workDir), &StepWorker::Run));
+                    t->IsBackground = true;
+                    t->Name = "GRIDE compile";
+                    t->Start();
                 }
                 stepDone->WaitOne(100);
             }
@@ -963,58 +1179,54 @@ namespace Gride { namespace Services {
 
         static int LargerFirst(CompileStep^ a, CompileStep^ b) { return b->Size.CompareTo(a->Size); }
 
-        // a finished step read as RunTool reads a tool while it runs; 0, or -1 with failedStep where it failed
+        // a finished step read back: its line (ShowItem), or its "up to date" line; 0, or -1 with failedStep where it failed
         int ReadBack(CompileStep^ step, String^ workDir)
         {
-            for each (ToolPass^ pass in step->Passes)
+            if (step->UpToDate) { Say(Padded(step->What, 13) + step->Tools + " - up to date"); return 0; }
+            ToolPass^ failedPass = ShowItem(step->What, step->Passes, step->Lane, workDir);
+            if (failedPass == nullptr)
             {
-                for each (String^ s in pass->Before) Say(s);
-                if (!pass->Ran) return -1;
-                BeginTool(pass->Source, pass->ToolName);
-                ShowCommand(pass->Command, workDir, pass->Options);
-                writes = pass->Echo;
-                for each (String^ line in pass->Lines) OnToolLine(line);
-                writes = nullptr;
-                LogExit(pass->Code, pass->Took);
-                EndTool(pass->Code, pass->Source, pass->ToolName, pass->TargetName);
-                if (pass->Code == 0) continue;
-                failedStep = pass->Step;
-                if (pass->Refused != nullptr) Say(pass->Refused);
-                return -1;
+                for each (ToolPass^ pass in step->Passes) if (!pass->Ran) return -1;
+                return 0;
             }
-            return 0;
+            failedStep = failedPass->Step;
+            if (failedPass->Refused != nullptr) Say(failedPass->Refused);
+            return -1;
         }
 
+        // the build thread's tool (RunTool) hands over its two streams one line at a time: kept until it has ended
         void OnToolLine(String^ line)
         {
-            Keep(line);
+            List<String^>^ into = capture;
+            if (into == nullptr) return;
+            System::Threading::Monitor::Enter(into);
+            try { into->Add(line); }
+            finally { System::Threading::Monitor::Exit(into); }
+        }
+
+        // a tool's line through the diagnostics reader, into the Error List and the counts. A tool failing on every line
+        // (an assembler handed a file it cannot read) would bury the list: past its first MaxToolLines lines the errors
+        // are still listed, the warnings for the next few hundred lines (a file of many TI #pragma warnings and one real
+        // error showed "1 error(s)" and no error row - the review of 2026-12-02); all are counted.
+        void ListLine(String^ line)
+        {
             DiagnosticReader^ r = reader;
             BuildMessage^ m = r != nullptr ? r->Feed(line) : BuildMessageParser::TryParse(line, currentWorkDir, currentPattern);
-            // a tool failing on every line (an assembler handed a file it cannot read) would bury the build:
-            // its first MaxToolLines lines are shown and listed, the rest counted
-            if (++toolLines > MaxToolLines)
-            {
-                toolHidden++;
-                if (m != nullptr)
-                {
-                    // The pane stops at MaxToolLines lines; the Error List does not lose a message for it. A file of many
-                    // TI #pragma warnings and one real error showed "1 error(s)" and no error row (the review of
-                    // 2026-12-02). Errors always; warnings for the next few hundred lines.
-                    if (currentProject != nullptr) m->Project = currentProject->Name;
-                    if (m->Sev == Severity::Error && m->Line > 0 && !String::IsNullOrEmpty(m->File)) placedError = true;
-                    summary->Count(m);
-                    if (m->Sev == Severity::Error || toolHidden <= 400) Message(m);
-                }
-                return;
-            }
-            // the compilers' banner and their echo of the file written say nothing the step's line has not
-            String^ t = line == nullptr ? String::Empty : line->Trim();
-            bool quiet = m == nullptr && (t->StartsWith(L"\u00A9") || (writes != nullptr && String::Compare(t, writes, true) == 0));
-            if (!quiet) Output(Shown(line));
+            if (++toolLines > MaxToolLines) toolHidden++;
             if (m == nullptr) return;
             if (currentProject != nullptr) m->Project = currentProject->Name;
             if (m->Sev == Severity::Error && m->Line > 0 && !String::IsNullOrEmpty(m->File)) placedError = true;
             summary->Count(m);
+            if (toolHidden == 0 || m->Sev == Severity::Error || toolHidden <= 400) Message(m);
+        }
+
+        // a row of the Error List the screen already says in its own words (a file's line): listed and counted, not said
+        void Listed(Severity sev, String^ file, String^ text)
+        {
+            BuildMessage^ m = gcnew BuildMessage();
+            m->Sev = sev; m->File = file == nullptr ? String::Empty : file; m->Text = text;
+            m->Project = currentProject != nullptr ? currentProject->Name : String::Empty;
+            summary->Count(sev);
             Message(m);
         }
 
@@ -1026,8 +1238,8 @@ namespace Gride { namespace Services {
             m->Project = currentProject != nullptr ? currentProject->Name : String::Empty;
             summary->Count(sev);
             String^ prefix = "info";
-            if (sev == Severity::Error) prefix = "error";
-            else if (sev == Severity::Warning) prefix = "warning";
+            if (sev == Severity::Error) { prefix = "error"; projectErrors++; }
+            else if (sev == Severity::Warning) { prefix = "warning"; projectWarnings++; }
             Say(prefix + ": " + text);
             Message(m);
         }
@@ -1117,6 +1329,7 @@ namespace Gride { namespace Services {
             currentProject = p;
             currentWithReferences = WithReferences(p, r);
             projectLines->Clear();
+            endSaid = false;
             failedStep = String::Empty;
             placedError = false;
             codeViewWarned = false;
@@ -1500,7 +1713,7 @@ namespace Gride { namespace Services {
                     s->Path = path; s->Name = RoleName(t, "debugAssembler", tc->DebugAssembler); s->Macro = "DebugAssembler"; s->Role = "debugAssembler"; s->Cmd = tc->DebugAssembleCmd;
                     return s;
                 }
-                if (!codeViewWarned)
+                if (!codeViewWarned && !quietTools)
                 {
                     codeViewWarned = true;
                     Report(Severity::Warning, nullptr, RoleName(t, "debugAssembler", tc->DebugAssembler) + " not found: " + path + " - a Debug build's CodeView goes through it; assembled with " +
@@ -1547,7 +1760,8 @@ namespace Gride { namespace Services {
                     s->Cmd = "\"$(NativeLinker)\" " + d->OperationArgs("link");
                     return s;
                 }
-                Report(Severity::Warning, nullptr, "Microsoft's link.exe not found - cl's objects are linked with it; linked with " + RoleName(t, "linker", tc->Linker) +
+                if (!quietTools)
+                    Report(Severity::Warning, nullptr, "Microsoft's link.exe not found - cl's objects are linked with it; linked with " + RoleName(t, "linker", tc->Linker) +
                        " instead (looked in " + tc->LookedIn(String::IsNullOrWhiteSpace(tc->DebugLinker) ? (d == nullptr ? String::Empty : d->Exe) : tc->DebugLinker) + ")");
             }
             if (codeView && !String::IsNullOrWhiteSpace(tc->DebugLinker) && !String::IsNullOrWhiteSpace(tc->DebugLinkCmd))
@@ -1558,7 +1772,8 @@ namespace Gride { namespace Services {
                     s->Path = path; s->Name = RoleName(t, "debugLinker", tc->DebugLinker); s->Macro = "DebugLinker"; s->Role = "debugLinker"; s->Cmd = tc->DebugLinkCmd;
                     return s;
                 }
-                Report(Severity::Warning, nullptr, "Microsoft's " + RoleName(t, "debugLinker", tc->DebugLinker) + " not found: " + path + " - a Debug build's PDB needs it; linked with " +
+                if (!quietTools)
+                    Report(Severity::Warning, nullptr, "Microsoft's " + RoleName(t, "debugLinker", tc->DebugLinker) + " not found: " + path + " - a Debug build's PDB needs it; linked with " +
                        RoleName(t, "linker", tc->Linker) + " instead, so the debugger will see no lines (looked in " + tc->LookedIn(tc->DebugLinker) + ")");
             }
             s->Path = tc->ResolveFor("linker", tc->Linker); s->Name = RoleName(t, "linker", tc->Linker); s->Macro = "Linker"; s->Role = "linker"; s->Cmd = tc->LinkCmd;
@@ -1577,6 +1792,8 @@ namespace Gride { namespace Services {
         // Black's own planner or the block's: one project of one request
         int BuildOne(GrideProject^ p, BuildRequest^ r, bool native)
         {
+            projectErrors = 0;
+            projectWarnings = 0;
             String^ why = WhyNotBlock(p, r);
             if (why == nullptr) return BuildByBlock(p, r, native);
             if (why->Length > 0) Say("[" + why + " - this build is planned by Black's own planner, not by compile.dll]");
@@ -1840,7 +2057,7 @@ namespace Gride { namespace Services {
                             BlockStep^ step = plan->Steps[read];
                             String^ text = w->Text;
                             bool placed = ReadDiagnostics(step, text);
-                            // as EndTool: a step that failed with nothing the list could read still gets its row
+                            // as ShowItem: a step that failed with nothing the list could read still gets its row
                             if (w->Code != 0 && w->Code != ToolRunner::ExitCancelled && w->Code != ToolRunner::ExitStartFailed && !placed)
                                 Report(Severity::Error, String::IsNullOrEmpty(step->Source) ? nullptr : step->Source,
                                        String::Format("{0} stopped with code {1} and no message the list could place - the Output pane has what it said", step->Tool, w->Code));
@@ -2013,8 +2230,60 @@ namespace Gride { namespace Services {
         }
 
     private:
-        // returns 1 = built, 0 = up to date, -1 = failed, -2 = skipped
+        // **Black's own planner**: returns 1 = built, 0 = up to date, -1 = failed, -2 = skipped. Its screen is the
+        // block's (compile 1.24, Setup 1.10.50): a line a file, the link's or archive's line, and last "Success!" with what
+        // it wrote and the counts, or "Failed!" - not after a Clean, a dry run, a project not built for the target, or a
+        // cancelled build, which the block's log does not end so either.
         int BuildProject(GrideProject^ p, BuildRequest^ r, bool native)
+        {
+            System::Diagnostics::Stopwatch^ took = System::Diagnostics::Stopwatch::StartNew();
+            shownProgram = nullptr;
+            int result = PlanAndBuild(p, r, native);
+            if (!dry && result != -2 && r->Action != BuildAction::Clean && !runner->Cancelled) EndLine(result >= 0, took->Elapsed.TotalSeconds);
+            return result;
+        }
+
+        // an up-to-date file's tools, "c90 -> masm", as its build would run them - only looked up, nothing reported
+        String^ ToolsOf(GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc, Target t, Language lang, CompilerKind tool, bool crossOnly,
+                        bool debug, bool native, BuildAction action)
+        {
+            List<String^>^ tools = gcnew List<String^>();
+            bool writesObject = false;
+            if (lang != Language::Assembly && action != BuildAction::AssembleOnly)
+            {
+                String^ compiler = tc->ResolveFor(ToolchainRules::RoleOf(tool), tc->CompilerFor(tool));
+                String^ templ = tc->CompileCmd;
+                if (tool == CompilerKind::Cl || tool == CompilerKind::HostCxx) { if (!String::IsNullOrWhiteSpace(tc->CompileCmdCl)) templ = tc->CompileCmdCl; }
+                else if (tool == CompilerKind::Shalimar && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) templ = tc->CompileCmdShalimar;
+                writesObject = templ != nullptr && templ->Contains("$(ObjFile)");
+                ToolDefinition^ ran = ProgramDefinition(tool, compiler);
+                tools->Add(ran != nullptr ? ran->Name : Path::GetFileNameWithoutExtension(compiler));
+            }
+            bool emulated = ToolchainRules::IsEmulated(t);
+            if (!writesObject && !crossOnly && !(emulated && p->EmulateOnly && p->CcsLibraryName(cfg->Config) == nullptr) && !String::IsNullOrEmpty(tc->AssembleCmd))
+            {
+                quietTools = true;
+                try { tools->Add(AssemblerFor(tc, t, debug, native, tool)->Name); }
+                finally { quietTools = false; }
+            }
+            return String::Join(Arrow, tools);
+        }
+
+        // the linker a link of this build takes, by name ("link", "lnk6x"), for an "up to date" or "not run" line - only
+        // looked up, nothing reported
+        String^ LinkerName(GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc, Target t, List<String^>^ sources, bool debug, bool native, bool codeView)
+        {
+            bool emulated = ToolchainRules::IsEmulated(t);
+            bool clObjects = false, otherObjects = false;
+            PartsOf(p, sources, clObjects, otherObjects);
+            bool clangCodeView = codeView || (debug && !emulated && !native && !codeViewMissing && !ownCodeView && NeedsClang(p, cfg, t) &&
+                                              ToolchainRules::DebugsWithCodeView(CompilerKind::C90, t, debug));
+            quietTools = true;
+            try { return LinkerFor(tc, t, debug, native, clangCodeView, clObjects && !emulated)->Name; }
+            finally { quietTools = false; }
+        }
+
+        int PlanAndBuild(GrideProject^ p, BuildRequest^ r, bool native)
         {
             Target t = r->TargetKind;
             planTarget = t;
@@ -2217,7 +2486,19 @@ namespace Gride { namespace Services {
                     bool upToDate = r->Action == BuildAction::Build && File::Exists(made) && sameSignature &&
                                     File::GetLastWriteTime(made) >= newestSource &&
                                     File::GetLastWriteTime(made) >= newestHeader;
-                    if (upToDate) continue;
+                    String^ what = group != nullptr ? String::Join(" ", Leaves(group)) : Path::GetFileName(src);
+                    if (upToDate)
+                    {
+                        // its line says so, in its place: "account.c    c90 -> masm - up to date"
+                        CompileStep^ same = gcnew CompileStep();
+                        same->What = what;
+                        same->UpToDate = true;
+                        same->Tools = ToolsOf(p, cfg, tc, t, lang, tool, crossOnly, debug, native, r->Action);
+                        same->Started = true;
+                        same->Done = true;
+                        steps->Add(same);
+                        continue;
+                    }
                     anyWork = true;
                     if (!dry) { try { File::WriteAllText(signatureFile, signature); } catch (Exception^) { } }
 
@@ -2229,6 +2510,7 @@ namespace Gride { namespace Services {
                     mx->Set("ObjFile", objFile);
                     SetCompilerMacros(mx, tool, lang, p, cfg, tc);
                     CompileStep^ step = gcnew CompileStep();
+                    step->What = what;
                     for each (String^ f in group != nullptr ? group : gcnew List<String^>(gcnew array<String^>{ src }))
                         if (File::Exists(f)) step->Size += (gcnew FileInfo(f))->Length;
                     steps->Add(step);
@@ -2268,8 +2550,7 @@ namespace Gride { namespace Services {
                         compile->Command = mx->Expand(templ);
                         compile->Options = ToolOptions(CompileOptions(run, tc, cv, optionEnv), utf8);
                         compile->Source = src; compile->ToolName = ranName; compile->TargetName = tc->Name;
-                        compile->Echo = writesObject ? objFile : asmFile;
-                        compile->Writes = compile->Echo;
+                        compile->Writes = writesObject ? objFile : asmFile;
                         compile->Step = "compile";
                         step->Passes->Add(compile);
                         if (writesObject) continue;      // the compiler writes the object itself: nothing to assemble
@@ -2302,7 +2583,18 @@ namespace Gride { namespace Services {
                     step->Passes->Add(assemble);
                 }
                 steps->RemoveAll(gcnew Predicate<CompileStep^>(&BuildEngine::Empty));
-                if (RunSteps(steps, p->ProjectDir) != 0) return -1;
+                if (RunSteps(steps, p->ProjectDir) != 0)
+                {
+                    // the archive or the link the failure did not reach: "not run       c-bank.exe   link"
+                    if (!dry && !runner->Cancelled && !crossTarget && (r->Action == BuildAction::Build || r->Action == BuildAction::Rebuild))
+                    {
+                        String^ library = p->CcsLibraryName(cfg->Config);
+                        if (library != nullptr) NotRun(library, "ar6x");
+                        else if (!(emulated && p->EmulateOnly) && !p->IsLibrary && objects->Count > 0)
+                            NotRun(Path::GetFileName(BuildEngine::ProgramPath(p, cfg)), LinkerName(p, cfg, tc, t, sources, debug, native, codeView));
+                    }
+                    return -1;
+                }
             }
             else
             {
@@ -2348,20 +2640,20 @@ namespace Gride { namespace Services {
                 if (upToDate)
                     for each (String^ o in objects)
                         if (File::Exists(o) && File::GetLastWriteTime(o) > File::GetLastWriteTime(library)) upToDate = false;
-                if (upToDate) { Say(p->Name + " is up to date."); return 0; }
+                shownProgram = library;
+                if (upToDate) { Say(Padded(libraryName, 13) + "ar6x - up to date"); return 0; }
                 if (!dry)
                 {
                     PathUtil::EnsureDirectory(Path::GetDirectoryName(library));
                     try { if (File::Exists(library)) File::Delete(library); } catch (Exception^) { }
                 }
-                Say("$ ar6x " + objects->Count + " objects -o " + libraryName);
-                if (RunTool(PathUtil::Quote(archiver) + " -r " + PathUtil::Quote(library) + " " + MacroExpander::JoinQuoted(objects), p->ProjectDir, run, nullptr, "ar6x", tc->Name, false) != 0)
-                {
-                    Say("ar6x did not archive them - see its messages above");
+                if (dry) Say("$ ar6x " + objects->Count + " objects -o " + libraryName);
+                // its line, "1> MathLib.lib  ar6x - 0 errors", what it said under it
+                if (RunTool(PathUtil::Quote(archiver) + " -r " + PathUtil::Quote(library) + " " + MacroExpander::JoinQuoted(objects), p->ProjectDir, run, nullptr, "ar6x", tc->Name, false,
+                            libraryName, 1) != 0)
                     return -1;
-                }
                 if (!dry) { try { File::WriteAllText(signatureFile, signature); } catch (Exception^) { } }
-                Say(dry ? "would build   " + library : "[archived " + library + " - a library: link it into a program, nothing runs it]");
+                if (dry) Say("would build   " + library);
                 // archived: a build that succeeded (0 is "up to date" to the summary, which counted MathLib's first build so)
                 return dry ? 0 : 1;
             }
@@ -2406,8 +2698,9 @@ namespace Gride { namespace Services {
             }
             if (linkUpToDate)
             {
-                Say(p->Name + " is up to date.");
+                Say(Padded(Path::GetFileName(program), 13) + LinkerName(p, cfg, tc, t, sources, debug, native, codeView) + " - up to date");
                 summary->Program = program;
+                shownProgram = program;
                 return 0;
             }
             if (!dry) { try { PathUtil::EnsureDirectory(Path::GetDirectoryName(linkSignatureFile)); File::WriteAllText(linkSignatureFile, linkSignature); } catch (Exception^) { } }
@@ -2493,10 +2786,12 @@ namespace Gride { namespace Services {
                                   : HostLink(p, tc, mx, run, ld, objects, program, shalimarProgram || unit->Count > 0, debug, crt);
             if (linked != 0) { failedStep = "link"; return -1; }
             summary->Program = program;
+            shownProgram = program;
             return 1;
         }
 
-        // the host link: "$ linking with link.exe", then "[built <program>]"; a Shalimar program takes its
+        // the host link: its line, "1> c-bank.exe   link - 0 errors" (a dry run: "$ linking with link.exe", the command,
+        // "would build <program>"); a Shalimar program takes its
         // runtime library first (shalimar, making a program, links it itself; here the objects are linked), the
         // configuration's one - the Debug runtime is the one with the session in it
         int HostLink(GrideProject^ p, ToolchainSettings^ tc, MacroExpander^ mx, ToolRunOptions^ run, Step^ ld, List<String^>^ objects, String^ program, bool shalimarProgram, bool debug,
@@ -2518,10 +2813,13 @@ namespace Gride { namespace Services {
                     Say("[" + lib->FileFor(debug) + " is not beside GRIDE (" + lib->Directory + ") - the link may miss the Shalimar runtime]");
             }
             mx->Set("Objects", MacroExpander::JoinQuoted(objects));
-            Say("$ linking with " + ld->Name);
-            Say(String::Format("[LINK] {0}", PathUtil::MakeRelative(p->ProjectDir, program)));
-            if (RunTool(mx->Expand(ld->Cmd), p->ProjectDir, run, nullptr, ld->Name, tc->Name, false) != 0) return -1;
-            Say(dry ? "would build   " + program : "[built " + program + "]");
+            if (dry)
+            {
+                Say("$ linking with " + ld->Name);
+                Say(String::Format("[LINK] {0}", PathUtil::MakeRelative(p->ProjectDir, program)));
+            }
+            if (RunTool(mx->Expand(ld->Cmd), p->ProjectDir, run, nullptr, ld->Name, tc->Name, false, Path::GetFileName(program), 1) != 0) return -1;
+            if (dry) Say("would build   " + program);
             return 0;
         }
 
@@ -2613,7 +2911,7 @@ namespace Gride { namespace Services {
                             String^ obj = Path::ChangeExtension(copy, tc->ObjExt);
                             if (dry) Say("copies        " + s + "  ->  " + copy); else File::Copy(s, copy, true);
                             mx->Set("AsmFile", copy); mx->Set("ObjFile", obj);
-                            if (RunTool(mx->Expand(as->Cmd), p->ProjectDir, run, copy, as->Name, tc->Name, false) != 0)
+                            if (RunTool(mx->Expand(as->Cmd), p->ProjectDir, run, copy, as->Name, tc->Name, false, Path::GetFileName(copy), 1) != 0)
                             {
                                 Say("cannot assemble the Shalimar runtime's " + Path::GetFileName(s));
                                 return -1;
@@ -2653,14 +2951,13 @@ namespace Gride { namespace Services {
                 mx->Set("LinkFlags", (cfg->ExtraLinkFlags + " --rom_model")->Trim());
             mx->Set("LibFlags", MacroExpander::JoinFlags(tc->LibFlag, libs));
             mx->Set("Objects", MacroExpander::JoinQuoted(objects));
-            Say("$ " + ld->Name + " " + objects->Count + " objects, " + String::Join(", ", libs) + (ownCmd ? ", " + Path::GetFileName(cmdFile) : String::Empty) +
-                " -o " + Path::GetFileName(program));
-            if (RunTool(mx->Expand(ld->Cmd), p->ProjectDir, run, nullptr, ld->Name, tc->Name, false) != 0)
-            {
-                Say(ld->Name + " did not link it - see its messages above");
-                return -1;
-            }
-            Say(dry ? "would build   " + program : "[linked " + program + "]");
+            if (dry)
+                Say("$ " + ld->Name + " " + objects->Count + " objects, " + String::Join(", ", libs) + (ownCmd ? ", " + Path::GetFileName(cmdFile) : String::Empty) +
+                    " -o " + Path::GetFileName(program));
+            // its line, "1> c-bank.out   lnk6x - 0 errors", what it said under it; the libraries and the command file are
+            // in the command (the kept log, and the screen when Tools > Options shows command lines)
+            if (RunTool(mx->Expand(ld->Cmd), p->ProjectDir, run, nullptr, ld->Name, tc->Name, false, Path::GetFileName(program), 1) != 0) return -1;
+            if (dry) Say("would build   " + program);
             return 0;
         }
 

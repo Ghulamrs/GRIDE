@@ -749,6 +749,7 @@ std::vector<std::string> Runtime::names() {
         "strlen", "strcpy", "strncpy", "strcat", "strncat", "strcmp", "strncmp", "strchr", "strrchr",
         "strstr", "strpbrk", "strspn", "strcspn", "strtok", "strerror", "strdup", "getenv", "strcoll",
         "atoi", "atol", "atoll", "atof", "strtol", "strtoul", "strtod", "abs", "labs", "llabs", "rand", "srand",
+        "strtof", "strtold", "strtoll", "strtoull", "strtoimax", "strtoumax",
         "qsort", "bsearch", "mblen",
         "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct",
         "isspace", "isupper", "isxdigit", "tolower", "toupper",
@@ -1224,12 +1225,21 @@ bool Runtime::call(const std::string &n, Cpu &c) {
     if (n == "atoll") { retWide(c, static_cast<uint64_t>(std::strtoll(c.readString(arg(c, 0)).c_str(), nullptr, 10))); return true; }
     if (n == "mblen") { ret(c, arg(c, 0) != 0 && arg(c, 1) != 0 && c.load8(arg(c, 0)) != 0); return true; }
     if (n == "atof") { retDouble(c, std::atof(c.readString(arg(c, 0)).c_str())); return true; }
-    if (n == "strtol" || n == "strtoul" || n == "strtod") {
+    // On the C6000's EABI long double is double, long is 32 bits and intmax_t is long long: strtold is strtod, and
+    // strtoimax/strtoumax are strtoll/strtoull. A value out of range sets errno (ERANGE) as the C library does.
+    if (n == "strtol" || n == "strtoul" || n == "strtod" || n == "strtof" || n == "strtold" || n == "strtoll" ||
+        n == "strtoull" || n == "strtoimax" || n == "strtoumax") {
         uint32_t p = arg(c, 0); std::string s = c.readString(p); uint32_t endp = arg(c, 1);
         char *end = nullptr;
-        if (n == "strtod") retDouble(c, std::strtod(s.c_str(), &end));
-        else if (n == "strtol") ret(c, static_cast<uint32_t>(std::strtol(s.c_str(), &end, static_cast<int>(arg(c, 2)))));
-        else ret(c, static_cast<uint32_t>(std::strtoul(s.c_str(), &end, static_cast<int>(arg(c, 2)))));
+        const int base = static_cast<int>(arg(c, 2));
+        errno = 0;
+        if (n == "strtod" || n == "strtold") retDouble(c, std::strtod(s.c_str(), &end));
+        else if (n == "strtof") retFloat(c, std::strtof(s.c_str(), &end));
+        else if (n == "strtol") ret(c, static_cast<uint32_t>(std::strtol(s.c_str(), &end, base)));
+        else if (n == "strtoul") ret(c, static_cast<uint32_t>(std::strtoul(s.c_str(), &end, base)));
+        else if (n == "strtoll" || n == "strtoimax") retWide(c, static_cast<uint64_t>(std::strtoll(s.c_str(), &end, base)));
+        else retWide(c, static_cast<uint64_t>(std::strtoull(s.c_str(), &end, base)));
+        if (errno != 0) setErrno(c, static_cast<uint32_t>(errno));
         if (endp != 0) c.store32(endp, p + static_cast<uint32_t>(end - s.c_str()));
         return true;
     }

@@ -332,6 +332,7 @@ private:
     void need(sema::Symbol* fn);
     void needCallee(sema::Symbol* fn, bool virtualCall, int thisPtr);
     int  newLocal(const std::string& name, const sema::Type* t, bool addressTaken);
+    void declaredAlign(int slot, const sema::Symbol* var);   // __declspec(align(N)) on a local variable (row G319)
     int  subobject(int objAddr, const sema::Type* objType, const std::string& name, int offset, const sema::Type* partType, int line);
 
     // IR emission

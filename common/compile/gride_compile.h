@@ -185,8 +185,11 @@
 // screen or in the kept log, which has the same lines with every reason, command and all the tools wrote under them.
 // A build ends "Success!" or "Failed!". Command lines are off the screen unless asked for (showCommands; gride-plan
 // -commands), and gride-plan writes a console in UTF-16 so that the arrow shows whatever its code page.
-#define GRIDE_COMPILE_MINOR 24
-#define GRIDE_COMPILE_NUMBER "1.24"
+// 1.25 (2026-12-30, Asghar's copy, for the macOS outlook GRIDEm): a library named by its path goes to the link as it is
+// where the linker's library flag is joined to a name to look up (cc's -l), a Linux or macOS host link; Windows' flag
+// is empty, so its links are 1.24's. A preprocessor's message on the screen is one line, file:line:col: error: (log.cpp).
+#define GRIDE_COMPILE_MINOR 25
+#define GRIDE_COMPILE_NUMBER "1.25"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and

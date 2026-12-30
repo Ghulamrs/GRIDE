@@ -79,6 +79,7 @@ CvScopes::CvScopes(const CvProcedureMarks& marks, unsigned long codeSize, bool h
         if (!last && marks.positions[i].second.compare(0, 8, ";@scope ") != 0) continue;
         const unsigned long at = last ? codeSize : (marks.positions[i].first < codeSize ? marks.positions[i].first : codeSize);
         if (at > runStart) {
+            if (current >= 0) m_inScope.push_back(std::make_pair(runStart, at));
             if (current >= 1 && static_cast<size_t>(current) <= n)
                 for (int b = current; b >= 1; b = m_parent[static_cast<size_t>(b)]) m_pieces[static_cast<size_t>(b)].push_back(std::make_pair(runStart, at));
             else if (current < 0 && runStart >= m_dbgStart) m_outside.push_back(std::make_pair(runStart, at));
@@ -87,6 +88,7 @@ CvScopes::CvScopes(const CvProcedureMarks& marks, unsigned long codeSize, bool h
         if (!last) current = atoi(marks.positions[i].second.c_str() + 8);
     }
     for (size_t k = 1; k <= n; ++k) { mergePieces(m_pieces[k]); if (m_pieces[k].size() > 1) ++m_inPieces; }
+    mergePieces(m_inScope);
     // the form: plain when every variable has its slot and lies in a block of one piece
     for (size_t v = 0; v < marks.variables.size(); ++v) {
         const CvFrameVariable& var = marks.variables[v];
@@ -209,7 +211,7 @@ void CvScopes::writeScope(CvSymbols& out, CvTypes& types, const std::string& fn,
         if (b != 0 && m_pieces[static_cast<size_t>(b)].empty()) continue;
         if (recordOf(b) != scope) continue;
         const unsigned long type = types.symbolIndex(var.type);
-        if (!m_ranged) { out.addRegRel(var.offset, type, kRbp, var.name); continue; }
+        if (!m_ranged) { out.addRegRel(var.offset, type, var.base ? var.base : kRbp, var.name); continue; }
         const int param = var.param ? 1 : 0;
         if (var.ranged >= 0) {
             // in its temporary's place over the ranges its markers gave: the runs of ranges in one place, each as
@@ -232,12 +234,21 @@ void CvScopes::writeScope(CvSymbols& out, CvTypes& types, const std::string& fn,
         }
         if (!var.placed || !m_hasFrame) { out.addLocal(type, 0x100 | param, var.name); continue; }
         out.addLocal(type, param, var.name);
+        if (b == 0 && var.base) {
+            // from rbx (row G318): no frame-pointer record can say it; the code of the procedure's statements, its
+            // handlers and funclets included (every ;@scope run but -1's: not the entry sequence, an epilogue or a
+            // funclet's entry, before rbx is set there)
+            std::vector<Span> whole;
+            spansOf(m_inScope, whole);
+            for (size_t s = 0; s < whole.size(); ++s) if (whole[s].length > 0) out.addRegisterRel(var.base, var.offset, fn, whole[s].start, whole[s].length, whole[s].gaps);
+            continue;
+        }
         if (b == 0) { out.addFramePointerFullScope(var.offset); continue; }
         // a block's variable: over the block's pieces, the hull of each group of pieces that fits a range (65,535
         // bytes), the holes as gaps
         std::vector<Span> spans;
         spansOf(m_pieces[static_cast<size_t>(b)], spans);
-        for (size_t s = 0; s < spans.size(); ++s) out.addRegisterRel(kRbp, var.offset, fn, spans[s].start, spans[s].length, spans[s].gaps);
+        for (size_t s = 0; s < spans.size(); ++s) out.addRegisterRel(var.base ? var.base : kRbp, var.offset, fn, spans[s].start, spans[s].length, spans[s].gaps);
     }
     for (size_t s = 0; s < m_marks.statics.size(); ++s)
         if (recordOf(m_marks.statics[s].block) == scope && defined.count(m_marks.statics[s].symbol))

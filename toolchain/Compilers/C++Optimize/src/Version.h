@@ -1006,6 +1006,13 @@
 // specialization was used is a function of its own; and a class made in a trailing return type leaves the function's
 // default arguments alone, where a std::vector and more parameters were refused. The code of the other cases and of
 // the examples is as 2.13 wrote it, but for unnamed enumerations in five cases and three example files.
+// 2.17 (2026-12-30, Asghar's copy): the pipeliner's wantedAfter (optimizer/C6xPipe.cpp) walks the loop's body round
+// from the line after the one it asks about and wraps at the body's end; it started one past the end when that line was
+// the body's last, and a pipelined loop ending in a copy stopped cpp11 on the C6747 at -O2 (m216/codegen/cg01). With it
+// come the cases m214: enumerations with no name, what the traits say of enumerations, conversion function templates,
+// braced lists in a signature, a function beside another namespace's template, a class made by a trailing return type,
+// an object as a for's condition. Every other loop is pipelined as 2.16 did it: 1,333 files of -O2 C6747 assembly
+// (c90's cases, the conformance cases, the speed sets) byte for byte the same.
 // 2.16 (2026-12-29, Setup 1.10.50, its second build): mends from an outside test on Linux - std names the system library has kept
 // hidden, a handler's locals destroyed past an outer try, std::terminate out of a noexcept function with a try of its
 // own, the type_info of a class only a throw list names, a list read before it moves (lc14), a larger stack for the
@@ -1030,7 +1037,7 @@
 // stand in a register that cannot be a predicate now stays as written (not met in cpp11's cases; c90's copy met it).
 // GRIDE1's 2.14 alone gave the wrong answers of cg01 and cg02; with the mends it gives the right ones at every level
 // and the same C6747 cycles as without them.
-#define CXX1_VERSION      "2.16"
+#define CXX1_VERSION      "2.17"
 #define CXX1_SEAL_DATE    "22-12-2026"
 #define CXX1_SEAL_FILE    "cxx1-2.9.dat"
 

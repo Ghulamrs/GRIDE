@@ -43,10 +43,12 @@ struct CvFrameVariable {
     int         block;              // 0: the procedure's own
     int         type;               // a number in the module's CvModule
     bool        param, placed, byAddress;
-    long        offset;             // placed: from rbp
+    long        offset;             // placed: from rbp, or from base
+    int         base;               // 0: rbp; else CodeView's number of the register the offset is from (rbx: a local
+                                    // aligned beyond 16, row G318)
     int         ranged;             // its number in ;@var: its places are the ;@loc markers of that number; -1: not one
     std::string name;
-    CvFrameVariable() : block(0), type(0), param(false), placed(false), byAddress(false), offset(0), ranged(-1) {}
+    CvFrameVariable() : block(0), type(0), param(false), placed(false), byAddress(false), offset(0), base(0), ranged(-1) {}
 };
 
 // a range of code a variable is in one place over: a register (CodeView's number) or, reg 0, the frame at rbp + offset
@@ -114,6 +116,7 @@ private:
     std::vector<std::vector<CvPlaceRange> > m_ranges;   // of the variable at the same index of the markers' list (a ;@var one)
     std::vector<CvRegisterRange> m_registerRanges;
     std::vector<std::pair<unsigned long, unsigned long> > m_outside;
+    Pieces                  m_inScope;              // the runs of every scope but -1, merged (a variable from rbx)
 };
 
 } // namespace cppparse

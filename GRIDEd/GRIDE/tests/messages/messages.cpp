@@ -2,6 +2,7 @@
 // change to its rules shows which rows of the Error List it moves. run.cmd builds it and compares with expected.txt.
 //   @tool <name> | <workDir> | <source>     begins a tool's run; every other line is one line of its output
 #using <System.dll>
+#using <System.Core.dll>          // HashSet, which BuildMessage.h holds since compile 1.24
 #using <System.Windows.Forms.dll>
 #using <System.Drawing.dll>
 #include "Services/BuildMessage.h"

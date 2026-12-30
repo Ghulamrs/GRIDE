@@ -204,7 +204,7 @@ namespace {
 class X86Function : private EhEmitter {
 public:
     X86Function(X86Module& m, const IrFunction& f, LowerStats& stats) : m_m(m), m_f(f), m_stats(stats), m_frameSize(0), m_throwSlot(0), m_outgoingArgs(0), m_prefixEnd(0), m_frameless(false), m_firstSpills(0), m_tableEh(false), m_tableRegs(false), m_parityLabels(0), m_lastLine(-1), m_debugScopeOut(-1), m_prologEndOut(false), m_hotCount(0), m_openEnd(false),
-        m_cl(false), m_curFunclet(-1), m_unwindHelp(0), m_skipBr(false)
+        m_cl(false), m_curFunclet(-1), m_unwindHelp(0), m_skipBr(false), m_alignArea(0), m_areaBase(0)
     { for (int p = 0; p < 4; ++p) m_lastParamLoad[p] = -1; }
     std::string run();
 
@@ -260,6 +260,7 @@ private:
     // a negative offset is a parameter in its home slot above the return address (a variadic function's)
     std::string localRef(int local) const
     {
+        if (inArea(local)) return "[rbx+" + intToString(m_areaOffset[static_cast<size_t>(local)]) + "]";
         const int off = m_localOffset[static_cast<size_t>(local)];
         return off < 0 ? "[rbp+" + intToString(-off) + "]" : "[rbp-" + intToString(off) + "]";
     }
@@ -420,6 +421,21 @@ private:
     int                 m_curFunclet;     // the funclet whose code is being emitted, -1: the function's own
     int                 m_unwindHelp;     // [rbp-offset] of the slot the runtime keeps its state in (-2 on entry)
     bool                m_skipBr;         // the branch after a catchend is the funclet's return
+
+    // locals aligned beyond 16 bytes (rows G318, G319): they lie in an area of the frame that rbx points to, set right
+    // after the prologue (and in each of cl's funclets, from the function's rbp) to rbp - m_areaBase rounded down to
+    // m_alignArea; in such a function rbx is no register of the allocator and is saved by the prologue. Everything
+    // else stays where it was, at a fixed offset from rbp: the parameters, the spills, the runtime's slots
+    void findAlignedLocals();
+    void setAreaBase();
+    bool inArea(int local) const { return local >= 0 && static_cast<size_t>(local) < m_areaOffset.size() && m_areaOffset[static_cast<size_t>(local)] >= 0; }
+    int  catchObject(size_t funclet) const;   // cl's model: the local a handler's catchparam names, -1: none
+    void copyFrame(const std::string& toBase, int to, const std::string& fromBase, int from, int size);
+    std::string frameRefText(size_t local) const;   // the -g markers' place of a local in the frame
+    int                 m_alignArea;      // the largest such alignment (0: no such local)
+    int                 m_areaBase;
+    std::vector<int>    m_areaOffset;     // local -> its offset from rbx, -1: from rbp
+    std::map<int, int>  m_catchSlot;      // cl's model: such an object caught by value -> [rbp-offset] of the slot the runtime builds it in
 };
 
 // the callee-saved registers each funclet's code writes (the registers of the values it defines): its prologue saves
@@ -439,6 +455,15 @@ void X86Function::clFuncletFrames()
         }
     }
     for (size_t k = 0; k < m_clf.count(); ++k) {
+        EhClFunclets::Funclet& fc = m_clf.at(k);
+        if (m_alignArea && fc.jump) {
+            // a cleanup that is one destructor call on a local aligned beyond 16: no "lea rcx, [rdx+n]" reaches it (its
+            // address is rbx's, which the runtime's rdx does not give), so it gets a frame like any other cleanup
+            const std::vector<IrInst>& hi = m_f.blocks[static_cast<size_t>(fc.root)].insts;
+            for (size_t i = 0; i < hi.size(); ++i)
+                if (hi[i].op == IrInst::AddrLocal && !hi[i].args.empty() && inArea(hi[i].args[0].id)) fc.jump = false;
+        }
+        if (m_alignArea && !fc.jump) ints[k].insert(0);   // rbx: each funclet sets it again (review of phase 1, M2)
         std::vector<std::string> pushed, xmms;
         for (std::set<int>::const_iterator r = ints[k].begin(); r != ints[k].end(); ++r) pushed.push_back(kIntRegs[*r]);
         for (std::set<int>::const_iterator r = floats[k].begin(); r != floats[k].end(); ++r) xmms.push_back("xmm" + intToString(kFloatRegBase + *r));
@@ -458,6 +483,14 @@ void X86Function::clEmitFunclets()
             debugScope(-1);   // -g: rbp is the function's from the funclet's lea on (its first statement's ;@scope)
             m_clf.entry(static_cast<size_t>(owner), m_frameSize, m_openEnd, *this);
             m_openEnd = false;
+            if (m_alignArea && !m_clf.at(static_cast<size_t>(owner)).jump) {
+                // rbx from the function's rbp, as the prologue set it; an object of such a type a handler catches by
+                // value: the runtime has built it in a slot at a fixed offset (the HandlerType's), the handler's code
+                // reads and destroys its aligned copy
+                setAreaBase();
+                const int obj = catchObject(static_cast<size_t>(owner));
+                if (obj >= 0 && m_catchSlot.count(obj)) copyFrame("rbx", m_areaOffset[static_cast<size_t>(obj)], "rbp", -m_catchSlot[obj], m_f.locals[static_cast<size_t>(obj)].size);
+            }
         }
         const EhClFunclets::Funclet& fc = m_clf.at(static_cast<size_t>(owner));
         if (fc.jump) {
@@ -488,11 +521,71 @@ void X86Function::clEmitFunclets()
             const IrInst& cp = hi[i];
             if (!cp.args.empty() && cp.args[0].kind == IrOperand::Imm) handlers[k].adjectives = cp.args[0].ival;
             if (cp.args.size() > 1 && cp.args[1].kind == IrOperand::Global) { handlers[k].type = m_m.globalSymbol(cp.args[1].name); m_m.useGlobal(cp.args[1].name); }
-            if (cp.args.size() > 2 && cp.args[2].kind == IrOperand::Local) handlers[k].object = m_frameSize - m_localOffset[static_cast<size_t>(cp.args[2].id)];
+            if (cp.args.size() > 2 && cp.args[2].kind == IrOperand::Local) {
+                const int obj = cp.args[2].id;
+                handlers[k].object = m_frameSize - (m_catchSlot.count(obj) ? m_catchSlot[obj] : m_localOffset[static_cast<size_t>(obj)]);
+            }
             break;
         }
     }
     m_clf.writeTables(*this, m_frameSize - m_unwindHelp, handlers);
+}
+
+// the locals a function's code names whose alignment is beyond 16, its parameters aside (cl refuses such a parameter;
+// ours are pointers or registers' copies): the area of the frame that rbx points to holds them
+void X86Function::findAlignedLocals()
+{
+    m_areaOffset.assign(m_f.locals.size(), -1);
+    std::vector<bool> used(m_f.locals.size(), false);
+    for (size_t b = 0; b < m_f.blocks.size(); ++b)
+        for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) {
+            const IrInst& in = m_f.blocks[b].insts[i];
+            for (size_t a = 0; a < in.args.size(); ++a)
+                if (in.args[a].kind == IrOperand::Local && in.args[a].id >= 0 && static_cast<size_t>(in.args[a].id) < used.size()) used[static_cast<size_t>(in.args[a].id)] = true;
+        }
+    for (size_t l = 0; l < m_f.locals.size(); ++l) {
+        if (static_cast<int>(l) < m_f.paramCount || !used[l] || m_f.locals[l].align <= 16) continue;
+        m_areaOffset[l] = 0;   // (its offset: layoutFrame)
+        if (m_f.locals[l].align > m_alignArea) m_alignArea = m_f.locals[l].align;
+    }
+}
+
+// rbx = (rbp - m_areaBase) rounded down to the area's alignment: the area's lowest aligned address
+void X86Function::setAreaBase()
+{
+    line("lea rbx, [rbp-" + intToString(m_areaBase) + "]");
+    line("and rbx, -" + intToString(m_alignArea) + "      ; the base of the locals aligned to " + intToString(m_alignArea));
+}
+
+int X86Function::catchObject(size_t funclet) const
+{
+    const EhClFunclets::Funclet& fc = m_clf.at(funclet);
+    if (!fc.isCatch || fc.root < 0) return -1;
+    const std::vector<IrInst>& hi = m_f.blocks[static_cast<size_t>(fc.root)].insts;
+    for (size_t i = 0; i < hi.size(); ++i)
+        if (hi[i].op == IrInst::CatchParam) return hi[i].args.size() > 2 && hi[i].args[2].kind == IrOperand::Local ? hi[i].args[2].id : -1;
+    return -1;
+}
+
+// size bytes from [fromBase+from] to [toBase+to], through rax (free where it is used: a funclet's first lines)
+void X86Function::copyFrame(const std::string& toBase, int to, const std::string& fromBase, int from, int size)
+{
+    for (int at = 0; at < size;) {
+        const int n = size - at >= 8 ? 8 : size - at >= 4 ? 4 : size - at >= 2 ? 2 : 1;
+        const std::string r = n == 8 ? "rax" : n == 4 ? "eax" : n == 2 ? "ax" : "al";
+        const std::string word = std::string(ptrWord(n));
+        const int s = from + at, d = to + at;
+        line("mov " + r + ", " + word + " [" + fromBase + (s < 0 ? "-" : "+") + intToString(s < 0 ? -s : s) + "]");
+        line("mov " + word + " [" + toBase + (d < 0 ? "-" : "+") + intToString(d < 0 ? -d : d) + "], " + r);
+        at += n;
+    }
+}
+
+// a local's place for the -g markers: [rbp-N], [rbp+N] (a variadic function's parameter) or [rbx+N] (row G318)
+std::string X86Function::frameRefText(size_t l) const
+{
+    if (inArea(static_cast<int>(l))) return "[rbx+" + intToString(m_areaOffset[l]) + "]";
+    return std::string("[rbp") + (m_localOffset[l] > 0 ? "-" : "+") + intToString(m_localOffset[l] > 0 ? m_localOffset[l] : -m_localOffset[l]) + "]";
 }
 
 void X86Function::layoutBlocks()
@@ -1087,6 +1180,7 @@ void X86Function::allocate()
     bool intFree[kIntRegCount + kVolatileRegCount], fltFree[kFloatRegCount + 2];
     for (int i = 0; i < kIntRegCount + kVolatileRegCount; ++i) intFree[i] = true;
     for (int i = 0; i < kFloatRegCount + 2; ++i) fltFree[i] = true;
+    if (m_alignArea) intFree[0] = false;   // rbx: the base of the locals aligned beyond 16 (findAlignedLocals)
     // a volatile register may hold a value that no call, throw or try operation interrupts; setjmp/longjmp
     // restore only the callee-saved registers, so a function with try regions keeps to those (unless its regions
     // are tables: see run())
@@ -1184,6 +1278,7 @@ void X86Function::layoutFrame()
 {
     // the callee-saved integer registers are pushed right after rbp, as cl, clang and gcc save them (1 or 2
     // bytes each instead of a 4 to 8 byte store): they occupy [rbp-8] .. [rbp-8n], the frame continues below
+    if (m_alignArea) m_usedIntRegs.insert(0);   // rbx is saved: the prologue sets it (setAreaBase)
     int off = 8 * static_cast<int>(m_usedIntRegs.size());
     m_localOffset.assign(m_f.locals.size(), 0);
     // the locals and the spilled values in order of use per byte, the most used nearest rbp: a slot within 128 bytes
@@ -1192,6 +1287,7 @@ void X86Function::layoutFrame()
     std::vector<FrameSlot> slots;
     for (size_t l = 0; l < m_f.locals.size(); ++l) {
         if (m_f.variadic && static_cast<int>(l) < m_f.paramCount) continue;
+        if (inArea(static_cast<int>(l))) continue;   // in the area below
         FrameSlot fs;
         fs.local = static_cast<int>(l); fs.temp = -1;
         fs.size = m_f.locals[l].size > 0 ? m_f.locals[l].size : 8;
@@ -1207,6 +1303,36 @@ void X86Function::layoutFrame()
         const FrameSlot& fs = slots[k];
         off = (off + fs.size + fs.align - 1) / fs.align * fs.align;
         if (fs.local >= 0) m_localOffset[static_cast<size_t>(fs.local)] = off; else m_intervals[fs.temp].slot = off;
+    }
+    if (m_alignArea) {
+        // the area (rows G318, G319): its locals from rbx up, the most aligned first; below them the slack that
+        // rounding rbx down to the alignment takes (rbp is 16-aligned, so at most alignment - 16 bytes). rbx =
+        // (rbp - bottom + alignment - 1) rounded down lies in [rbp - bottom, rbp - bottom + alignment - 16], and the
+        // area's size, rounded to 16, ends at or below rbp - top
+        std::vector<std::pair<int, int> > byAlign;   // (-alignment, local)
+        for (size_t l = 0; l < m_f.locals.size(); ++l) if (inArea(static_cast<int>(l))) byAlign.push_back(std::make_pair(-m_f.locals[l].align, static_cast<int>(l)));
+        std::sort(byAlign.begin(), byAlign.end());
+        int k = 0;
+        for (size_t i = 0; i < byAlign.size(); ++i) {
+            const IrLocal& lc = m_f.locals[static_cast<size_t>(byAlign[i].second)];
+            k = (k + lc.align - 1) / lc.align * lc.align;
+            m_areaOffset[static_cast<size_t>(byAlign[i].second)] = k;
+            k += lc.size > 0 ? lc.size : 8;
+        }
+        const int top = (off + 15) / 16 * 16;
+        const int bottom = top + (k + 15) / 16 * 16 + m_alignArea - 16;
+        m_areaBase = bottom - (m_alignArea - 1);
+        off = bottom;
+        // cl's model: an object of such a type caught by value is built by the runtime in a slot at a fixed offset
+        // from the function's frame (its HandlerType's); the handler copies it into its place in the area
+        if (m_cl)
+            for (size_t b = 0; b < m_f.blocks.size(); ++b)
+                for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) {
+                    const IrInst& in = m_f.blocks[b].insts[i];
+                    if (in.op != IrInst::CatchParam || in.args.size() < 3 || in.args[2].kind != IrOperand::Local || !inArea(in.args[2].id) || m_catchSlot.count(in.args[2].id)) continue;
+                    off = (off + m_f.locals[static_cast<size_t>(in.args[2].id)].size + 15) / 16 * 16;
+                    m_catchSlot[in.args[2].id] = off;
+                }
     }
     for (size_t l = 0; l < m_f.locals.size(); ++l) {
         // a variadic function keeps its parameters where MSVC's va_start expects them: in the 8-byte home slots of
@@ -2143,7 +2269,7 @@ void X86Function::debugVariables()
         if (one != m_f.debugTemps.end()) {
             if (!debugRanged(one->second.temp, v.type, v.byAddress, v.block, v.debugType, kind, v.debugName)) m_out << ";@gone " << v.block << " T" << v.debugType << " " << kind << " " << v.debugName << "\n";
         }
-        else if (debugInFrame(l)) m_out << ";@local " << v.block << " T" << v.debugType << " [rbp" << (m_localOffset[l] > 0 ? "-" : "+") << (m_localOffset[l] > 0 ? m_localOffset[l] : -m_localOffset[l]) << "] " << kind << (v.byAddress ? "r" : "") << " " << v.debugName << "\n";
+        else if (debugInFrame(l)) m_out << ";@local " << v.block << " T" << v.debugType << " " << frameRefText(l) << " " << kind << (v.byAddress ? "r" : "") << " " << v.debugName << "\n";
         else m_out << ";@gone " << v.block << " T" << v.debugType << " " << kind << " " << v.debugName << "\n";
     }
     for (size_t a = 0; a < m_f.debugAliases.size(); ++a) {
@@ -2154,7 +2280,7 @@ void X86Function::debugVariables()
         if (one != m_f.debugTemps.end()) {
             if (!debugRanged(one->second.temp, m_f.locals[l].type, true, r.block, r.type, 'l', r.name)) m_out << ";@gone " << r.block << " T" << r.type << " l " << r.name << "\n";
         }
-        else if (debugInFrame(l)) m_out << ";@local " << r.block << " T" << r.type << " [rbp" << (m_localOffset[l] > 0 ? "-" : "+") << (m_localOffset[l] > 0 ? m_localOffset[l] : -m_localOffset[l]) << "] lr " << r.name << "\n";
+        else if (debugInFrame(l)) m_out << ";@local " << r.block << " T" << r.type << " " << frameRefText(l) << " lr " << r.name << "\n";
         else m_out << ";@gone " << r.block << " T" << r.type << " l " << r.name << "\n";
     }
     // the last instruction of each block that reads each listed temporary
@@ -2301,6 +2427,7 @@ void X86Function::emitBody()
         directive(".savexmm128 xmm" + intToString(kFloatRegBase + r->first) + ", " + intToString(m_frameSize - r->second));
     }
     directive(".endprolog");
+    if (m_alignArea) setAreaBase();
     if (!m_clf.error().empty()) line("eh_cl_error " + m_clf.error());   // not an instruction: the object writer reports it with the function
     if (m_cl) line("mov qword ptr [rbp-" + intToString(m_unwindHelp) + "], -2      ; the runtime's state slot");
     // incoming parameters by position
@@ -2404,6 +2531,7 @@ std::string X86Function::run()
 {
     m_label = m_m.definitionLabel(m_f);
     m_ranges.begin(m_label);
+    findAlignedLocals();
     if (m_m.clExceptions() && m_f.hasTry) {
         // cl's model: the regions must nest the same way on every path (there is no other model to fall back to); the
         // blocks divide into the function's and the funclets', the stacks of regions become states. A function that

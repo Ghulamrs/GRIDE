@@ -101,20 +101,24 @@ foreach ($c in $Choices) {
     Check ($LASTEXITCODE -eq 0 -and $wrong.Count -eq 0 -and "$($compat[-1])" -like 'compatible:*') "gride-plan -compat: the installed tools and libraries go together$(if ($wrong) { ' - ' + ($wrong -join '; ') })"
   }
   $cp = "$ex\projects\cppparse"
-  # cppparse is a thin example (2026-12-23): its .pro, the one input the .pro names, and the program's sources - the
-  # ten folders the .pro builds, a source of each named here - with its Visual Studio solution and project, the one
-  # example of a .sln the outlooks open - and nothing beside them: no documentation, none of the program's own library (include\, platform\, libcpp\, runtime\), no test
-  # scripts (sandbox\, gone since Setup 1.10.41), no other folder - and nothing a build left
-  $whole = @("cppparse.pro", "cppparse.sln", "cppparse\cppparse.vcxproj", "cppparse\cppparse.vcxproj.filters", "sample.cpp", "cppparse\driver\main.cpp", "cppparse\common\PathUtil.cpp", "cppparse\frontend\Sema.cpp", "cppparse\middle\IrGen.cpp",
+  # cppparse 6.1.69 in Asghar's layout (2026-12-30): its .pro, the inputs the .pro names (sample.cpp, selfhost.txt,
+  # selfhost.ps1), the program's sources - the ten folders the .pro builds, a source of each named here - with its
+  # Visual Studio solution and project, the one example of a .sln the outlooks open; what it needs to compile itself -
+  # its own C++ library (include\, platform\, libcpp\, runtime\); and linux-notes.md - and nothing beside them: no test
+  # scripts beyond selfhost.ps1 (sandbox\, gone since Setup 1.10.41), no other folder - and nothing a build left (out\)
+  $whole = @("cppparse.pro", "cppparse.sln", "cppparse\cppparse.vcxproj", "cppparse\cppparse.vcxproj.filters", "sample.cpp", "selfhost.txt", "selfhost.ps1", "linux-notes.md",
+             "cppparse\driver\main.cpp", "cppparse\common\PathUtil.cpp", "cppparse\frontend\Sema.cpp", "cppparse\middle\IrGen.cpp",
              "cppparse\backend\X86.cpp", "cppparse\eh\EhTable.cpp", "cppparse\cv\CvModule.cpp", "cppparse\target\TargetTls.cpp", "cppparse\analyzer\CodeBase.cpp",
-             "cppparse\analyzer\CodeBase.hpp", "cppparse\analyzer\report\Report.cpp")
+             "cppparse\analyzer\CodeBase.hpp", "cppparse\analyzer\report\Report.cpp",
+             "include\vector", "include\exception", "include\stdio.h", "platform\windows.h", "platform\sys\stat.h", "libcpp\iostream.cpp", "runtime\cppparse_rt.cpp")
   $gone = @($whole | Where-Object { -not (Test-Path "$cp\$_") })
-  Check ($gone.Count -eq 0) "examples\projects\cppparse: its .pro, its solution, sample.cpp and the sources of its ten groups$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
+  Check ($gone.Count -eq 0) "examples\projects\cppparse: its .pro, its solution, its inputs, the sources of its ten groups and its own library$(if ($gone) { ' - missing: ' + ($gone -join ', ') })"
   $cpDirs = @("cppparse", "cppparse\analyzer", "cppparse\analyzer\report", "cppparse\backend", "cppparse\common", "cppparse\cv", "cppparse\driver", "cppparse\eh",
-              "cppparse\frontend", "cppparse\middle", "cppparse\target")
+              "cppparse\frontend", "cppparse\middle", "cppparse\target", "include", "platform", "platform\sys", "libcpp", "runtime")
   $more = @(Get-ChildItem -LiteralPath $cp -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($cp.Length + 1) } |
-            Where-Object { $_ -notin $cpDirs -and $_ -notin "cppparse.pro", "cppparse.sln", "cppparse\cppparse.vcxproj", "cppparse\cppparse.vcxproj.filters", "sample.cpp" -and $_ -notmatch '^cppparse\\([a-z]+\\)+\w+\.(cpp|hpp)$' })
-  Check ($more.Count -eq 0) "examples\projects\cppparse: nothing but the program and its solution - no README, no include, platform, libcpp or runtime, no sandbox$(if ($more) { ' - there: ' + (($more | Select-Object -First 5) -join ', ') })"
+            Where-Object { $_ -notin $cpDirs -and $_ -notin "cppparse.pro", "cppparse.sln", "cppparse\cppparse.vcxproj", "cppparse\cppparse.vcxproj.filters", "sample.cpp", "selfhost.txt", "selfhost.ps1", "linux-notes.md" -and
+                           $_ -notmatch '^cppparse\\([a-z]+\\)+\w+\.(cpp|hpp)$' -and $_ -notmatch '^include\\[\w.]+$' -and $_ -notmatch '^platform\\(sys\\)?\w+\.h$' -and $_ -notmatch '^(libcpp|runtime)\\\w+\.cpp$' })
+  Check ($more.Count -eq 0) "examples\projects\cppparse: nothing but the program, its library, its inputs and its solution - no other folder, no sandbox, no build's out$(if ($more) { ' - there: ' + (($more | Select-Object -First 5) -join ', ') })"
   # 30 .pro projects - the first set, cppparse, the two C6747 timers and c6747-int3mb (in the tree since 2026-12-22; 22
   # before it, since Setup 1.10.41), the showcase's 3, the classic
   # Shalimar 6, the workspace ws-signal's 7 (Setup 1.10.47: six and the prebuilt scale's) - and the 5 CCS projects

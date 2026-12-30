@@ -2579,6 +2579,22 @@ void testLog() {
         check(got.size() == 3 && got[0] == "1> demo.exe     ld - 2 errors" && got[1] == "1> demo.exe: error: unresolved external symbol: broken" &&
               got[2] == "1> demo.exe: error: unresolved external symbol: gone",
               "log: a linker's list under a line ending in ':' is one error a name, its note left to the kept log: " + join(got, " / "));
+        // the gate of Setup 1.10.50: a preprocessor's message is a caret line under the source line; the screen had the
+        // source line alone ("main.c: error: C:\p\main.c:2: #include "cfg.h"", the reason lost) or "^ warning: ..." with
+        // no file - now each is one line in the compilers' form, the column where the caret stands
+        BuildLog caret(w, r, p, "Test 1.0", "t");
+        caret.begin();
+        got = caret.finished(0, 1, "\xC2\xA9" "2026 G. R. Akhtar - ISO C 90\nC:\\p\\main.c:1: #pragma DATA_SECTION(buf, \".far\")\n"
+                                   "               ^ warning: '#pragma DATA_SECTION' is TI's\nC:\\p\\main.c:2: #include \"cfg.h\"\n"
+                                   "                        ^ cannot find \"cfg.h\" - looked in C:\\p/cfg.h\n", 0.1);
+        check(got.size() == 3 && got[0] == "main.c       cc - 1 error, 1 warning" && got[1] == "main.c:1:1: warning: '#pragma DATA_SECTION' is TI's" &&
+              got[2] == "main.c:2:10: error: cannot find \"cfg.h\" - looked in C:\\p/cfg.h",
+              "log: a preprocessor's caret line under its source line is one message, file:line:col: error: what it says: " + join(got, " / "));
+        BuildLog hash(w, r, p, "Test 1.0", "t");
+        hash.begin();
+        got = hash.finished(0, 1, "C:\\p\\main.c:9: #error stop: here\n               ^ #error stop: here\n", 0.1);
+        check(got.size() == 2 && got[0] == "main.c       cc - 1 error" && got[1] == "main.c:9:1: error: #error stop: here",
+              "log: #error, the same: " + join(got, " / "));
     }
     BuildLog third(w, r, p, "Test 1.0", "t");
     third.begin();

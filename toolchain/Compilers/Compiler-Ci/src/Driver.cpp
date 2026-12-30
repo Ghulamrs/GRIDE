@@ -300,7 +300,10 @@ void Driver::standardIncludeDirectory(const std::string &argv0) {
 // an assignment after a jump kept out of the block that jumped, a fully unrolled loop hands on its last turn's values,
 // no phi removed while it is being filled, and on tms6747 an argument nobody reads is not copied over a live one
 // (cases ir49e-ir49h). The speed programs' code is unchanged.
-const char *cc1Version() { return "1.38"; }
+// 1.39 (2026-12-30, Asghar's copy): its own copy of the pipeliner's wantedAfter (optimizer/c6x/C6xPipe.cpp) wraps at
+// the loop body's end as cpp11 2.17's does (case ir49i: values passed round a loop), and the trigraph warning's text
+// is written ?\?/ and ?\?( so that no compiler of c90 reads a trigraph in it. The code it writes is 1.38's.
+const char *cc1Version() { return "1.39"; }
 
 // The line printed before each compile and by --version. `-nologo` omits it.
 const char *Driver::bannerLine() { return "©2026 G. R. Akhtar - ISO C 90"; }

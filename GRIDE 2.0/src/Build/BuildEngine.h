@@ -340,6 +340,7 @@ namespace Gride
             ownPdb = false; crtLibs = nullptr; crtChosen = String::Empty;
             planning = nullptr;
             stepDone = gcnew System::Threading::AutoResetEvent(false);
+            kept = nullptr; envSaid = gcnew List<String^>(); item = nullptr; shownErrors = 0; shownWarnings = 0;
         }
 
         // The program the block built last, by project, configuration and target. A .pro that also holds Black's
@@ -417,9 +418,11 @@ namespace Gride
             if (action == BuildAction::Clean) verb = "Clean";
             else if (action == BuildAction::Rebuild) verb = "Rebuild";
             else if (action == BuildAction::CompileFile) verb = "Compile";
+            kept = gcnew StringBuilder();
             Out(String::Format("------ {0} started: Project: {1}, Configuration: {2}, Target: {3} ------",
                                verb, project->Name, config->Name, project->Target));
             bool ok = true;
+            bool own = false;           // Grey's own planner built it: its kept log is written
             try
             {
                 // Since 2026-11-13 the block, compile.dll, plans the build of a GRIDE project (the design's step 4);
@@ -437,15 +440,18 @@ namespace Gride
                 else
                 {
                 RememberProgram(project, nullptr);       // Grey's own planner builds where Grey's own configuration says
+                own = action != BuildAction::Clean;
                 if (whyNot->Length > 0) Out(String::Concat("[", whyNot, " - this build is planned by Grey's own planner, not by compile.dll]"));
+                if (own) KeptHead(verb, whyNot);
                 if (action != BuildAction::Clean) ok = NamesKnown();
                 if (ok && (action == BuildAction::Clean || action == BuildAction::Rebuild)) ok = Clean();
-                if (ok && action == BuildAction::CompileFile) ok = DoCompileFile();
+                if (ok && action == BuildAction::CompileFile) ok = OwnEnd(DoCompileFile(), sw, false);
                 else if (ok && action != BuildAction::Clean)
                 {
-                    ok = DoBuild(action == BuildAction::Rebuild);
+                    ok = OwnEnd(DoBuild(action == BuildAction::Rebuild), sw, true);
                     if (!ok && !token.IsCancellationRequested) ok = NativeFallback(action == BuildAction::Rebuild);
                 }
+                else if (!ok && own && !token.IsCancellationRequested) OwnEnd(false, sw, false);
                 }
             }
             catch (Exception^ ex)
@@ -466,6 +472,8 @@ namespace Gride
                                errors, warnings, sw->Elapsed.TotalSeconds));
             Out(String::Format("========== {0}: {1} succeeded, {2} failed ==========",
                                verb, res->Success ? 1 : 0, res->Success ? 0 : 1));
+            if (own) SaveKept();
+            kept = nullptr;
             return res;
         }
 
@@ -620,6 +628,24 @@ namespace Gride
         bool ownPdb;                // every compiled file wrote its own CodeView: GRIDE's link /DEBUG writes the PDB
         String^ crtLibs;            // the link's $(CrtLibs) once the Windows C runtime is chosen (ChooseCrt); nullptr before
         String^ crtChosen;          // "grt" / "msvc" once chosen, "" where the target has no choice (the Shalimar runtime follows it)
+        // Grey's own planner's screen in compile.dll's form (Setup 1.10.50): one line a file, the kept log under it
+        StringBuilder^ kept;        // the kept log's text (<obj>\<project>.build.log), nullptr where none is kept
+        List<String^>^ envSaid;     // the variables the kept log has given a command, each once
+        ref class OwnItem
+        {
+        public:
+            OwnItem(String^ what, int lane) { What = what; Lane = lane; Tools = gcnew List<String^>(); Said = gcnew List<String^>(); Details = gcnew List<String^>(); Errors = 0; Warnings = 0; }
+            String^ What;               // the file: the source's name, or what a link or an archive writes
+            int Lane;                   // the worker that ran it: its lines begin "1> "
+            List<String^>^ Tools;       // the tools that ran, "c90", "masm"
+            List<String^>^ Said;        // each error and warning they wrote, for under the line
+            List<String^>^ Details;     // the kept log's, under the line: commands, all they wrote, exit codes
+            int Errors;
+            int Warnings;
+        };
+        OwnItem^ item;            // the file whose line is being made: its tools, counts, messages and details
+        int shownErrors;            // what the screen's lines counted: the last line's count
+        int shownWarnings;
 
         // Microsoft's runtime libraries, each refused to a link with GRIDE's runtime (docs\Runtime_Design.md 13.4)
         // =====================================================================================================
@@ -905,7 +931,7 @@ namespace Gride
         // block does not plan the project
         String^ LogFile()
         {
-            if (WhyNotBlock() != nullptr) return nullptr;
+            if (WhyNotBlock() != nullptr) return KeptFile();       // Grey's own planner keeps its own (Setup 1.10.50)
             GrideBlock::BlockPlan^ plan = PlanByBlock(BuildAction::Build, false);
             if (plan == nullptr) return nullptr;
             try { return plan->LogFile; }
@@ -924,9 +950,293 @@ namespace Gride
         {
             if (planning != nullptr) { planning->Items->Add(s); return; }
             if (output != nullptr) output->Invoke(s);
+            Seen(s);
+            Keep(s);
+        }
+
+        // a line the build's output holds, which the native question looks through
+        void Seen(String^ s)
+        {
             System::Threading::Monitor::Enter(lines);
             try { lines->Add(s); }
             finally { System::Threading::Monitor::Exit(lines); }
+        }
+
+        // ---- the screen in compile.dll's form (compile 1.24, Setup 1.10.50) ------------------------------------
+        // Grey's own planner - a CCS project, a Visual Studio project, a build with a changed tool, GRIDE_OLD_PLANNER -
+        // prints what the block prints (common\compile\src\log.cpp, its rules, not its code): one line a file, the
+        // worker that ran it first, its tools joined by an arrow and what came of it,
+        //     1> account.c    c90 -> masm - 0 errors       (the arrow U+2192, a space each side)
+        // a link or an archive by the file it writes ("1> c-bank.exe   link - 0 errors"), each error and warning the
+        // tools wrote under it after the same worker, "not run" for a link a failed compile kept from running, and the
+        // last line "Success!" or "Failed!". Everything else - each command, all a tool wrote, its exit code, the
+        // variables it was given - goes to the kept log, <obj>\<project>.build.log, under the file's line. Grey shows
+        // no command lines on the screen (the block is asked for none either). A dry run is written as it was.
+
+        // a line of the kept log alone: under the file whose line is being made, else in its place
+        void Keep(String^ s)
+        {
+            if (item != nullptr) { item->Details->Add(String::Concat("      ", s)); return; }
+            if (kept != nullptr) kept->Append(s)->Append("\r\n");
+        }
+
+        // a line of the build that is not for the screen: the command, what a tool wrote, "$ linking with link"; a dry
+        // run says it, as it said it before
+        void Detail(String^ s)
+        {
+            if (dry) { Out(s); return; }
+            if (planning != nullptr) { planning->Items->Add(gcnew DetailLine(s)); return; }
+            Seen(s);
+            Keep(s);
+        }
+
+        // a line for the screen that the kept log has in another form (the messages under a file's line)
+        void Screen(String^ s)
+        {
+            if (output != nullptr) output->Invoke(s);
+            Seen(s);
+        }
+
+        ref class DetailLine
+        {
+        public:
+            DetailLine(String^ text) { Text = text; }
+            String^ Text;
+        };
+
+        static String^ Padded(String^ s, int width) { return s->Length + 2 > width ? String::Concat(s, "  ") : s->PadRight(width); }
+
+        // "1> ", "12> ": the worker that ran a step; nothing where none did
+        static String^ LaneMark(int lane) { return lane <= 0 ? String::Empty : String::Concat(lane.ToString(), "> "); }
+
+        static String^ Brief(String^ what, List<String^>^ tools) { return String::Concat(Padded(what, 13), String::Join(L" \x2192 ", tools->ToArray())); }
+
+        static String^ Counted(int errors, int warnings)
+        {
+            String^ r = String::Concat(errors.ToString(), errors == 1 ? Str(" error") : Str(" errors"));
+            if (warnings > 0) r = String::Concat(r, ", ", warnings.ToString(), warnings == 1 ? Str(" warning") : Str(" warnings"));
+            return r;
+        }
+
+        static bool WordAt(String^ l, int at, String^ w) { return at >= 0 && at + w->Length <= l->Length && String::CompareOrdinal(l, at, w, 0, w->Length) == 0; }
+
+        // whether a tool's line is an error (or a warning) for the screen - log.cpp's counts: the word before a colon or
+        // after one; a line set in from the margin only where the word begins it (TI's " error #10234-D: ...", the
+        // preprocessor's "   ^ warning: ...")
+        static int Says(String^ line, String^ word)
+        {
+            String^ l = line->ToLowerInvariant();
+            if (l->Length > 0 && (l[0] == L' ' || l[0] == L'\t'))
+            {
+                int at = 0;
+                while (at < l->Length && (l[at] == L' ' || l[at] == L'\t' || l[at] == L'>')) at++;
+                if (at < l->Length && l[at] == L'^') { at++; while (at < l->Length && (l[at] == L' ' || l[at] == L'\t')) at++; }
+                if (at >= l->Length) return 0;
+                if (!WordAt(l, at, word) && !(WordAt(l, at, "fatal ") && WordAt(l, at + 6, word))) return 0;
+            }
+            for (int at = l->IndexOf(word, StringComparison::Ordinal); at >= 0; at = l->IndexOf(word, at + 1, StringComparison::Ordinal))
+            {
+                bool before = at == 0 || l[at - 1] == L' ' || l[at - 1] == L':' || l[at - 1] == L'\t';
+                int end = at + word->Length;
+                bool after = end < l->Length && (l[end] == L':' || l[end] == L' ');
+                if (before && after && (l->IndexOf(L':', end) >= 0 || (at > 0 && l->LastIndexOf(L':', at) >= 0))) return 1;
+            }
+            return 0;
+        }
+
+        // what a tool that failed said, where no line of it reads as an error (log.cpp's toldOf): one message a line,
+        // without the tool's name before it, and a line ending in ':' with each line set in under it
+        static List<String^>^ ToldOf(array<String^>^ lines, String^ tool)
+        {
+            List<String^>^ r = gcnew List<String^>();
+            for (int k = 0; k < lines->Length; ++k)
+            {
+                String^ l = lines[k]->TrimEnd(L'\r');
+                if (l->Length == 0 || l[0] == L' ' || l[0] == L'\t') continue;
+                String^ t = l->Trim();
+                if (t->StartsWith(L"\x00A9")) continue;                                        // the (c) line
+                String^ named = String::Concat(tool, ": ");
+                if (t->Length > named->Length && t->StartsWith(named, StringComparison::OrdinalIgnoreCase)) t = t->Substring(named->Length);
+                if (t->StartsWith("note: ") || t->Length == 0) continue;
+                if (t[t->Length - 1] != L':') { r->Add(t); continue; }
+                bool any = false;
+                for (int n = k + 1; n < lines->Length; ++n)
+                {
+                    String^ u = lines[n]->TrimEnd(L'\r');
+                    if (u->Length == 0 || (u[0] != L' ' && u[0] != L'\t')) break;
+                    r->Add(String::Concat(t, " ", u->Trim()));
+                    any = true;
+                }
+                if (!any) r->Add(t->Substring(0, t->Length - 1));
+            }
+            return r;
+        }
+
+        // a program that crashed ends with a Windows status, not a code of its own: what stopped it, else nullptr
+        static String^ CrashOf(int code)
+        {
+            unsigned int status = static_cast<unsigned int>(code);
+            if (status == 0xC00000FDu) return "a stack overflow";
+            if (status == 0xC0000005u) return "an access violation";
+            if (status == 0xC0000409u) return "a stack buffer overrun";
+            if (status == 0xC000001Du) return "an illegal instruction";
+            if (status == 0xC0000094u) return "an integer division by zero";
+            if (status == 0xC000013Au) return "Ctrl+C";
+            if ((status & 0xF0000000u) == 0xC0000000u) return "a Windows exception";
+            return nullptr;
+        }
+
+        // a path in a line from the project's folder, where it begins (log.cpp's shownPath)
+        String^ ScreenPath(String^ s)
+        {
+            if (String::IsNullOrEmpty(s) || String::IsNullOrEmpty(projectDir)) return s;
+            String^ dir = projectDir->TrimEnd(gcnew array<wchar_t>{ L'\\', L'/' });
+            for each (String^ d in gcnew array<String^>{ dir + "\\", dir->Replace(L'\\', L'/') + "/" })
+            {
+                int at = s->IndexOf(d, StringComparison::OrdinalIgnoreCase);
+                if (at >= 0) return String::Concat(s->Substring(0, at), s->Substring(at + d->Length));
+            }
+            return s;
+        }
+
+        // the file's line begins: what comes from here until Release is under it in the kept log
+        void Open(String^ what, int lane)
+        {
+            if (!dry && item == nullptr) item = gcnew OwnItem(what, lane);
+        }
+
+        // the file's line, the messages under it, and the kept log's lines under it there
+        void Release()
+        {
+            OwnItem^ it = item;
+            if (it == nullptr) return;
+            item = nullptr;
+            String^ mark = LaneMark(it->Lane);
+            String^ line = String::Concat(mark, Brief(it->What, it->Tools), " - ", Counted(it->Errors, it->Warnings));
+            Screen(line);
+            if (kept != nullptr)
+            {
+                kept->Append(line)->Append("\r\n");
+                for each (String^ d in it->Details) kept->Append(d)->Append("\r\n");
+            }
+            for each (String^ s in it->Said) Screen(String::Concat(mark, s));
+            shownErrors += it->Errors;
+            shownWarnings += it->Warnings;
+        }
+
+        // a file that needs nothing done: "main.c       c90 -> masm - up to date"
+        void UpToDateLine(String^ what, List<String^>^ tools) { Out(String::Concat(Brief(what, tools), " - up to date")); }
+
+        // what a tool wrote, once it has ended: each line to the kept log and to the diagnostics reader (the Error List,
+        // the counts, the first error), each error and warning under the file's line; a tool that failed and said no
+        // error is said in its own words, or as failed or crashed
+        void ReadLines(ToolDefinition^ ran, int code, array<String^>^ got)
+        {
+            if (item == nullptr) Open(ToolName(ran), 1);
+            String^ tool = ToolName(ran);
+            item->Tools->Add(tool);
+            int before = item->Errors;
+            for each (String^ raw in got)
+            {
+                String^ line = raw == nullptr ? String::Empty : raw->TrimEnd(L'\r');
+                Detail(Shown(line));
+                BuildMessage^ m = parser->ParseIn(line, currentRegex, currentDir, previousLine, currentSource, currentToolName);
+                if (!parser->IsBanner(line)) previousLine = line;     // a banner, from the other stream, is not the line before a message
+                if (m != nullptr)
+                {
+                    m->Tool = currentTool;
+                    Count(m);
+                    if (message != nullptr) message->Invoke(m);
+                }
+                int e = Says(line, "error"), w = Says(line, "warning");
+                item->Errors += e;
+                item->Warnings += w;
+                if (e != 0 || w != 0) item->Said->Add(ScreenPath(line)->Trim());
+            }
+            if (code == 0 || code == ToolRunner::ExitCancelled) return;
+            String^ crash = CrashOf(code);
+            Detail(crash == nullptr ? String::Format("exit code {0}", code)
+                                    : String::Format("exit code {0} (0x{1:X8}: {2} stopped the program - it crashed)", code, static_cast<unsigned int>(code), crash));
+            if (item->Errors != before) return;
+            List<String^>^ told = crash != nullptr ? gcnew List<String^>() : ToldOf(got, tool);
+            for each (String^ t in told) item->Said->Add(String::Concat(item->What, ": error: ", t));
+            item->Errors += told->Count == 0 ? 1 : told->Count;
+            if (told->Count == 0)
+                item->Said->Add(String::Concat(item->What, ": error: ", tool, crash != nullptr ? String::Concat(" crashed - ", crash, " stopped it") : Str(" failed")));
+        }
+
+        // a step's error of GRIDE's own after its tool ran - "c90 did not produce '...'" - under the file's line
+        void ItemError(String^ text, String^ file)
+        {
+            BuildMessage^ m = gcnew BuildMessage();
+            m->Severity = "error"; m->Text = text; m->FilePath = file == nullptr ? String::Empty : file;
+            m->Line = 0; m->Code = String::Empty; m->Tool = "GRIDE";
+            if (item == nullptr) { Tell(m); return; }
+            Listed(m);
+            item->Said->Add(String::Concat(item->What, ": error: ", text));
+            item->Errors++;
+        }
+
+        // a message for the Error List and the counts whose words the screen gives in its own form
+        void Listed(BuildMessage^ m)
+        {
+            Count(m);
+            if (message != nullptr) message->Invoke(m);
+        }
+
+        // the program as the last line names it: from the project's folder where it is under it
+        String^ ShownProgram(String^ file)
+        {
+            String^ dir = projectDir == nullptr ? String::Empty : projectDir->TrimEnd(gcnew array<wchar_t>{ L'\\', L'/' });
+            if (dir->Length > 0 && file->StartsWith(dir + "\\", StringComparison::OrdinalIgnoreCase)) return file->Substring(dir->Length + 1);
+            return file;
+        }
+
+        // the last line of Grey's own planner's build: "Success!      out\Debug\Win\c-bank.exe   0 errors, 0 warnings   0.1 s",
+        // "Failed!       1 error, 0 warnings   0.0 s"; none for a cancelled build. ok as given.
+        bool OwnEnd(bool ok, System::Diagnostics::Stopwatch^ took, bool program)
+        {
+            if (dry || token.IsCancellationRequested) return ok;
+            Release();
+            String^ count = String::Format("{0} error{1}, {2} warning{3}   {4:0.0} s", shownErrors, shownErrors == 1 ? String::Empty : Str("s"),
+                                           shownWarnings, shownWarnings == 1 ? String::Empty : Str("s"), took->Elapsed.TotalSeconds);
+            bool built = program && !target->CrossOnly && !(target->Emulated && project->EmulateOnly && !library);
+            if (ok && errors == 0) Out(String::Concat(Padded("Success!", 14), built ? String::Concat(ShownProgram(exePath), "   ") : String::Empty, count));
+            else Out(String::Concat(Padded("Failed!", 14), count));
+            return ok;
+        }
+
+        // where Grey's own planner keeps the log of a build: <obj>\<project>.build.log
+        String^ KeptFile()
+        {
+            try { return Path::Combine(objDir, String::Concat(project->Name, ".build.log")); }
+            catch (Exception^) { return nullptr; }
+        }
+
+        // the kept log's head: what was built, by which planner, where every command runs
+        void KeptHead(String^ verb, String^ whyNot)
+        {
+            if (kept == nullptr) return;
+            String^ kind = project->IsCcs ? Str("a CCS project") : project->IsVs ? Str("a Visual Studio project") : whyNot;
+            kept->Append(String::Format("GRIDE {0}   {1}   {2}   {3}   {4:dd-MM-yyyy HH:mm:ss}   Grey {5}\r\n", verb->ToLowerInvariant(), project->Name, config->Name, target->Arch, DateTime::Now, AppInfo::Version));
+            kept->Append(String::Concat(Padded("planner", 14), "Grey's own", String::IsNullOrEmpty(kind) ? String::Empty : String::Concat(": ", kind), "\r\n"));
+            kept->Append(String::Concat(Padded("project", 14), String::IsNullOrEmpty(project->FilePath) ? projectDir : project->FilePath, "\r\n"));
+            kept->Append(String::Concat(Padded("folder", 14), projectDir, "   (every command runs here)\r\n"));
+        }
+
+        // the kept log written, the one before kept as <project>.build.previous.log
+        void SaveKept()
+        {
+            String^ file = KeptFile();
+            if (kept == nullptr || file == nullptr) return;
+            try
+            {
+                Directory::CreateDirectory(Path::GetDirectoryName(file));
+                String^ previous = String::Concat(file->Substring(0, file->Length - 4), ".previous.log");
+                if (File::Exists(file)) File::Copy(file, previous, true);
+                File::WriteAllText(file, kept->ToString(), gcnew UTF8Encoding(false));
+            }
+            catch (Exception^) { }
         }
 
         bool OutputHas(String^ part)
@@ -951,6 +1261,8 @@ namespace Gride
             if (dry) { Out(String::Format("{0,-13} {1}", m->Severity, m->Text)); return; }
             Count(m);
             Out(String::Format("{0}: {1}", m->Severity, m->Text));
+            if (String::Equals(m->Severity, "error")) shownErrors++;            // the last line counts what the screen said
+            else if (String::Equals(m->Severity, "warning")) shownWarnings++;
             if (message != nullptr) message->Invoke(m);
         }
 
@@ -988,23 +1300,6 @@ namespace Gride
             return line;
         }
 
-        // the two streams of a tool come on two threads: one line at a time through here
-        void OnToolLine(String^ line)
-        {
-            Out(Shown(line));
-            BuildMessage^ m;
-            System::Threading::Monitor::Enter(parser);
-            try
-            {
-                m = parser->ParseIn(line, currentRegex, currentDir, previousLine, currentSource, currentToolName);
-                if (!parser->IsBanner(line)) previousLine = line;     // a banner, from the other stream, is not the line before a message
-            }
-            finally { System::Threading::Monitor::Exit(parser); }
-            if (m == nullptr) return;
-            m->Tool = currentTool;
-            Count(m);
-            if (message != nullptr) message->Invoke(m);
-        }
 
         // ---------------------------------------------------------------- clean
         bool Clean()
@@ -1093,6 +1388,31 @@ namespace Gride
                 }
             }
             return RequireTool(target->AssemblerId);
+        }
+
+        // the assembler AssemblerFor would give, asked of the settings with nothing said or counted (an up-to-date line)
+        ToolDefinition^ QuietAssembler(bool codeView)
+        {
+            if (native && Usable(target->NativeAssemblerId) != nullptr) return settings->GetTool(target->NativeAssemblerId);
+            ToolDefinition^ d = codeView && target->DebugAssemblerId != nullptr ? Usable(target->DebugAssemblerId) : nullptr;
+            return d != nullptr ? d : settings->GetTool(target->AssemblerId);
+        }
+
+        // the tool that would link (or archive) the build, asked with nothing said: a "not run" line's
+        ToolDefinition^ QuietLinker(bool clObjects)
+        {
+            if (library) return settings->GetTool(ToolIds::TmsArchiver);
+            if (clObjects && target->Host)
+            {
+                ToolDefinition^ ms = Usable(target->DebugLinkerId);
+                if (ms == nullptr) ms = Usable(target->NativeLinkerId);
+                if (ms != nullptr) return ms;
+            }
+            if (native && Usable(target->NativeLinkerId) != nullptr) return settings->GetTool(target->NativeLinkerId);
+            if (target->Emulated && Usable(target->LinkerId) == nullptr && Usable(target->NativeLinkerId) != nullptr) return settings->GetTool(target->NativeLinkerId);
+            if (!clObjects && IsDebugConfig(config->Name) && target->CodeView && clangChecked && !clangMissing && NeedsClang() && Usable(target->DebugLinkerId) != nullptr)
+                return settings->GetTool(target->DebugLinkerId);
+            return settings->GetTool(target->LinkerId);
         }
 
         // the linker of the build: the vendor's when asked, Microsoft's link.exe /DEBUG for a Debug build
@@ -1511,13 +1831,40 @@ namespace Gride
             bool Made;                  // it succeeded and Writes is there
         };
 
-        int RunTool(ToolDefinition^ tool, Dictionary<String^, String^>^ vars, List<String^>^ env)
+        // a tool that makes a file of its own - a link, an archive, an assembly of the Shalimar runtime: run, and its line
+        // said ("1> c-bank.exe   link - 0 errors") with its messages under it. A tool that ended well and did not write
+        // `writes` failed (1). A dry run says its command and runs nothing.
+        int RunItem(ToolDefinition^ tool, Dictionary<String^, String^>^ vars, List<String^>^ env, String^ what, String^ writes)
         {
             ToolPass^ p = Pass(tool, vars, env);
+            if (dry)
+            {
+                int b = BeginPass(p);
+                p->Code = 0;
+                EndPass(p, b);
+                return 0;
+            }
+            Open(what, 1);
             int before = BeginPass(p);
-            p->Code = dry ? 0 : ToolRunner::Run(p->Exe, p->Args, projectDir, gcnew Action<String^>(this, &BuildEngine::OnToolLine), token, tool, env);
+            p->Code = ToolRunner::Run(p->Exe, p->Args, projectDir, gcnew Action<String^>(gcnew LineKeeper(p->Lines), &LineKeeper::Keep), token, tool, env);
+            ReadLines(tool, p->Code, LineKeeper::Kept(p->Lines));
             EndPass(p, before);
+            if (p->Code == ToolRunner::ExitCancelled) { Drop(); return p->Code; }
+            if (p->Code == 0 && writes != nullptr && !File::Exists(writes))
+            {
+                ItemError(String::Format("{0} did not produce '{1}'.", tool->DisplayName, writes), nullptr);
+                p->Code = 1;
+            }
+            Release();
             return p->Code;
+        }
+
+        // a file's line given up (the build was cancelled): what it has for the kept log is kept, no line is said
+        void Drop()
+        {
+            OwnItem^ it = item;
+            item = nullptr;
+            if (it != nullptr && kept != nullptr) for each (String^ d in it->Details) kept->Append(d)->Append("\r\n");
         }
 
         // a tool's run as its command line, environment and reader, decided before it runs
@@ -1538,7 +1885,14 @@ namespace Gride
         int BeginPass(ToolPass^ p)
         {
             if (dry) DryEnvironment(p->Env);
-            Out(String::Format("> {0} {1}", PathUtil::Quote(p->Exe), p->Args));
+            else if (p->Env != nullptr)
+                for each (String^ v in p->Env)          // the kept log gives each variable once (again when its value changes)
+                {
+                    if (envSaid->Contains(v)) continue;
+                    envSaid->Add(v);
+                    Detail(String::Concat("set ", v));
+                }
+            Detail(String::Format("> {0} {1}", PathUtil::Quote(p->Exe), p->Args));
             currentTool = p->Tool->DisplayName;
             currentToolName = Path::GetFileNameWithoutExtension(p->Exe);
             currentRegex = p->Pattern;
@@ -1550,8 +1904,13 @@ namespace Gride
 
         void EndPass(ToolPass^ p, int errorsBefore)
         {
-            if (p->Code != 0 && p->Code != ToolRunner::ExitCancelled && errors == errorsBefore)
-                AddMessage("error", String::Format("{0} exited with code {1}.", p->Tool->DisplayName, p->Code), nullptr, 0);
+            if (p->Code == 0 || p->Code == ToolRunner::ExitCancelled || errors != errorsBefore) return;
+            // the Error List's row; the screen says it under the file's line, in the words the tool used
+            BuildMessage^ m = gcnew BuildMessage();
+            m->Severity = "error"; m->Text = String::Format("{0} exited with code {1}.", p->Tool->DisplayName, p->Code);
+            m->FilePath = String::Empty; m->Line = 0; m->Code = String::Empty; m->Tool = "GRIDE";
+            if (dry) Tell(m);
+            else Listed(m);
         }
 
         // Fingerprint of everything that should force a full rebuild when changed.
@@ -1749,8 +2108,12 @@ namespace Gride
         ref class CompileStep
         {
         public:
-            CompileStep() { Items = gcnew List<Object^>(); Planned = StepResult::Built; Result = StepResult::Skipped; Size = 0; SharedPdb = false; Started = false; Done = false; }
+            CompileStep() { Items = gcnew List<Object^>(); Planned = StepResult::Built; Result = StepResult::Skipped; Size = 0; SharedPdb = false; Started = false; Done = false;
+                            What = String::Empty; Tools = gcnew List<String^>(); Lane = 0; }
             List<Object^>^ Items;
+            String^ What;               // its file on the screen's line: the source's name (a Shalimar program's, each)
+            List<String^>^ Tools;       // the tools an up-to-date step would have run, for its "up to date" line
+            int Lane;                   // the worker that ran it, 1 .. Jobs(); 0 where no tool ran
             StepResult Planned;         // what it comes to when every tool run succeeds
             StepResult Result;
             Int64 Size;                 // its sources' bytes: the largest start first, so the longest does not start last
@@ -1960,11 +2323,18 @@ namespace Gride
             }
             String^ made = stopAtAssembly && !u->WritesObject ? u->AsmFile : u->ObjFile;
             DateTime madeTime = TimeOf(made);
-            if (!force && madeTime != DateTime::MinValue && madeTime >= newestSource && madeTime >= newestHeader)
-                return StepResult::UpToDate;
-
             List<String^>^ names = gcnew List<String^>();
             for each (String^ s in u->Sources) names->Add(Path::GetFileName(s));
+            step->What = String::Join(" ", names);
+            if (!force && madeTime != DateTime::MinValue && madeTime >= newestSource && madeTime >= newestHeader)
+            {
+                // the tools it would have run, for its "up to date" line - asked of the settings, nothing said
+                if (!isAsm) step->Tools->Add(ToolName(settings->GetTool(u->CompilerId)));
+                if (isAsm || !(u->WritesObject || stopAtAssembly))
+                    step->Tools->Add(ToolName(QuietAssembler(!isAsm && IsDebugConfig(config->Name) && target->CodeView && !OwnCodeView(settings->GetTool(u->CompilerId)))));
+                return StepResult::UpToDate;
+            }
+
             // a Debug build of compiled code on a target carrying CodeView (White's debugsWithCodeView) through clang -
             // not for a compiler writing its own CodeView, which GRIDE's masm carries
             bool codeView = !isAsm && IsDebugConfig(config->Name) && target->CodeView && !OwnCodeView(settings->GetTool(u->CompilerId)) && !NoClang();
@@ -1976,8 +2346,8 @@ namespace Gride
                 String^ word = ToolWords::WordOfTool(u->CompilerId);
                 String^ part = String::Format("{0} ({1})", project->Name, String::Equals(word, ToolWords::Auto) ? ToolName(compiler) : word);
                 if (u->WritesObject) part = String::Format("{0} ({1})", project->Name, FileToolName(compiler));     // the compiler's own name (cl)
-                if (!String::Equals(part, lastPart)) { Out(String::Concat("$ ", part)); lastPart = part; }
-                Out(String::Join(" ", names));
+                if (!String::Equals(part, lastPart)) { Detail(String::Concat("$ ", part)); lastPart = part; }
+                if (dry) Out(String::Join(" ", names));             // a build's line names the file already
                 String^ first = u->Sources[0];
                 StringBuilder^ quoted = gcnew StringBuilder();
                 for each (String^ s in u->Sources) quoted->Append(PathUtil::Quote(s))->Append(L' ');
@@ -2007,7 +2377,7 @@ namespace Gride
                 // the compiler writes the object itself: nothing is assembled after it
                 if (u->WritesObject || stopAtAssembly) return StepResult::Built;
             }
-            else Out(String::Join(" ", names));
+            else if (dry) Out(String::Join(" ", names));
 
             // hand-written assembly is the target assembler's own spelling: the CodeView path is the compilers'
             ToolDefinition^ assembler = AssemblerFor(codeView);
@@ -2036,36 +2406,47 @@ namespace Gride
 
         // a step said and run as one tool after another said and ran it: its lines and messages in their place, each
         // tool run here (live) or its kept lines read back as they came, and what the tool made checked
+        // (1.10.50) Its tools' lines are read once each has ended, and the file is one line on the screen with its errors
+        // and warnings under it - "1> account.c    c90 -> masm - 0 errors"; all the rest goes to the kept log under it.
         StepResult Walk(CompileStep^ step, bool live)
         {
-            for each (Object^ item in step->Items)
+            bool runs = false;
+            for each (Object^ o in step->Items) if (dynamic_cast<ToolPass^>(o) != nullptr) runs = true;
+            if (runs) Open(step->What, step->Lane);
+            for each (Object^ o in step->Items)
             {
-                ToolPass^ p = dynamic_cast<ToolPass^>(item);
+                ToolPass^ p = dynamic_cast<ToolPass^>(o);
                 if (p == nullptr)
                 {
-                    BuildMessage^ m = dynamic_cast<BuildMessage^>(item);
+                    BuildMessage^ m = dynamic_cast<BuildMessage^>(o);
+                    DetailLine^ d = dynamic_cast<DetailLine^>(o);
                     if (m != nullptr) Tell(m);
-                    else Out(safe_cast<String^>(item));
+                    else if (d != nullptr) Detail(d->Text);
+                    else Out(safe_cast<String^>(o));
                     continue;
                 }
                 int before = BeginPass(p);
-                if (live) RunPass(p, gcnew Action<String^>(this, &BuildEngine::OnToolLine));
-                else for each (String^ line in LineKeeper::Kept(p->Lines)) OnToolLine(line);
+                if (live) RunPass(p, gcnew Action<String^>(gcnew LineKeeper(p->Lines), &LineKeeper::Keep));
+                if (!dry) ReadLines(p->Tool, p->Code, LineKeeper::Kept(p->Lines));
                 EndPass(p, before);
-                if (p->Code == ToolRunner::ExitCancelled) return StepResult::Cancelled;
+                if (p->Code == ToolRunner::ExitCancelled) { Drop(); return StepResult::Cancelled; }
                 if (p->Code != 0)
                 {
                     failedStep = p->Step;
+                    Release();
                     if (p->Refused != nullptr) Out(p->Refused);
                     return StepResult::Failed;
                 }
                 if (!p->Made)
                 {
-                    AddMessage("error", String::Format("{0} did not produce '{1}'.", p->Tool->DisplayName, p->Writes), p->Source, 0);
+                    ItemError(String::Format("{0} did not produce '{1}'.", p->Tool->DisplayName, p->Writes), p->Source);
                     failedStep = p->Step;
+                    Release();
                     return StepResult::Failed;
                 }
             }
+            Release();
+            if (step->Planned == StepResult::UpToDate && !dry) UpToDateLine(step->What, step->Tools);
             return step->Planned;
         }
 
@@ -2159,6 +2540,7 @@ namespace Gride
                 for each (CompileStep^ s in steps)
                 {
                     if (token.IsCancellationRequested) return false;
+                    if (!s->Done) s->Lane = 1;          // one worker: every line "1> "
                     s->Result = Walk(s, true);
                     if (s->Result == StepResult::Cancelled) return false;
                 }
@@ -2193,6 +2575,15 @@ namespace Gride
                         if (s->Started || (s->SharedPdb && pdbTaken)) continue;
                         s->Started = true;
                         if (s->SharedPdb) pdbTaken = true;
+                        // the lowest worker's number not in use: its lines begin "N> " (compile 1.22's lanes)
+                        int lane = 1;
+                        for (bool taken = true; taken; )
+                        {
+                            taken = false;
+                            for each (CompileStep^ o in steps) if (o != s && o->Started && !o->Done && o->Lane == lane) taken = true;
+                            if (taken) lane++;
+                        }
+                        s->Lane = lane;
                         System::Threading::Thread^ t = gcnew System::Threading::Thread(
                             gcnew System::Threading::ThreadStart(gcnew StepWorker(this, s), &StepWorker::Run));
                         t->IsBackground = true;
@@ -2228,7 +2619,9 @@ namespace Gride
             if (units == nullptr) { AddMessage("error", refusal, refused, 0); return false; }
             if (units->Count == 0) return false;
             bool stopAtAssembly = target->CrossOnly || (target->Emulated && project->EmulateOnly);
-            StepResult r = Walk(PlanUnit(units[0], true, DateTime::MinValue, stopAtAssembly), true);
+            CompileStep^ one = PlanUnit(units[0], true, DateTime::MinValue, stopAtAssembly);
+            if (!one->Done) one->Lane = 1;
+            StepResult r = Walk(one, true);
             if (r == StepResult::Skipped) Out(String::Format("{0} is assembly already - nothing here assembles it", Path::GetFileName(full)));
             return r == StepResult::Built || r == StepResult::Skipped;
         }
@@ -2291,11 +2684,20 @@ namespace Gride
 
             if (anyFailed || errors > 0)
             {
-                Out("Link skipped because of earlier errors.");
+                // the link a failed compile kept from running: "not run       c-bank.exe   link" (the kept log has the words)
+                Detail("Link skipped because of earlier errors.");
+                if (!dry && !stopAtAssembly)
+                {
+                    bool clObjects = false;
+                    for each (Unit^ u in units) if (u->WritesObject) clObjects = true;
+                    List<String^>^ tool = gcnew List<String^>();
+                    tool->Add(ToolName(QuietLinker(clObjects)));
+                    Out(String::Concat(Padded("not run", 14), Brief(Path::GetFileName(exePath), tool)));
+                }
                 return false;
             }
             if (!dry) File::WriteAllText(stampPath, stamp);
-            if (compiledCount == 0) Out("All source files are up to date.");
+            if (compiledCount == 0) Detail("All source files are up to date.");
 
             if (target->CrossOnly)
             {
@@ -2539,7 +2941,9 @@ namespace Gride
             for each (String^ o in objs) if (TimeOf(o) > exeTime) return true;
             for each (String^ l in libs) if (File::Exists(l) && TimeOf(l) > exeTime) return true;
             for each (String^ c in cmdFiles) if (TimeOf(c) > exeTime) return true;
-            Out(String::Format("{0} is up to date.", Path::GetFileName(exePath)));
+            List<String^>^ tool = gcnew List<String^>();
+            tool->Add(ToolName(linker));
+            UpToDateLine(Path::GetFileName(exePath), tool);         // "c-bank.exe   link - up to date"
             return false;
         }
 
@@ -2580,7 +2984,7 @@ namespace Gride
                 String^ more = (flags + " /DEBUG")->Trim();
                 vl["LinkFlags"] = more; vl["linkflags"] = more;
             }
-            int lrc = RunTool(linker, vl, ToolEnvironment(linker));
+            int lrc = RunItem(linker, vl, ToolEnvironment(linker), Path::GetFileName(exePath), exePath);
             if (lrc == ToolRunner::ExitCancelled) return false;
             if (lrc != 0) { failedStep = "link"; return false; }
             if (dry) { Out(String::Concat("would build   ", exePath)); return true; }
@@ -2624,7 +3028,13 @@ namespace Gride
             DateTime libTime = TimeOf(exePath);
             bool need = dry || changed || libTime == DateTime::MinValue || !String::Equals(stamp, oldStamp);
             if (!need) for each (String^ o in objs) if (TimeOf(o) > libTime) need = true;
-            if (!need) { Out(String::Format("{0} is up to date.", Path::GetFileName(exePath))); return true; }
+            if (!need)
+            {
+                List<String^>^ tool = gcnew List<String^>();
+                tool->Add(ToolName(ar));
+                UpToDateLine(Path::GetFileName(exePath), tool);     // "fir.lib      ar6x - up to date"
+                return true;
+            }
             StringBuilder^ objList = gcnew StringBuilder();
             for each (String^ o in objs) objList->Append(PathUtil::Quote(o))->Append(L' ');
             if (!dry)
@@ -2637,13 +3047,14 @@ namespace Gride
             v["out"] = exePath; v["Output"] = exePath;
             v["objs"] = objList->ToString()->Trim(); v["Objects"] = v["objs"];
             String^ name = ToolName(ar);
-            Out(String::Format("$ {0} {1} objects -o {2}", name, objs->Count, Path::GetFileName(exePath)));
-            int rc = RunTool(ar, v, ToolEnvironment(ar));
+            Open(Path::GetFileName(exePath), 1);                     // "1> fir.lib      ar6x - 0 errors", the lines below under it
+            Detail(String::Format("$ {0} {1} objects -o {2}", name, objs->Count, Path::GetFileName(exePath)));
+            int rc = RunItem(ar, v, ToolEnvironment(ar), Path::GetFileName(exePath), exePath);
             if (rc == ToolRunner::ExitCancelled) return false;
             if (rc != 0)
             {
                 failedStep = "archive";
-                if (!token.IsCancellationRequested) Out(String::Concat(name, " did not archive them - see its messages above"));
+                if (!token.IsCancellationRequested) Detail(String::Concat(name, " did not archive them - see its messages above"));
                 return false;
             }
             if (dry) { Out(String::Concat("would build   ", exePath)); return true; }
@@ -2654,7 +3065,7 @@ namespace Gride
                 return false;
             }
             File::WriteAllText(stampPath, stamp);
-            Out(String::Format("[archived {0} - a library: link it into a program, nothing runs it]", exePath));
+            Detail(String::Format("[archived {0} - a library: link it into a program, nothing runs it]", exePath));
             return true;
         }
 
@@ -2683,9 +3094,10 @@ namespace Gride
             String^ linkStamp;
             if (!NeedLink(linker, objs, libs, none, changed, linkStamp)) return true;
             LibraryDirFlags(true);
-            Out(String::Concat("$ linking with ", ToolName(linker)));
+            Open(Path::GetFileName(exePath), 1);                     // "1> c-bank.exe   link - 0 errors", the lines below under it
+            Detail(String::Concat("$ linking with ", ToolName(linker)));
             if (!RunLink(linker, objs, libs, none, linkStamp)) return false;
-            if (!dry) Out(String::Format("[built {0}]", exePath));
+            if (!dry) Detail(String::Format("[built {0}]", exePath));
             return true;
         }
 
@@ -2764,13 +3176,14 @@ namespace Gride
             for each (String^ l in libs) shown->Add(Path::GetFileName(l));
             if (ownCmd) for each (String^ c in cmdFiles) shown->Add(Path::GetFileName(c));
             String^ name = ToolName(linker);
-            Out(String::Format("$ {0} {1} objects{2} -o {3}", name, objs->Count, shown->Count > 0 ? String::Concat(", ", String::Join(", ", shown)) : String::Empty, Path::GetFileName(exePath)));
+            Open(Path::GetFileName(exePath), 1);                     // "1> c-bank.out   lnk6x - 0 errors", the lines below under it
+            Detail(String::Format("$ {0} {1} objects{2} -o {3}", name, objs->Count, shown->Count > 0 ? String::Concat(", ", String::Join(", ", shown)) : String::Empty, Path::GetFileName(exePath)));
             if (!RunLink(linker, objs, libs, cmdFiles, linkStamp))
             {
-                if (!token.IsCancellationRequested) Out(String::Concat(name, " did not link it - see its messages above"));
+                if (!token.IsCancellationRequested) Detail(String::Concat(name, " did not link it - see its messages above"));
                 return false;
             }
-            if (!dry) Out(String::Format("[linked {0}]", exePath));
+            if (!dry) Detail(String::Format("[linked {0}]", exePath));
             return true;
         }
 
@@ -2802,7 +3215,7 @@ namespace Gride
                     Dictionary<String^, String^>^ va = Vars(assembler);
                     va["in"] = copy; va["out"] = obj;
                     va["AsmFile"] = copy; va["ObjFile"] = obj; va["Name"] = Path::GetFileNameWithoutExtension(copy);
-                    int rc = RunTool(assembler, va, ToolEnvironment(assembler));
+                    int rc = RunItem(assembler, va, ToolEnvironment(assembler), Path::GetFileName(copy), obj);
                     if (rc != 0 || (!dry && !File::Exists(obj)))
                     {
                         if (rc != ToolRunner::ExitCancelled) Out(String::Format("cannot assemble the Shalimar runtime's {0}", Path::GetFileName(s)));
@@ -2865,8 +3278,11 @@ namespace Gride
             Out(String::Concat("building again with ", theirs, " in place of the project's ", ours, ", as asked"));
             // the retry's outcome is the build's: the first attempt's errors stand in the output above
             errors = 0; firstError = nullptr; placedError = false; failedStep = String::Empty;
+            shownErrors = 0; shownWarnings = 0;
             native = true;
-            bool again = (usingBlock ? BuildByBlock(rebuild ? BuildAction::Rebuild : BuildAction::Build, true, nullptr) : DoBuild(rebuild)) && errors == 0;
+            System::Diagnostics::Stopwatch^ took = System::Diagnostics::Stopwatch::StartNew();
+            bool again = (usingBlock ? BuildByBlock(rebuild ? BuildAction::Rebuild : BuildAction::Build, true, nullptr)
+                                     : OwnEnd(DoBuild(rebuild), took, true)) && errors == 0;
             Out(again ? String::Concat("[built with ", theirs, ", not GRIDE's ", ours, "]") : String::Concat("[not built: ", theirs, " failed as well]"));
             return again;
         }

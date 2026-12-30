@@ -17,5 +17,9 @@
 // asin 690 to 20, acos 730 to 18, atan 384 to 29, atan2 92 to 31, within 1 ulp as before; c90's programs, which link
 // Microsoft's library, are unchanged.
 //
+// 1.5 (2026-12-30, Asghar's copy): std::uncaught_exception is an object of its own (cxx/uncaught.cpp), so a program
+// whose own <exception> defines it - cppparse 6.1.69's, inline - links with the rest of grtcxx; and kernel32.lib names
+// RtlCaptureContext, RtlVirtualUnwind and RtlRestoreContext. tests/exceptions/uncaught.
+//
 // C++ and not C: c90 refuses a file that defines no function, and this one defines none.
-extern "C" const char __grt_version[] = "grt 1.4 - GRIDE's Windows x64 run-time";
+extern "C" const char __grt_version[] = "grt 1.5 - GRIDE's Windows x64 run-time";

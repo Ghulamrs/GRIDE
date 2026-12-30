@@ -1376,6 +1376,7 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
         //   ;@proc T<n> <frame> <saved> <flags>     the PROC's type and S_FRAMEPROC's numbers
         //   ;@block <id> <parent>                   a block scope that declares something
         //   ;@local <block> T<n> [rbp-N] <p|l>[r] <name>, ;@gone <block> T<n> <p|l> <name>   a variable, with or without
+        //                                           (a local aligned beyond 16 bytes: [rbx+N], row G318)
         //                                           its place in the frame
         //   ;@static <block> T<n> <symbol> <name>   a static local
         //   ;@prologend, ;@epilog, ;@scope <id>     positions in the code: the encoder records their offsets (.cvmark)
@@ -1418,6 +1419,7 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
             v.param = !kind.empty() && kind[0] == 'p';
             v.byAddress = kind.size() > 1 && kind[1] == 'r';
             if (placed && at.size() > 5 && at.compare(0, 4, "[rbp") == 0) v.offset = (at[4] == '-' ? -1 : 1) * atol(at.c_str() + 5);
+            if (placed && at.size() > 5 && at.compare(0, 5, "[rbx+") == 0) { v.offset = atol(at.c_str() + 5); v.base = 329; }   // CV_AMD64_RBX
             if (current && !v.name.empty()) current->debug.variables.push_back(v);
             continue;
         }

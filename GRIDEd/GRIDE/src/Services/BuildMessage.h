@@ -300,10 +300,38 @@ namespace Gride { namespace Services {
             // A banner is no line of a message, and is not the line before one either: it comes on the other stream,
             // and landing between "file:line: #include ..." and its caret line it lost that message - sometimes.
             if (BuildMessageParser::IsBanner(line)) return nullptr;
+            // GRIDE's link names what it could not resolve under a heading, as link.exe does:
+            //     link: unresolved external symbols (2):
+            //       checksum
+            //       lib_mul
+            // The heading alone was the row, an error with no name (the gate of 1.10.50). Now each name is a row,
+            // "unresolved external symbol: checksum", and the heading is kept back for them.
+            if (heading != nullptr)
+            {
+                String^ name = line == nullptr ? String::Empty : line->Trim();
+                if (name->Length > 0 && Char::IsWhiteSpace(line[0]))
+                {
+                    previous = line;
+                    named = true;
+                    return Keep(Own("unresolved external symbol: " + name));
+                }
+                // the names are over. With no name under it the heading is the row after all, unless this line has
+                // a message of its own
+                String^ alone = named ? nullptr : heading;
+                heading = nullptr; named = false;
+                m = Feed(line);
+                return m != nullptr || alone == nullptr ? m : Keep(Own(alone));
+            }
             m = BuildMessageParser::TryParse(line, workDir, custom);
             if (m == nullptr) m = BuildMessageParser::TryParseShalimar(line, source);
             if (m == nullptr) m = BuildMessageParser::TryParseCaret(previous, line, workDir);
             if (m == nullptr) m = OwnLine(line);
+            if (m != nullptr && m->Sev == Severity::Error && m->File->Length == 0 && unresolved->IsMatch(m->Text))
+            {
+                heading = m->Text;
+                previous = line;
+                return nullptr;
+            }
             previous = line;
             if (m != nullptr && m->Sev == Severity::Error && First == nullptr) First = m;
             return m;
@@ -315,6 +343,23 @@ namespace Gride { namespace Services {
         String^ source;
         String^ toolName;
         String^ previous;
+        String^ heading;    // link's "unresolved external symbol:" line, while its names are read
+        bool named;         // a name has been read under it
+        static initonly Regex^ unresolved = gcnew Regex("^unresolved external symbols?( \\(\\d+\\))?:$", RegexOptions::Compiled);
+
+        BuildMessage^ Own(String^ text)
+        {
+            BuildMessage^ b = gcnew BuildMessage();
+            b->Sev = Severity::Error;
+            b->File = String::Empty;
+            b->Text = text;
+            return b;
+        }
+        BuildMessage^ Keep(BuildMessage^ m)
+        {
+            if (m->Sev == Severity::Error && First == nullptr) First = m;
+            return m;
+        }
 
         // "<tool>: message" or "<path>\<tool>.exe: message"
         BuildMessage^ OwnLine(String^ line)

@@ -104,7 +104,10 @@ int main(int argc, char **argv) {
             // stack's size is given to the program as __TI_STACK_SIZE, the name a linker gives it (Shalimar 2.0's runtime
             // asks for it), from one heap end; std::set_terminate and get_terminate, the program's handler run first.
             // And errno is 0 when first asked for, where its word was a freed block's (tests\shalimar\all\input.shl).
-            std::printf("vm6747 1.15 - TMS320C6000 emulator, runs assembly\n\xc2\xa9" "2026 G. R. Akhtar\n");
+            // 1.16 (2026-12-30): a stack that runs under its floor is said to be a stack overflow (tests\stack.ps1); strtof,
+            // strtold, strtoll, strtoull, strtoimax and strtoumax (tests\strto.ps1); main's argc and argv are set after the
+            // static constructors (tests\args.ps1).
+            std::printf("vm6747 1.16 - TMS320C6000 emulator, runs assembly\n\xc2\xa9" "2026 G. R. Akhtar\n");
             return 0;
         }
         if (isDirectory(a)) {
@@ -156,9 +159,11 @@ int main(int argc, char **argv) {
     cpu.setReg(Cpu::B15, top);
     cpu.setReg(Cpu::A15, 0);
     cpu.setReg(Cpu::B3, 0xFC);
-    cpu.setReg(Cpu::A4, static_cast<uint32_t>(argPtrs.size()));
-    cpu.setReg(Cpu::B4, argvAt);
     rt.setHeap(prog.dataEnd, heapEnd);
+    // the stack's floor: above Timer0's registers where they lie inside it (the default 32 MB: 0x01C20080, 3.9 MB under
+    // the top), else the heap's end - a stack that runs under it is a stack overflow (the gate of 1.10.50)
+    const uint32_t devicesEnd = C6747Devices::Timer0Base + C6747Devices::TimerSize;
+    cpu.setStack(heapEnd, devicesEnd > heapEnd && devicesEnd < layout.memoryBytes ? devicesEnd : heapEnd);
 
     // Dynamic initialisation before main: every .init_array entry, in order.
     for (size_t i = 0; i < prog.initArray.size(); i++)
@@ -166,6 +171,10 @@ int main(int argc, char **argv) {
             uint32_t fn = cpu.load32(a);
             if (fn != 0) cpu.callback(fn, 0, 0);
         }
+    // main's argc and argv: after the static constructors, whose calls set A4 and B4 and leave them as they end (the
+    // gate of 1.10.50: a C++ program with a global object read its arguments from what its last constructor left)
+    cpu.setReg(Cpu::A4, static_cast<uint32_t>(argPtrs.size()));
+    cpu.setReg(Cpu::B4, argvAt);
     // From main, as TI's simulator counts once the load has run to main; through the atexit
     // handlers, which run before its C$$EXIT.
     const uint64_t cycle0 = cpu.cycle(), packets0 = cpu.packets(), natives0 = cpu.nativeCalls();

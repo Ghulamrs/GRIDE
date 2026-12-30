@@ -1340,6 +1340,13 @@ int IrGen::newLocal(const std::string& name, const sema::Type* t, bool addressTa
     return static_cast<int>(m_out->locals.size() - 1);
 }
 
+// a declared variable's own alignment, __declspec(align(N)), where it is larger than its type's (row G319; globals
+// read it too, genGlobal): beyond 16 the back end places the local in the area rbx points to (row G318)
+void IrGen::declaredAlign(int slot, const sema::Symbol* var)
+{
+    if (var && slot >= 0 && var->declAlign > m_out->locals[static_cast<size_t>(slot)].align) m_out->locals[static_cast<size_t>(slot)].align = var->declAlign;
+}
+
 int IrGen::addressOf(const LValue& lv, int line)
 {
     const sema::Type* u = lv.type;
@@ -4954,6 +4961,7 @@ void IrGen::localDecl(cxx::Decl* d)
         }
         int slot = newLocal(var->name, var->type, false);
         m_slots[var] = slot;
+        declaredAlign(slot, var);
         markSource(slot, var, var->name, var->type, -1);
         if (m_cv && m_out->locals[static_cast<size_t>(slot)].block > 0) m_debugScope = m_out->locals[static_cast<size_t>(slot)].block;
         LValue lv; lv.kind = LValue::Local; lv.local = slot; lv.type = m_semaTypes.unref(var->type);
@@ -5309,6 +5317,7 @@ void IrGen::stmt(cxx::Stmt* s)
                     // caught by value: copy-constructed from the thrown object, as cl does (C++98 15.3/16)
                     int slot = newLocal(var->name, var->type, true);
                     m_slots[var] = slot;
+                    declaredAlign(slot, var);
                     markSource(slot, var, var->name, var->type, -1);
                     if (m_cv && m_out->locals[static_cast<size_t>(slot)].block > 0) m_debugScope = m_out->locals[static_cast<size_t>(slot)].block;
                     LValue lv; lv.kind = LValue::Local; lv.local = slot; lv.type = ct;
@@ -5324,6 +5333,7 @@ void IrGen::stmt(cxx::Stmt* s)
                 } else if (ct->kind != sema::Type::Class && !isReference(var->type)) {
                     int slot = newLocal(var->name, var->type, false);
                     m_slots[var] = slot;
+                    declaredAlign(slot, var);
                     markSource(slot, var, var->name, var->type, -1);
                     if (m_cv && m_out->locals[static_cast<size_t>(slot)].block > 0) m_debugScope = m_out->locals[static_cast<size_t>(slot)].block;
                     IrInst ld = make(IrInst::LoadMem, ct, h->loc.line); ld.args.push_back(IrOperand::temp(ev, oldType(m_semaTypes.pointer(ct))));
@@ -5483,6 +5493,7 @@ void IrGen::tryStatementCl(cxx::Stmt* s, int line)
                 const sema::Type* stored = reference ? m_semaTypes.reference(ct) : var->type;
                 slot = newLocal(var->name, stored, true);
                 m_slots[var] = slot;
+                if (!reference) declaredAlign(slot, var);
                 if (reference) var->type = stored;
                 markSource(slot, var, var->name, stored, -1);   // (its block is entered with the handler's scope, below)
             }
@@ -6680,6 +6691,7 @@ Symbol* IrGen::namedResult(Symbol* fn, cxx::Stmt* body)
         var = v;
     }
     if (!var->isLocal || var->isStatic || !var->type || isReference(var->type) || m_semaTypes.unqualified(var->type) != rt) return 0;
+    if (var->declAlign > alignOf(rt)) return 0;   // aligned beyond its type (G319): the caller's object is not
     for (size_t i = 0; i < body->kids.size(); ++i) {
         cxx::Stmt* k = body->kids[i];
         if (k->kind != cxx::Stmt::DeclStmt || !k->decl || k->decl->kind != cxx::Decl::Simple) continue;

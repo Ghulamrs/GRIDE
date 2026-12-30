@@ -212,11 +212,21 @@ struct BuildLogData {
             if (screenCommands) commands.push_back(command(s));
             const int errorsBefore = itemErrors;
             for (size_t k = 0; k < lines.size(); ++k) {
-                const int e = counts(lines[k], "error"), w = counts(lines[k], "warning");
+                int e = counts(lines[k], "error"), w = counts(lines[k], "warning");
+                // **A preprocessor's message under its source line** (the gate of Setup 1.10.50): c90 and cpp11 say a
+                // missing header, #error and a conditional never closed as the source line, "C:\p\main.c:2: #include
+                // "cfg.h"", and under it a caret and the message, "^ cannot find "cfg.h" - looked in ...". The screen
+                // had the source line alone, from a failed step's own lines, or "^ warning: ..." with no file; now one
+                // line in the compilers' own form - "main.c:2:10: error: cannot find "cfg.h" - looked in ..." - an
+                // error unless the message says warning.
+                std::string located;
+                const bool caret = k > 0 && caretMessage(lines[k - 1], lines[k], located);
+                if (caret && !w) e = 1;
                 itemErrors += e;
                 itemWarnings += w;
                 details.push_back("      " + shownPath(lines[k]));
-                if (e || w) said.push_back(trim(shownPath(lines[k])));
+                if (caret) said.push_back(trim(shownPath(located)));
+                else if (e || w) said.push_back(trim(shownPath(lines[k])));
             }
             seconds += st.seconds;
             if (st.exitCode != 0) {
@@ -260,6 +270,29 @@ struct BuildLogData {
         errors += itemErrors;
         warnings += itemWarnings;
         if (stepFailed) failed = true;
+    }
+
+    // A caret line under a source line - "C:\p\main.c:2: #include "cfg.h"" and "        ^ cannot find ..." - as one
+    // message in the compilers' form: "C:\p\main.c:2:10: error: cannot find ...", the column where the caret stands
+    // under the source; "warning: " at the message's head makes it a warning. False for any other pair of lines.
+    static bool caretMessage(const std::string &source, const std::string &line, std::string &out) {
+        const size_t at = line.find_first_not_of(" \t");
+        if (at == std::string::npos || at == 0 || line[at] != '^' || source.empty() || source[0] == ' ' || source[0] == '\t') return false;
+        // the place: the first ":<digits>: " after the file's name (a drive's colon is followed by no digit)
+        size_t end = std::string::npos;
+        for (size_t c = source.find(':', 1); c != std::string::npos; c = source.find(':', c + 1)) {
+            size_t d = c + 1;
+            while (d < source.size() && source[d] >= '0' && source[d] <= '9') ++d;
+            if (d > c + 1 && d + 1 < source.size() && source[d] == ':' && source[d + 1] == ' ') { end = d; break; }
+        }
+        if (end == std::string::npos) return false;
+        std::string message = trim(line.substr(at + 1)), kind = "error";
+        if (message.compare(0, 9, "warning: ") == 0) { kind = "warning"; message = message.substr(9); }
+        else if (message.compare(0, 7, "error: ") == 0) message = message.substr(7);
+        if (message.empty()) return false;
+        const long column = static_cast<long>(at) - static_cast<long>(end + 2) + 1;
+        out = source.substr(0, end) + ":" + std::to_string(column < 1 ? 1 : column) + ": " + kind + ": " + message;
+        return true;
     }
 
     // What a tool that failed said, where no line of it reads as an error: one message a line, without the tool's name

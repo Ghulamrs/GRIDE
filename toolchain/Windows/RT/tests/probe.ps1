@@ -24,7 +24,10 @@ $name = [IO.Path]::GetFileNameWithoutExtension($Source)
 $work = Join-Path $env:TEMP "gride-probe-$name"
 
 function Tool([string]$tool, [string[]]$a) {
-    $o = & (Join-Path $Bin "$tool.exe") @a 2>&1
+    # the exit code says whether a tool failed; a warning on its stderr does not (Windows PowerShell makes each stderr
+    # line of 2>&1 an error record, and under 'Stop' the first one ended the probe: c90's warning on wmainc.c)
+    $ErrorActionPreference = 'Continue'
+    $o = & (Join-Path $Bin "$tool.exe") @a 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "$tool failed:`n$($o -join "`n")" }
 }
 

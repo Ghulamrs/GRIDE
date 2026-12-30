@@ -62,3 +62,15 @@ C:\p\sub\calls.shl:2:211: note: in the instantiation of 'List<double,0>' asked f
 shalimar: a build step failed - the command was:
   C:\gride\cpp11.exe -S -nologo -O2 -arch tms6747 -IC:\p\sub C:\Temp\shalimar-0\foreign0.cpp -o C:\Temp\shalimar-0\foreign0.s
 shalimar: also compiled calls.shl
+@tool link | C:\p |
+link: unresolved external symbol:
+  checksum
+@tool link | C:\p |
+link: unresolved external symbols (2):
+  ?balance@Ledger@@QEBAHXZ
+  lib_mul
+link: warning: said after the names
+not a message
+@tool link | C:\p |
+link: unresolved external symbol:
+no name under the heading

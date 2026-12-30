@@ -22,7 +22,7 @@
 # Input: GRIDE3.sln's Release build, as Visual Studio's Build Solution leaves it - GRIDEd\x64\Release,
 # GRIDE 2.0\x64\Release and GRIDE 1.0\x64\Release (GRIDE.exe, the twelve programs, docs\, include\, lib\, and
 # toolchain.json and compatibility.json, settings.json for White) - and GRIDEx3\examples, the one examples folder
-# of the three: projects\ (cppparse, that program's sources alone, built with cpp11; the C, C++ and Shalimar projects; the CCS samples) and
+# of the three: projects\ (cppparse, its sources and the library it compiles itself with, built with cpp11; the C, C++ and Shalimar projects; the CCS samples) and
 # programs\ (single files).
 # **The examples go to the user's Documents\GRIDE\Examples** (Setup 1.10.0, the user's rule of 2026-11-19: a folder
 # under Program Files "is normally not a user path"). Until then each outlook had them as <outlook>\examples beside
@@ -51,7 +51,7 @@
 # folders whole (with what the IDE and the user's builds wrote in them), %APPDATA%\GRIDE, White's former
 # %USERPROFILE%\GRIDE 1.0 and GRIDE's own files in %TEMP% - so the next installation starts from nothing.
 param(
-    [string]$Version = "1.10.50",
+    [string]$Version = "1.10.51",
     [string]$OutDir = "",
     [string]$VsRoot = "D:\Microsoft Visual Studio 2026",
     [string]$CrtFolder = "",

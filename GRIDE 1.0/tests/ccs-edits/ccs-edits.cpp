@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 #include <windows.h>
+#include "compile.h"
 #include "path.h"
 #include "project.h"
 #include "settings.h"
@@ -101,7 +102,196 @@ static void beforeCore(const std::string& file, const std::string& option) {
 // what GRIDE reads on past - in the reading, and as the Console's lines at open
 static std::string readOn(const Project& p) { return p.isCcs() ? joined(p.ccsReading().readOn) : std::string(); }
 static std::string flags(const Project& p, Configuration c) { return options::flags(p.compilerOptions(), ToolCxx1, c, "tms6747"); }
+// ---- the console of a CCS project's build (Setup 1.10.50) ----
+// White builds a CCS project with its own planner (bridge.cpp, whyNotBlock), and that planner prints the console
+// compile.dll's builds print: one line a file, its tools joined by the arrow, its errors and warnings under it after the
+// worker that ran it, "not run" for what the build did not reach, no [n/m], no banner, no command line, and the last
+// line Success! or Failed!. Run by run.cmd with GRIDE's tools beside a copy of this program:
+//   ccs-edits.exe --builds <a folder holding copies of Hello and MathLib>
+static std::vector<std::string> linesOf(const std::string& text) {
+    std::vector<std::string> r;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string l = text.substr(at, end - at);
+        if (!l.empty() && l[l.size() - 1] == '\r') l.resize(l.size() - 1);
+        r.push_back(l);
+        at = end + 1;
+    }
+    return r;
+}
+static bool anyLine(const std::string& text, bool (*ok)(const std::string&)) {
+    const std::vector<std::string> all = linesOf(text);
+    for (size_t i = 0; i < all.size(); ++i) if (ok(all[i])) return true;
+    return false;
+}
+static bool startsWith(const std::string& s, const std::string& head) { return s.compare(0, head.size(), head) == 0; }
+static bool counter(const std::string& l) { return l.size() > 3 && l[0] == '[' && l.find('/') != std::string::npos && l.find("] ") != std::string::npos && l[1] >= '0' && l[1] <= '9'; }
+static bool banner(const std::string& l) { return has(l, "\xC2\xA9") || has(l, "G. R. Akhtar"); }
+static bool commandLine(const std::string& l) { return has(l, ".exe\" ") || startsWith(l, "$ ") || startsWith(l, "> "); }
+static bool caret(const std::string& l) { const size_t at = l.find_first_not_of(' '); return at != std::string::npos && at > 0 && l[at] == '^'; }
+
+struct Built6 { Built made; std::string console; };
+static Built6 buildCcs(const std::string& folder, const std::string& arch, Configuration config, bool emulating = false) {
+    Built6 r;
+    Project p; std::string error, why;
+    if (!p.load(folder, error)) { r.console = "not loaded: " + error; return r; }
+    std::vector<Part> parts;
+    if (!p.targetParts(parts, why)) { r.console = "no parts: " + why; return r; }
+    Toolchain tool;
+    tool.cc1 = path::besideProgram("c90.exe");
+    tool.cxx1 = path::besideProgram("cpp11.exe");
+    tool.shc = path::besideProgram("shalimar.exe");
+    tool.include = settings::includeDir();
+    tool.lib = settings::libDir();
+    tool.includes = p.absoluteIncludes();
+    tool.libraries = p.absoluteLibraries();
+    tool.tiLink = p.tiLink(config);
+    tool.emulateOnly = p.emulateOnly();
+    tool.emulating = emulating;
+    BuildScope scope;
+    r.made = buildParts(tool, parts, arch, config, p.targetProgram());
+    r.console = r.made.output;
+    std::printf("---- %s %s %s\n%s---- end\n", path::filename(folder).c_str(), arch.c_str(), config == ConfigDebug ? "Debug" : "Release",
+                r.console.c_str());
+    return r;
+}
+// what every build's console keeps to
+static void shapeOf(const std::string& what, const std::string& console) {
+    check(!anyLine(console, counter), what + ": no [n/m]");
+    check(!anyLine(console, banner), what + ": no banner");
+    check(!anyLine(console, commandLine), what + ": no command line - White shows none");
+    check(!anyLine(console, caret), what + ": no source line and caret");
+}
+static std::string lastLine(const std::string& console) {
+    std::vector<std::string> all = linesOf(console);
+    while (!all.empty() && all.back().empty()) all.pop_back();
+    // the native tools' question, where nothing can ask, follows the build's own last line
+    while (!all.empty() && (has(all.back(), "nothing here can ask") || has(all.back(), "is not on this machine") ||
+                            has(all.back(), "are not on this machine"))) all.pop_back();
+    return all.empty() ? std::string() : all.back();
+}
+static void rewrite(const std::string& file, const std::string& text) { spill(file, text); }
+static void retitle(const std::string& folder, const std::string& from, const std::string& to) {
+    std::string text = slurp(folder + "\\.project");
+    const std::string was = "<name>" + from + "</name>";
+    if (has(text, was)) text.replace(text.find(was), was.size(), "<name>" + to + "</name>");
+    spill(folder + "\\.project", text);
+}
+
+static int builds(const std::string& root) {
+    const std::string bank = root + "\\c-bank", lib = root + "\\MathLib", timer = root + "\\Timer";
+    if (!exists(path::besideProgram("c90.exe"))) { std::printf("GRIDE's tools are not beside %s\n", path::programDirectory().c_str()); return 2; }
+    // Hello made the two-file project of the user's report: account.c and main.c
+    DeleteFileA((bank + "\\hello.c").c_str());
+    retitle(bank, "Hello", "c-bank");
+    rewrite(bank + "\\account.c", "int balance(int opening, int paid)\n{\n    return opening + paid;\n}\n");
+    const std::string goodMain = "#include <stdio.h>\n\nint balance(int opening, int paid);\n\nint main(void)\n{\n    printf(\"%d\\n\", balance(100, 20));\n    return 0;\n}\n";
+    rewrite(bank + "\\main.c", goodMain);
+
+    const char* const arches[2] = { "x86_64-windows", "tms6747" };
+    for (int a = 0; a < 2; ++a) {
+        const std::string arch = arches[a], on = arch == "tms6747" ? " (C6747)" : " (Windows)";
+        const std::string linker = arch == "tms6747" ? "lnk6x" : "link", assembler = arch == "tms6747" ? "asm6x" : "masm";
+        const std::string program = arch == "tms6747" ? "c-bank.out" : "c-bank.exe";
+        const std::string arrow = " \xE2\x86\x92 ";
+
+        // a clean build
+        rewrite(bank + "\\main.c", goodMain);
+        Built6 b = buildCcs(bank, arch, ConfigDebug);
+        const std::string& c = b.console;
+        shapeOf("clean" + on, c);
+        check(b.made.ok, "clean" + on + ": built");
+        check(anyLine(c, [](const std::string& l) { return l.size() > 3 && l[0] >= '1' && l[0] <= '9' && has(l, "> account.c    c90"); }) &&
+                  has(c, "account.c    c90" + arrow + assembler + " - 0 errors") && has(c, "main.c       c90" + arrow + assembler + " - 0 errors"),
+              "clean" + on + ": one line a file, the worker first, c90" + arrow + assembler);
+        check(has(c, "1> " + program + "   " + linker + " - 0 errors"), "clean" + on + ": the link one line by the file it writes, worker 1");
+        // (the Windows link may warn: GRIDE's runtime's LNK4210 - the count says so)
+        check(startsWith(lastLine(c), "Success!      ") && has(lastLine(c), program + "   0 errors, ") &&
+                  lastLine(c).substr(lastLine(c).size() - 2) == " s", "clean" + on + ": the last line is Success!: " + lastLine(c));
+
+        // a compile error: the error line after the worker, main.c not built, the link not run
+        rewrite(bank + "\\main.c", "#include <stdio.h>\n\nint main(void)\n{\n    printf(\"%d\\n\", undeclared_name);\n    return 0;\n}\n");
+        b = buildCcs(bank, arch, ConfigDebug);
+        shapeOf("compile error" + on, b.console);
+        check(!b.made.ok && b.made.diag.present && path::filename(b.made.diag.file) == "main.c" && b.made.diag.line == 5,
+              "compile error" + on + ": the build failed at main.c:5: " + b.made.diag.file + ":" + std::to_string(b.made.diag.line));
+        check(has(b.console, "main.c       c90 - 1 error") && anyLine(b.console, [](const std::string& l) {
+                  return l.size() > 3 && l[0] >= '1' && l[0] <= '9' && has(l, "> ") && has(l, "main.c:5:") && has(l, ": error: ") && has(l, "undeclared_name"); }),
+              "compile error" + on + ": main.c's line with only the tool that ran, and the error under it after the worker");
+        check(has(b.console, "not run       " + program + "   " + linker), "compile error" + on + ": the link is not run");
+        check(startsWith(lastLine(b.console), "Failed!       1 error, 0 warnings   "), "compile error" + on + ": the last line is Failed!: " + lastLine(b.console));
+
+        // a failed link: a name nothing defines
+        rewrite(bank + "\\main.c", "int broken(void);\n\nint main(void)\n{\n    return broken();\n}\n");
+        b = buildCcs(bank, arch, ConfigDebug);
+        shapeOf("failed link" + on, b.console);
+        check(!b.made.ok && has(b.console, "main.c       c90" + arrow + assembler + " - 0 errors"), "failed link" + on + ": the files compiled");
+        // lnk6x says it in a line of its own, "unresolved symbol: broken", made an error of the link's; link.exe's
+        // LNK2019 line says "error" itself and is shown as it is
+        check(has(b.console, "1> " + program + "   " + linker + " - ") &&
+                  (arch == "tms6747" ? has(b.console, "1> " + program + ": error: unresolved symbol: broken")
+                                     : has(b.console, "error LNK2019: unresolved external symbol broken")),
+              "failed link" + on + ": the link's line and what it said, as an error naming broken");
+        check(anyLine(b.console, [](const std::string& l) { return startsWith(l, "1> ") && has(l, "error") && has(l, "broken"); }),
+              "failed link" + on + ": the error after the link's worker, 1>");
+        check(startsWith(lastLine(b.console), "Failed!       ") && has(lastLine(b.console), " error"), "failed link" + on + ": Failed!: " + lastLine(b.console));
+        // what the tools wrote is kept whole for the native tools' question, which reads the old planner's words
+        check(has(b.made.told, arch == "tms6747" ? "lnk6x did not link it" : "the link failed - the command was:") && has(b.made.told, "broken") &&
+                  !has(b.console, arch == "tms6747" ? "lnk6x did not link it" : "the link failed"),
+              "failed link" + on + ": the planner's words kept among what the tools told, not on the screen");
+    }
+    rewrite(bank + "\\main.c", goodMain);
+
+    // an error line as the console shows it, after its worker, read for the Errors tab: the same place
+    {
+        const Diagnostic d = parseDiagnostic("1> C:/p/c-bank/main.c:5:20: error: 'undeclared_name' was not declared\n12> b.c:3:1: error: x\n");
+        check(d.present && d.file == "C:/p/c-bank/main.c" && d.line == 5 && d.col == 20 && d.message == "'undeclared_name' was not declared",
+              "an error line after its worker reads as the file's: " + d.file + ":" + std::to_string(d.line));
+    }
+
+    // a CCS project's own assembly: a line of its own
+    {
+        Built6 b = buildCcs(timer, "tms6747", ConfigDebug);
+        const std::string arrow = " \xE2\x86\x92 ";
+        shapeOf("own assembly", b.console);
+        check(b.made.ok && has(b.console, "main.c       c90" + arrow + "asm6x - 0 errors") && has(b.console, "1> vectors.asm  asm6x - 0 errors") &&
+                  has(b.console, "1> Timer.out    lnk6x - 0 errors") && startsWith(lastLine(b.console), "Success!      "),
+              "own assembly: main.c, vectors.asm and the link a line each");
+        // an Emulate asked before the build: vm6747 runs the assembly, so nothing is assembled or linked
+        b = buildCcs(timer, "tms6747", ConfigDebug, true);
+        shapeOf("emulate", b.console);
+        check(b.made.ok && has(b.console, "main.c       c90 - 0 errors") && has(b.console, "[no .out: Emulate on vm6747 runs the assembly]") &&
+                  !has(b.console, "asm6x") && !has(b.console, "lnk6x") && startsWith(lastLine(b.console), "Success!      ") &&
+                  has(lastLine(b.console), "Timer.vm   0 errors"),
+              "emulate: the compile alone, the planner's note, Success! naming the assembly's folder");
+    }
+
+    // a C++ CCS project, Release: cpp11's line
+    {
+        Built6 b = buildCcs(root + "\\Sample", "tms6747", ConfigRelease);
+        shapeOf("C++", b.console);
+        check(b.made.ok && has(b.console, "> Math.cpp     cpp11 \xE2\x86\x92 asm6x - 0 errors") && has(b.console, "1> Sample.out   lnk6x - 0 errors") &&
+                  startsWith(lastLine(b.console), "Success!      "), "C++: Math.cpp's line and the link's");
+    }
+
+    // a CCS library: archived by ar6x, nothing linked
+    {
+        Built6 b = buildCcs(lib, "tms6747", ConfigDebug);
+        const std::string arrow = " \xE2\x86\x92 ";
+        shapeOf("library", b.console);
+        check(b.made.ok && has(b.console, "mathlib.c    c90" + arrow + "asm6x - 0 errors") && has(b.console, "stats.c      c90" + arrow + "asm6x - 0 errors"),
+              "library: one line a file");
+        check(has(b.console, "1> MathLib.lib  ar6x - 0 errors") && !has(b.console, "lnk6x"), "library: the archive one line, no link");
+        check(startsWith(lastLine(b.console), "Success!      ") && has(lastLine(b.console), "MathLib.lib   0 errors, 0 warnings"),
+              "library: Success! names the .lib: " + lastLine(b.console));
+    }
+    std::printf("%d checks, %d failed (builds)\n", checks, failed);
+    return failed ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--builds") return builds(argv[2]);
     if (argc < 3) return 2;
     const std::string folder = argv[1], settingsFile = argv[2];
     const std::string gride = folder + "\\.gride", file = gride + "\\edits.json";
@@ -185,7 +375,8 @@ int main(int argc, char** argv) {
         s.fromJson(Json::parse("{\"debug\":{\"cpp11.opt\":\"-O2\",\"cxx.opt\":\"-O1\",\"cpp11.g\":\"0\"}}", error));
         check(s.value(ConfigDebug, "cxx.opt") == "-O1" && s.value(ConfigDebug, "cxx.g") == "0" && has(options::flags(s, ToolCxx1, ConfigDebug, "tms6747"), "-O1 -D_DEBUG=1"),
               "a project's options by either name; the present one wins where it has both:" + options::flags(s, ToolCxx1, ConfigDebug, "tms6747"));
-        check(options::count() == 17 && options::tabCount() == 4 && options::find("cpp11.opt") && std::string(options::find("cpp11.opt")->label) == "Optimization" &&
+        // 16 since Setup 1.10.49 (408eff1): Shalimar 2.0 has no search to turn off, and shc.search left the table
+        check(options::count() == 16 && options::tabCount() == 4 && options::find("cpp11.opt") && std::string(options::find("cpp11.opt")->label) == "Optimization" &&
                   options::defaultValue(ConfigRelease, "c.opt") == "-O2" && options::defaultValue(ConfigDebug, "general.jobs") == "Auto", "the options' table is toolchain.json's");
     }
     // another project's file

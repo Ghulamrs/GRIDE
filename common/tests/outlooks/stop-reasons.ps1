@@ -31,6 +31,8 @@ param(
 $ErrorActionPreference = "Stop"
 $Outlooks = @($Outlooks | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 $Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })
+# Add-Type is this module's: loaded first, so no file of that name on the PATH runs in its place
+Import-Module Microsoft.PowerShell.Utility
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 $shell = New-Object -ComObject WScript.Shell
 $root = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")

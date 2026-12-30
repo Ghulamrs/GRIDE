@@ -381,7 +381,7 @@ void CvCheck::procedures(const std::string& records, const std::string& typesSec
         case 0x1111: {                                          // S_REGREL32
             hasRegRel = true;
             r.u32(); r.u32(); const unsigned long reg = r.u16();
-            if (reg != 334 && reg != 335) problems.push_back(where + "S_REGREL32 off register " + hexText(reg));
+            if (reg != 334 && reg != 335 && reg != 329) problems.push_back(where + "S_REGREL32 off register " + hexText(reg));   // rbp, rsp, rbx (G318)
             if (open.size() == 1) { if (direct == params) ++params; ++direct; }
             break;
         }
@@ -398,7 +398,7 @@ void CvCheck::procedures(const std::string& records, const std::string& typesSec
         case 0x1145: {                                          // S_DEFRANGE_REGISTER_REL
             const unsigned long reg = r.u16(); r.u16(); r.u32();
             const unsigned long start = r.u32(); r.u16(); const unsigned long len = r.u16();
-            if (reg != 334) problems.push_back(where + "a frame range off register " + hexText(reg));
+            if (reg != 334 && reg != 329) problems.push_back(where + "a frame range off register " + hexText(reg));   // rbp, rbx (G318)
             if (open.empty() || len == 0 || start + len > open.front().end) problems.push_back(where + "a range [" + hexText(start) + ", " + hexText(start + len) + ") outside the procedure");
             if (start < lastRangeEnd) problems.push_back(where + "ranges of one variable that overlap or descend at " + hexText(start));
             lastRangeEnd = start + len;

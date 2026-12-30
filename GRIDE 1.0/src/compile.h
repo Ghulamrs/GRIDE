@@ -92,7 +92,11 @@ struct Ran {
 struct Built {
     bool ok;
     Diagnostic diag;
+    // What the console shows. White's own planner shows it as compile.dll's builds do (Setup 1.10.50): one line a file,
+    // the errors and warnings under it, Success! or Failed! last - and keeps in `told` all its tools wrote and its own
+    // words about them, which the first error and the native tools' question are read from.
     std::string output;
+    std::string told;
     std::string program;
     std::vector<std::string> leftovers;
     // A Shalimar program, which the emulator runs beside its runtime.

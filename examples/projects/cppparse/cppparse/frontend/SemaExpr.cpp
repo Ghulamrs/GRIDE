@@ -3676,9 +3676,8 @@ void Sema::localDecl(cxx::Decl* d, Scope* in, bool isHandler)
         var->type = t; var->loc = dcl->loc; var->isLocal = true; var->isStatic = d->spec.isStatic; var->isExtern = d->spec.isExtern;
         var->declAlign = d->spec.align;
         if (t->kind != Type::Reference && !d->spec.isExtern) abstractCheck(t, dcl->loc);
-        // cl realigns the stack frame for such a local; this back end lays locals out by their type only
-        if (d->spec.align > 0 && !d->spec.isStatic && !d->spec.isExtern)
-            warning(dcl->loc, "S129", "__declspec(align(" + intToString(d->spec.align) + ")) on a local variable is not supported and is ignored");
+        // (S129, which said that such an alignment on a local variable was ignored, is gone with release 6.1.69: IrGen
+        // gives the local its declared alignment, row G319, and the back end realigns where it is beyond 16, row G318)
         dcl->semaSym = var;
         ++m_stats.variables;
         const Type* tu = m_types.unref(t);

@@ -37,3 +37,11 @@ Error   C:\p\prog.shl(6,5) | Unexpected '=' use ':'
 Error   C:\p\sub\calls.shl(2,34) | static assertion failed: the function takes a pointer: say w
 Info    C:\p\sub\calls.shl(2,211) | in the instantiation of 'List<double,0>' asked for here
 Error   -(0,0) | a build step failed - the command was:
+== link
+Error   -(0,0) | unresolved external symbol: checksum
+== link
+Error   -(0,0) | unresolved external symbol: ?balance@Ledger@@QEBAHXZ
+Error   -(0,0) | unresolved external symbol: lib_mul
+Warning -(0,0) | said after the names
+== link
+Error   -(0,0) | unresolved external symbol:
