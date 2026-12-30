@@ -240,7 +240,7 @@
       "lookup": { "env": "C90", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "tested": "1.38" },
+      "version": { "args": "--version", "tested": "1.39" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {
@@ -302,7 +302,7 @@
       "lookup": { "env": "CPP11", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "min": "1.90", "tested": "2.16" },
+      "version": { "args": "--version", "min": "1.90", "tested": "2.17" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {
@@ -918,7 +918,7 @@
       "words": [],
       "lookup": { "env": "VM6747", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
-      "version": { "args": "--version", "tested": "1.15" },
+      "version": { "args": "--version", "tested": "1.16" },
       "outputEncoding": "utf-8",
       "diagnostics": "none",
       "environment": { "GRIDE_DEBUG_VM6747": "set by GRIDE for a debugging session, as White sets it" },

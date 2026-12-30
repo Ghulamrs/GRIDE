@@ -43,7 +43,7 @@
 
 <section id="c90">
 <h1>C90</h1>
-<p><code>c90</code> is GRIDE's compiler for C: ISO C 90 (ANSI C / C89). <code>c90 --version</code> answers <code>c90 1.38 - ISO C 90 compiler</code> and the copyright.</p>
+<p><code>c90</code> is GRIDE's compiler for C: ISO C 90 (ANSI C / C89). <code>c90 --version</code> answers <code>c90 1.39 - ISO C 90 compiler</code> and the copyright.</p>
 
 <h2 id="c90-language">What c90 supports, and what it does not</h2>
 <p><strong>What it supports.</strong> The whole of C90: the type system (integer and floating types, <code>struct</code>, <code>union</code>, <code>enum</code>, bit-fields, pointers, arrays, function pointers, <code>const</code>/<code>volatile</code> qualifiers), the full expression grammar with C's integer promotions and usual arithmetic conversions, all statements and control flow including <code>switch</code> with fall-through and <code>goto</code> with labels, the storage classes (<code>auto</code>, <code>register</code>, <code>static</code>, <code>extern</code>, <code>typedef</code>), a complete preprocessor (<code>#define</code> object- and function-like macros, <code>#include</code>, the full <code>#if</code>/<code>#ifdef</code>/<code>#elif</code>/<code>#else</code>/<code>#endif</code> family, <code>#line</code>, <code>#error</code>, <code>#pragma</code>, stringising <code>#</code> and pasting <code>##</code>), and the standard library headers in <code>include\c</code> (<code>stdio.h</code>, <code>stdlib.h</code>, <code>string.h</code>, <code>math.h</code>, <code>ctype.h</code>, <code>assert.h</code>, <code>errno.h</code>, <code>limits.h</code>, <code>float.h</code>, <code>stddef.h</code>, <code>stdarg.h</code>, <code>time.h</code>, <code>setjmp.h</code>, <code>signal.h</code>, <code>locale.h</code>, and the rest). Variadic functions work &mdash; both calling them and defining them with <code>va_start</code>/<code>va_arg</code>/<code>va_end</code>. A character constant is an <code>int</code>, as C90 says.</p>
@@ -113,7 +113,7 @@
 
 <section id="cpp11">
 <h1>C++11</h1>
-<p><code>cpp11</code> is GRIDE's compiler for C++. <code>cpp11 --version</code> answers <code>cpp11 2.16 - C++03 with C++11 extensions</code>, the copyright and the date it was sealed.</p>
+<p><code>cpp11</code> is GRIDE's compiler for C++. <code>cpp11 --version</code> answers <code>cpp11 2.17 - C++03 with C++11 extensions</code>, the copyright and the date it was sealed.</p>
 
 <h2 id="cpp11-language">What cpp11 supports, and what it does not</h2>
 <p><strong>Standard: what its banner says - "C++03 with C++11 extensions"</strong>: the C++03 language whole, and C++11 in all but the few places <code>EXCLUSIONS.md</code> in the compiler's own source tree lists, each with the clause it falls short of. C++14 and later forms are refused <em>naming the version</em> ("a digit separator is C++14, and this compiler is C++11"). The library in <code>include\c++</code> is cpp11's own and complete in the headers C++11 names. The measure is the conformance suite of 2,148 cases, judged by clang <code>-std=c++11</code> and cl.</p>
