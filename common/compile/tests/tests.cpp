@@ -2064,6 +2064,66 @@ void testReferenceNotBuilt() {
     }
 }
 
+// **1.26: a header a referenced library lists is an input of the compiles that #include it** - a Build after it
+// changes compiles them again (the workspace evaluation's F1: hlib.h changed, happ kept the old value); through the
+// project's own headers and the library's, at every level, with "exports" or without, a header-only library's too; a
+// file that includes none of them is not compiled again; an #include by a macro takes them all; "link": false gives none
+void testReferenceHeaders() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], at = "reference headers, " + target + ": ";
+        Bench b;
+        realTools(b);
+        signalWorkspace(b);
+        signalBuilt(b, target);
+        b.fs.put("C:\\ws\\app\\main.cpp", "#include \"app.h\"\n#include <stdio.h>\nint main() { return 0; }\n");
+        b.fs.put("C:\\ws\\app\\app.h", "#  include \"filters.h\"\n");
+        b.fs.put("C:\\ws\\app\\other.cpp", "#include <string.h>\nint other() { return 1; }\n");
+        b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"kind\":\"program\",\"groups\":{\"Sources\":[\"*.cpp\"],\"Headers\":[\"*.h\"]},"
+                                         "\"references\":[{\"project\":\"../filters/filters.pro\"},\"../report/report.pro\"]}");
+        b.fs.put("C:\\ws\\filters\\inc\\filters.h", "#include \"fir.h\"\n#include \"../window/window.h\"\n");
+        b.fs.put("C:\\ws\\filters\\src\\filters.c", "#include \"iir.h\"\n");
+        // the files a step reads
+        struct Reads {
+            static const Step *of(const Plan &p, const std::string &source) {
+                for (size_t i = 0; i < p.steps.size(); ++i) if (p.steps[i].kind == "compile" && !p.steps[i].inputs.empty() && samePath(p.steps[i].inputs[0], source)) return &p.steps[i];
+                return 0;
+            }
+            static bool has(const Step *s, const std::string &file) {
+                for (size_t k = 0; s && k < s->inputs.size(); ++k) if (samePath(s->inputs[k], file)) return true;
+                return false;
+            }
+        };
+        Plan p = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        const Step *m = Reads::of(p, "C:\\ws\\app\\main.cpp"), *o = Reads::of(p, "C:\\ws\\app\\other.cpp");
+        check(p.runnable() && m && o, at + "the program plans, a compile for each file: " + problemsOf(p));
+        check(Reads::has(m, "C:\\ws\\filters\\inc\\filters.h"), at + "main.cpp reads filters.h through its own app.h: an input");
+        check(Reads::has(m, "C:\\ws\\filters\\fir\\fir.h") && Reads::has(m, "C:\\ws\\filters\\window\\window.h"), at + "and fir.h and window.h, which filters.h includes, two levels down");
+        check(!Reads::has(m, "C:\\ws\\filters\\iir\\iir.h") && !Reads::has(m, "C:\\ws\\report\\report.h"), at + "not iir.h or report.h, which nothing it reads includes");
+        check(!Reads::has(o, "C:\\ws\\filters\\inc\\filters.h") && !Reads::has(o, "C:\\ws\\filters\\fir\\fir.h"), at + "other.cpp includes none of them: none is its input");
+        // a library parent: its compiles read its children's headers they include
+        Plan lib = PlanOf::of(b, "C:\\ws\\filters\\filters.pro", target);
+        const Step *fc = Reads::of(lib, "C:\\ws\\filters\\src\\filters.c");
+        check(lib.runnable() && Reads::has(fc, "C:\\ws\\filters\\iir\\iir.h"), at + "a library's compile reads the header it includes of a library it references");
+        // a header-only library, with no "exports"
+        b.fs.put("C:\\ws\\report\\report.pro", "{\"name\":\"report\",\"kind\":\"library\",\"groups\":{\"Headers\":[\"*.h\"]}}");
+        b.fs.remove("C:\\ws\\report\\report.c");
+        b.fs.put("C:\\ws\\app\\other.cpp", "#include \"report.h\"\n");
+        Plan only = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        check(only.runnable() && Reads::has(Reads::of(only, "C:\\ws\\app\\other.cpp"), "C:\\ws\\report\\report.h"), at + "a header-only library's header is an input: " + problemsOf(only));
+        // an #include by a macro: every header of the libraries
+        b.fs.put("C:\\ws\\app\\other.cpp", "#define WHICH \"report.h\"\n#include WHICH\n");
+        Plan macro = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        const Step *mo = Reads::of(macro, "C:\\ws\\app\\other.cpp");
+        check(Reads::has(mo, "C:\\ws\\filters\\iir\\iir.h") && Reads::has(mo, "C:\\ws\\report\\report.h"), at + "an #include by a macro takes every header of the libraries");
+        // "link": false is build order alone: its headers are no input
+        b.fs.put("C:\\ws\\app\\other.cpp", "#include \"fir.h\"\n");
+        b.fs.put("C:\\ws\\app\\app.pro", "{\"name\":\"app\",\"groups\":{\"Sources\":[\"*.cpp\"]},\"references\":[{\"project\":\"../filters/fir/fir.pro\",\"link\":false}]}");
+        Plan order = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
+        const Step *oo = Reads::of(order, "C:\\ws\\app\\other.cpp");
+        check(order.runnable() && oo && !Reads::has(oo, "C:\\ws\\filters\\fir\\fir.h"), at + "a \"link\": false reference gives no header");
+    }
+}
+
 // no "exports": the folders of the headers the library lists; an empty list: none
 void testExportsDefault() {
     for (int t = 0; t < 2; ++t) {
@@ -2929,6 +2989,7 @@ int main(int argc, char **argv) {
     testReferenceProgram();
     testReferenceNotBuilt();
     testExportsDefault();
+    testReferenceHeaders();
     testPrebuilt();
     testLibrariesMissing();
     testRelink();

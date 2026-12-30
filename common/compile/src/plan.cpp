@@ -264,6 +264,7 @@ private:
         Use() : error(false) {}
     };
     Words useIncludes_;
+    Words useHeaders_;                // the headers of the libraries reached: inputs of every compile (1.26)
     std::vector<Use> uses_;
     void references();
     void prebuiltOf(const Project &q, const Named &names, bool links);
@@ -389,6 +390,9 @@ private:
         return combine(parent(file), stem(file) + ".bridge" + std::to_string(number) + extension(file));
     }
     Words withIncluded(const Words &files);
+    std::map<std::string, Words> includes_;   // the names each file #includes, read once (1.26)
+    const Words &includesOf(const std::string &file);
+    Words libraryHeadersOf(const Words &files, const Words &own);
     Words bridgesOf(const ToolDef &compiler, const Words &files);
     std::string locate(const ToolDef &tool, const std::string &forFile);
     Step make(const std::string &kind, const ToolDef &tool, const std::string &operation, const std::string &forFile, bool &ok);
@@ -668,6 +672,61 @@ Words Planner::withIncluded(const Words &files) {
     return all;
 }
 
+// the names a C or C++ file #includes, as written, '/' made '\\'; an #include that names no file (a macro) gives an
+// empty name. Read once a plan.
+const Words &Planner::includesOf(const std::string &file) {
+    const std::string key = lower(file);
+    std::map<std::string, Words>::iterator c = includes_.find(key);
+    if (c != includes_.end()) return c->second;
+    Words names;
+    std::string text;
+    if (cx_.fs.read(file, text)) {
+        const Words lines = split(text, "\r\n");
+        for (size_t k = 0; k < lines.size(); ++k) {
+            std::string l = trim(lines[k]);
+            if (l.empty() || l[0] != '#') continue;
+            l = trim(l.substr(1));
+            if (!startsWith(l, "include") || (l.size() > 7 && l[7] != ' ' && l[7] != '\t' && l[7] != '"' && l[7] != '<')) continue;
+            l = trim(l.substr(7));
+            const char close = l.empty() ? 0 : l[0] == '"' ? '"' : l[0] == '<' ? '>' : 0;
+            const size_t end = close ? l.find(close, 1) : std::string::npos;
+            names.push_back(end == std::string::npos || end == 1 ? std::string() : replaceAll(l.substr(1, end - 1), "/", "\\"));
+        }
+    }
+    return includes_.insert(std::make_pair(key, names)).first->second;
+}
+
+// **Which headers of the libraries reached a compile reads** (1.26): its files' #include lines, followed through the
+// project's own headers and the libraries' - a name written is a header whose path ends with it (./ and ../ aside).
+// A compile that reads none of them is not compiled again when they change. An #include by a macro, which names no
+// file, makes every header of the libraries an input: what it takes in cannot be said.
+Words Planner::libraryHeadersOf(const Words &files, const Words &own) {
+    Words found;
+    if (useHeaders_.empty()) return found;
+    Words queue = files;
+    for (size_t i = 0; i < queue.size(); ++i) {
+        const Words names = includesOf(queue[i]);
+        for (size_t n = 0; n < names.size(); ++n) {
+            if (names[n].empty()) return useHeaders_;
+            std::string name = names[n];
+            while (startsWith(name, ".\\") || startsWith(name, "..\\")) name = name.substr(name.find('\\') + 1);
+            if (name.empty()) continue;
+            for (int pass = 0; pass < 2; ++pass) {
+                const Words &pool = pass ? useHeaders_ : own;
+                for (size_t h = 0; h < pool.size(); ++h) {
+                    const std::string path = replaceAll(pool[h], "/", "\\");
+                    if (!(samePath(path, name) || endsWith(path, "\\" + name))) continue;
+                    bool queued = false;
+                    for (size_t q = 0; q < queue.size() && !queued; ++q) queued = samePath(queue[q], pool[h]);
+                    if (!queued) queue.push_back(pool[h]);
+                    if (pass) addOnce(found, pool[h]);
+                }
+            }
+        }
+    }
+    return found;
+}
+
 // **A Shalimar program's calls to C and C++** go through bridges, one for each function it declares with "uses": -S writes
 // their assembly beside the program's, as <name>.bridge<N> with its ending. Which there are, the compiler alone knows, so
 // it is asked: a line "// ---- <function>" for each, in order. A program it refuses has none, and its compile says why.
@@ -868,6 +927,7 @@ void Planner::prebuiltOf(const Project &q, const Named &names, bool links) {
 // alone, and its archive holds its own objects. A program referenced, or a reference with "link": false, is build order.
 void Planner::references() {
     useIncludes_.clear();
+    useHeaders_.clear();
     uses_.clear();
     const bool program = !p_.library();
     std::vector<GraphNode> nodes;
@@ -914,10 +974,14 @@ void Planner::references() {
             const Named names = projectNames(cx_, q, r_.workspaceFolder, configName_, *t_);
             // its exports; none said - the folders of the headers it lists, which its own compiles search (1.8)
             Words given;
+            // **A header of a library changed compiles its users again** (1.26): the headers the library lists, with or
+            // without "exports"; a compile takes as inputs those its #includes reach (libraryHeadersOf)
+            ProjectFiles files = resolveFiles(q, cx_.fs, neverMatched(q));
+            for (size_t f = 0; f < files.files.size(); ++f)
+                if (!files.files[f].missing && d_.header(files.files[f].path)) addOnce(useHeaders_, files.files[f].path);
             if (q.exportsSaid) {
                 for (size_t x = 0; x < q.exports.size(); ++x) if (!trim(q.exports[x]).empty()) addOnce(given, combine(q.folder, fillNames(cx_, names, trim(q.exports[x]), 0)));
             } else {
-                ProjectFiles files = resolveFiles(q, cx_.fs, neverMatched(q));
                 for (size_t f = 0; f < files.files.size(); ++f)
                     if (!files.files[f].missing && d_.header(files.files[f].path)) addOnce(given, parent(files.files[f].path));
             }
@@ -1311,6 +1375,8 @@ Plan Planner::run() {
             step.why = "chosen: " + s.why;
             step.inputs = inUnit ? unitFiles : one(s.file.path);
             for (size_t k = 0; k < headers.size(); ++k) step.inputs.push_back(headers[k]);
+            const Words used = libraryHeadersOf(inUnit ? unitFiles : one(s.file.path), headers);
+            for (size_t k = 0; k < used.size(); ++k) addOnce(step.inputs, used[k]);
             step.outputs = one(writesObject ? objFile : asmFile);
             if (d_.compiledAsOne(*s.language)) {
                 const Words read = withIncluded(inUnit ? unitFiles : one(s.file.path));

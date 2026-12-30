@@ -188,8 +188,11 @@
 // 1.25 (2026-12-30, Asghar's copy, for the macOS outlook GRIDEm): a library named by its path goes to the link as it is
 // where the linker's library flag is joined to a name to look up (cc's -l), a Linux or macOS host link; Windows' flag
 // is empty, so its links are 1.24's. A preprocessor's message on the screen is one line, file:line:col: error: (log.cpp).
+// 1.26 (2026-12-30): a header a referenced library lists is an input of each compile step that #includes it, directly
+// or through other headers, in the projects that reach the library by linked references: a Build after it changes
+// compiles those files again, and no others (an #include by a macro takes every header of the libraries).
 #define GRIDE_COMPILE_MINOR 25
-#define GRIDE_COMPILE_NUMBER "1.25"
+#define GRIDE_COMPILE_NUMBER "1.26"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
