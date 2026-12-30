@@ -86,6 +86,9 @@ EXPORTS
     RtlUnwindEx
     RtlPcToFileHeader
     RtlLookupFunctionEntry
+    RtlCaptureContext
+    RtlVirtualUnwind
+    RtlRestoreContext
     SetUnhandledExceptionFilter
     FlsAlloc
     FlsGetValue

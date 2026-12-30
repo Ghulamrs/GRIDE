@@ -714,10 +714,6 @@ extern "C" Handler0 _get_unexpected()
 extern "C" bool __uncaught_exception() { return __grt_thread()->throwing != 0; }
 extern "C" int __uncaught_exceptions() { return __grt_thread()->throwing; }
 
-namespace std {
-bool uncaught_exception() throw() { return __grt_thread()->throwing != 0; }
-}
-
 namespace {
 struct PointerData { Held *held; void *unused; };
 PointerData *dataOf(void *p) { return static_cast<PointerData *>(p); }
