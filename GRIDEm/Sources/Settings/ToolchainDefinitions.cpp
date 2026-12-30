@@ -272,7 +272,7 @@ namespace GRIDEm { namespace Settings {
             d->UserJson = d->ReadFile(d->UserFile, std::string("the user's ") + FileName, false);
         if (d->UserJson) d->CheckDocument(d->UserJson, d->UserLabel(), false);
         d->MergedJson = Clone(d->ShippedJson);
-        if (d->UserJson) MergeInto(d->MergedJson, d->UserJson);
+        if (d->UserJson) MergeInto(d->MergedJson, NamesNow(d->UserJson, d->ShippedJson));
         d->Build();
         return d;
     }
@@ -286,8 +286,15 @@ namespace GRIDEm { namespace Settings {
 
     CompilerOptionDefinitionPtr ToolchainDefinitions::CompilerOption(const std::string& id) const
     {
-        for (const CompilerOptionDefinitionPtr& o : CompilerOptions) if (o->Id == id) return o;
+        const std::string now = OptionName(id);
+        for (const CompilerOptionDefinitionPtr& o : CompilerOptions) if (o->Id == now) return o;
         return nullptr;
+    }
+
+    std::string ToolchainDefinitions::OptionName(const std::string& id) const
+    {
+        const StringMap::const_iterator now = CompilerOptionAliases.find(id);
+        return now == CompilerOptionAliases.end() ? id : now->second;
     }
 
     std::vector<CompilerOptionDefinitionPtr> ToolchainDefinitions::CompilerOptionsOf(const std::string& tab) const
@@ -523,6 +530,35 @@ namespace GRIDEm { namespace Settings {
             if (theirs && theirs->IsObject() && mine && mine->IsObject()) MergeInto(mine, theirs);
             else into->SetValue(k, Clone(theirs));
         }
+    }
+
+    JsonPtr ToolchainDefinitions::NamesNow(const JsonPtr& user, const JsonPtr& shipped)
+    {
+        JsonPtr section = shipped ? shipped->GetObject("compilerOptions") : nullptr;
+        JsonPtr names = section ? section->GetObject("aliases") : nullptr;
+        if (!names) return user;
+        JsonPtr r = Clone(user);
+        JsonPtr mine = r->GetObject("compilerOptions");
+        JsonPtr opts = mine ? mine->GetObject("options") : nullptr;
+        if (opts)
+            for (const std::string& id : names->KeyNames())
+            {
+                if (!opts->Has(id)) continue;
+                const std::string now = names->GetString(id, id);
+                if (!opts->Has(now)) opts->SetValue(now, opts->Get(id));
+                opts->Remove(id);
+            }
+        JsonPtr tools = r->GetObject("tools");
+        if (tools)
+            for (const std::string& t : tools->KeyNames())
+            {
+                JsonPtr tool = tools->GetObject(t);
+                if (!tool || !tool->Has("options")) continue;
+                std::vector<std::string> ids;
+                for (const std::string& id : tool->GetStringList("options")) ids.push_back(names->GetString(id, id));
+                tool->SetList("options", ids);
+            }
+        return r;
     }
 
     // ---- reading ---------------------------------------------------------------------
@@ -905,6 +941,7 @@ namespace GRIDEm { namespace Settings {
         {
             CompilerOptionsDescription = co->GetString("description", "");
             CompilerOptionTabs = ReadList(co, "tabs");
+            ReadMap(co, "aliases", CompilerOptionAliases);
             JsonPtr opts = co->GetObject("options");
             if (opts)
                 for (const std::string& id : opts->KeyNames())

@@ -4,7 +4,7 @@
 #  into GRIDEm's own build folder (reference section 6). Nothing is written
 #  inside GRIDE1 or the tool repositories:
 #    - the sources are GRIDE1's toolchain/ (the copy GRIDEd and GRIDE 2.0 build), cpp11
-#      included - its copy there (1.97) is newer than any repository on this Mac -
+#      included - its copy there is newer than any repository on this Mac -
 #      copied into $OUT/src with the same Compilers/ TI/ Windows/ include/ layout;
 #    - GRIDE1's copy leaves out the tools' Makefiles, so each comes from the tool's
 #      own repository under Developer/Claude (C++Optimize/, newshalimar/, Compilers/, TI/, Windows/);
@@ -87,8 +87,9 @@ stage() {
   # GRIDE1's copies are held to cl's warnings (Level4), where a trailing field left to its default
   # is not one; the repositories' Makefiles hold the host build to clang's -Wextra -Werror, under
   # which that is -Wmissing-field-initializers. Relaxed in the staged copy of every Makefile,
-  # whichever of its variables carries the host flags; the repositories are not touched.
-  printf '\n# appended by GRIDEm/Tools/build-toolchain.sh\nCXXFLAGS += -Wno-missing-field-initializers\nHOSTFLAGS += -Wno-missing-field-initializers\n' >> "$to/Makefile"
+  # whichever of its variables carries the host flags, and what else clang alone finds (an unused
+  # private field, an unused helper) is shown without stopping; the repositories are not touched.
+  printf '\n# appended by GRIDEm/Tools/build-toolchain.sh\nCXXFLAGS += -Wno-missing-field-initializers -Wno-error\nHOSTFLAGS += -Wno-missing-field-initializers -Wno-error\n' >> "$to/Makefile"
   # what a Makefile's `all` needs and GRIDE1's minimal copy left out
   # (a folder GRIDE1 kept part of - RTS6x's tools/ holds only ar6x there - gets the missing files)
   for extra in tools workspace.mk; do
@@ -115,6 +116,15 @@ stage_include() {
   (cd "$TC_SRC/include" && tar cf - .) | (cd "$SRC/include" && tar xf -)
 }
 
+# common/debug, the debuggers' expressions: sim6747 and vm6747 include it from the folder that holds
+# toolchain/, which is $OUT here, and their project files compile its Expr.cpp in
+stage_debug() {
+  [ -d "$GRIDE1/common/debug" ] || return 0
+  mkdir -p "$OUT/common/debug"
+  (cd "$GRIDE1/common/debug" && tar cf - .) | (cd "$OUT/common/debug" && tar xf -)
+  printf '#include "../../../../common/debug/Expr.cpp"\n' > "$SRC/$(tree_of "$1")/src/DebugExpr.cpp"
+}
+
 build_simple() {   # word  -> $BIN/<exe>
   local w="$1" t; t="$(tree_of "$w")"
   say "$w"
@@ -122,6 +132,7 @@ build_simple() {   # word  -> $BIN/<exe>
   # (../../RTS6x/src/stdio), so RTS6x's sources are staged before the emulator is built
   [ "$w" = vm6747 ] && stage_rts6x_once
   stage "$w"
+  case "$w" in vm6747|sim6747) stage_debug "$w" ;; esac
   make -C "$SRC/$t" -j"$JOBS" BINDIR="$BIN" all
 }
 
@@ -148,6 +159,11 @@ build_compiler() {
     printf 'CXXFLAGS := $(subst -std=c++11,-std=c++14,$(CXXFLAGS))\n' >> "$SRC/$t/Makefile"
   else
     printf '\n# appended by GRIDEm/Tools/build-toolchain.sh: the Windows and POSIX headers\nCXXFLAGS += -DCC1_WIN_INCLUDE_DIR=%s\n' "'\"$win\"'" >> "$SRC/$t/Makefile"
+    # c90 has its optimizer in folders under src/ and its own copy of the C6000 passes since 1.3x; the
+    # repository's Makefile lists src/ and src/backend/ alone and takes those passes from cpp11
+    if [ -d "$SRC/$t/src/optimizer" ]; then
+      vars+=(SRCS="$(cd "$SRC/$t" && find src -name '*.cpp' ! -name '* *' | sort | tr '\n' ' ')" C6XOBJS=)
+    fi
   fi
   make -C "$SRC/$t" -j"$JOBS" BINDIR="$BIN" "${vars[@]}" all
 }

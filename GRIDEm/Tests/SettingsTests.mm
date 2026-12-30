@@ -29,7 +29,7 @@ using namespace GRIDEm::Settings;
     XCTAssertTrue(d->Problems.empty(), @"%s", d->Problems.empty() ? "" : d->Problems.front().c_str());
     GRAssertEq(d->Targets.size(), (size_t)4);
     XCTAssertTrue(d->Tools.size() >= 20);
-    XCTAssertTrue(d->CompilerOptions.size() >= 17);
+    XCTAssertTrue(d->CompilerOptions.size() >= 16);
 }
 
 - (void)testTheMacIsTheHost
@@ -156,26 +156,35 @@ using namespace GRIDEm::Settings;
 
 - (void)testCompilerOptionDefaults
 {
-    GRAssertEq(CompilerOptionStore::DefaultValue("Debug", "c90.opt"), "-O0");
-    GRAssertEq(CompilerOptionStore::DefaultValue("Release", "c90.opt"), "-O2");
-    GRAssertEq(CompilerOptionStore::DefaultValue("debug", "cpp11.defines"), "_DEBUG=1");
-    GRAssertEq(CompilerOptionStore::DefaultValue("Release", "cpp11.defines"), "NDEBUG=1");
+    GRAssertEq(CompilerOptionStore::DefaultValue("Debug", "c.opt"), "-O0");
+    GRAssertEq(CompilerOptionStore::DefaultValue("Release", "c.opt"), "-O2");
+    GRAssertEq(CompilerOptionStore::DefaultValue("debug", "cxx.defines"), "_DEBUG=1");
+    GRAssertEq(CompilerOptionStore::DefaultValue("Release", "cxx.defines"), "NDEBUG=1");
 }
 
 - (void)testCompilerOptionStoreSetUnsetAndJson
 {
     CompilerOptionStore s;
     XCTAssertTrue(s.Empty());
-    s.Set("debug", "c90.opt", "-O1");
-    GRAssertEq(s.Value("Debug", "c90.opt"), "-O1");
-    GRAssertEq(s.Value("Release", "c90.opt"), "-O2");                    // unset: the default
-    GRAssertEq(JsonWriter::Write(s.ToJson()), "{\r\n  \"debug\": {\r\n    \"c90.opt\": \"-O1\"\r\n  }\r\n}\r\n");
+    s.Set("debug", "c.opt", "-O1");
+    GRAssertEq(s.Value("Debug", "c.opt"), "-O1");
+    GRAssertEq(s.Value("Release", "c.opt"), "-O2");                    // unset: the default
+    GRAssertEq(JsonWriter::Write(s.ToJson()), "{\r\n  \"debug\": {\r\n    \"c.opt\": \"-O1\"\r\n  }\r\n}\r\n");
     CompilerOptionStore t;
     t.FromJson(s.ToJson());
     GRAssertEq(JsonWriter::Write(t.ToJson()), JsonWriter::Write(s.ToJson()));
-    s.Unset("Debug", "c90.opt");
+    s.Unset("Debug", "c.opt");
     XCTAssertTrue(s.Empty());
-    GRAssertEq(s.Value("Debug", "c90.opt"), "-O0");
+    GRAssertEq(s.Value("Debug", "c.opt"), "-O0");
+}
+
+- (void)testFormerOptionNamesRead
+{
+    CompilerOptionStore s;
+    s.FromJson(JsonParser::Parse("{ \"debug\": { \"c90.opt\": \"-O1\", \"cpp11.opt\": \"-O1\", \"cxx.opt\": \"-O2\" } }"));
+    GRAssertEq(s.Value("Debug", "c.opt"), "-O1");
+    GRAssertEq(s.Value("Debug", "cxx.opt"), "-O2");                      // the name now wins
+    GRAssertEq(ToolchainDefinitions::Current()->OptionName("cpp11.compress"), "asm.compress");
 }
 
 - (void)testCompilerOptionEntries

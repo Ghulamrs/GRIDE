@@ -314,6 +314,9 @@ namespace GRIDEm { namespace Services {
 // The block's own functions that touch the machine (host.cpp's on Windows), defined for this one
 namespace gride { namespace compile {
 
+    // Windows' compile.dll carries toolchain.json and compatibility.json; GRIDEm.app has the two files themselves
+    std::string builtIn(const std::string&) { return std::string(); }
+
     FileSystem& systemFileSystem() { return GRIDEm::Services::Files(); }
     Environment& systemEnvironment() { return GRIDEm::Services::Env(); }
 

@@ -275,16 +275,7 @@ static const NSInteger kGRDocListTag = 9200;
 
     // ------------------------------------------------------------- Help
     [r bind:@"Help.ViewHelp" handler:^{ ME; [me openHelpFile:@"GRIDE_Help"]; }];
-    NSDictionary<NSString*, NSString*>* references = @{
-        @"Help.RefC90" : @"C90_Reference", @"Help.RefCpp11" : @"Cpp11_Reference", @"Help.RefShalimar" : @"Shalimar_Reference",
-        @"Help.RefMasm" : @"MASM_LINK_Reference", @"Help.RefAsm6x" : @"ASM6x_LNK6x_Reference",
-        @"Help.RefRts" : @"RTS6747_Reference", @"Help.RefVm" : @"VM6747_Reference"
-    };
-    for (NSString* commandId in references)
-    {
-        NSString* file = references[commandId];
-        [r bind:commandId handler:^{ ME; [me openHelpFile:file]; }];
-    }
+    [r bind:@"Help.Reference" handler:^{ ME; [me openHelpFile:@"GRIDE_Reference"]; }];
     [r bind:@"Help.Shortcuts" handler:^{
         ME;
         GRShortcutsSheet* sheet = [[GRShortcutsSheet alloc] init];

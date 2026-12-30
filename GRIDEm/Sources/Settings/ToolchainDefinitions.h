@@ -338,9 +338,12 @@ namespace GRIDEm { namespace Settings {
         bool ShippedFound;
         std::string CompilerOptionsDescription;
         std::vector<std::string> CompilerOptionTabs;
+        StringMap CompilerOptionAliases;   // former name -> the name now
         std::vector<CompilerOptionDefinitionPtr> CompilerOptions;
 
         CompilerOptionDefinitionPtr CompilerOption(const std::string& id) const;
+        // the name an option has now: "c.opt" for "c90.opt", as older files name it
+        std::string OptionName(const std::string& id) const;
         std::vector<CompilerOptionDefinitionPtr> CompilerOptionsOf(const std::string& tab) const;
         ToolDefinitionPtr ToolOfOption(const std::string& id) const;
 
@@ -380,6 +383,8 @@ namespace GRIDEm { namespace Settings {
         static Core::JsonPtr Clone(const Core::JsonPtr& v);
         // the user's fields laid over the shipped ones: objects recurse, everything else is replaced
         static void MergeInto(const Core::JsonPtr& into, const Core::JsonPtr& from);
+        // the user's file with its options under the names they have now; the file itself is left as it is
+        static Core::JsonPtr NamesNow(const Core::JsonPtr& user, const Core::JsonPtr& shipped);
 
     private:
         static ToolchainDefinitionsPtr current;

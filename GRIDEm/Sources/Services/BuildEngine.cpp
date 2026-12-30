@@ -1621,6 +1621,7 @@ namespace GRIDEm { namespace Services {
             }
         }
         mx.Set("CompileFlags", StringUtil::Trim(cfg->ExtraCompileFlags + " " + own));
+        mx.Set("AsmFlags", cfg->AsmFlags);
     }
 
     // takes the installation's header directories out of a host compiler's list, and says so once
@@ -1680,6 +1681,7 @@ namespace GRIDEm { namespace Services {
         mx.Set("Program", program);
         mx.Set("Optimise", cfg->Optimise);
         mx.Set("CompileFlags", cfg->ExtraCompileFlags);
+        mx.Set("AsmFlags", cfg->AsmFlags);
         mx.Set("LinkFlags", cfg->ExtraLinkFlags);
         mx.Set("LinkerCmd", cfg->LinkerCmd.empty() ? std::string() : p->ToAbsolute(cfg->LinkerCmd));
 

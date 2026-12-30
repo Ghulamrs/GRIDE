@@ -110,8 +110,14 @@ namespace GRIDEm { namespace Settings {
             JsonPtr one = json->GetObject(key);
             if (!one) continue;
             std::string c = Canon(key);
+            const ToolchainDefinitionsPtr defs = ToolchainDefinitions::Current();
             for (const std::string& id : one->KeyNames())
-                if (ToolchainDefinitions::Current()->CompilerOption(id)) Set(c, id, one->GetString(id, ""));
+            {
+                // a former name ("c90.opt") reads as the name now, which wins where a file has both
+                const std::string now = defs->OptionName(id);
+                if (now != id && one->Has(now)) continue;
+                if (defs->CompilerOption(now)) Set(c, now, one->GetString(id, ""));
+            }
         }
     }
 

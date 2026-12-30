@@ -201,13 +201,7 @@ namespace {
 
         // ------------------------------------------------------------- Help
         { "Help.ViewHelp",      "GRIDEm Help",                "Help", "help",       "Cmd+?",       "F1", nullptr, nullptr, 0 },
-        { "Help.RefC90",        "C90",                        "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
-        { "Help.RefCpp11",      "C++11",                      "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
-        { "Help.RefShalimar",   "Shalimar",                   "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
-        { "Help.RefMasm",       "MASM / LINK (Windows)",      "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
-        { "Help.RefAsm6x",      "ASM6x / LNK6x",              "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
-        { "Help.RefRts",        "RTS6747 Runtime",            "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
-        { "Help.RefVm",         "VM6747 / SIM6747",           "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
+        { "Help.Reference",     "Reference",                  "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
         { "Help.Shortcuts",     "Keyboard Shortcuts",         "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
         { "Help.ReleaseNotes",  "Release Notes",              "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
         { "Help.About",         "About GRIDEm",               "Help", nullptr,      "",            nullptr, nullptr, nullptr, 0 },
@@ -284,8 +278,7 @@ namespace {
         "@front",
         "#Help",
         "Help.ViewHelp",
-        ">Language Reference", "Help.RefC90", "Help.RefCpp11", "Help.RefShalimar", "<",
-        ">Toolchain Reference", "Help.RefMasm", "Help.RefAsm6x", "Help.RefRts", "Help.RefVm", "<",
+        "Help.Reference",
         "Help.Shortcuts", "-", "Help.ReleaseNotes",
     };
 }

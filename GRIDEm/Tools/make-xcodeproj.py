@@ -21,7 +21,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 PROJ = os.path.join(ROOT, 'GRIDEm.xcodeproj')
 LIB_LAYERS = ['Core', 'Platform', 'Settings', 'Model', 'Services']
 FRAMEWORKS = ['AppKit', 'CoreServices', 'WebKit', 'UniformTypeIdentifiers']
-RESOURCE_FILES = ['Resources/toolchain.json', 'Resources/Credits.rtf', 'Resources/GRIDEm.icns']
+RESOURCE_FILES = ['Resources/toolchain.json', 'Resources/compatibility.json', 'Resources/Credits.rtf', 'Resources/GRIDEm.icns']
 RESOURCE_FOLDERS = ['Resources/lib', 'Resources/docs', 'Resources/samples']
 
 def oid(*parts):
@@ -160,7 +160,7 @@ def build_files(target, paths, phase):
     for p in paths:
         bf = {'isa': 'PBXBuildFile', 'fileRef': fileref[p]}
         # the block's sources are not GRIDEm's to change: their one deprecation (sprintf) is no error here
-        if p in block_sources: bf['settings'] = {'COMPILER_FLAGS': '-Wno-deprecated-declarations'}
+        if p in block_sources: bf['settings'] = {'COMPILER_FLAGS': '-Wno-deprecated-declarations -Wno-unused-function'}
         keys.append(add(oid('buildfile', target, phase, p), bf))
     return keys
 

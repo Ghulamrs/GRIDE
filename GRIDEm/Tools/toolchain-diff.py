@@ -53,4 +53,8 @@ if diffs:
     print('GRIDEm and GRIDEd toolchain.json differ beyond the host fields:')
     for d in diffs: print('  ' + d)
     sys.exit(1)
+# compatibility.json, beside each, is the same file
+rules = [open(os.path.join(os.path.dirname(p), 'compatibility.json'), 'rb').read().replace(b'\r\n', b'\n') for p in (MINE, THEIRS)]
+if rules[0] != rules[1]:
+    print('GRIDEm and GRIDEd compatibility.json differ'); sys.exit(1)
 print('toolchain.json: GRIDEm and GRIDEd agree (apart from the host)')

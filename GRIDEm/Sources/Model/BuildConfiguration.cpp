@@ -41,6 +41,7 @@ namespace GRIDEm { namespace Model {
         }
         else LinkerCmd.clear();
         ExtraCompileFlags.clear();
+        AsmFlags.clear();
         ExtraLinkFlags.clear();
         OutputName.clear();
     }
@@ -62,6 +63,7 @@ namespace GRIDEm { namespace Model {
         o->SetString("optimise", Optimise);
         if (!LinkerCmd.empty()) o->SetString("linkerCmd", LinkerCmd);
         if (!ExtraCompileFlags.empty()) o->SetString("compileFlags", ExtraCompileFlags);
+        if (!AsmFlags.empty()) o->SetString("asmFlags", AsmFlags);
         if (!ExtraLinkFlags.empty()) o->SetString("linkFlags", ExtraLinkFlags);
         if (!OutputName.empty()) o->SetString("outputName", OutputName);
         return o;
@@ -81,6 +83,7 @@ namespace GRIDEm { namespace Model {
         c->Optimise = o->GetString("optimise", c->Optimise);
         c->LinkerCmd = o->GetString("linkerCmd", c->LinkerCmd);
         c->ExtraCompileFlags = o->GetString("compileFlags", "");
+        c->AsmFlags = o->GetString("asmFlags", "");
         c->ExtraLinkFlags = o->GetString("linkFlags", "");
         c->OutputName = o->GetString("outputName", "");
         return c;

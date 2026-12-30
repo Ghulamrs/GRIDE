@@ -31,6 +31,7 @@ namespace GRIDEm { namespace Model {
         std::string Optimise;                 // O0 .. O3
         std::string LinkerCmd;                // linker command file (DSP)
         std::string ExtraCompileFlags;
+        std::string AsmFlags;            // the .pro's asmFlags: $(AsmFlags) of the assembler's command
         std::string ExtraLinkFlags;
         std::string OutputName;               // program name without extension (default = project name)
 

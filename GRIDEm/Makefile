@@ -38,11 +38,11 @@ LIB_OBJ      := $(patsubst Sources/%.cpp,$(BUILD)/obj/%.o,$(LIB_SRC))
 
 # ---- the block (common/compile): GRIDEd's compile.dll, its portable sources compiled in ----------
 # host.cpp is Windows' machine; Sources/Services/Block.cpp is the Mac's. The sources are C++11 and are
-# not GRIDEm's to change, so their one deprecation (sprintf) is not made an error here.
+# not GRIDEm's to change, so their deprecation (sprintf) and unused helpers are not made errors here.
 BLOCK_DIR    ?= $(firstword $(wildcard ../common/compile ../GRIDE1/common/compile))
 BLOCK_SRC    := $(filter-out %/host.cpp,$(wildcard $(BLOCK_DIR)/src/*.cpp))
 BLOCK_OBJ    := $(patsubst $(BLOCK_DIR)/src/%.cpp,$(BUILD)/obj/block/%.o,$(BLOCK_SRC))
-BLOCK_FLAGS  := $(STD) -Wno-deprecated-declarations -DGRIDE_COMPILE_STATIC
+BLOCK_FLAGS  := $(STD) -Wno-deprecated-declarations -Wno-unused-function -DGRIDE_COMPILE_STATIC
 CXXFLAGS     += -I$(BLOCK_DIR) -DGRIDE_COMPILE_STATIC
 LIB_OBJ      += $(BLOCK_OBJ)
 
@@ -109,14 +109,16 @@ TOOLCHAIN_INC ?= $(BUILD)/toolchain/include
 app: $(APP)/Contents/MacOS/GRIDEm
 
 # the tools and the shipped files are prerequisites too, so a rebuilt cpp11 reaches the app without a clean
-$(APP)/Contents/MacOS/GRIDEm: $(APP_OBJ) $(BUILD)/libGRIDEm.a Resources/Info.plist Resources/toolchain.json \
+$(APP)/Contents/MacOS/GRIDEm: $(APP_OBJ) $(BUILD)/libGRIDEm.a Resources/Info.plist Resources/toolchain.json Resources/compatibility.json \
                               $(wildcard $(TOOLCHAIN_BIN)/*.exe)
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	$(CXX) $(LDMIN) $(APP_OBJ) $(BUILD)/libGRIDEm.a $(FRAMEWORKS) -o $@
 	# what Xcode fills in from the target's build settings (make-xcodeproj.py), the Makefile fills in here
 	sed 's/$$(PRODUCT_BUNDLE_IDENTIFIER)/$(BUNDLE_ID)/g' Resources/Info.plist > $(APP)/Contents/Info.plist
 	cp Resources/toolchain.json $(APP)/Contents/Resources/toolchain.json
+	cp Resources/compatibility.json $(APP)/Contents/Resources/compatibility.json
 	@if [ -d Resources/share ]; then cp -R Resources/share $(APP)/Contents/Resources/; fi
+	@rm -rf $(APP)/Contents/Resources/docs
 	@if [ -d Resources/docs ]; then cp -R Resources/docs $(APP)/Contents/Resources/; fi
 	@if [ -d Resources/samples ]; then cp -R Resources/samples $(APP)/Contents/Resources/; fi
 	@if [ -f Resources/Credits.rtf ]; then cp Resources/Credits.rtf $(APP)/Contents/Resources/; fi
