@@ -47,6 +47,10 @@
     "shalimar-bridge": {
       "what": "the C++ shalimar writes for a program's calls to C and C++, which cpp11 compiles and so checks",
       "levels": { "1": "an unnamed enum is no int, a std::vector beside three parameters or more, a function named as a template of the standard library" }
+    },
+    "compile-switches": {
+      "what": "the switches compile.dll gives c90 and cpp11 for a project's settings, beside the Compiler Options",
+      "levels": { "1": "as first released", "2": "-Zp<n>, a project's structAlignment other than 8 (compile 1.28)" }
     }
   },
 
@@ -56,6 +60,9 @@
         "c6x-asm":   { "1.0": 1, "1.10": 2, "1.11": 3, "1.19": 4, "1.36": 5 },
         "win-asm":   { "1.0": 1, "1.31": 2, "1.35": 3 },
         "win-debug": { "1.0": 1, "1.26": 2 }
+      },
+      "has": {
+        "compile-switches": { "1.0": 1, "1.40": 2 }
       }
     },
     "cpp11": {
@@ -67,7 +74,8 @@
         "win-debug":   { "1.0": 1, "2.8": 2 }
       },
       "has": {
-        "shalimar-bridge": { "2.14": 1 }
+        "shalimar-bridge": { "2.14": 1 },
+        "compile-switches": { "1.0": 1, "2.18": 2 }
       }
     },
     "shalimar": {
