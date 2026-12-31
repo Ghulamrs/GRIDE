@@ -245,6 +245,7 @@ namespace GRIDEm { namespace Services {
             r->Problems.push_back(b);
         }
         r->Cleans = Slashed(d.plan.cleans);
+        r->CleanFiles = Slashed(d.plan.cleanFiles);
         r->Notes = d.plan.notes;
         r->Runnable = d.plan.runnable();
         r->AsksNative = d.plan.asksNative;

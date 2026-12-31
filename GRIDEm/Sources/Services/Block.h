@@ -57,6 +57,7 @@ namespace GRIDEm { namespace Services {
         std::vector<BlockStep> Steps;
         std::vector<BlockProblem> Problems;
         std::vector<std::string> Cleans;        // Clean and Rebuild: the folders to empty first
+        std::vector<std::string> CleanFiles;    // and the files to delete: the project's own in a folder another project shares
         std::vector<std::string> Notes;
         bool Runnable;
         bool AsksNative;

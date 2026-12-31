@@ -1762,6 +1762,17 @@ namespace GRIDEm { namespace Services {
         Say("Cleaned " + std::to_string(n) + " file(s) in " + dir);
     }
 
+    // the project's own files in a folder another project shares, which is not emptied
+    void BuildEngine::CleanFiles(const std::vector<std::string>& files)
+    {
+        if (files.empty()) return;
+        int n = 0;
+        for (const std::string& f : files)
+            if (Paths::IsFile(f) && Paths::DeleteFile(f)) n++;
+        Say("Cleaned " + std::to_string(n) + " file(s) of the project's own in " + Paths::DirectoryName(files[0]) +
+            ", a folder another project shares");
+    }
+
     // =====================================================================================================
     //  The block (common/compile, common/Common_Compilation_Design.md): as in GRIDEd since 2026-11-13, it
     //  plans Build, Rebuild, Clean and Compile File of a GRIDE project, and GRIDEm runs its steps and prints
@@ -1874,13 +1885,14 @@ namespace GRIDEm { namespace Services {
             if (OnMessage) OnMessage(m);
         }
         if (!plan->Runnable) { SayLog(plan->Begin()); SayLog(plan->End(0)); failedStep = "plan"; return -1; }
-        if (plan->Steps.empty() && plan->Cleans.empty())
+        if (plan->Steps.empty() && plan->Cleans.empty() && plan->CleanFiles.empty())
         {
             // nothing to do: a project that builds for another target, a library, an emulateOnly project
             for (const std::string& l : plan->Begin()) Say(l);
             return plan->Problems.empty() ? 1 : -2;
         }
         for (const std::string& dir : plan->Cleans) CleanDir(dir);
+        CleanFiles(plan->CleanFiles);
         if (r->Action == BuildAction::Clean) return 1;
 
         std::chrono::steady_clock::time_point took = std::chrono::steady_clock::now();

@@ -237,6 +237,41 @@ static BuildMessagePtr Parse(const std::string& line)
     XCTAssertTrue(noteIsInfo);
 }
 
+// two projects in one folder share its out and obj: a Clean of one deletes its own files and leaves the other's
+- (void)testCleanInASharedFolderKeepsTheOtherProjectsFiles
+{
+    setenv("GRIDE_TOOLCHAIN", (std::string(GRIDEM_SOURCE_ROOT) + "/Resources/toolchain.json").c_str(), 1);
+    std::string dir = GRTempDir();
+    for (const char* n : { "one", "two" })
+    {
+        std::string name = n;
+        GRWrite(dir + "/" + name + ".c", "int main(void) { return 0; }\n");
+        GRWrite(dir + "/" + name + ".pro",
+                "{ \"name\": \"" + name + "\", \"kind\": \"program\", \"groups\": { \"Sources\": [\"" + name + ".c\"] } }\n");
+    }
+    std::string made = dir + "/out/Debug/C6747";
+    Platform::Paths::CreateDirectories(made);
+    GRWrite(made + "/one.out", "1");
+    GRWrite(made + "/two.out", "2");
+
+    Settings::GrideSettingsPtr settings = Settings::GrideSettings::FromJson(Core::JsonValue::MakeObject());
+    settings->PublishPaths();
+    Services::BuildRequestPtr r = std::make_shared<Services::BuildRequest>();
+    r->Projects.push_back(Model::GrideProject::Load(dir + "/one.pro"));
+    r->Config = "Debug";
+    r->TargetKind = Core::Target::C6747;
+    r->Action = Services::BuildAction::Clean;
+    r->WorkspaceDir = dir;
+    Services::BuildEngine engine(settings);
+    std::mutex lock;
+    std::string all;
+    engine.OnOutput = [&lock, &all](const std::string& line) { std::lock_guard<std::mutex> hold(lock); all += line + "\n"; };
+    engine.RunBatch(std::vector<Services::BuildRequestPtr>(1, r));
+    unsetenv("GRIDE_TOOLCHAIN");
+    XCTAssertFalse(Platform::Paths::IsFile(made + "/one.out"), @"%s", all.c_str());
+    XCTAssertTrue(Platform::Paths::IsFile(made + "/two.out"), @"%s", all.c_str());
+}
+
 // ---- command templates ---------------------------------------------------------
 
 - (void)testMacroExpander

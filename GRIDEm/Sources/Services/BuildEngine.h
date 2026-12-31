@@ -269,6 +269,7 @@ namespace GRIDEm { namespace Services {
         long long NewestHeader(const Model::GrideProjectPtr& p) const;
         bool CanClean(const Model::GrideProjectPtr& p, const std::string& dir, const std::string& what);
         void CleanDir(const std::string& dir);
+        void CleanFiles(const std::vector<std::string>& files);
 
         Settings::GrideSettingsPtr settings;
         ToolRunner runner;
