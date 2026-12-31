@@ -150,15 +150,32 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
     skipTypeAttributes(isClass ? "a class" : (kind == Kind::Struct ? "a struct" : "a union"));
     std::size_t pos = peek().pos;
     // `#pragma pack(n)` in force here caps every alignment the layout reads.
-    const int pack = src_.packAt(pos);
-    if (pack != 0 && !target_.loadsUnaligned())
-        src_.fail(pos, std::string("this ") + what + " is under '#pragma pack(" +
-                       std::to_string(pack) + ")', and the C6000 backend loads words "
-                       "aligned only - a packed member is not supported for this "
-                       "target yet");
+    // 2.19: it is read where each member is declared, as cl reads it - a `#pragma pack` inside the braces packs the
+    // members after it and leaves the ones before (cl: { char c; int i; <pack(1)> char e; double d; } is c 0, i 4,
+    // e 8, d 9, 17 bytes aligned 4); the bases and the vptr have the head's. On the C6747 a packing of 8 or 16 is
+    // taken - it changes nothing there, as -Zp8 and -Zp16 do not, so a header may fix its own with pack(push, 8).
+    auto packAt = [&](std::size_t where) {
+        const int p = src_.packAt(where);
+        if (p != 0 && p < 8 && !target_.loadsUnaligned())
+            src_.fail(where, std::string("this ") + what + " is under '#pragma pack(" +
+                             std::to_string(p) + ")', and the C6000 backend loads words "
+                             "aligned only - a packed member is not supported for this "
+                             "target yet");
+        return p;
+    };
+    const int headPack = packAt(pos);
+    int pack = headPack;
+    // **What the packing does not lower** (2.19, measured with cl): an alignment that was asked for - `alignas` on
+    // the class or on a member, and so a class that holds such a member or base. { char c; X x; } under pack(1), X
+    // a `struct alignas(16)`, has x at 16 and is 48 bytes; 2.18 put x at 1. `required` is this class's own.
     struct Packed {
         static int to(int a, int cap) { return cap != 0 && a > cap ? cap : a; }
+        static int of(const Type *t, const Target &target, int cap) {
+            const int a = to(t->align(target), cap), r = t->requiredAlign();
+            return r > a ? r : a;
+        }
     };
+    int required = 0;
 
     // `struct alignas(16) S` - the class's own alignment, folded into the
     // layout below as if a member had asked for it.
@@ -463,6 +480,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
     // them end to end. These two track the open unit; zero means none is open.
     const bool msBits = target_.microsoftNames();
     long long msUnitStart = 0, msUnitBits = 0;
+    bool afterBitField = false;   // the member before was a bit-field of a width: what a zero-width one in a union asks (2.19)
     long long widestBits = 0;
     // [class.union]/4: at most one member of a union has a brace-or-equal-initializer.
     std::size_t unionInits = 0;
@@ -530,7 +548,8 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
         // **The same refusal the member list gets, one base earlier.** The sum of the
         // bases is measured in `long long` where `at` is an `int`, so a third huge
         // base wrapped it negative and every later number came from the wreck.
-        const int balign = Packed::to(b->align(target_), pack);
+        const int balign = Packed::of(b, target_, headPack);
+        if (b->requiredAlign() > required) required = b->requiredAlign();
         const long long basesEnd = (byteCursor + balign - 1) / balign * balign +
                                    b->dataSize();
         if (basesEnd > 2147483647LL)
@@ -673,9 +692,12 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
             if (written[bi].type->vbptrOffset() >= 0) carried = true;
         }
         if (wantsVbptr && !carried) {
-            msVbptrAt = alignTo(static_cast<int>((bitCursor + 7) / 8), 8);
+            // 2.19: the pointer is aligned by the packing too, as cl has it - `struct D : virtual B { char c; }`
+            // under pack(1), B { int i; char c; }, is vbptr 0, c 8, B 9, 17 bytes aligned 1, where 2.18 made it 24
+            const int ptrAlign = Packed::to(8, headPack);
+            msVbptrAt = alignTo(static_cast<int>((bitCursor + 7) / 8), ptrAlign);
             bitCursor = static_cast<long long>(msVbptrAt + 8) * 8;
-            if (widest < 8) widest = 8;
+            if (widest < ptrAlign) widest = ptrAlign;
         }
     }
 
@@ -1285,7 +1307,9 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                 if (base->members().empty())
                     src_.fail(tokens_[itemStart].pos, "declaration does not declare anything");
                 const Type *u = base;
-                const int a = Packed::to(u->align(target_), pack);
+                pack = packAt(tokens_[itemStart].pos);
+                const int a = Packed::of(u, target_, pack);
+                if (u->requiredAlign() > required) required = u->requiredAlign();
                 if (a > widest) widest = a;
                 const long long openEnd = (msBits && msUnitBits != 0) ? msUnitStart + msUnitBits : bitCursor;
                 const long long byteCursor = ((bitCursor > openEnd ? bitCursor : openEnd) + 7) / 8;
@@ -1318,6 +1342,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                 if (kind == Kind::Union) { if (endBits > widestBits) widestBits = endBits; }
                 else bitCursor = endBits;
                 msUnitBits = 0;
+                afterBitField = false;
                 at_++;
                 continue;
             }
@@ -1345,8 +1370,21 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                 // **A zero-width bitfield does not raise the class's alignment on
                 // Itanium**, whatever its type: `{char a; int :0; char b;}` is 5
                 // bytes aligned 1 there and 2 aligned 1 on Microsoft.
+                pack = packAt(cpos);
                 int a = Packed::to(base->align(target_), pack);
-                if (a > widest && w != 0) widest = a;
+                // **What an unnamed bit-field does to the class's alignment is the ABI's** (2.19, measured):
+                //  - Microsoft: one of a width aligns the class as a named one does - not in a union, where no
+                //    bit-field aligns anything - and a zero-width one only where it closes a unit, below.
+                //  - the C6000 EABI (cl6x): every one aligns it, a zero-width one too - {char a; int :0; char b;}
+                //    is 8 bytes aligned 4, where 2.18 made it 5 aligned 1.
+                //  - System V x86-64 and arm64-darwin (clang): none does - {char c; unsigned :3; char d;} is 3
+                //    bytes aligned 1, where 2.18 made it 4 aligned 4.
+                const bool aligns = msBits ? (w != 0 && kind != Kind::Union) : target_.unnamedBitFieldsAlign();
+                if (aligns && a > widest) widest = a;
+                // Microsoft gives a union's bit-field its whole unit (2.19)
+                // - a zero-width one too, where it follows a bit-field of a width: union { char a : 3; int :0; } is 4 bytes
+                if (kind == Kind::Union && msBits && (w != 0 || afterBitField) && unitBits > widestBits) widestBits = unitBits;
+                afterBitField = w != 0;
                 if (w == 0) {
                     // Itanium rounds the cursor to the next unit of this type, which
                     // is what makes the next field start there. **The Microsoft ABI
@@ -1501,14 +1539,22 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
                                     " bits, which does not fit in '" +
                                     d.type->describe() + "'");
 
+                pack = packAt(d.pos);
                 int a = Packed::to(d.type->align(target_), pack);
-                if (a > widest) widest = a;
+                // **A bit-field of a union, on Microsoft, takes its whole unit and aligns nothing** (2.19, measured
+                // with cl): union { int a : 3; char c; } is 4 bytes aligned 1, and under pack(1) 4 bytes still. 2.18
+                // gave it the bits the field has and its type's alignment - 4 aligned 4, and 1 byte under pack(1),
+                // which the field's own 32-bit load and store reached past.
+                const bool msUnion = msBits && kind == Kind::Union;
+                if (a > widest && !msUnion) widest = a;
 
                 long long at, bitOff;
                 if (kind == Kind::Union) {
                     at = 0;
                     bitOff = 0;
-                    if (w > widestBits) widestBits = w;
+                    const long long takes = msUnion ? unitBits : w;
+                    if (takes > widestBits) widestBits = takes;
+                    afterBitField = true;
                 } else if (msBits) {
                     // A new unit whenever the declared type is not the one that
                     // opened the current unit, or what is open cannot hold this
@@ -1704,7 +1750,10 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
             // declared type stays the reference, which makes every read dereference.
             const Type *slot = d.type->isReference()
                              ? types_.pointerTo(d.type->referent()) : d.type;
-            int a = Packed::to(slot->align(target_), pack);
+            pack = packAt(d.pos);
+            int a = Packed::of(slot, target_, pack);
+            if (slot->requiredAlign() > required) required = slot->requiredAlign();
+            if (mquals.alignAs > required) required = mquals.alignAs;
             refuseWeakAlignas(mquals.alignAs, slot, d.pos);
             if (mquals.alignAs > a) a = mquals.alignAs;
             if (a > widest) widest = a;
@@ -1779,11 +1828,13 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
             if (kind == Kind::Union) { if (endBits > widestBits) widestBits = endBits; }
             else bitCursor = endBits;
             msUnitBits = 0;          // a member that is not a bitfield closes the unit
+            afterBitField = false;
             if (!consume(",")) break;
         }
         if (!heldBody) expect(";");
     }
     if (memberFrom != 0) placeMember();
+    const int closePack = packAt(peek().pos);   // 2.19: the packing at the closing brace, for the size below
     expect("}");
     classStack_.pop_back();
 
@@ -1816,14 +1867,20 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
         const bool inheritsVfptr = firstNv != nullptr && firstNv->polymorphic();
         // **The vftable pointer goes in front of everything the class holds**,
         // bases included, and no base supplies one here.
-        const int added = anyVirtual && !inheritsVfptr ? 8 : 0;
+        // **What it pushes everything back by is the pointer rounded up to the class's alignment** (2.19, measured
+        // with cl): `struct V { virtual void f(); alignas(16) char c; }` has c at 16 and is 32 bytes, where 2.18
+        // pushed by 8 whatever the members asked and left c at 8, an address its alignment does not have. And the
+        // pointer's own alignment is the packing's: `{ virtual void f(); char c; }` under pack(1) is 9 bytes
+        // aligned 1 (2.18: 16 aligned 8).
+        const int ptrAlign = Packed::to(8, headPack);
+        const int added = anyVirtual && !inheritsVfptr ? alignTo(8, widest > ptrAlign ? widest : ptrAlign) : 0;
         if (added != 0) {
             for (std::size_t i = 0; i < members.size(); i++)
                 members[i].offset += added;
             type->shiftBaseOffsets(added);
             if (msVbptrAt >= 0) msVbptrAt += added;
             bitCursor += static_cast<long long>(added) * 8;
-            if (widest < 8) widest = 8;
+            if (widest < ptrAlign) widest = ptrAlign;
         }
         if (msVbptrAt >= 0) {
             type->addVbptr(msVbptrAt, type, nullptr);
@@ -1853,7 +1910,8 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
             members[i].offset += slot;
         type->shiftBaseOffsets(slot);
         bitCursor += static_cast<long long>(slot) * 8;
-        if (widest < vptr) widest = vptr;
+        const int vptrAlign = Packed::to(vptr, headPack);   // 2.19: the packing aligns the pointer too
+        if (widest < vptrAlign) widest = vptrAlign;
     }
 
     // The open unit's full width counts toward the class's size, not just the
@@ -1871,8 +1929,10 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
         if (written[bi].type->hasVirtualBase()) anyVirtualBase = true;
     // **cl rounds the non-virtual part up to the class's alignment before it
     // appends the virtual bases**, where Itanium packs them into the padding.
+    // 2.19: by the alignment the packing leaves it - an alignment that was asked for (alignas) rounds the whole class,
+    // not this part: `struct V : virtual B { alignas(16) char d; }` under pack(1) has B at 17.
     if (target_.microsoftNames() && anyVirtualBase && widest > 0)
-        totalBits = alignTo(static_cast<int>((totalBits + 7) / 8), widest) * 8LL;
+        totalBits = alignTo(static_cast<int>((totalBits + 7) / 8), closePack != 0 && widest > closePack ? closePack : widest) * 8LL;
 
     if (anyVirtualBase)
         type->setNvDataSize(static_cast<int>((totalBits + 7) / 8));
@@ -1901,7 +1961,8 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
         const Type *b = vbases[bi];
         long long byteCursor = (totalBits + 7) / 8;
         if (vtordisps.count(b) != 0) byteCursor += 4;
-        const int balign = Packed::to(b->align(target_), pack);
+        const int balign = Packed::of(b, target_, headPack);
+        if (b->requiredAlign() > required) required = b->requiredAlign();
         const int at = static_cast<int>(alignTo(static_cast<int>(byteCursor), balign));
         const std::vector<Member> &inherited = b->members();
         for (std::size_t i = 0; i < inherited.size(); i++) {
@@ -1966,8 +2027,15 @@ const Type *Parser::structOrUnionSpecifier(Kind kind, bool isClass) {
         src_.fail(pos, "'alignas(" + std::to_string(classAlign) + ")' is weaker than the " +
                        std::to_string(widest) + " this " + what + "'s members need - [dcl.align]/5");
     if (classAlign > widest) widest = classAlign;
-    int size = static_cast<int>(alignTo((totalBits + 7) / 8, widest));
-    if (sizeFloor > size) size = static_cast<int>(alignTo(static_cast<int>(sizeFloor), widest));
+    if (classAlign > required) required = classAlign;
+    type->setRequiredAlign(required);
+    // The size is a multiple of the alignment - and, as cl has it, of no more than the packing in force at the closing
+    // brace, unless an alignment was asked for (2.19): { char c; int i; <pack(1)> char e; double d; } is aligned 4 and
+    // 17 bytes. With one packing from head to brace, which is every struct but that kind, this is the alignment.
+    int rounding = closePack != 0 && widest > closePack ? closePack : widest;
+    if (required > rounding) rounding = required;
+    int size = static_cast<int>(alignTo((totalBits + 7) / 8, rounding));
+    if (sizeFloor > size) size = static_cast<int>(alignTo(static_cast<int>(sizeFloor), rounding));
     int align = widest;
     if (members.empty() && totalBits == 0 && sizeFloor == 0) { size = 1; align = 1; }
     if (classAlign > align) { align = classAlign; size = static_cast<int>(alignTo(size, align)); }

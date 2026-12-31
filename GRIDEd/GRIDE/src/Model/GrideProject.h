@@ -348,15 +348,25 @@ namespace Gride { namespace Model {
         property int StructAlignment
         {
             int get() { return structAlignment; }
-            void set(int n) { structAlignment = IsStructAlignment(n) ? n : DefaultStructAlignment; structAlignmentUnread = false; }
+            void set(int n) { structAlignment = IsStructAlignment(n) ? n : DefaultStructAlignment; structAlignmentUnread = false; structAlignmentWritten = nullptr; }
+        }
+        // a .pro's "structAlignment" that is none of the values, as compile.dll refuses it (2026-12-31, the alignment study's
+        // questions 1 and 2): its plan error in its words, so Black's own planner builds nothing where the block would not;
+        // nullptr for a readable value, and for a Visual Studio or CCS project, which has no such key
+        String^ StructAlignmentProblem()
+        {
+            if (!structAlignmentUnread || IsVs || IsCcs) return nullptr;
+            return Path::GetFileName(FilePath) + "'s \"structAlignment\" is " + (structAlignmentWritten == nullptr ? "?" : structAlignmentWritten) +
+                   ", which is none of 1, 2, 4, 8 and 16 (8, the default, where the key is left out)";
         }
         static bool IsStructAlignment(int n) { return n == 1 || n == 2 || n == 4 || n == 8 || n == 16; }
-        // the key's value as the .pro has it: a number 1 2 4 8 16, the same as a string, "default" = 8; 0 for anything else
+        // the key's value as the .pro has it: a number 1 2 4 8 16, "default" = 8; 0 for anything else - a number written as a
+        // string ("4") too, as compile.dll reads it (2026-12-31; it was 4 here, and the block refused to plan)
         static int StructAlignmentOf(JsonValue^ v)
         {
             if (v == nullptr || v->Kind == JsonKind::Null) return DefaultStructAlignment;
             if (v->Kind == JsonKind::String && String::Compare(v->AsString()->Trim(), "default", true) == 0) return DefaultStructAlignment;
-            if (v->Kind != JsonKind::Number && v->Kind != JsonKind::String) return 0;
+            if (v->Kind != JsonKind::Number) return 0;
             double d = v->AsNumber();
             int n = (int)d;
             return n == d && IsStructAlignment(n) ? n : 0;
@@ -976,6 +986,7 @@ namespace Gride { namespace Model {
             int aligned = StructAlignmentOf(j->Get("structAlignment"));
             p->StructAlignment = aligned;
             p->structAlignmentUnread = aligned == 0;
+            if (aligned == 0) p->structAlignmentWritten = JsonWriter::Write(j->Get("structAlignment"))->Trim();
             p->EmulateOnly = j->GetBool("emulateOnly", false);
             if (j->Has("programArgs")) p->ProgramArgs = j->GetStringList("programArgs");
             // "build": the program's name, the groups it is built from and its arguments
@@ -1270,5 +1281,6 @@ namespace Gride { namespace Model {
         Dictionary<String^, String^>^ loadedKeys;   // each key of 4.2 as it was read (or last saved), null for none
         int structAlignment;
         bool structAlignmentUnread;                 // the .pro's "structAlignment" is none of the values: left as it is
+        String^ structAlignmentWritten;             // and how the .pro writes it, for the plan error (StructAlignmentProblem)
     };
 }}

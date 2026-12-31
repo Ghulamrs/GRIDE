@@ -18,6 +18,10 @@
 #ifndef _CXX1_STRING
 #define _CXX1_STRING
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -938,5 +942,7 @@ template <> struct hash<u32string> {
 #include <stdexcept>
 
 #include <__string_conversions>
+
+#pragma pack(pop)
 
 #endif

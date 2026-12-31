@@ -19,6 +19,10 @@
 #ifndef _CXX1_IOSTREAM
 #define _CXX1_IOSTREAM
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstdio>
 #include <fstream>
 #include <istream>
@@ -112,5 +116,7 @@ template <class S> S &__cxx1_wide_stream(S &stream) {
 [[__cxx1::when_spelled(wclog)]] static basic_ostream<wchar_t> &wclog = __cxx1_wide_stream(__cxx1_std_streams<wchar_t>::clog_.get());
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

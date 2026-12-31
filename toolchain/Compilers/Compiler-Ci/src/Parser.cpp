@@ -141,8 +141,11 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
     // **The packing in force here** (1.40: `#pragma pack(n)` and -Zp<n>, as cl): no member is aligned beyond it, so a
     // member's offset is a multiple of the smaller of its type's alignment and the packing, and the struct is aligned
     // to the largest of those. 0 is none. cpp11's layout does the same (parser/ParserType.cpp, Packed::to).
-    const int pack = src_.packAt(pos);
-    auto packed = [pack](int a) { return pack != 0 && a > pack ? pack : a; };
+    // 1.41: the packing is read where each member is declared, as cl reads it - a `#pragma pack` inside the braces
+    // packs the members after it and leaves the ones before (cl: { char c; int i; <pack(1)> char e; double d; } is
+    // c 0, i 4, e 8, d 9, 17 bytes aligned 4). 1.40 took the packing at the struct's head for all of them.
+    int pack = src_.packAt(pos);
+    auto packed = [&pack](int a) { return pack != 0 && a > pack ? pack : a; };
 
     std::string tag;
     if (peek().kind == TokenKind::Ident) { tag = peek().text; at_++; }
@@ -181,6 +184,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
     // end. Found by TriLab against cl: {char; unsigned:6; unsigned:6; int} is 12 bytes there and was 8 here.
     const bool msBits = target_.microsoftLayout();
     long long msUnitStart = 0, msUnitBits = 0;
+    bool afterBitField = false;   // the member before was a bit-field of a width: what a zero-width one in a union asks (1.41)
     // Opens a unit of this type for a field of w bits, unless the open one is
     // of the type and has the room; the open one is charged whole first.
     auto msOpenUnit = [&](long long unitBits, long w, int a) {
@@ -195,8 +199,10 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
 
     while (!peek().is("}")) {
         if (peek().kind == TokenKind::End) src_.fail(pos, "unclosed '{'");
+        pack = src_.packAt(peek().pos);
         StorageClass msc;
         const Type *base = specifiers(&msc);
+        pack = src_.packAt(peek().pos);   // a struct defined in the specifiers had its own; this member's is here
         const int baseEnum = lastEnum_;
         if (msc != StorageNone)
             src_.fail(peek().pos, "a storage class on a member is not supported yet");
@@ -213,9 +219,16 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
                     src_.fail(cpos, "a bit-field of " + std::to_string(w) +
                                     " bits does not fit in '" + base->describe() + "'");
                 int a = packed(base->align(target_));
-                // A zero-width bit-field does not raise the struct's alignment,
-                // on either ABI: {char a; int :0; char b;} is 2 bytes aligned 1 on Microsoft.
-                if (a > widest && w != 0) widest = a;
+                // **What an unnamed bit-field does to the struct's alignment is the ABI's** (1.41, measured):
+                //  - Microsoft: one of a width aligns the struct as a named one does - not in a union, where no
+                //    bit-field aligns anything - and a zero-width one only where it closes a unit, below:
+                //    {char a; int :0; char b;} is 2 bytes aligned 1, {char a : 1; int :0; char b;} 8 aligned 4.
+                //  - the C6000 EABI (cl6x): every one aligns it, a zero-width one too - {char a; int :0; char b;}
+                //    is 8 bytes aligned 4, where 1.40 made it 5 aligned 1.
+                //  - System V x86-64 and arm64-darwin (clang): none does - {char c; unsigned :3; char d;} is 3
+                //    bytes aligned 1, where 1.40 made it 4 aligned 4.
+                const bool aligns = msBits ? (w != 0 && kind != Kind::Union) : target_.unnamedBitFieldsAlign();
+                if (aligns && a > widest) widest = a;
                 if (w == 0) {
                     // Itanium rounds to the next unit of this type; Microsoft
                     // closes the open unit whole, then aligns to the type.
@@ -224,6 +237,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
                             bitCursor = alignTo(msUnitStart + msUnitBits,
                                                 static_cast<long long>(a) * 8);
                             msUnitBits = 0;
+                            if (a > widest) widest = a;   // 1.41: and the struct is aligned to it, as cl has it
                         } else {
                             bitCursor = alignTo(bitCursor, 8);
                         }
@@ -241,6 +255,11 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
                     }
                 }
                 if (kind == Kind::Union && w > unitBits) w = unitBits;
+                // 1.41: Microsoft gives a union's bit-field its whole unit (and no alignment)
+                // - a zero-width one too, where it follows a bit-field of a width: union { char a : 3; int :0; } is 4 bytes
+                const bool hadWidth = w != 0;
+                if (kind == Kind::Union && msBits && (w != 0 || afterBitField)) w = static_cast<long>(unitBits);
+                afterBitField = hadWidth;
                 if (kind == Kind::Union && w > widestBits) widestBits = w;
                 if (!consume(",")) break;
                 continue;
@@ -269,13 +288,19 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
                                     d.type->describe() + "'");
 
                 int a = packed(d.type->align(target_));
-                if (a > widest) widest = a;
+                // **A bit-field of a union, on Microsoft, takes its whole unit and aligns nothing** (1.41, measured
+                // with cl): union { int a : 3; char c; } is 4 bytes aligned 1, and under pack(1) 4 bytes still. 1.40
+                // gave it the bits the field has and its type's alignment - 4 aligned 4, and 1 byte under pack(1),
+                // which the field's own 32-bit load and store reached past.
+                const bool msUnion = msBits && kind == Kind::Union;
+                if (a > widest && !msUnion) widest = a;
 
                 long long at, bitOff;
                 if (kind == Kind::Union) {
                     at = 0;
                     bitOff = 0;
-                    if (w > widestBits) widestBits = w;
+                    const long long takes = msUnion ? unitBits : w;
+                    if (takes > widestBits) widestBits = takes;
                 } else if (msBits) {
                     msOpenUnit(unitBits, w, a);
                     at = msUnitStart / 8;
@@ -288,6 +313,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
                     bitOff = bitCursor % unitBits;
                     bitCursor += w;
                 }
+                afterBitField = true;
                 memberAgain(members, d);
                 members.push_back(Member{ d.name, d.type, static_cast<int>(at),
                                           static_cast<int>(w),
@@ -312,10 +338,12 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
             if (kind == Kind::Union) { if (endBits > widestBits) widestBits = endBits; }
             else bitCursor = endBits;
             msUnitBits = 0;
+            afterBitField = false;
             if (!consume(",")) break;
         }
         expect(";");
     }
+    const int closePack = src_.packAt(peek().pos);   // 1.41: the packing at the closing brace, for the size below
     expect("}");
 
     // The open unit's full width counts toward the size, not just the bits used.
@@ -326,7 +354,10 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
     if (members.empty() && totalBits == 0)
         src_.fail(pos, std::string(what) + " has no members");
 
-    int size = static_cast<int>(alignTo((totalBits + 7) / 8, widest));
+    // The size is a multiple of the alignment - and, as cl has it, of no more than the packing in force at the closing
+    // brace (1.41): { char c; int i; <pack(1)> char e; double d; } is aligned 4 and 17 bytes.
+    const int rounding = closePack != 0 && widest > closePack ? closePack : widest;
+    int size = static_cast<int>(alignTo((totalBits + 7) / 8, rounding));
     type->complete(members, size, widest);
     return type;
 }

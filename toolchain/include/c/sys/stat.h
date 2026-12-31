@@ -20,6 +20,10 @@
 #ifndef _CXX1_SYS_STAT_H
 #define _CXX1_SYS_STAT_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <_gride.h>
 #include <sys/types.h>
 
@@ -92,5 +96,7 @@ _GRIDE_STATIC_INLINE int fstat(int fd, struct stat *buf) {
 #ifdef __cplusplus
 }
 #endif
+
+#pragma pack(pop)
 
 #endif

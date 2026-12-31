@@ -15,6 +15,10 @@
 #ifndef _CC1_STDIO_H
 #define _CC1_STDIO_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <_gride.h>
 
 // Everything here is the C library, so it is named the way C names it.
@@ -247,4 +251,6 @@ int fileno(FILE *stream);
 #ifdef __cplusplus
 }  // extern "C"
 #endif
+#pragma pack(pop)
+
 #endif

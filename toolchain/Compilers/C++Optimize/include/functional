@@ -5,6 +5,10 @@
 #ifndef _CXX1_FUNCTIONAL
 #define _CXX1_FUNCTIONAL
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <exception>
 #include <new>
@@ -470,5 +474,7 @@ template <> struct hash<long double> : __cxx1_float_hash<long double> {};
 template <class T> struct hash<T *> : __cxx1_scalar_hash<T *> {};
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

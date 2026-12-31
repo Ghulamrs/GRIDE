@@ -3,6 +3,10 @@
 #ifndef _CXX1_UNORDERED_SET
 #define _CXX1_UNORDERED_SET
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <initializer_list>
 #include <utility>
@@ -218,5 +222,7 @@ template <class K, class H, class P, class A>
 inline void swap(unordered_multiset<K, H, P, A> &x, unordered_multiset<K, H, P, A> &y) { x.swap(y); }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

@@ -5,6 +5,10 @@
 #ifndef _CXX1_TUPLE
 #define _CXX1_TUPLE
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <type_traits>
 #include <utility>
@@ -297,5 +301,7 @@ template <class... T, class... U> inline bool operator>=(const tuple<T...> &x, c
 template <class... T> inline void swap(tuple<T...> &x, tuple<T...> &y) noexcept(noexcept(x.swap(y))) { x.swap(y); }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

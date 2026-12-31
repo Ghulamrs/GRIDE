@@ -6,6 +6,10 @@
 #ifndef _CXX1_FORWARD_LIST
 #define _CXX1_FORWARD_LIST
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <initializer_list>
 #include <new>
@@ -379,5 +383,7 @@ template <class T, class A> inline bool operator<=(const forward_list<T, A> &x, 
 template <class T, class A> inline void swap(forward_list<T, A> &x, forward_list<T, A> &y) { x.swap(y); }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

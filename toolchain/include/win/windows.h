@@ -30,6 +30,10 @@
 #ifndef _CXX1_WINDOWS_H
 #define _CXX1_WINDOWS_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #ifndef _WIN32
 #error "<windows.h> is here for the x86_64-windows target only"
 #endif
@@ -205,5 +209,7 @@ _GRIDE_STATIC_INLINE LONG InterlockedCompareExchange(volatile LONG *p, LONG valu
 #ifdef __cplusplus
 }
 #endif
+
+#pragma pack(pop)
 
 #endif

@@ -1,0 +1,7 @@
+stat 48 20 32
+SECURITY_ATTRIBUTES 24 8 16
+SYSTEM_INFO 48 CRITICAL_SECTION 40
+tm 36 lconv 88 div_t 8 lldiv_t 16 imaxdiv_t 16 fenv_t 8 mbstate_t 8 fpos_t 8
+exception 24 bad_alloc 24 type_info 24 bad_cast 24
+max_align_t 8
+Mine packed as asked

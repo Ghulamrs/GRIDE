@@ -22,6 +22,10 @@
 #ifndef _CC1_TIME_H
 #define _CC1_TIME_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <_gride.h>
 #include <stddef.h>
 
@@ -127,4 +131,6 @@ size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm);
 #ifdef __cplusplus
 }  // extern "C"
 #endif
+#pragma pack(pop)
+
 #endif

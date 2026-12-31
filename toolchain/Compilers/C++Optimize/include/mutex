@@ -6,6 +6,10 @@
 #ifndef _CXX1_MUTEX
 #define _CXX1_MUTEX
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <chrono>
 #include <system_error>
 #include <tuple>
@@ -275,5 +279,7 @@ template <class Callable, class... Args> void call_once(once_flag &flag, Callabl
 }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

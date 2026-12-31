@@ -3,6 +3,10 @@
 #ifndef _CXX1_CINTTYPES
 #define _CXX1_CINTTYPES
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstdint>
 #include <inttypes.h>
 
@@ -16,5 +20,7 @@ using ::wcstoimax;
 using ::wcstoumax;
 // [c.files]/2: abs and div for intmax_t are the long long overloads <cstdlib> has.
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

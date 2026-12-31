@@ -1045,7 +1045,30 @@
 // stand in a register that cannot be a predicate now stays as written (not met in cpp11's cases; c90's copy met it).
 // GRIDE1's 2.14 alone gave the wrong answers of cg01 and cg02; with the mends it gives the right ones at every level
 // and the same C6747 cycles as without them.
-#define CXX1_VERSION      "2.18"
+// 2.19 (2026-12-31, Fable 5.2's struct-alignment study, docs\reviews\struct-alignment-study-2026-12-31.md): the layout
+// of a struct, union or class measured against Microsoft's cl (x64), TI's cl6x and clang for x86_64-linux and
+// arm64-darwin with a probe set of every rule, and mended where it parted from them (parser/ParserType.cpp):
+//  - Microsoft, with no packing: a bit-field of a union takes its whole unit and aligns nothing (union { int a : 3;
+//    char c; } is 4 bytes aligned 1; it was aligned 4, and a struct holding it 12 bytes for cl's 6); a class with a
+//    vptr pushes its members back by the pointer rounded up to the class's alignment (`{ virtual void f();
+//    alignas(16) char c; }` has c at 16; it was at 8, where its alignment does not let it be).
+//  - Microsoft, packed (#pragma pack, -Zp): an alignment that was asked for is not lowered - a member whose class is
+//    `alignas(16)`, or holds such a member or base, keeps it (Type::requiredAlign); the vptr and the vbptr are
+//    aligned by the packing as the members are ({ virtual void f(); char c; } under pack(1) is 9 bytes, was 16); the
+//    packing is read where each member is declared, not once at the head, and the size is rounded by the one at the
+//    closing brace; a union's bit-field under pack(1) no longer makes a union smaller than the unit it is read in.
+//  - the C6747: an unnamed bit-field aligns its struct as a named one does, a zero-width one too ({ char a; int :0;
+//    char b; } is 8 bytes aligned 4, as cl6x; it was 5 aligned 1). And `#pragma pack(8)`, `(16)`, `()` and a push or
+//    pop that leaves one of them are taken there, as -Zp8 and -Zp16 are; below 8 it is refused as before.
+//  - x86_64-linux and arm64-darwin: an unnamed bit-field aligns nothing ({ char c; unsigned :3; char d; } is 3 bytes).
+// The headers shared with the run-time library fix their own packing (pack(push, 8)): <exception>, <new>, <typeinfo>,
+// and the C and Windows ones that declare a struct - under -Zp1 `struct stat` was 46 bytes for the library's 48.
+// So does the rest of the C++ library, its 86 headers (the study's question 6): a std::string, a container or a stream
+// is the same object whatever the program's -Zp - std::string was 41 bytes under -Zp1 for 48, std::map 54 for 72.
+// tests\struct-alignment: abi.cpp (862 values, cl's with each /Zp), abi-static.cpp (cl6x's and clang's), headers.cpp,
+// library.cpp.
+// A program with no bit-field in a union, no alignas in a polymorphic class and no packing is laid out as by 2.18.
+#define CXX1_VERSION      "2.19"
 #define CXX1_SEAL_DATE    "22-12-2026"
 #define CXX1_SEAL_FILE    "cxx1-2.9.dat"
 

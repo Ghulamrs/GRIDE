@@ -15,6 +15,10 @@
 #ifndef _CXX1_LIMITS
 #define _CXX1_LIMITS
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <climits>
 #include <cfloat>
 
@@ -251,5 +255,7 @@ _CXX1_FLT_LIMITS(long double, _CXX1_X87(0x8000000000000000ull, 0x0001),
 #undef _CXX1_DENORM_MIN
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

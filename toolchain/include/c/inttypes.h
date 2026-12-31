@@ -4,6 +4,10 @@
 #ifndef _CXX1_INTTYPES_H
 #define _CXX1_INTTYPES_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <stdint.h>
 #include <stddef.h>
 
@@ -314,5 +318,7 @@ uintmax_t wcstoumax(const wchar_t *nptr, wchar_t **endptr, int base);
 #ifdef __cplusplus
 }  // extern "C"
 #endif
+
+#pragma pack(pop)
 
 #endif

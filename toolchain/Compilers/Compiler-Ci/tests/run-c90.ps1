@@ -335,6 +335,42 @@ foreach ($target in "windows", "tms6747") {
             if ($b.Code -eq 0) { $got = Program $out; Say ($got -eq $c6x[$sw]) "$target pack40c6x $($sw): as expected" "got: $got" }
         }
     }
+    # abi41 (c90 1.41, the struct-alignment study): the study's probe set - every size, alignment, offset and bit
+    # position - as Microsoft's cl gives it with the same /Zp, and on the C6747 as TI's cl6x gives it
+    if ($target -eq "windows") {
+        foreach ($sw in "none", "-Zp1", "-Zp2", "-Zp4", "-Zp8", "-Zp16") {
+            $want = if ($sw -eq "none" -or $sw -eq "-Zp8") { "abi41" } else { "abi41.zp$($sw.Substring(3))" }
+            $exe = Join-Path $w "abi41$($sw -replace '[-/]', '_').exe"
+            $b = Run $c90 (@("-nologo") + @(if ($sw -ne "none") { $sw }) + @((Join-Path $cases "abi41.c"), "-o", $exe))
+            Say ($b.Code -eq 0) "$target abi41 $($sw): built" $b.Text
+            if ($b.Code -eq 0) { $got = Program $exe; Say ($got -eq (Expected $want)) "$target abi41 $($sw): as cl's" "got: $got" }
+        }
+        # packhdr41: the headers the library and the system fill fix their own packing
+        foreach ($sw in "none", "-Zp1", "-Zp2", "-Zp4") {
+            $exe = Join-Path $w "packhdr41$($sw -replace '[-/]', '_').exe"
+            $b = Run $c90 (@("-nologo") + @(if ($sw -ne "none") { $sw }) + @((Join-Path $cases "packhdr41.c"), "-o", $exe))
+            Say ($b.Code -eq 0) "$target packhdr41 $($sw): built" $b.Text
+            if ($b.Code -eq 0) {
+                Push-Location $w
+                try { $got = Program $exe } finally { Pop-Location }
+                Say ($got -eq (Expected "packhdr41")) "$target packhdr41 $($sw): the library's types" "got: $got"
+            }
+        }
+    } else {
+        foreach ($sw in "none", "-Zp16") {
+            $out = Join-Path $w "abi41$($sw -replace '[-/]', '_').out"
+            $b = Run $c90 ($arch + @("-nologo", "-DPROBE_NO_PACK") + @(if ($sw -ne "none") { $sw }) + @((Join-Path $cases "abi41.c"), "-o", $out))
+            Say ($b.Code -eq 0) "$target abi41 $($sw): built" $b.Text
+            if ($b.Code -eq 0) { $got = Program $out; Say ($got -eq (Expected "abi41.c6747")) "$target abi41 $($sw): as cl6x's" "got: $got" }
+        }
+        # a packing below 8 by pragma is refused where it is asked for, after one of 8 that was taken
+        $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "pack41c6xbad.c"), "-o", (Join-Path $w "pack41c6xbad.s")))
+        Say ($b.Code -ne 0 -and $b.Text -match "pack41c6xbad\.c:5:" -and $b.Text -match "'#pragma pack' is not supported for the C6747: its loads are aligned only") "$target pack41c6xbad: pack(push, 2) refused" $b.Text
+    }
+    # pack41c6x: #pragma pack(8), (16), () and their push and pop, taken on the C6747 too
+    $b = Run $c90 ($arch + @("-nologo", (Join-Path $cases "pack41c6x.c"), "-o", (Join-Path $w "pack41c6x$ext")))
+    Say ($b.Code -eq 0) "$target pack41c6x: built" $b.Text
+    if ($b.Code -eq 0) { $got = Program (Join-Path $w "pack41c6x$ext"); Say ($got -eq (Expected "pack41c6x")) "$target pack41c6x: as expected" "got: $got" }
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "frontend20bad.c"), "-o", (Join-Path $w "frontend20bad.s")))
     Say ($b.Code -ne 0 -and $b.Text -match "member 'r' is declared twice in struct S") "$target frontend20: a member declared twice refused" $b.Text
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "frontend20if.c"), "-o", (Join-Path $w "frontend20if.s")))

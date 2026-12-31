@@ -7,6 +7,10 @@
 #ifndef _CXX1_SYSTEM_ERROR
 #define _CXX1_SYSTEM_ERROR
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
@@ -305,5 +309,7 @@ template <> struct hash<error_code> {
 };
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

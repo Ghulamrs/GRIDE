@@ -7,6 +7,10 @@
 #ifndef _CXX1___LOCALE
 #define _CXX1___LOCALE
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cctype>
 #include <climits>
 #include <clocale>
@@ -963,5 +967,7 @@ bool locale::operator()(const basic_string<charT, traits, Allocator> &s1, const 
 }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

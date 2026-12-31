@@ -11,6 +11,16 @@
 #   refused  -Zp3, -Zp32, /Zp0, -Zpx; pack(push, 3); -Zp in --help
 #   c6747    -Zp1, -Zp2, -Zp4 (and /Zp1, -Zp) refused, #pragma pack refused as before; -Zp8 and -Zp16 taken, the
 #            assembly the same as with no -Zp
+# cpp11 2.19, the struct-alignment study (docs\reviews\struct-alignment-study-2026-12-31.md):
+#   abi      abi.cpp, the study's probe set (its C part is c90's cases\abi41.h): 862 sizes, alignments, offsets and bit
+#            positions, Microsoft cl's with the same /Zp - none, 1, 2, 4, 8, 16 (abi.expected, abi.zp<n>.expected)
+#   static   abi-static.cpp: the probe set, nothing packed, as static_asserts written from TI's cl6x (tms6747) and
+#            from clang (x86_64-linux, arm64-darwin), compiled to assembly
+#   headers  headers.cpp: the headers shared with the run-time library fix their own packing - the same sizes with
+#            no -Zp and with -Zp1, -Zp2, -Zp4, and included under #pragma pack(1)
+#   library  library.cpp: the C++ library's headers fix their packing too - std::string, the containers, the streams
+#            the same size with no -Zp and with -Zp1, -Zp2, -Zp4, and included under #pragma pack(1)
+#   c6747    c6x-pack8.cpp: #pragma pack(8), (16), () and push and pop of them taken; below 8 refused as before
 #   powershell -File run-struct-alignment.ps1 -Cpp11 <cpp11.exe>      ends "struct-alignment: as expected", exit 0
 param(
     [Parameter(Mandatory = $true)][string]$Cpp11,
@@ -102,6 +112,30 @@ try {
             Say $same "c6747 $lv $($sw): taken, the assembly as with no -Zp" $b.Text
         }
     }
+
+    # abi (2.19): the probe set against cl, with each /Zp
+    foreach ($sw in "none", "-Zp1", "-Zp2", "-Zp4", "-Zp8", "-Zp16") {
+        $want = if ($sw -eq "none") { "abi" } else { "abi.zp$($sw.Substring(3))" }
+        Built "abi $sw" "abi.cpp" @(if ($sw -ne "none") { $sw }) (Expected $want)
+    }
+    # static (2.19): the probe set against cl6x and clang
+    foreach ($t in @(@("tms6747", "-DABI_C6X"), @("x86_64-linux", "-DABI_LINUX"), @("arm64-darwin", "-DABI_DARWIN"))) {
+        $b = Run $Cpp11 @("-nologo", "-arch", $t[0], "-S", $t[1], (Join-Path $here "abi-static.cpp"), "-o", (Join-Path $Out "abi-static-$($t[0]).s"))
+        Say ($b.Code -eq 0) "static $($t[0]): the layout its oracle gives" $b.Text
+    }
+    # headers (2.19): the library's types whatever the program's packing
+    foreach ($sw in "none", "-Zp1", "-Zp2", "-Zp4") {
+        Built "headers $sw" "headers.cpp" @(if ($sw -ne "none") { $sw }) (Expected "headers")
+    }
+    # library (2.19): the C++ library's containers, strings and streams whatever the program's packing
+    foreach ($sw in "none", "-Zp1", "-Zp2", "-Zp4") {
+        Built "library $sw" "library.cpp" @(if ($sw -ne "none") { $sw }) (Expected "library")
+    }
+    # c6747 (2.19): a packing of 8 or 16 by pragma taken, as -Zp8 and -Zp16 are
+    $b = Run $Cpp11 @("-nologo", "-arch", "tms6747", "-S", (Join-Path $here "c6x-pack8.cpp"), "-o", (Join-Path $Out "c6x-pack8.s"))
+    Say ($b.Code -eq 0) "c6747: #pragma pack(8), (16), () and their push and pop taken" $b.Text
+    $b = Run $Cpp11 @("-nologo", "-arch", "tms6747", "-S", "-DBELOW", (Join-Path $here "c6x-pack8.cpp"), "-o", (Join-Path $Out "c6x-pack8-bad.s"))
+    Say ($b.Code -ne 0 -and $b.Text -match "is under '#pragma pack\(2\)', and the C6000 backend loads words aligned only") "c6747: #pragma pack(push, 2) after them refused" $b.Text
 } finally { Pop-Location }
 
 if ($failed -eq 0) { "struct-alignment: as expected"; exit 0 } else { "struct-alignment: $failed failed"; exit 1 }

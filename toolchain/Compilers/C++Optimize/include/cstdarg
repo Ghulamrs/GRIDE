@@ -6,6 +6,10 @@
 #ifndef _CXX1_CSTDARG
 #define _CXX1_CSTDARG
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <stdarg.h>
 
 namespace std {
@@ -13,5 +17,7 @@ namespace std {
 using ::va_list;
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

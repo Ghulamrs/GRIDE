@@ -1019,6 +1019,20 @@ static void Packing()
         bool refused = false;
         for each (String^ l in lines) if (l->Contains("structAlignment 4 is not supported for the C6747: its loads are aligned only")) refused = true;
         check(refused && c->Length == 0, "the C6747 with 4: the plan error, nothing compiled - " + String::Join(" / ", lines));
+        // a value that is none of 1 2 4 8 16, and a number written as a string: refused as compile.dll refuses them, in its
+        // words, nothing compiled (2026-12-31; Black's own planner built with 8 and said nothing)
+        for each (String^ v in gcnew array<String^>{ "3", "'4'" })
+        {
+            String^ bad = Case::Put("pack/bad/bad.pro", "{ 'name': 'bad', 'groups': { 'Sources': ['*.c'] }, 'structAlignment': " + v + " }");
+            Case::Put("pack/bad/main.c", "int main(void) { return 0; }\n");
+            GrideProject^ b = GrideProject::Load(bad);
+            String^ want = "bad.pro's \"structAlignment\" is " + v->Replace("'", "\"") + ", which is none of 1, 2, 4, 8 and 16 (8, the default, where the key is left out)";
+            check(b->StructAlignmentProblem() == want, "structAlignment " + v + ": the block's words - " + b->StructAlignmentProblem());
+            c = OwnDryCompiles(b, Target::Windows, lines);
+            bool said = false;
+            for each (String^ l in lines) if (l->Contains(want)) said = true;
+            check(said && c->Length == 0, "Black's own planner refuses structAlignment " + v + ", nothing compiled - " + String::Join(" / ", lines));
+        }
     }
     finally { Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", nullptr); }
 

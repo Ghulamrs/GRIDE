@@ -10,6 +10,10 @@
 #ifndef _CC1_STDLIB_H
 #define _CC1_STDLIB_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <_gride.h>
 
 // Everything here is the C library, so it is named the way C names it.
@@ -198,5 +202,7 @@ inline div_t div(int n, int d) { div_t r; r.quot = n / d; r.rem = n % d; return 
 inline ldiv_t div(long n, long d) { return ldiv(n, d); }
 inline lldiv_t div(long long n, long long d) { return lldiv(n, d); }
 #endif
+
+#pragma pack(pop)
 
 #endif

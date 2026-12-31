@@ -7,6 +7,10 @@
 #ifndef _CXX1_FENV_H
 #define _CXX1_FENV_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #if defined(__TMS320C6X__)
 #error "<fenv.h>: the C6747 runtime has no floating-point environment"
 #endif
@@ -108,5 +112,7 @@ int feupdateenv(const fenv_t *envp);
 #ifdef __cplusplus
 }  // extern "C"
 #endif
+
+#pragma pack(pop)
 
 #endif

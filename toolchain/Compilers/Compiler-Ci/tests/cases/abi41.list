@@ -1,0 +1,85 @@
+T(N1) O(N1, d) O(N1, s) O(N1, i)
+T(N2) O(N2, s) O(N2, d) O(N2, i) O(N2, e)
+T(N3) O(N3, l) O(N3, b)
+T(N4) O(N4, ld) O(N4, e)
+T(N5) O(N5, p) O(N5, d)
+T(N6) O(N6, f) O(N6, d)
+T(N7) O(N7, n) O(N7, d)
+T(N8) O(N8, a) O(N8, d)
+T(NU)
+T(N9) O(N9, u) O(N9, d)
+T(N10) O(N10, s) O(N10, e) O(N10, i)
+T(N12) T(N13) T(N14)
+T(NC) T(N15) O(N15, t) O(N15, s)
+T(N16) O(N16, e) O(N16, d)
+T(N17) O(N17, f)
+T(N18) O(N18, m) O(N18, d)
+T(NU2) T(N19) O(N19, t)
+#ifdef PROBE_LL
+T(N11) O(N11, ll) O(N11, d)
+T(NUL)
+#endif
+T(B1) O(B1, z) BF(B1, a) BF(B1, b) BF(B1, c)
+T(B2) O(B2, i) BF(B2, a) BF(B2, b)
+T(B3) O(B3, z) BF(B3, a) BF(B3, b) BF(B3, c)
+T(B4) O(B4, b)
+T(B5) O(B5, z) BF(B5, a) BF(B5, b)
+T(B6) O(B6, z) BF(B6, a) BF(B6, b)
+T(B7) O(B7, z) BF(B7, a) BF(B7, b)
+T(B8) O(B8, z) BF(B8, a) BF(B8, b)
+T(B9) O(B9, z) BF(B9, b)
+T(B10) O(B10, c) BF(B10, b)
+T(B12) O(B12, z) BF(B12, a) BF(B12, b)
+T(B13) O(B13, z) BF(B13, a) BF(B13, b) BF(B13, c)
+T(B15) BF(B15, a)
+T(B16) BF(B16, a)
+T(B17) O(B17, b)
+T(B18) O(B18, b) BF(B18, a)
+T(B19) O(B19, z) BF(B19, a) BF(B19, b)
+T(B20) O(B20, b)
+T(B21) O(B21, d)
+T(B22) O(B22, t) O(B22, z) BF(B22, a) BF(B22, b)
+T(B23) O(B23, z) BF(B23, a) BF(B23, b) BF(B23, c)
+T(B24) O(B24, z) BF(B24, a) BF(B24, b) BF(B24, c)
+T(B25) O(B25, c) O(B25, z) BF(B25, a) BF(B25, b)
+#ifdef PROBE_LL
+T(B11) O(B11, z) BF(B11, a) BF(B11, b)
+T(B14) O(B14, z) BF(B14, b)
+T(B26) O(B26, z) BF(B26, a) BF(B26, b)
+T(B27) O(B27, b)
+#endif
+#ifndef PROBE_NO_PACK
+#define PKN 1
+#include "abi41pack.list"
+#undef PKN
+#define PKN 2
+#include "abi41pack.list"
+#undef PKN
+#define PKN 4
+#include "abi41pack.list"
+#undef PKN
+#define PKN 8
+#include "abi41pack.list"
+#undef PKN
+#define PKN 16
+#include "abi41pack.list"
+#undef PKN
+#define PKN 0
+#include "abi41pack.list"
+#undef PKN
+T(Q1) O(Q1, a) O(Q1, i) O(Q1, b) O(Q1, e)
+T(R1) O(R1, i)
+T(R2) O(R2, i)
+T(R3) O(R3, d)
+T(R4) O(R4, i) O(R4, d)
+T(R5) O(R5, i) O(R5, d)
+T(R6) O(R6, i) O(R6, d)
+T(R7) O(R7, i) O(R7, d)
+T(R8) O(R8, i) O(R8, d)
+T(R9) O(R9, i) O(R9, d)
+T(R10) O(R10, in) O(R10, i)
+T(R11) O(R11, i) O(R11, e) O(R11, d)
+T(R12) O(R12, i) O(R12, e) O(R12, d)
+T(BV2) BF(BV2, a) T(BV4) T(BV5) O(BV5, u) O(BV5, e) T(BV6) BF(BV6, b) BF(BV6, c) T(BV7) T(BW1) T(BW2) BF(BW2, a) T(BX2) T(BX7)
+#endif
+T(BU1) T(BU2) T(BU3) T(BU4) T(BU5) O(BU5, u) O(BU5, e) T(BU6) BF(BU6, b) BF(BU6, c) T(BU7) T(BU8) T(BU9)

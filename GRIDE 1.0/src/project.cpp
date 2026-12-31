@@ -769,6 +769,7 @@ bool Project::load(const std::string& dir, std::string& error) {
         const int aligned = structAlignmentOf(root.get("structAlignment"));
         structAlignment_ = aligned == 0 ? 8 : aligned;
         structAlignmentUnread_ = aligned == 0;
+        structAlignmentWritten_ = aligned == 0 ? root.get("structAlignment").write() : std::string();
     }
     options_.fromJson(root.get("options"));
     options::setActive(&options_);
@@ -1034,14 +1035,19 @@ int Project::structAlignmentOf(const Json& value) {
     if (value.is(Json::String)) {
         const std::string said = value.text();
         if (said == "default" || said == "Default" || said == "DEFAULT") return 8;
-        if (said.empty() || said.size() > 2 || said.find_first_not_of("0123456789") != std::string::npos) return 0;
-        n = std::atol(said.c_str());
+        return 0;   // "4" too: compile.dll takes a number only (2026-12-31)
     } else if (value.is(Json::Number)) {
         // a whole number only: 4.5 is none of the values
         if (value.write() != std::to_string(value.integer())) return 0;
         n = value.integer();
     } else return 0;
     return isStructAlignment(static_cast<int>(n)) ? static_cast<int>(n) : 0;
+}
+
+std::string Project::structAlignmentProblem() const {
+    if (!structAlignmentUnread_ || ccs_) return std::string();
+    return path::filename(file_) + "'s \"structAlignment\" is " + (structAlignmentWritten_.empty() ? std::string("?") : structAlignmentWritten_) +
+           ", which is none of 1, 2, 4, 8 and 16 (8, the default, where the key is left out)";
 }
 
 void Project::close() {

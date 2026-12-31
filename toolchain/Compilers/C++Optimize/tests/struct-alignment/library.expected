@@ -1,0 +1,8 @@
+string 48 wstring 64
+vector 32 list 32 deque 40
+map 72 set 72 unordered_map 32
+shared_ptr 16 unique_ptr 8 function 8
+ios_base 432 ostringstream 616 ifstream 600
+runtime_error 72 pair 16 tuple 16 complex 16 bitset 8
+1one 2two 
+Mine packed as asked

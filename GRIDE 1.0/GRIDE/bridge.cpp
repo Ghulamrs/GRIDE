@@ -489,6 +489,7 @@ editor::Toolchain toolFrom(GRIDEProject* project, const char* cc1, const char* c
         tool.emulateOnly = project->project.emulateOnly();
         // the .pro's "structAlignment": c90's and cpp11's -Zp<n> where it is not 8 (a CCS project's is 8)
         tool.structAlignment = project->project.structAlignment();
+        tool.structAlignmentProblem = project->project.structAlignmentProblem();   // one that is none of the values (2026-12-31)
     }
     std::vector<std::string> shared = tool.names.expandAll(editor::settings::includes());
     tool.includes.insert(tool.includes.end(), shared.begin(), shared.end());

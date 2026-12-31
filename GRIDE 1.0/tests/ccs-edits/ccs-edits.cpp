@@ -220,7 +220,13 @@ static void packingModel(const std::string& dir) {
         check(p.save(error) && has(slurp(pro), "\"structAlignment\": 16"), "struct alignment: kept on write: " + slurp(pro));
     }
     putPro(dir, "pack", ",\n  \"structAlignment\": \"2\"", "*.c");
-    check(alignmentOf(pro) == 2, "struct alignment: \"2\" as text is read as 2");
+    {
+        // a number written as text is none of the values, as compile.dll reads it (2026-12-31: it was 2 here)
+        Project p;
+        check(p.load(pro, error) && p.structAlignment() == 8 &&
+                  p.structAlignmentProblem() == "pack.pro's \"structAlignment\" is \"2\", which is none of 1, 2, 4, 8 and 16 (8, the default, where the key is left out)",
+              "struct alignment: \"2\" as text is refused in compile.dll's words: " + p.structAlignmentProblem());
+    }
     putPro(dir, "pack", ",\n  \"structAlignment\": \"default\"", "*.c");
     {
         Project p;
@@ -273,6 +279,7 @@ static Built packedBuild(const std::string& dir, const std::string& source, cons
     tool.include = settings::includeDir();
     tool.lib = settings::libDir();
     tool.structAlignment = p.structAlignment();     // as bridge.cpp's toolFrom gives it
+    tool.structAlignmentProblem = p.structAlignmentProblem();
     BuildScope scope;
     made = buildParts(tool, parts, arch, config, p.targetProgram());
     return made;
@@ -306,6 +313,14 @@ static void packingBuilds(const std::string& root) {
     b = packedBuild(dir, "main.c", good, ",\n  \"structAlignment\": 4", "tms6747", ConfigDebug);
     check(!b.ok && has(b.output, "structAlignment 4 is not supported for the C6747: its loads are aligned only") && !has(b.output, "c90 \xE2\x86\x92"),
           "struct alignment: 4 for the C6747 is the plan error, and nothing is compiled:\n" + b.output);
+    // a value that is none of 1 2 4 8 16, and a number written as text: refused as compile.dll refuses them, in its words,
+    // nothing compiled (2026-12-31; White's own planner built with 8 and said nothing)
+    for (const char* v : { "3", "\"4\"" }) {
+        b = packedBuild(dir, "main.c", good, std::string(",\n  \"structAlignment\": ") + v, "x86_64-windows", ConfigDebug);
+        const std::string want = std::string("pack.pro's \"structAlignment\" is ") + v + ", which is none of 1, 2, 4, 8 and 16 (8, the default, where the key is left out)";
+        check(!b.ok && has(b.output, want) && !has(b.output, "c90 \xE2\x86\x92"),
+              std::string("struct alignment: White's own planner refuses ") + v + ", nothing compiled:\n" + b.output);
+    }
 }
 
 static int builds(const std::string& root) {

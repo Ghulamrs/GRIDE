@@ -7,6 +7,10 @@
 #ifndef _CXX1_CONDITION_VARIABLE
 #define _CXX1_CONDITION_VARIABLE
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -136,5 +140,7 @@ inline void notify_all_at_thread_exit(condition_variable &cond, unique_lock<mute
 }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

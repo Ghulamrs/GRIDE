@@ -8,6 +8,10 @@
 #ifndef _CXX1_OSTREAM
 #define _CXX1_OSTREAM
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -218,5 +222,7 @@ template <class C, class Tr> basic_ostream<C, Tr> &ends(basic_ostream<C, Tr> &o)
 template <class C, class Tr> basic_ostream<C, Tr> &flush(basic_ostream<C, Tr> &o) { o.flush(); return o; }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

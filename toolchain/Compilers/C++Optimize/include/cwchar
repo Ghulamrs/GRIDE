@@ -3,6 +3,10 @@
 #ifndef _CXX1_CWCHAR
 #define _CXX1_CWCHAR
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <wchar.h>
 
 namespace std {
@@ -77,5 +81,7 @@ inline wchar_t *wcsstr(wchar_t *s, const wchar_t *needle) { return ::wcsstr(s, n
 inline const wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n) { return ::wmemchr(s, c, n); }
 inline wchar_t *wmemchr(wchar_t *s, wchar_t c, size_t n) { return ::wmemchr(s, c, n); }
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

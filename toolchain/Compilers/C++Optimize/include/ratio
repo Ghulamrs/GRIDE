@@ -4,6 +4,10 @@
 #ifndef _CXX1_RATIO
 #define _CXX1_RATIO
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstdint>
 #include <type_traits>
 
@@ -101,5 +105,7 @@ typedef ratio<1000000000000000LL, 1> peta;
 typedef ratio<1000000000000000000LL, 1> exa;
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

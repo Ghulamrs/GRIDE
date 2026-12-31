@@ -312,7 +312,23 @@ void Driver::standardIncludeDirectory(const std::string &argv0) {
 // packing in force at the struct's head, as cpp11's does; on x86-64 a packed member is read and written where it lies.
 // On the C6747, whose loads are aligned only, -Zp1, -Zp2 and -Zp4 are refused as #pragma pack is, and -Zp8 and -Zp16
 // taken. cases\pack40*.c. A file with no #pragma pack and no -Zp is compiled as 1.39 compiled it.
-const char *cc1Version() { return "1.40"; }
+// 1.41 (2026-12-31, Fable 5.2's struct-alignment study, docs\reviews\struct-alignment-study-2026-12-31.md): the layout
+// of a struct or union measured against Microsoft's cl (x64) and TI's cl6x with a probe set of every rule, and mended
+// where it parted from them (Parser.cpp, structOrUnionSpecifier):
+//  - Microsoft: a bit-field of a union takes its whole unit and aligns nothing (union { int a : 3; char c; } is 4
+//    bytes aligned 1 - it was aligned 4, and under pack(1) one byte, which the field's 32-bit store reached past); a
+//    zero-width bit-field that closes a unit aligns the struct to its type ({ char a : 1; int :0; char b; } is 8
+//    bytes aligned 4, was 5 aligned 1); the packing is read where each member is declared, not once at the head, and
+//    the size is rounded by the one at the closing brace.
+//  - the C6747: an unnamed bit-field aligns its struct as a named one does, a zero-width one too ({ char a; int :0;
+//    char b; } is 8 bytes aligned 4, as cl6x; it was 5 aligned 1). And `#pragma pack(8)`, `(16)`, `()` and a push or
+//    pop that leaves one of them are taken there, as -Zp8 and -Zp16 are; below 8 it is refused as before.
+//  - x86_64-linux and arm64-darwin: an unnamed bit-field aligns nothing ({ char c; unsigned :3; char d; } is 3 bytes).
+// The C and Windows headers that declare a struct the run-time library or the system fills fix their own packing
+// (pack(push, 8)): under -Zp1 `struct stat` was 46 bytes for the library's 48, and stat() gave a wrong size.
+// cases\abi41.c (586 values, cl's with each /Zp; 203 on the C6747, cl6x's), packhdr41.c, pack41c6x.c.
+// A file with no bit-field in a union, no unnamed bit-field and no packing is laid out as by 1.40.
+const char *cc1Version() { return "1.41"; }
 
 // The line printed before each compile and by --version. `-nologo` omits it.
 const char *Driver::bannerLine() { return "©2026 G. R. Akhtar - ISO C 90"; }

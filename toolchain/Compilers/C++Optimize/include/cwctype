@@ -2,6 +2,10 @@
 #ifndef _CXX1_CWCTYPE
 #define _CXX1_CWCTYPE
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <wctype.h>
 
 namespace std {
@@ -27,5 +31,7 @@ using ::towupper;
 using ::towctrans;
 using ::wctrans;
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

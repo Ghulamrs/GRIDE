@@ -2,11 +2,17 @@
 #ifndef _CXX1_CSETJMP
 #define _CXX1_CSETJMP
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <setjmp.h>
 
 namespace std {
 using ::jmp_buf;
 using ::longjmp;
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

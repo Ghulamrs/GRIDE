@@ -2,6 +2,10 @@
 #ifndef _CXX1_CSIGNAL
 #define _CXX1_CSIGNAL
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <signal.h>
 
 namespace std {
@@ -9,5 +13,7 @@ using ::sig_atomic_t;
 using ::signal;
 using ::raise;
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

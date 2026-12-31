@@ -9,6 +9,10 @@
 #ifndef _CXX1_CHRONO
 #define _CXX1_CHRONO
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <ctime>
 #include <limits>
 #include <ratio>
@@ -318,5 +322,7 @@ typedef steady_clock high_resolution_clock;
 
 }  // namespace chrono
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

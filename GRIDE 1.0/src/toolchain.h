@@ -131,6 +131,9 @@ struct Toolchain {
     // cpp11 are given as -Zp<n> after their configuration's flags where it is not 8, the default (configFlags). Nothing to
     // cl or the host's c++; a lone file, a CCS project: 8.
     int structAlignment = 8;
+    // a "structAlignment" that is none of the values: compile.dll's plan error for it (Project::structAlignmentProblem),
+    // which stops the build as the block's does (2026-12-31); "" for a readable value
+    std::string structAlignmentProblem;
 
     Toolchain()
         : kind(ToolAuto), cc1("c90.exe"), cl("cl"), shc("shalimar.exe"),

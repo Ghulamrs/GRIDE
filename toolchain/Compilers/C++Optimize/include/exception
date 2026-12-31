@@ -38,6 +38,10 @@
 #ifndef _CXX1_EXCEPTION
 #define _CXX1_EXCEPTION
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #if defined(_WIN32)
 struct __std_exception_data {
     const char *what;
@@ -352,5 +356,7 @@ void rethrow_if_nested(const E &e) {
 }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

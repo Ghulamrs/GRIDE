@@ -6,6 +6,10 @@
 #ifndef _CXX1_THREAD
 #define _CXX1_THREAD
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -152,5 +156,7 @@ template <class Clock, class Duration> void sleep_until(const chrono::time_point
 }  // namespace this_thread
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

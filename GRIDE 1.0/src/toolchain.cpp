@@ -562,6 +562,7 @@ std::string packingFlag(const Toolchain& tool, ToolchainKind kind) {
 }
 
 std::string packingRefusal(const Toolchain& tool, ToolchainKind kind, const std::string& arch) {
+    if (!tool.structAlignmentProblem.empty()) return tool.structAlignmentProblem;   // as compile.dll: any compiler, any target
     if (!isEmulated(arch) || packingFlag(tool, kind).empty() || tool.structAlignment == 16) return std::string();
     return "structAlignment " + std::to_string(tool.structAlignment) + " is not supported for the C6747: its loads are aligned only";
 }

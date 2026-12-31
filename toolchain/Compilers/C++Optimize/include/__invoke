@@ -5,6 +5,10 @@
 #ifndef _CXX1_INVOKE
 #define _CXX1_INVOKE
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <type_traits>
 #include <utility>
 
@@ -96,5 +100,7 @@ template <class T> struct __cxx1_unwrap { typedef T type; };
 template <class T> struct __cxx1_unwrap<reference_wrapper<T> > { typedef T &type; };
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

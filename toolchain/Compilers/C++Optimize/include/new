@@ -29,6 +29,10 @@
 #include <cstddef>
 #include <exception>
 
+// The layouts here are the ones the run-time library was built with, so they are fixed against the program's own
+// struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 namespace std {
 
 struct nothrow_t {};
@@ -101,3 +105,5 @@ inline void *operator new(std::size_t, void *where) throw() { return where; }
 inline void *operator new[](std::size_t, void *where) throw() { return where; }
 inline void operator delete(void *, void *) throw() {}
 inline void operator delete[](void *, void *) throw() {}
+
+#pragma pack(pop)

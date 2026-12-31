@@ -11,6 +11,10 @@
 #ifndef _CXX1_CMATH
 #define _CXX1_CMATH
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <math.h>
 #include <float.h>
 #include <cstdlib>  // `abs`: the six overloads are one set, named in `std` there
@@ -532,5 +536,7 @@ template <class A, class B> inline bool islessgreater(A x, B y, typename __cxx1_
 }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

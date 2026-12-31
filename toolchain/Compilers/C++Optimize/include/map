@@ -20,6 +20,10 @@
 #ifndef _CXX1_MAP
 #define _CXX1_MAP
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -377,5 +381,7 @@ template <class K, class V, class C, class A>
 void swap(multimap<K, V, C, A> &a, multimap<K, V, C, A> &b) { a.swap(b); }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

@@ -1,6 +1,10 @@
 #ifndef _STDARG_H
 #define _STDARG_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <_gride.h>
 #include <stddef.h>  // size_t, for vsnprintf and Microsoft's _vsnprintf (C90's too)
 
@@ -98,4 +102,6 @@ int vsscanf(const char *, const char *, va_list);
 #ifdef __cplusplus
 }  // extern "C"
 #endif
+#pragma pack(pop)
+
 #endif

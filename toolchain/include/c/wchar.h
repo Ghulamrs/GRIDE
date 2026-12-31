@@ -7,6 +7,10 @@
 #ifndef _CXX1_WCHAR_H
 #define _CXX1_WCHAR_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <_gride.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -142,5 +146,7 @@ wchar_t *wmemset(wchar_t *s, wchar_t c, size_t n);
 #ifdef __cplusplus
 }  // extern "C"
 #endif
+
+#pragma pack(pop)
 
 #endif

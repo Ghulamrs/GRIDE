@@ -3,6 +3,10 @@
 #ifndef _CXX1_STREAMBUF
 #define _CXX1_STREAMBUF
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <ios>
 #include <iosfwd>
@@ -179,5 +183,7 @@ typedef basic_streambuf<wchar_t, char_traits<wchar_t> > wstreambuf;
 }  // namespace std
 
 #include <__sbuf_iterator>
+
+#pragma pack(pop)
 
 #endif

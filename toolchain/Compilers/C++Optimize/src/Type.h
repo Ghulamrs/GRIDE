@@ -597,6 +597,10 @@ public:
     // padding - what Itanium says and clang does. Equal to size() without one.
     int dataSize() const { return cls().dataSize_; }
     void setDataSize(int d) { dataSize_ = d; }
+    // **The alignment that was asked for** (2.19): the greatest `alignas` on the class, on a member or carried by a
+    // member's or a base's class - 0 where none was written. A packing does not lower it (cl, measured).
+    int requiredAlign() const;
+    void setRequiredAlign(int a) { requiredAlign_ = a; }
 
     const Type *returns() const { return pointee_; }
     const std::vector<const Type *> &params() const { return params_; }
@@ -675,6 +679,7 @@ private:
     bool classKeySet_ = false;
     bool memberFn_ = false;
     int dataSize_ = 0;
+    int requiredAlign_ = 0;
     bool polymorphic_ = false;
     bool abstract_ = false;
     bool final_ = false;
@@ -788,6 +793,9 @@ public:
     virtual const char *threadAtexit() const { return "__cxa_thread_atexit"; }
     // Whether a word may sit at any address: the hosts' loads do, the C6000's LDW faults.
     virtual bool loadsUnaligned() const { return true; }
+    // Whether an unnamed bit-field aligns its class as a named one does, a zero-width one included (2.19): the C6000
+    // EABI's rule, measured with cl6x. System V x86-64 and arm64-darwin: none does. Not asked on Microsoft.
+    virtual bool unnamedBitFieldsAlign() const { return false; }
     // The ARM C++ ABI's array cookie: two size_t words, element size then count - arm64-darwin, measured.
     virtual bool armArrayCookie() const { return false; }
     // **How a cleanup pad hands the exception back**: `_Unwind_Resume(exception)`, or TI's `__cxa_end_cleanup()`.

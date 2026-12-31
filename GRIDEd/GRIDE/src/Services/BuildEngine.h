@@ -2597,8 +2597,11 @@ namespace Gride { namespace Services {
                         return -1;
                     }
                     // a packing of 1, 2 or 4 for the C6747's c90 or cpp11: the block's plan error, said once, nothing built
-                    String^ packingRefused = lang == Language::Assembly || (tool != CompilerKind::C90 && tool != CompilerKind::Cpp11) ? nullptr :
-                                             GrideProject::StructAlignmentRefusal(p->StructAlignmentFor(cfg->Config), t);
+                    // - and a "structAlignment" that is none of the values, refused as compile.dll refuses it (2026-12-31)
+                    String^ packingRefused = p->StructAlignmentProblem();
+                    if (packingRefused == nullptr)
+                        packingRefused = lang == Language::Assembly || (tool != CompilerKind::C90 && tool != CompilerKind::Cpp11) ? nullptr :
+                                         GrideProject::StructAlignmentRefusal(p->StructAlignmentFor(cfg->Config), t);
                     if (packingRefused != nullptr)
                     {
                         Report(Severity::Error, nullptr, packingRefused);

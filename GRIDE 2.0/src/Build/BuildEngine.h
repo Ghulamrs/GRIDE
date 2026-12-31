@@ -2197,8 +2197,11 @@ namespace Gride
         }
 
         // a packing of 1, 2 or 4 for the C6747's c90 or cpp11: compile.dll's plan error, said once, nothing built
+        // - and a "structAlignment" that is none of the values, refused as compile.dll refuses it (2026-12-31)
         bool PackingTaken(List<Unit^>^ units)
         {
+            String^ unread = project->StructAlignmentProblem();
+            if (unread != nullptr) { AddMessage("error", unread, nullptr, 0); return false; }
             for each (Unit^ u in units)
             {
                 if (PackingFlag(u->CompilerId == nullptr ? nullptr : settings->GetTool(u->CompilerId))->Length == 0) continue;

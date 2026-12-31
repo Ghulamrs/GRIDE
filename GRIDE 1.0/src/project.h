@@ -141,8 +141,12 @@ public:
     int structAlignment() const { return structAlignment_; }
     void setStructAlignment(int bytes) { structAlignment_ = isStructAlignment(bytes) ? bytes : 8; structAlignmentUnread_ = false; }
     static bool isStructAlignment(int bytes) { return bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8 || bytes == 16; }
-    // The key's value as a .pro has it: 1 2 4 8 16 (a number, or the same as text), "default" or none 8; 0 for anything else.
+    // The key's value as a .pro has it: 1 2 4 8 16 as a number, "default" or none 8; 0 for anything else - a number
+    // written as text ("4") too, as compile.dll reads it (2026-12-31; it was 4 here, and the block refused to plan).
     static int structAlignmentOf(const Json& value);
+    // A "structAlignment" that is none of the values, as compile.dll refuses it (2026-12-31, the alignment study's
+    // questions 1 and 2): its plan error in its words, for Toolchain::structAlignmentProblem; "" for a readable value.
+    std::string structAlignmentProblem() const;
     void setOpenFile(const std::string& relative) { open_ = relative; }
     std::string fileToOpen() const;
     std::string mainFile() const;
@@ -291,6 +295,7 @@ private:
     bool emulateOnly_ = false;
     int structAlignment_ = 8;
     bool structAlignmentUnread_ = false;   // the .pro's "structAlignment" is none of the values: left as it is
+    std::string structAlignmentWritten_;   // and how the .pro writes it, for structAlignmentProblem
     // Whether the file names its own indentation; unsaid, the
     // installation's settings.json answers and nothing is written.
     bool indentSaid_ = false;

@@ -13,6 +13,10 @@
 #ifndef _CXX1_ALGORITHM
 #define _CXX1_ALGORITHM
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <cstdlib>
 #include <initializer_list>
@@ -1440,5 +1444,7 @@ bool prev_permutation(Bi first, Bi last) {
 }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

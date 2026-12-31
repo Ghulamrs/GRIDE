@@ -51,6 +51,13 @@ int Type::size(const Target &t) const {
     return t.sizeOf(kind_);
 }
 
+int Type::requiredAlign() const {
+    if (unqual_ != nullptr) return unqual_->requiredAlign();
+    if (kind_ == Kind::Array) return pointee_->requiredAlign();
+    if (kind_ == Kind::Struct || kind_ == Kind::Union) return cls().requiredAlign_;
+    return 0;
+}
+
 int Type::align(const Target &t) const {
     if (unqual_ != nullptr) return unqual_->align(t);
     if (kind_ == Kind::MemberPointer) return t.microsoftNames() ? 4 : t.alignOf(Kind::Pointer);

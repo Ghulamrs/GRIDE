@@ -1016,9 +1016,6 @@ void Preprocessor::directive(const std::string &line, int fileIndex, int lineNo)
         std::size_t e = 0;
         while (e < p.size() && identCont(p[e])) e++;
         const std::string word = p.substr(0, e);
-        if (word == "pack" && macros_.count("__TMS320C6X__") != 0)
-            fail(fileIndex, lineNo, line, nameStart, "'#pragma pack' is not supported for the C6747: its loads are "
-                 "aligned only, and c90 does not pack a structure - read the bytes one by one instead");
         // 1.40: elsewhere it is read, as cpp11 reads it - before, it was dropped with nothing said, and every packing
         // laid a structure out as none did (struct { char c; double d; short s; int i; } was 24 bytes under pack(1)).
         if (word == "pack") {
@@ -1152,6 +1149,13 @@ void Preprocessor::pragmaPack(const std::string &args, int fileIndex, int lineNo
     else
         fail(fileIndex, lineNo, line, column, "'#pragma pack(" + inner + ")' is not a form this compiler reads: pack(n) with n "
              "1, 2, 4, 8 or 16, pack(), pack(push [, id] [, n]), pack(pop [, id])");
+    // On the C6747, whose loads are aligned only, a packing below 8 is refused where it is asked for. 1.41: pack(8),
+    // pack(16), pack() and a push or pop that leaves one of them are taken - they change nothing there, as -Zp8 and
+    // -Zp16 do not - so a header may fix its own packing with pack(push, 8) and pack(pop) on every target.
+    if (macros_.count("__TMS320C6X__") != 0 && pack_ != 0 && pack_ < 8)
+        fail(fileIndex, lineNo, line, column, "'#pragma pack' is not supported for the C6747: its loads are "
+             "aligned only, and c90 does not pack a structure - read the bytes one by one instead (pack(8), pack(16) "
+             "and pack() are taken)");
     packs_.push_back(Source::Pack{ lines_.size(), pack_ });
 }
 

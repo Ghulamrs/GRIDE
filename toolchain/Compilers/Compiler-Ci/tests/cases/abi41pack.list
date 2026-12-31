@@ -1,0 +1,16 @@
+T(PK(A)) O(PK(A), d) O(PK(A), s) O(PK(A), i)
+T(PK(B)) O(PK(B), l) O(PK(B), e) O(PK(B), p)
+T(PK(C)) O(PK(C), n) O(PK(C), e)
+T(PK(D)) O(PK(D), a) O(PK(D), e)
+T(PK(E)) O(PK(E), e) BF(PK(E), b)
+T(PK(F)) O(PK(F), e) BF(PK(F), b) BF(PK(F), d)
+T(PK(U))
+T(PK(G)) O(PK(G), u) O(PK(G), e)
+T(PK(H)) O(PK(H), arr) O(PK(H), e)
+T(PK(L)) O(PK(L), ld) O(PK(L), e)
+T(PK(S)) O(PK(S), s) O(PK(S), e)
+T(PK(T)) O(PK(T), c) O(PK(T), e) BF(PK(T), a) BF(PK(T), b)
+#ifdef PROBE_LL
+T(PK(M)) O(PK(M), ll) O(PK(M), e)
+T(PK(K)) O(PK(K), e) BF(PK(K), b) BF(PK(K), d)
+#endif

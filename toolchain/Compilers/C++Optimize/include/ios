@@ -11,6 +11,10 @@
 #ifndef _CXX1_IOS
 #define _CXX1_IOS
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <iosfwd>
 #include <stdexcept>
 #include <system_error>
@@ -325,5 +329,7 @@ inline ios_base &hexfloat(ios_base &s)     { s.setf(ios_base::fixed | ios_base::
 inline ios_base &defaultfloat(ios_base &s) { s.unsetf(ios_base::floatfield); return s; }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

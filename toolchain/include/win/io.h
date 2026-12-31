@@ -19,6 +19,10 @@
 #ifndef _CXX1_IO_H
 #define _CXX1_IO_H
 
+// The layouts here are the ones the run-time library and the system were built with, so they are fixed against
+// the program's own struct member alignment (-Zp<n>, a #pragma pack before the #include), as Microsoft's headers are.
+#pragma pack(push, 8)
+
 #include <stdint.h>
 #ifdef _WIN32
 #include <sys/types.h>
@@ -99,5 +103,7 @@ int _findclose(intptr_t handle);
 #ifdef __cplusplus
 }
 #endif
+
+#pragma pack(pop)
 
 #endif

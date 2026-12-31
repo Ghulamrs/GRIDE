@@ -1,0 +1,5 @@
+stat 48 20 32
+packhdr41.tmp: 10 bytes
+SECURITY_ATTRIBUTES 24 8 16
+tm 36 lconv 88 div_t 8 ldiv_t 8
+mine packed as asked

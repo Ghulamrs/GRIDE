@@ -159,6 +159,9 @@ public:
 
     // Whether the Microsoft ABI lays this target out - bit-fields in units of their declared type - as against System V's.
     virtual bool microsoftLayout() const { return false; }
+    // Whether an unnamed bit-field aligns its struct as a named one does, a zero-width one included (1.41): the
+    // C6000 EABI's rule, measured with cl6x. System V x86-64 and arm64-darwin: none does. Not asked on Microsoft.
+    virtual bool unnamedBitFieldsAlign() const { return false; }
 
     virtual const char *name() const = 0;
 };

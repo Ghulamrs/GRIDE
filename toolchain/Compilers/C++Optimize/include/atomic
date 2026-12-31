@@ -11,6 +11,10 @@
 #ifndef _CXX1_ATOMIC
 #define _CXX1_ATOMIC
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -431,5 +435,7 @@ inline void atomic_flag_clear_explicit(volatile atomic_flag *f, memory_order m) 
 inline void atomic_flag_clear_explicit(atomic_flag *f, memory_order m) noexcept { f->clear(m); }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

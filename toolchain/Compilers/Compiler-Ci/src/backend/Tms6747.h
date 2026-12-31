@@ -22,6 +22,7 @@ public:
     bool plainCharIsSigned() const override { return true; }
     Kind sizeType() const override { return Kind::UInt; }
     Kind wcharType() const override { return Kind::UShort; }   // 16-bit and unsigned: TI, measured
+    bool unnamedBitFieldsAlign() const override { return true; }   // { char a; int :0; char b; } is 8 aligned 4: cl6x
     const char *name() const override { return "tms6747"; }
 };
 

@@ -374,6 +374,19 @@ static void Packing(String^ examples)
     p = GrideProject::Load(pro); p->StructAlignment = 4; p->Save();
     c = DryCompiles(Run::Pro(dir, "TMS6747"), "c-bank, structAlignment 4, C6747, dry run");
     check(Said("structAlignment 4 is not supported for the C6747: its loads are aligned only") && c->Length == 0, "the C6747 with 4: the plan error, nothing compiled");
+    // a value that is none of 1 2 4 8 16, and a number written as a string: refused as compile.dll refuses them, in its
+    // words, nothing compiled (2026-12-31; Grey's own planner built with 8 and said nothing)
+    for each (String^ v in gcnew array<String^>{ "3", "\"4\"" })
+    {
+        String^ badDir = Path::Combine(Run::Case, "pack\\bad");
+        Run::Put(Path::Combine(badDir, "main.c"), "int main(void) { return 0; }\n");
+        String^ badPro = Run::Put(Path::Combine(badDir, "bad.pro"), "{ \"name\": \"bad\", \"groups\": { \"Sources\": [\"*.c\"] }, \"structAlignment\": " + v + " }");
+        GrideProject^ b = GrideProject::Load(badPro);
+        String^ want = "bad.pro's \"structAlignment\" is " + v + ", which is none of 1, 2, 4, 8 and 16 (8, the default, where the key is left out)";
+        check(b->StructAlignmentProblem() == want, "structAlignment " + v + ": the block's words - " + b->StructAlignmentProblem());
+        c = DryCompiles(b, "bad, structAlignment " + v + ", Windows, dry run");
+        check(Said(want) && c->Length == 0, "Grey's own planner refuses structAlignment " + v + ", nothing compiled");
+    }
     // a real build with the default still builds (the compilers may not know -Zp yet)
     p = GrideProject::Load(pro); p->StructAlignment = 8; p->Save();
     BuildResult^ built = Run::Build(Run::Pro(dir, "Windows"), BuildAction::Rebuild, "c-bank, structAlignment 8, Windows, Rebuild");

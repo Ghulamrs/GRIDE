@@ -15,6 +15,10 @@
 #ifndef _CXX1_CSTDIO
 #define _CXX1_CSTDIO
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <stdio.h>
 #include <stdarg.h>  // [cstdio.syn] names the v-functions, which take a va_list
 
@@ -75,5 +79,7 @@ using ::vfscanf;
 using ::vsscanf;
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif

@@ -7,6 +7,10 @@
 #ifndef _CXX1_COMPLEX
 #define _CXX1_COMPLEX
 
+// The library's layouts are fixed against the program's own struct member alignment (-Zp<n>, a #pragma pack before
+// the #include), as Microsoft's headers fix theirs: a std::string is the same object in projects built with any value.
+#pragma pack(push, 8)
+
 #include <cmath>
 #include <istream>
 #include <limits>
@@ -243,5 +247,7 @@ pow(const T &x, const complex<U> &y) {
 }
 
 }  // namespace std
+
+#pragma pack(pop)
 
 #endif
