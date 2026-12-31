@@ -16,20 +16,6 @@ bool frameSlot(const Operand &o) { return o.kind == Operand::Memory && o.reg.id 
 // The instructions whose frame operand a register can take as it stands.
 bool renamable(const std::string &m) { return opcodeOf(m).has(Opcode::kRenamable); }
 
-// **How many bytes an instruction reads or writes at its frame operand**; 16
-// where this cannot tell, which only ever makes a slot look more shared.
-int accessWidth(const Instr &i, const Operand &at) {
-    const Operand &other = &at == &i.a ? i.b : i.a;
-    if (i.m == "movslq" || i.m == "movss") return 4;
-    if (i.m.compare(0, 5, "movsb") == 0 || i.m.compare(0, 5, "movzb") == 0 || i.m == "movb" || i.m == "cmpb" || i.m == "testb") return 1;
-    if (i.m.compare(0, 5, "movsw") == 0 || i.m.compare(0, 5, "movzw") == 0 || i.m == "movw" || i.m == "cmpw" || i.m == "testw") return 2;
-    if (isPush(i.m) || i.m == "movsd") return 8;
-    const char last = i.m.back();
-    if (renamable(i.m) && gpr(other)) return other.reg.width;
-    if (renamable(i.m) && i.m.size() > 3 && (last == 'l' || last == 'q')) return last == 'l' ? 4 : 8;
-    return 16;
-}
-
 // What a register can stand for in a slot of one or two bytes: its low end, stored whole and read by the bytes meant.
 bool narrow(const std::string &m) {
     static const char *const kNames[] = { "movb", "movw", "movsbl", "movsbq", "movzbl", "movzbq", "movswl", "movswq",
@@ -43,6 +29,20 @@ struct Candidate {
     bool ok = true;
 };
 
+}
+
+// **How many bytes an instruction reads or writes at its frame operand**; 16
+// where this cannot tell, which only ever makes a slot look more shared.
+int accessWidth(const Instr &i, const Operand &at) {
+    const Operand &other = &at == &i.a ? i.b : i.a;
+    if (i.m == "movslq" || i.m == "movss") return 4;
+    if (i.m.compare(0, 5, "movsb") == 0 || i.m.compare(0, 5, "movzb") == 0 || i.m == "movb" || i.m == "cmpb" || i.m == "testb") return 1;
+    if (i.m.compare(0, 5, "movsw") == 0 || i.m.compare(0, 5, "movzw") == 0 || i.m == "movw" || i.m == "cmpw" || i.m == "testw") return 2;
+    if (isPush(i.m) || i.m == "movsd") return 8;
+    const char last = i.m.back();
+    if (renamable(i.m) && gpr(other)) return other.reg.width;
+    if (renamable(i.m) && i.m.size() > 3 && (last == 'l' || last == 'q')) return last == 'l' ? 4 : 8;
+    return 16;
 }
 
 void SharedSlots::addAccessesOf(const Stream &s) {

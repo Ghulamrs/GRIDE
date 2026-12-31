@@ -2178,3 +2178,10 @@ m216	linux	lx03c_noexcept_out_of_a_handler_with_a_local	pos	output	4	cpp11 2.16,
 m216	linux	lx04_a_class_only_a_throw_list_names_one_unit	pos	output	0	cpp11 2.16, x86_64-linux: the type_info of a class only a throw list names; the expected output is g++'s and clang's
 m216	linux	lx05_std_names_the_system_library_has	pos	output	0	cpp11 2.16, x86_64-linux: std::locale and its facets beside libstdc++'s of the same names; the expected output is g++'s and clang's
 m216	codegen	cg01_values_passed_round_a_pipelined_loop	pos	output	0	a pipelined loop whose last instruction is a copy - the C6747 at -O2 read past the loop's end and cpp11 crashed (C6xPipe.cpp wantedAfter), up to 2.16; the expected output is g++'s
+m219	speed	sp01_more_values_than_registers	pos	output	0	cpp11 2.19: more live values than registers: the busy ones keep theirs; the expected output is g++'s and clang's
+m219	speed	sp02_division_by_powers_of_two	pos	output	0	cpp11 2.19: 64-bit and 32-bit division by a constant power of two; the expected output is g++'s and clang's
+m219	speed	sp03_rotates	pos	output	0	cpp11 2.19: two shifts that are one rotate, and pairs that are not; the expected output is g++'s and clang's
+m219	speed	sp04_a_switch_over_sets_and_many_cases	pos	output	0	cpp11 2.19: a switch as a bit test and as a tree of compares; the expected output is g++'s and clang's
+m219	speed	sp05_array_offsets_in_one_address	pos	output	0	cpp11 2.19: the constants of subscripts, members and pointer sums in one displacement; the expected output is g++'s and clang's
+m219	speed	sp06_values_kept_across_branches_and_calls	pos	output	0	cpp11 2.19: values known across branches, calls, throws and stores through pointers; the expected output is g++'s and clang's
+m219	speed	sp07_strings_and_vectors_that_grow	pos	output	0	cpp11 2.19: push_back and a range insert round every growth; the expected output is g++'s and clang's

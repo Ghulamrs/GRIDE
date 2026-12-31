@@ -26,6 +26,9 @@ public:
     const char *name() const override { return "x86_64-linux"; }
 };
 
+// The same expression written twice, of the kinds that change nothing when read (Vectorize.cpp).
+bool sameValue(const Expr &a, const Expr &b);
+
 class X86_64LinuxBackend final : public Backend {
 public:
     const char *name() const override { return "x86_64-linux"; }
@@ -214,6 +217,8 @@ private:
     void onlyJumpedTo(const std::string &l) override { if (optimizing()) optimizer_->jumpOnly(l); }
     void branchIfNotZero(const std::string &l) override;
     void caseBranch(long long v, const std::string &l) override;
+    void caseBranches(const Switch &n, const std::string &otherwise) override;
+    void caseTree(const std::vector<std::pair<long long, std::string> > &cases, std::size_t from, std::size_t to, const std::string &otherwise);
     std::string labelPrefix_;
     int sretSlot_ = 0;
     int regSave_ = 0;
@@ -298,6 +303,8 @@ private:
 
     void canonicalise(const Type *t);
     void genFloatBinary(const Binary &n);
+    bool genRotate(const Binary &n);
+    bool genPointerSum(const Binary &n);
     void genConversion(const Type *from, const Type *to);
     void genTruth(const Expr &e) override;
 

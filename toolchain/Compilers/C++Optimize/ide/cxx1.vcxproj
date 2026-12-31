@@ -125,6 +125,7 @@
     <ClCompile Include="..\src\optimizer\Inliner.cpp" />
     <ClCompile Include="..\src\optimizer\MirAlloc.cpp" />
     <ClCompile Include="..\src\optimizer\MirLocals.cpp" />
+    <ClCompile Include="..\src\optimizer\MirReuse.cpp" />
     <ClCompile Include="..\src\optimizer\MirWebs.cpp" />
     <ClCompile Include="..\src\optimizer\OptAlign.cpp" />
     <ClCompile Include="..\src\optimizer\OptDataflow.cpp" />
@@ -140,6 +141,7 @@
     <ClCompile Include="..\src\optimizer\OptLoops.cpp" />
     <ClCompile Include="..\src\optimizer\OptMemory.cpp" />
     <ClCompile Include="..\src\optimizer\OptPass.cpp" />
+    <ClCompile Include="..\src\optimizer\OptPrivate.cpp" />
     <ClCompile Include="..\src\optimizer\OptPipeline.cpp" />
     <ClCompile Include="..\src\optimizer\OptShrink.cpp" />
     <ClCompile Include="..\src\optimizer\OptTable.cpp" />
@@ -180,6 +182,7 @@
     <ClInclude Include="..\src\optimizer\Mir.h" />
     <ClInclude Include="..\src\optimizer\MirAlloc.h" />
     <ClInclude Include="..\src\optimizer\MirLocals.h" />
+    <ClInclude Include="..\src\optimizer\MirReuse.h" />
     <ClInclude Include="..\src\optimizer\OptCore.h" />
     <ClInclude Include="..\src\optimizer\OptCosts.h" />
     <ClInclude Include="..\src\optimizer\OptDataflow.h" />

@@ -970,6 +970,189 @@ static bool returnsTwice(const Expr &e) {
     return false;
 }
 
+namespace {
+
+// An integer the operator's own type makes of a value: cut to its size, and signed or not.
+long long inType(unsigned long long v, const Type &t, const Target &target) {
+    const int bits = 8 * t.size(target);
+    if (bits >= 64) return static_cast<long long>(v);
+    v &= (1ULL << bits) - 1;
+    if (t.isSigned(target) && (v >> (bits - 1)) != 0) v |= ~0ULL << bits;
+    return static_cast<long long>(v);
+}
+
+// **An integer expression of constants alone**, and its value - what a macro's `32 - (n)` comes to; false for anything
+// else, a division by nothing and a shift past the width included.
+bool integerConstant(const Expr &e, const Target &target, long long &v) {
+    if (e.type() == nullptr || !e.type()->isInteger()) return false;
+    if (const Num *k = dynamic_cast<const Num *>(&e)) { v = k->value(); return true; }
+    if (const Cast *c = dynamic_cast<const Cast *>(&e)) {
+        if (!integerConstant(c->value(), target, v) || e.type()->isBool()) return false;
+        v = inType(static_cast<unsigned long long>(v), *e.type(), target);
+        return true;
+    }
+    if (const Unary *u = dynamic_cast<const Unary *>(&e)) {
+        if (u->op() != '-' || !integerConstant(u->operand(), target, v)) return false;
+        v = inType(0ULL - static_cast<unsigned long long>(v), *e.type(), target);
+        return true;
+    }
+    const Binary *b = dynamic_cast<const Binary *>(&e);
+    long long l, r;
+    if (b == nullptr || !integerConstant(b->lhs(), target, l) || !integerConstant(b->rhs(), target, r)) return false;
+    const unsigned long long x = static_cast<unsigned long long>(l), y = static_cast<unsigned long long>(r);
+    unsigned long long z;
+    switch (b->op()) {
+    case BinOp::Add: z = x + y; break;
+    case BinOp::Sub: z = x - y; break;
+    case BinOp::Mul: z = x * y; break;
+    case BinOp::BitAnd: z = x & y; break;
+    case BinOp::BitOr: z = x | y; break;
+    case BinOp::BitXor: z = x ^ y; break;
+    case BinOp::Shl:
+        if (r < 0 || r >= 8 * e.type()->size(target)) return false;
+        z = x << r;
+        break;
+    default: return false;
+    }
+    v = inType(z, *e.type(), target);
+    return true;
+}
+
+}
+
+namespace {
+
+// Reading it changes nothing and it reads the same twice in a row.
+bool readsOnly(const Expr &e) {
+    if (const Var *v = dynamic_cast<const Var *>(&e)) return !v->isThreadLocal();
+    if (const Cast *c = dynamic_cast<const Cast *>(&e)) return readsOnly(c->value());
+    if (const Unary *u = dynamic_cast<const Unary *>(&e)) return readsOnly(u->operand());
+    if (const Binary *b = dynamic_cast<const Binary *>(&e)) return readsOnly(b->lhs()) && readsOnly(b->rhs());
+    if (const MemberAccess *m = dynamic_cast<const MemberAccess *>(&e)) return !m->isBitField() && readsOnly(m->object());
+    return dynamic_cast<const Num *>(&e) != nullptr;
+}
+
+// The registers an expression's evaluation holds at once, as Sethi and Ullman count them.
+int registersFor(const Expr &e) {
+    if (const Cast *c = dynamic_cast<const Cast *>(&e)) return registersFor(c->value());
+    if (const Unary *u = dynamic_cast<const Unary *>(&e)) return registersFor(u->operand());
+    if (const MemberAccess *m = dynamic_cast<const MemberAccess *>(&e)) return registersFor(m->object());
+    if (const Binary *b = dynamic_cast<const Binary *>(&e)) {
+        const int l = registersFor(b->lhs()), r = registersFor(b->rhs());
+        return l == r ? l + 1 : std::max(l, r);
+    }
+    return 1;
+}
+
+// **An address as a sum**: each part times its scale, and the constants of every level added into one. An int index is
+// widened part by part, `(long)(i + 1)` as `(long)i + 1`: an int sum that overflows is undefined.
+struct PointerSum {
+    struct Part { const Expr *value; long long scale; };
+    const Target &target;
+    std::vector<Part> parts;
+    unsigned long long offset = 0;
+
+    explicit PointerSum(const Target &t) : target(t) {}
+
+    void add(const Expr &e, long long scale) {
+        long long k;
+        if (integerConstant(e, target, k)) { offset += static_cast<unsigned long long>(k) * static_cast<unsigned long long>(scale); return; }
+        const Type *t = e.type();
+        if (t->isArray()) { addressOf(e, scale); return; }
+        const bool wide = t->isPointer() || (t->isInteger() && t->size(target) == 8);
+        const bool narrow = t->isInteger() && t->size(target) == 4 && t->isSigned(target);
+        if (wide || narrow) {
+            if (const Cast *c = dynamic_cast<const Cast *>(&e)) {
+                const Type *from = c->value().type();
+                const bool kept = from->isArray() || (t->isPointer() && from->isPointer()) ||
+                                  (wide && from->isInteger() && (from->size(target) == 8 || (from->size(target) == 4 && from->isSigned(target))));
+                if (kept) { add(c->value(), scale); return; }
+            }
+            if (const Binary *b = dynamic_cast<const Binary *>(&e)) {
+                if (b->op() == BinOp::Add) { add(b->lhs(), scale); add(b->rhs(), scale); return; }
+                if (b->op() == BinOp::Sub && integerConstant(b->rhs(), target, k)) {
+                    add(b->lhs(), scale);
+                    offset -= static_cast<unsigned long long>(k) * static_cast<unsigned long long>(scale);
+                    return;
+                }
+                const bool left = b->op() == BinOp::Mul && integerConstant(b->lhs(), target, k);
+                if (left || (b->op() == BinOp::Mul && integerConstant(b->rhs(), target, k))) {
+                    if (k > -4096 && k < 65536 && scale < (1LL << 32)) { add(left ? b->rhs() : b->lhs(), scale * k); return; }
+                }
+            }
+        }
+        part(e, scale);
+    }
+    void addressOf(const Expr &e, long long scale) {
+        if (const Unary *u = dynamic_cast<const Unary *>(&e)) if (u->op() == '*') { add(u->operand(), scale); return; }
+        if (const MemberAccess *m = dynamic_cast<const MemberAccess *>(&e))
+            if (!m->isBitField()) {
+                offset += static_cast<unsigned long long>(m->offset()) * static_cast<unsigned long long>(scale);
+                addressOf(m->object(), scale);
+                return;
+            }
+        part(e, scale);
+    }
+    void part(const Expr &e, long long scale) {
+        for (Part &p : parts) if (sameValue(*p.value, e)) { p.scale += scale; return; }
+        parts.push_back(Part{&e, scale});
+    }
+};
+
+}
+
+// **An array element's address with its fixed part kept apart**: `b[y - 1][x + 1]` is b + 34*y + x and a displacement, so
+// a row's elements share all but the last. The widest strides come first, which is what they share.
+bool X86_64Linux::genPointerSum(const Binary &n) {
+    if (!n.type()->isPointer() || !readsOnly(n)) return false;
+    PointerSum sum(target_);
+    sum.add(n, 1);
+    std::vector<PointerSum::Part> &parts = sum.parts;
+    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const PointerSum::Part &p) { return p.scale == 0; }), parts.end());
+    const long long offset = static_cast<long long>(sum.offset);
+    if (parts.empty() || (parts.size() < 3 && offset == 0) || offset != static_cast<int>(offset)) return false;
+    auto rank = [](const PointerSum::Part &p) {
+        const Type *t = p.value->type();
+        return t->isPointer() || t->isArray() || t->isStructOrUnion() ? 1LL << 62 : p.scale < 0 ? -p.scale : p.scale;
+    };
+    std::stable_sort(parts.begin(), parts.end(), [&](const PointerSum::Part &a, const PointerSum::Part &b) { return rank(a) > rank(b); });
+    bool first = true;
+    for (const PointerSum::Part &p : parts) {
+        if (!first) push();
+        if (p.value->type()->isStructOrUnion()) genAddr(*p.value);
+        else p.value->accept(*this);
+        int shift = 0;
+        while (shift < 40 && (1LL << shift) != p.scale) ++shift;
+        if (shift < 40) { if (shift > 0) a_->ins("shl", imm(shift), reg("%rax")); }
+        else a_->ins("imul", imm(p.scale), reg("%rax"));
+        if (!first) { pop(abi_.scratch); a_->ins("add", reg(abi_.scratch), reg("%rax")); }
+        first = false;
+    }
+    if (offset != 0) a_->ins("add", imm(offset), reg("%rax"));
+    return true;
+}
+
+// **`x >> n | x << (width - n)` is one rotate**: x unsigned, of the width of int or more, and the same expression twice,
+// so reading it once is all there is to it. The bits do not meet, so `+` and `^` say the same as `|`.
+bool X86_64Linux::genRotate(const Binary &n) {
+    if (n.op() != BinOp::BitOr && n.op() != BinOp::BitXor && n.op() != BinOp::Add) return false;
+    const Type *t = n.type();
+    const int bits = 8 * t->size(target_);
+    if (!t->isInteger() || t->isSigned(target_) || bits < 32) return false;
+    const Binary *a = dynamic_cast<const Binary *>(&n.lhs()), *b = dynamic_cast<const Binary *>(&n.rhs());
+    if (a == nullptr || b == nullptr) return false;
+    if (a->op() == BinOp::Shl) std::swap(a, b);
+    long long right, left;
+    if (a->op() != BinOp::Shr || b->op() != BinOp::Shl || a->type() != t || b->type() != t || a->lhs().type() != t ||
+        !integerConstant(a->rhs(), target_, right) || !integerConstant(b->rhs(), target_, left) || right <= 0 || left <= 0 ||
+        right + left != bits || !sameValue(a->lhs(), b->lhs()))
+        return false;
+    a->lhs().accept(*this);
+    a_->ins("ror", imm(right), reg(acc(t)));
+    canonicalise(t);
+    return true;
+}
+
 void X86_64Linux::visit(const Binary &n) {
     if (n.op() == BinOp::LAnd || n.op() == BinOp::LOr) {
         int id = nextLabel();
@@ -994,15 +1177,20 @@ void X86_64Linux::visit(const Binary &n) {
 
     if (n.lhs().type()->isFloating()) { genFloatBinary(n); return; }
 
+    if (optimizing()) {
+        long long v;
+        if (integerConstant(n, target_, v)) { a_->ins("mov", imm(v), reg("%rax")); return; }
+        if (genRotate(n)) return;
+        if ((n.op() == BinOp::Add || n.op() == BinOp::Sub) && genPointerSum(n)) return;
+    }
+
     if (optimizing() && (n.op() == BinOp::Shl || n.op() == BinOp::Shr)) {
-        const Expr *by = &n.rhs();
-        while (const Cast *c = dynamic_cast<const Cast *>(by)) by = &c->value();
-        const Num *count = dynamic_cast<const Num *>(by);
         const Type *t = n.lhs().type();
-        if (count != nullptr && !by->type()->isFloating() && count->value() >= 0 && count->value() < 8 * t->size(target_)) {
+        long long count;
+        if (integerConstant(n.rhs(), target_, count) && count >= 0 && count < 8 * t->size(target_)) {
             n.lhs().accept(*this);
-            if (count->value() != 0)
-                a_->ins(n.op() == BinOp::Shl ? "shl" : t->isSigned(target_) ? "sar" : "shr", imm(count->value()), reg(acc(t)));
+            if (count != 0)
+                a_->ins(n.op() == BinOp::Shl ? "shl" : t->isSigned(target_) ? "sar" : "shr", imm(count), reg(acc(t)));
             canonicalise(n.type());
             return;
         }
@@ -1013,7 +1201,10 @@ void X86_64Linux::visit(const Binary &n) {
     // 0 sat below rsp through setjmp's first return, was written over by the calls made since, and longjmp's second
     // return compared against rubbish - a C++ program longjmping out of a signal handler went round for ever where the
     // same C did not. The operand that calls setjmp is evaluated first, then the other, into the same registers.
-    if (returnsTwice(n.lhs())) {
+    // Of two operands that only read, the one that wants more registers goes first: `a + b + c + d` then holds one sum
+    // and not every term at once.
+    const bool leftFirst = optimizing() && registersFor(n.lhs()) > registersFor(n.rhs()) && readsOnly(n.lhs()) && readsOnly(n.rhs());
+    if (leftFirst || returnsTwice(n.lhs())) {
         n.lhs().accept(*this);
         push();
         n.rhs().accept(*this);
@@ -1646,6 +1837,73 @@ void X86_64Linux::caseBranch(long long v, const std::string &l) {
     a_->ins("je", lbl(l));
 }
 
+// **More than a few cases are not compared one by one** (-O2): three or more values that lead to one place, all
+// within 64 of each other, are one test of a mask's bit; what is left, where it is long, is a tree of compares.
+void X86_64Linux::caseBranches(const Switch &n, const std::string &otherwise) {
+    bool plain = optimizing() && !optimizer_->forSize() && n.cases().size() > 3;
+    for (const Case *c : n.cases()) plain = plain && c->value() == static_cast<int>(c->value());
+    if (!plain) { Walker::caseBranches(n, otherwise); return; }
+
+    // `case 1: case 2: f();` is one place, the last label's
+    std::map<const Case *, std::vector<long long> > places;
+    std::vector<const Case *> order;
+    for (const Case *c : n.cases()) {
+        const Case *at = c;
+        while (const Case *inner = dynamic_cast<const Case *>(&at->body())) at = inner;
+        if (places[at].empty()) order.push_back(at);
+        places[at].push_back(c->value());
+    }
+    std::vector<std::pair<long long, std::string> > left;
+    for (const Case *at : order) {
+        const std::vector<long long> &values = places[at];
+        const std::string to = label(at->isDefault() ? "default" : "case", at->id());
+        const long long low = *std::min_element(values.begin(), values.end());
+        const long long span = *std::max_element(values.begin(), values.end()) - low;
+        if (values.size() < 3 || span > 63) {
+            for (long long v : values) left.push_back(std::make_pair(v, to));
+            continue;
+        }
+        unsigned long long mask = 0;
+        for (long long v : values) mask |= 1ull << (v - low);
+        const std::string next = label("mask", nextLabel());
+        a_->ins("lea", mem(-low, "%rax"), reg("%rcx"));
+        a_->ins("cmp", imm(span), reg("%rcx"));
+        a_->ins("ja", lbl(next));
+        a_->ins("movabs", imm(mask), reg("%rdx"));
+        a_->ins("shr", reg("%cl"), reg("%rdx"));
+        a_->ins("and", imm(1), reg("%rdx"));
+        a_->ins("cmp", imm(0), reg("%rdx"));
+        a_->ins("jne", lbl(to));
+        a_->defLabel(next);
+        optimizer_->jumpOnly(next);
+    }
+    std::vector<std::pair<long long, std::string> > sorted = left;
+    std::sort(sorted.begin(), sorted.end());
+    if (sorted.size() > 6) caseTree(sorted, 0, sorted.size(), otherwise);
+    else {
+        for (const std::pair<long long, std::string> &c : left) caseBranch(c.first, c.second);
+        a_->ins("jmp", lbl(otherwise));
+    }
+}
+
+void X86_64Linux::caseTree(const std::vector<std::pair<long long, std::string> > &cases, std::size_t from, std::size_t to,
+                           const std::string &otherwise) {
+    if (to - from <= 3) {
+        for (std::size_t k = from; k < to; ++k) caseBranch(cases[k].first, cases[k].second);
+        a_->ins("jmp", lbl(otherwise));
+        return;
+    }
+    const std::size_t mid = from + (to - from) / 2;
+    const std::string below = label("below", nextLabel());
+    caseBranch(cases[mid].first, cases[mid].second);
+    a_->ins("cmp", imm(cases[mid].first), reg("%rax"));
+    a_->ins("jl", lbl(below));
+    caseTree(cases, mid + 1, to, otherwise);
+    a_->defLabel(below);
+    optimizer_->jumpOnly(below);
+    caseTree(cases, from, mid, otherwise);
+}
+
 void X86_64Linux::visit(const Return &n) {
     markLine(n);
     if (!n.hasValue()) {
@@ -2256,7 +2514,11 @@ void X86_64Linux::walkInPlace(const Function &fn) {
     depth_ = 0;
     returnLabel_ = label("inline", nextLabel());
     optimizer_->jumpOnly(returnLabel_);
-    const int at = inPlace_ ? inlineAt_ + ((inlineFrame_ + 15) & ~15) : current_->frameSize();
+    int at = inPlace_ ? inlineAt_ + ((inlineFrame_ + 15) & ~15) : current_->frameSize();
+    // **Room of its own while the frame stays small**: over another callee's struct no scalar could have a register.
+    const bool reserved = current_->hasLandingPads() && usesFunclets();
+    if (!reserved && !optimizer_->forSize() && optimizer_->inlineTop() + fn.frameSize() <= current_->frameSize() + 2048)
+        at = std::max(at, optimizer_->inlineTop());
     const int outerAt = inlineAt_, outerFrame = inlineFrame_;
     inlineAt_ = at;
     inlineFrame_ = fn.frameSize();

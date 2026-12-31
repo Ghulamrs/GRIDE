@@ -325,9 +325,11 @@ void Allocator::simplify(std::vector<int> &stack) {
         int p = -1;
         for (int q = 0; q < n_; ++q)
             if (alive(q) && degree_[q] < k) { p = q; break; }
-        if (p < 0)
+        // a local can go back to its slot and a web cannot, so while a local is left it is the one risked
+        for (int local = 1; local >= 0 && p < 0; --local)
             for (int q = 0; q < n_; ++q)
-                if (alive(q) && (p < 0 || nodes_[q].weight * (degree_[p] + 1) < nodes_[p].weight * (degree_[q] + 1))) p = q;
+                if (alive(q) && (!local || nodes_[q].slot) &&
+                    (p < 0 || nodes_[q].weight * (degree_[p] + 1) < nodes_[p].weight * (degree_[q] + 1))) p = q;
         if (p < 0) return;
         removed_[p] = true;
         stack.push_back(p);
@@ -448,6 +450,30 @@ bool Allocator::demote(int failed) {
     return any;
 }
 
+// **A web without a register takes one from a local**: the web has no slot to go to, so the cheapest local that
+// interferes with it does - or, where none does, the cheapest there is - and the graph is coloured again. False once
+// every local is in its slot, when the homes colour what is left.
+bool Allocator::makeRoom(int failed) {
+    std::vector<int> webs(1, failed);
+    if (batch_) webs = failedAll_;
+    std::vector<int> back(n_, Webs::kAsIs);
+    bool any = false;
+    for (int near = 1; near >= 0 && !any; --near)
+        for (int w : webs) {
+            int cheapest = -1;
+            for (int q = nHomes_; q < n_; ++q) {
+                if (demoted_[q] || (near && !interferes(find(w), find(q)))) continue;
+                if (cheapest < 0 || nodes_[q].slotWeight < nodes_[cheapest].slotWeight) cheapest = q;
+            }
+            if (cheapest < 0) continue;
+            demoted_[cheapest] = true;
+            back[cheapest] = Webs::kToSlot;
+            any = true;
+        }
+    if (any) Webs::assign(fn_, back);
+    return any;
+}
+
 // **A preserved register taken is saved by the prologue and restored before
 // each return**, its slot below the frame after the saves already made.
 void Allocator::addSaves() {
@@ -483,7 +509,7 @@ bool Allocator::run() {
         assert(valid(homes) && "the homes must colour the graph: they are how the stream ran");
         const int failed = colour();
         if (failed < 0) break;
-        if (demote(failed)) continue;
+        if (demote(failed) || makeRoom(failed)) continue;
         colour_ = homes;
         coalesced_ = 0;
         fellBack_ = true;

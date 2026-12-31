@@ -313,10 +313,15 @@ public:
     }
     iterator insert(const_iterator at, const_iterator first, const_iterator last) {
         const size_type where = (size_type)(at - items_);
-        size_type n = 0;
-        for (const_iterator p = first; p != last; p++) n++;
+        const size_type n = (size_type)(last - first);
         if (n == 0) return items_ + where;
         if (size_ + n > cap_) grow(size_ + n > cap_ * 2 ? size_ + n : cap_ * 2);
+        if (__vector_bytes<T, Alloc>::value) {
+            std::memmove((void *)(items_ + where + n), (const void *)(items_ + where), (size_ - where) * sizeof(T));
+            std::memcpy((void *)(items_ + where), (const void *)first, n * sizeof(T));
+            size_ += n;
+            return items_ + where;
+        }
         // Backwards, so a move within one buffer cannot overwrite what it has not read yet; a slot
         // past the old end is raw and is constructed, one before it is assigned.
         for (size_type i = size_; i-- > where; ) {

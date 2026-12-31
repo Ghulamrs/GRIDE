@@ -96,6 +96,7 @@ private:
     int pick(int p);
     void reserveFresh();
     bool demote(int failed);
+    bool makeRoom(int failed);
     void addSaves();
 
     bool isSlot(int p) const { return p >= nHomes_; }

@@ -60,6 +60,9 @@ public:
     // The registers the next call reads its arguments from, said just before it.
     void callArguments(opt::RegSet regs);
     // Around a callee walked in place of its call, at -O2.
+    bool forSize() const { return costs_->forSize(); }
+    // The frame bytes the callees walked in place so far take, the caller's own included.
+    int inlineTop() const { return fn_.inlineTop; }
     void inlineBegin(int base, int calleeFrame, const std::vector<opt::Local> &scalars);
     void inlineEnd();
     // A label the walker names only in jumps, which may go once nothing jumps to it.

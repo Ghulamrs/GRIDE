@@ -555,4 +555,20 @@ bool forwardFloats(Function &fn) {
     return floatsInPlace(fn.stream, fn.flow, fn.convention) || forwarded;
 }
 
+bool clearBeforeConvert(Function &fn) {
+    Stream &s = fn.stream;
+    bool any = false;
+    for (int k = static_cast<int>(s.size()) - 1; k >= 0; --k) {
+        const Instr &i = s[k].ins;
+        if (s[k].kind != Entry::Ins || s[k].dead || i.operands != 2 || i.b.kind != Operand::Register || i.b.reg.id < kXmm0) continue;
+        if (!opcodeOf(i.m).has(Opcode::kCvt) && i.m != "sqrtsd") continue;
+        if (i.a.kind == Operand::Register && i.a.reg.id == i.b.reg.id) continue;
+        Entry clear;
+        clear.ins = Instr{"xorps", i.b, i.b, 2};
+        s.insert(s.begin() + k, clear);
+        any = true;
+    }
+    return any;
+}
+
 }

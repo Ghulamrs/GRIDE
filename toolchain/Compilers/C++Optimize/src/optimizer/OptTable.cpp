@@ -38,7 +38,7 @@ const Opcode kTable[] = {
     // Compares: the flags are their only result.
     {"cmp", K::Compare, E | I | R, 0},
     {"cmpl", K::Compare, E | I | R, 4},
-    {"cmpq", K::Compare, 0, 8},
+    {"cmpq", K::Compare, E | I | R, 8},
     {"cmpb", K::Compare, 0, 1},
     {"test", K::Compare, E | R, 0},
     {"testb", K::Compare, 0, 0},
@@ -92,8 +92,12 @@ const Opcode kTable[] = {
     {"shl", K::Rmw, S, 0},
     {"sar", K::Rmw, S, 0},
     {"shr", K::Rmw, S, 0},
+    {"rol", K::Rmw, S, 0},
+    {"ror", K::Rmw, S, 0},
     {"addl", K::Rmw, E | I | R, 4},
     {"subl", K::Rmw, E | I | R, 4},
+    {"addq", K::Rmw, E | I | R, 8},
+    {"subq", K::Rmw, E | I | R, 8},
     {"orb", K::Rmw, 0, 1},
     {"andl", K::Rmw, 0, 0},
     {"orl", K::Rmw, 0, 0},
@@ -146,10 +150,6 @@ const Opcode kTable[] = {
     // Known by some pass, but opaque to the effects: a shift by name only, a
     // suffix that names a width on an instruction no pass rewrites.
     {"sal", K::Unknown, S, 0},
-    {"rol", K::Unknown, S, 0},
-    {"ror", K::Unknown, S, 0},
-    {"addq", K::Unknown, 0, 8},
-    {"subq", K::Unknown, 0, 8},
     // x87 compares set the flags; the rest of the x87 leaves them alone.
     {"fucomip", K::X87, 0, 0},
     {"fcomip", K::X87, 0, 0},

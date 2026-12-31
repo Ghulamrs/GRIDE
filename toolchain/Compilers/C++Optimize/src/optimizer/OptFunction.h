@@ -45,6 +45,7 @@ struct Function {
     long long tempFrom = 0;
     long long tempBase = 0;         // the frame bytes the temporaries were placed below
     int tempCount = 0;
+    long long keptFrom = 0;         // the slots of the values MirReuse keeps, from here down: read more than once. 0: none
 
     // The level's answers: what a pass asks instead of the level.
     const Costs &costs() const { return *costs_; }

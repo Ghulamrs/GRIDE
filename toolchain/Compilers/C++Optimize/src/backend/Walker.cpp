@@ -315,15 +315,18 @@ void Walker::visit(const Switch &n) {
     int id = nextLabel();
 
     n.cond().accept(*this);
-    for (const Case *c : n.cases())
-        caseBranch(c->value(), label("case", c->id()));
-    jump(n.defaultCase() ? label("default", n.defaultCase()->id())
-                         : label("end", id));
+    caseBranches(n, n.defaultCase() ? label("default", n.defaultCase()->id()) : label("end", id));
 
     jumps_.push_back({ label("end", id), "" });
     n.body().accept(*this);
     jumps_.pop_back();
     defineLabel(label("end", id));
+}
+
+void Walker::caseBranches(const Switch &n, const std::string &otherwise) {
+    for (const Case *c : n.cases())
+        caseBranch(c->value(), label("case", c->id()));
+    jump(otherwise);
 }
 
 void Walker::visit(const Case &n) {

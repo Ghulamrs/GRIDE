@@ -90,6 +90,7 @@ void Optimizer::functionBegin(const std::string &name, bool exported, bool merge
     lostStores_.clear();
     fn_.tempFrom = 0;
     fn_.tempBase = fn_.tempCount = 0;
+    fn_.keptFrom = 0;
     fn_.shared = opt::SharedSlots();
     inlining_ = false;
     indirect_ = false;

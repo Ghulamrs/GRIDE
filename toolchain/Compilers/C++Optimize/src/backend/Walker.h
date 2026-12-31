@@ -98,6 +98,8 @@ protected:
     virtual void branchIfNotZero(const std::string &l) = 0;
 
     virtual void caseBranch(long long v, const std::string &l) = 0;
+    // The branches to a switch's cases, its value in the accumulator: each compared in turn, unless a target knows better.
+    virtual void caseBranches(const Switch &n, const std::string &otherwise);
 
     virtual void genTruth(const Expr &e) = 0;
     virtual std::string label(const char *kind, int id) const = 0;

@@ -318,7 +318,7 @@ public:
     // [string.modifiers]
     basic_string &operator+=(const basic_string &o) { return appendUnits(o.p(), o.len_); }
     basic_string &operator+=(const C *s) { return appendUnits(s, Tr::length(s)); }
-    basic_string &operator+=(C c) { return appendUnits(&c, 1); }
+    basic_string &operator+=(C c) { push_back(c); return *this; }
     basic_string &operator+=(initializer_list<C> il) { return appendUnits(il.begin(), il.size()); }
 
     basic_string &append(const basic_string &o) { return appendUnits(o.p(), o.len_); }
@@ -340,7 +340,12 @@ public:
         return appendRange(first, last, __cxx1_range_tag<__cxx1_integral_arg<It>::value>());
     }
     basic_string &append(initializer_list<C> il) { return appendUnits(il.begin(), il.size()); }
-    void push_back(C c) { appendUnits(&c, 1); }
+    void push_back(C c) {
+        if (len_ >= capacity()) { appendUnits(&c, 1); return; }
+        C *d = p();
+        Tr::assign(d[len_], c);
+        Tr::assign(d[++len_], C());
+    }
 
     basic_string &assign(const basic_string &o) { return *this = o; }
     basic_string &assign(basic_string &&o) noexcept { return *this = std::move(o); }

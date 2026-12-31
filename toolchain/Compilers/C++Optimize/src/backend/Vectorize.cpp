@@ -58,6 +58,12 @@ bool same(const Expr &a, const Expr &b) {
     return false;
 }
 
+}
+
+bool sameValue(const Expr &a, const Expr &b) { return same(a, b); }
+
+namespace {
+
 // The variable whose storage an lvalue is part of, or null where a pointer says where it is.
 const Var *objectOf(const Expr &lvalue) {
     const Expr *e = &lvalue;

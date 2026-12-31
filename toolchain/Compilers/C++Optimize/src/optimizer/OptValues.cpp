@@ -1,5 +1,7 @@
+#include "OptFunction.h"
 #include "OptPasses.h"
 
+#include <algorithm>
 #include <map>
 
 namespace opt {
@@ -64,12 +66,13 @@ long long atWidth(long long v, int width) {
 
 struct Slot { int width; Value v; };
 
-// **One walk forward through each block**, rewriting each instruction from
-// what is known before it and then learning from it. Nothing is known at a
-// label, so no fact crosses an edge.
+// **One walk forward through the blocks**, rewriting each instruction from what is known before it and then learning
+// from it. A block starts with what every way into it agrees on, where all of them have been walked; one a jump comes
+// back to, or a landing pad, starts with nothing. A value's number is one computation's, so two states that name the
+// same number hold the same value.
 class Forward {
 public:
-    Forward(Stream &s, Flow &f, const Convention &c, long long tempFrom) : s_(s), f_(f), c_(c), tempFrom_(tempFrom) {}
+    explicit Forward(Function &fn) : s_(fn.stream), f_(fn.flow), c_(fn.convention), tempFrom_(fn.tempFrom), keptFrom_(fn.keptFrom), private_(privateLocals(fn)) {}
 
     bool run() {
         // **A caller-saved register this function neither names nor uses
@@ -104,11 +107,13 @@ public:
                 live.step(f_.effects[k]);
             }
         }
-        for (const Block &b : f_.blocks) {
-            enterBlock();
-            blk_ = &b;
-            for (int k = b.begin; k < b.end; ++k)
+        out_.resize(f_.blocks.size());
+        for (int b : order()) {
+            enterBlock(b);
+            blk_ = &f_.blocks[b];
+            for (int k = blk_->begin; k < blk_->end; ++k)
                 if (s_[k].kind == Entry::Ins && !s_[k].dead) step(k);
+            leaveBlock(b);
         }
         return changed_;
     }
@@ -120,7 +125,8 @@ private:
     Stream &s_;
     Flow &f_;
     const Convention &c_;
-    const long long tempFrom_;
+    const long long tempFrom_, keptFrom_;
+    const std::vector<Local> private_;  // an access elsewhere leaves them alone
     Value regs_[kGprs];
     std::vector<Pushed> stack_;
     std::map<long long, Pushed> temps_;  // a temporary's slot -> the store it holds, in this block
@@ -143,19 +149,103 @@ private:
     std::vector<int> scratch_;
     std::vector<int> xmmScratch_;
 
+    // What was known where a block ended, for the blocks that follow it.
+    struct State {
+        std::vector<Value> regs;
+        std::vector<Copy> copies;
+        std::vector<unsigned> version;
+        std::map<long long, Slot> slots;
+        int readers = 0;                // the blocks still to start from it
+        bool walked = false;
+    };
+    std::vector<State> out_;
+
     Value fresh() { Value v; v.id = nextId_++; return v; }
 
-    void enterBlock() {
-        for (Value &v : regs_) v = fresh();
-        for (Copy &c : copies_) c = Copy();
+    // The blocks so that one follows its predecessors wherever a loop does not forbid it.
+    std::vector<int> order() const {
+        const int n = static_cast<int>(f_.blocks.size());
+        std::vector<int> post;
+        std::vector<char> seen(n, 0);
+        std::vector<std::pair<int, std::size_t> > path;
+        for (int root = 0; root < n; ++root) {
+            if (seen[root] || (root != 0 && !f_.blocks[root].preds.empty())) continue;
+            seen[root] = 1;
+            path.push_back(std::make_pair(root, std::size_t(0)));
+            while (!path.empty()) {
+                const int b = path.back().first;
+                if (path.back().second == f_.blocks[b].succs.size()) { post.push_back(b); path.pop_back(); continue; }
+                const Edge &e = f_.edges[f_.blocks[b].succs[path.back().second++]];
+                if (e.to == Edge::kExit || seen[e.to]) continue;
+                seen[e.to] = 1;
+                path.push_back(std::make_pair(e.to, std::size_t(0)));
+            }
+        }
+        std::vector<int> all(post.rbegin(), post.rend());
+        for (int b = 0; b < n; ++b) if (!seen[b]) all.push_back(b);     // reached from a loop nothing enters
+        return all;
+    }
+
+    void enterBlock(int b) {
         stack_.clear();
         slots_.clear();
         temps_.clear();
-        sextOf_.clear();
-        sextFrom_.clear();
         flagsFrom_ = condReg_ = -1;
+        for (Copy &c : copies_) c = Copy();
+        const Block &blk = f_.blocks[b];
+        bool known = b != 0 && !blk.preds.empty();
+        for (int e : blk.preds) known = known && f_.edges[e].kind != Edge::Eh && out_[f_.edges[e].from].walked;
+        if (!known) {
+            for (Value &v : regs_) v = fresh();
+            return;
+        }
+        const State &first = out_[f_.edges[blk.preds[0]].from];
+        for (int r = 0; r < kGprs; ++r) regs_[r] = first.regs[r];
+        slots_ = first.slots;
+        if (blk.preds.size() == 1) {
+            std::copy(first.copies.begin(), first.copies.end(), copies_);
+            std::copy(first.version.begin(), first.version.end(), version_);
+        } else {
+            for (std::size_t p = 1; p < blk.preds.size(); ++p) {
+                const State &o = out_[f_.edges[blk.preds[p]].from];
+                for (int r = 0; r < kGprs; ++r) if (!regs_[r].same(o.regs[r])) regs_[r] = fresh();
+                for (auto it = slots_.begin(); it != slots_.end();) {
+                    const auto at = o.slots.find(it->first);
+                    const bool agreed = at != o.slots.end() && at->second.width == it->second.width && at->second.v.same(it->second.v);
+                    it = agreed ? std::next(it) : slots_.erase(it);
+                }
+            }
+        }
+        // a condition is good only while the flags it names stand
+        for (Value &v : regs_) if (v.kind == Value::Condition) v = fresh();
+        for (auto it = slots_.begin(); it != slots_.end();) it = it->second.v.kind == Value::Condition ? slots_.erase(it) : std::next(it);
+        for (int e : blk.preds) {
+            State &o = out_[f_.edges[e].from];
+            if (--o.readers == 0) { o.slots.clear(); o.regs.clear(); o.copies.clear(); o.version.clear(); o.walked = false; }
+        }
     }
-    bool isTemp(const Operand &o) const { return tempFrom_ != 0 && o.isMem() && o.reg.id == RBP && o.scale == 0 && o.disp <= tempFrom_; }
+
+    void leaveBlock(int b) {
+        State &o = out_[b];
+        for (int e : f_.blocks[b].succs) if (f_.edges[e].kind != Edge::Eh && f_.edges[e].to != Edge::kExit) ++o.readers;
+        if (o.readers == 0) return;
+        o.regs.assign(regs_, regs_ + kGprs);
+        o.copies.assign(copies_, copies_ + kGprs);
+        o.version.assign(version_, version_ + kGprs);
+        o.slots = slots_;
+        o.walked = true;
+    }
+
+    bool isPrivate(long long disp, int width) const {
+        for (const Local &l : private_) if (disp >= l.disp && disp + width <= l.disp + l.size) return true;
+        return false;
+    }
+    void forgetMemory() {
+        for (auto it = slots_.begin(); it != slots_.end();)
+            it = isPrivate(it->first, it->second.width) ? std::next(it) : slots_.erase(it);
+    }
+
+    bool isTemp(const Operand &o) const { return tempFrom_ != 0 && o.isMem() && o.reg.id == RBP && o.scale == 0 && o.disp <= tempFrom_ && (keptFrom_ == 0 || o.disp > keptFrom_); }
 
     // In this order: an address folded first may be a slot the reload finds,
     // and a temporary's load is paired before the general reload resolves it
@@ -236,6 +326,13 @@ private:
             return true;
         }
         const int r = regs_[i.b.reg.id].same(slot.v) ? i.b.reg.id : holding(slot.v, -1);
+        if (whole && slot.v.kind == Value::FrameAddr && fitsImm32(slot.v.k)) {
+            // an address in this frame is made again rather than loaded: the accesses through it then name the frame
+            Operand at = Operand::ofMem(RBP, slot.v.k);
+            at.hasDisp = true;
+            i = Instr{"lea", at, i.b, 2};
+            return true;
+        }
         if (r < 0) return false;
         i = Instr{"mov", Operand::ofReg(r, 8), i.b, 2};
         return true;
@@ -500,8 +597,8 @@ private:
 
         if (e.opaque || e.control) {
             forget(e.writes | e.partial);
-            if (e.memoryWritten) slots_.clear();
-            if (e.opaque) stack_.clear();
+            if (e.opaque) { slots_.clear(); stack_.clear(); }
+            else if (e.memoryWritten) forgetMemory();
             return;
         }
         if (isPush(m)) {
@@ -515,7 +612,7 @@ private:
             Value v = fresh();
             if (!stack_.empty()) { v = stack_.back().v; stack_.pop_back(); }
             if (gpr(i.a)) regs_[i.a.reg.id] = i.a.reg.width == 8 ? v : fresh();
-            else if (e.memoryWritten) slots_.clear();
+            else if (e.memoryWritten) forgetMemory();
             return;
         }
         if (e.stack || (e.writes & bit(RSP))) stack_.clear();
@@ -562,7 +659,7 @@ private:
 
     // A store into the frame is remembered; any other forgets the frame.
     void store(const Instr &i) {
-        if (!i.b.isMem() || i.b.reg.id != RBP || i.b.scale != 0) { slots_.clear(); return; }
+        if (!i.b.isMem() || i.b.reg.id != RBP || i.b.scale != 0) { forgetMemory(); return; }
         const int w = suffixWidth(i.m) ? suffixWidth(i.m) : i.a.kind == Operand::Register ? i.a.reg.width : 16;
         for (auto it = slots_.begin(); it != slots_.end();) {
             const bool overlaps = it->first < i.b.disp + w && i.b.disp < it->first + it->second.width;
@@ -623,8 +720,6 @@ private:
 
 }
 
-bool forwardValues(Stream &s, Flow &f, const Convention &c, long long tempFrom) {
-    return Forward(s, f, c, tempFrom).run();
-}
+bool forwardValues(Function &fn) { return Forward(fn).run(); }
 
 }

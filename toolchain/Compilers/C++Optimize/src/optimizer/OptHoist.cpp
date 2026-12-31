@@ -31,7 +31,7 @@ std::string desc(long long v) { return std::to_string(v); }
 // hoisted, and which reads take the register that value is given.
 class Hoister {
 public:
-    Hoister(Function &fn, const Loops::Loop &loop) : s_(fn.stream), f_(fn.flow), loop_(loop) {}
+    Hoister(Function &fn, const Loops::Loop &loop) : fn_(fn), s_(fn.stream), f_(fn.flow), loop_(loop) {}
 
     // Whether the loop changed; the stream and the flow are then stale.
     bool run() {
@@ -50,6 +50,7 @@ public:
         }
         if (seq_.empty()) return false;
         apply();
+        saveClaimed();
         return true;
     }
 
@@ -61,9 +62,11 @@ private:
     struct Rename { int k; int slot; int vn; int definer; };
     struct Holder { int reg = -1; int step = -1; };    // an invariant register, or the step that computes it
 
+    Function &fn_;
     Stream &s_;
     Flow &f_;
     const Loops::Loop &loop_;
+    RegSet claimable_ = 0;               // the preserved registers the function never names: each costs a save
     std::vector<bool> inLoop_;
     int pos_ = -1;                       // the entry the hoisted instructions go in front of
     int preBlock_ = -1;
@@ -131,7 +134,39 @@ private:
         }
         for (int r = 0; r < kGprs; ++r)
             if (!frameReg(r) && !(headIn_.regs & bit(r)) && !(touched_ & bit(r))) { avail_ |= bit(r); ++availCount_; }
+        claim();
         return availCount_ > 0;
+    }
+
+    // **A preserved register nothing uses holds a loop's value for a save and a restore a call**, at a speed level.
+    void claim() {
+        if (!fn_.whole || fn_.prologueAt < 0 || fn_.prologueAt >= pos_ || fn_.costs().forSize()) return;
+        RegSet named = 0;
+        for (const SavedReg &sv : fn_.saves) named |= bit(parseReg(sv.reg).id);
+        for (const Entry &e : s_) {
+            if (e.kind != Entry::Ins || e.dead) continue;
+            for (const Operand *o : {&e.ins.a, &e.ins.b}) {
+                if (o->reg.id >= 0 && o->reg.id < kGprs) named |= bit(o->reg.id);
+                if (o->indexed()) named |= bit(o->index.id);
+            }
+        }
+        for (int r = 0; r < kGprs; ++r)
+            if (!frameReg(r) && (fn_.convention.preserved & bit(r)) && !(named & bit(r)) && !(avail_ & bit(r))) {
+                claimable_ |= bit(r);
+                ++availCount_;
+            }
+        avail_ |= claimable_;
+    }
+    void saveClaimed() {
+        RegSet used = 0;
+        for (int r : assigned_) if (r >= 0) used |= bit(r);
+        std::vector<SavedReg> added;
+        for (int r = 0; r < kGprs; ++r)
+            if (used & claimable_ & bit(r))
+                added.push_back(SavedReg{regName(r, 8), -(fn_.frameBase() + 8 * static_cast<long long>(fn_.saves.size() + added.size() + 1))});
+        if (added.empty()) return;
+        insertRestores(s_, added);
+        fn_.saves.insert(fn_.saves.end(), added.begin(), added.end());
     }
 
     int vnOfReg(int r) { return vnOfKey("r" + desc(r), r, -1); }
@@ -241,7 +276,8 @@ private:
 
     bool hoistable(int k, const Instr &i, const Effects &e, const Roles &roles, const int *curVn, const int *definer) const {
         if (refused_.count(k) || i.operands != 2 || !gpr(i.b) || i.b.reg.width < 4 || frameReg(i.b.reg.id)) return false;
-        if (!(roles.b & kWrite) || (roles.b & kKeep) || !explicitOnly(i)) return false;
+        const bool byConstant = opcodeOf(i.m).has(Opcode::kShift) && i.a.kind == Operand::Immediate && i.a.numeric;   // no %cl
+        if (!(roles.b & kWrite) || (roles.b & kKeep) || !(explicitOnly(i) || byConstant)) return false;
         if (e.control || e.opaque || e.stack || e.memoryRead || e.memoryWritten || e.flagsRead) return false;
         if (e.flagsWritten && (!flagsDeadAfter_[k] || headIn_.flags)) return false;
         const Opcode &op = opcodeOf(i.m);
@@ -363,7 +399,9 @@ private:
             } else {
                 const RegSet pool = (carried[step.vn] ? avail : deadAtHead) & ~inUse;
                 for (int r = 0; r < kGprs && reg < 0; ++r)
-                    if ((pool & bit(r)) && (carried[step.vn] || !(avail & bit(r)))) reg = r;
+                    if ((pool & ~claimable_ & bit(r)) && (carried[step.vn] || !(avail & bit(r)))) reg = r;
+                for (int r = 0; r < kGprs && reg < 0; ++r)
+                    if (pool & ~claimable_ & bit(r)) reg = r;
                 for (int r = 0; r < kGprs && reg < 0; ++r)
                     if (pool & bit(r)) reg = r;
                 if (reg < 0) return false;
@@ -653,6 +691,7 @@ bool hoistXmmSlots(Function &fn) {
 bool hoistInvariants(Function &fn) {
     bool changed = false;
     std::set<std::string> done;
+    std::map<std::string, int> turns;       // what moved may let more move: a loop is taken again while it changes
     for (;;) {
         Flow &f = fn.flow;
         const Loops &loops = fn.loops();
@@ -663,9 +702,10 @@ bool hoistInvariants(Function &fn) {
             if (pick == nullptr || l.blocks.size() < pick->blocks.size()) pick = &l;
         }
         if (pick == nullptr) break;
-        done.insert(fn.stream[f.blocks[pick->head].begin].label);
+        const std::string label = fn.stream[f.blocks[pick->head].begin].label;
+        if (++turns[label] >= (fn.costs().forSize() ? 1 : 6)) done.insert(label);
         Hoister h(fn, *pick);
-        if (!h.run()) continue;
+        if (!h.run()) { done.insert(label); continue; }
         changed = true;
         fn.buildFlow();
     }

@@ -3,6 +3,7 @@
 #include "Mir.h"
 #include "MirAlloc.h"
 #include "MirLocals.h"
+#include "MirReuse.h"
 #include "OptPasses.h"
 
 #include <cassert>
@@ -17,7 +18,7 @@ constexpr unsigned kFlow = kPropFlow;
 
 struct ForwardValues : Pass {
     ForwardValues() : Pass(PassInfo{"forward-values", kFlow, 0, 0, 0}) {}
-    bool execute(Function &fn) override { return forwardValues(fn.stream, fn.flow, fn.convention, fn.tempFrom); }
+    bool execute(Function &fn) override { return forwardValues(fn); }
 };
 
 struct RemoveUnreachable : Pass {
@@ -121,6 +122,13 @@ struct LocalsPass : Pass {
     bool execute(Function &fn) override { return mir::Locals(fn).promote() > 0; }
 };
 
+// **An expression computed again on the same way is copied from where it was first**; a speed level's alone.
+struct ReuseValues : Pass {
+    ReuseValues() : Pass(PassInfo{"reuse-values", kFlow, 0, 0, kTodoBuildFlow}) {}
+    bool gate(const Function &fn) const override { return !fn.costs().forSize(); }
+    bool execute(Function &fn) override { return mir::reuseValues(fn); }
+};
+
 // **Every pseudo given a register**, or its slot back, and the copies that
 // then copy a register to itself dropped. The restores of the preserved
 // registers it took leave the flow describing the stream no longer.
@@ -136,15 +144,23 @@ struct Allocate : Pass {
 };
 
 struct RemoveDeadStores : Pass {
-    RemoveDeadStores() : Pass(PassInfo{"remove-dead-stores", 0, 0, 0, 0}) {}
-    bool execute(Function &fn) override { return removeDeadStores(fn.stream, fn.shared); }
+    RemoveDeadStores() : Pass(PassInfo{"remove-dead-stores", kFlow, 0, 0, kTodoBuildFlow}) {}
+    bool execute(Function &fn) override {
+        const bool unread = removeDeadStores(fn.stream, fn.shared);
+        return removePrivateStores(fn) || unread;
+    }
+};
+
+struct RemovePrivateStores : Pass {
+    RemovePrivateStores() : Pass(PassInfo{"remove-private-stores", kFlow, 0, 0, kTodoBuildFlow}) {}
+    bool execute(Function &fn) override { return removePrivateStores(fn); }
 };
 
 // **The temporaries' region shrinks to the slots still named**: the passes
 // resolve most into registers, and a frame reserved for the rest moves every
 // rendered displacement on Windows.
 static void shrinkTemporaries(Function &fn) {
-    if (fn.tempCount == 0) return;
+    if (fn.tempCount == 0 || fn.keptFrom != 0) return;
     int used = 0;
     for (const Entry &e : fn.stream) {
         if (e.kind != Entry::Ins || e.dead) continue;
@@ -192,6 +208,13 @@ struct SelectMoves : Pass {
     bool execute(Function &fn) override { return selectMoves(fn); }
 };
 
+// **The clear before a conversion**, after every pass that might take it for work of its own.
+struct ClearBeforeConvert : Pass {
+    ClearBeforeConvert() : Pass(PassInfo{"clear-before-convert", 0, 0, kFlow, kTodoBuildFlow}) {}
+    bool gate(const Function &fn) const override { return !fn.costs().forSize(); }
+    bool execute(Function &fn) override { return clearBeforeConvert(fn); }
+};
+
 struct Shrink : Pass {
     Shrink() : Pass(PassInfo{"shrink", kFlow, 0, 0, 0}) {}
     bool execute(Function &fn) override { return shrink(fn.stream, fn.flow, fn.convention); }
@@ -233,7 +256,7 @@ struct Rounds : Group {
 
 }
 
-// **The pipeline**, cxx1's passes.def, in the order the code below declares it: rounds; frame (webs, locals, allocate, rounds, dse-loop); fold-index; finish-frame; shrink-loop; select-moves; align-loops (-O2).
+// **The pipeline**, cxx1's passes.def, in the order the code below declares it: rounds; frame (private-stores, webs, locals, reuse-values, allocate, rounds, dse-loop); fold-index; finish-frame; shrink-loop; select-moves; clear-before-convert; align-loops (-O2).
 // What each pass does, in one line apiece, is the table in CLAUDE.md, "The optimizer's design notes".
 // The two loops rebuild the flow without dropping labels, where rounds does both: that is how the driver did it before the manager, and a label dropped there could change what is emitted - kept, and noted.
 std::unique_ptr<Pass> pipelineFor() {
@@ -241,8 +264,14 @@ std::unique_ptr<Pass> pipelineFor() {
     top->add(rounds<Rounds>());
 
     std::unique_ptr<Group> frame(new FrameGroup());
+    // An address kept in a store nothing reads would keep what it names out of a register.
+    std::unique_ptr<Group> stores(new Group(PassInfo{"private-stores", 0, 0, 0, 0}, 3, Group::WhenFirstUnchanged));
+    stores->add(std::unique_ptr<Pass>(new RemovePrivateStores()));
+    stores->add(rounds<Rounds>());
+    frame->add(std::move(stores));
     frame->add(std::unique_ptr<Pass>(new Webs()));
     frame->add(std::unique_ptr<Pass>(new LocalsPass()));
+    frame->add(std::unique_ptr<Pass>(new ReuseValues()));
     frame->add(std::unique_ptr<Pass>(new Allocate()));
     frame->add(rounds<RoundsIfPromoted>());
     std::unique_ptr<Group> dse(new Group(PassInfo{"dse-loop", 0, 0, 0, 0}, 3, Group::WhenFirstUnchanged));
@@ -271,6 +300,7 @@ std::unique_ptr<Pass> pipelineFor() {
     top->add(std::unique_ptr<Pass>(new WidenCounters()));     // again: a counter may only now be stepped in place
     top->add(std::unique_ptr<Pass>(new RemoveDead()));
     top->add(std::unique_ptr<Pass>(new SelectMoves()));
+    top->add(std::unique_ptr<Pass>(new ClearBeforeConvert()));
     top->add(std::unique_ptr<Pass>(new AlignLoops()));
     return std::unique_ptr<Pass>(top.release());
 }

@@ -192,6 +192,7 @@ const Rule kRules[] = {
     { "idiv", "idiv", 0 }, { "div", "div", 0 }, { "neg", "neg", 0 },
     { "and", "and", 0 }, { "or", "or", 0 }, { "xor", "xor", 0 },
     { "shl", "shl", 0 }, { "shr", "shr", 0 }, { "sar", "sar", 0 },
+    { "rol", "rol", 0 }, { "ror", "ror", 0 },
     { "cmp", "cmp", 0 }, { "cdq", "cdq", 0 }, { "cqo", "cqo", 0 },
     { "addl", "add", 4 }, { "cmpl", "cmp", 4 }, { "testb", "test", 1 },
 

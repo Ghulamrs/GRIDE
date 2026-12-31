@@ -94,16 +94,27 @@ private:
 std::vector<Local> promotableLocals(const Stream &s, const std::vector<Local> &locals, const SharedSlots &shared,
                                     RegSet &mentioned);
 
+// **A conversion into an xmm register clears it first**: cvtsi2sd and its like write the low lane alone, so without the
+// clear each waits for whatever wrote the register last - in a loop, for its own last turn.
+bool clearBeforeConvert(Function &fn);
+
 // Each register goes back before rsp is taken from the frame for the return, ahead of the epilogue.
 void insertRestores(Stream &s, const std::vector<SavedReg> &saves);
 
 // **A frame store never read back**, where no address reaches it; whole functions only.
 bool removeDeadStores(Stream &s, const SharedSlots &shared);
 
+// The bytes an instruction reads or writes at a memory operand.
+int accessWidth(const Instr &i, const Operand &at);
+
+// **The scalar locals no address reaches**, and the stores to them that nothing reads after; see OptPrivate.cpp.
+std::vector<Local> privateLocals(const Function &fn);
+bool removePrivateStores(Function &fn);
+
 // A register saved for a local that no longer names it, and its restores, go.
 void dropUnusedSaves(Stream &s, std::vector<SavedReg> &saves, long long top);
 
 // **What each register holds, followed forward through a block** - see OptValues.cpp.
-bool forwardValues(Stream &s, Flow &f, const Convention &c, long long tempFrom = 0);
+bool forwardValues(Function &fn);
 
 }

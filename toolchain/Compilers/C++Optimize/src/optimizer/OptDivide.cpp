@@ -31,7 +31,7 @@ bool divideByConstant(Stream &s, Flow &f) {
             const Live after = live;
             live.step(f.effects[k]);
             const Instr &dv = s[k].ins;
-            if (!(dv.m == "idiv" || dv.m == "div") || dv.operands != 1 || !gpr(dv.a) || dv.a.reg.width != 4) continue;
+            if (!(dv.m == "idiv" || dv.m == "div") || dv.operands != 1 || !gpr(dv.a) || dv.a.reg.width < 4) continue;
             const int R = dv.a.reg.id;
             if (R == RAX || R == RDX || frameReg(R) || (after.regs & bit(R))) continue;
             int k1 = k - 1, k0;
@@ -41,12 +41,39 @@ bool divideByConstant(Stream &s, Flow &f) {
             if (k0 < blk.begin || s[k1].kind != Entry::Ins || s[k0].kind != Entry::Ins) continue;
             const Instr &ext = s[k1].ins, &mv = s[k0].ins;
             const bool sign = dv.m == "idiv";
-            if (sign ? ext.m != "cdq" : !(ext.m == "xor" && ext.a.isReg(RDX) && ext.b.isReg(RDX) && ext.a.reg.width == 4)) continue;
+            const int w = dv.a.reg.width;
+            if (sign ? ext.m != (w == 8 ? "cqo" : "cdq") : !(ext.m == "xor" && ext.a.isReg(RDX) && ext.b.isReg(RDX) && ext.a.reg.width == 4)) continue;
             if (!isMovQL(mv.m) || mv.a.kind != Operand::Immediate || !mv.a.numeric || !gpr(mv.b) || mv.b.reg.id != R ||
                 mv.b.reg.width < 4)
                 continue;
             const long long d = mv.b.reg.width == 4 ? static_cast<unsigned>(mv.a.value) : mv.a.value;
             if (d < 2 || d >= (1LL << 31)) continue;
+            if (w == 8 && (d & (d - 1)) != 0) continue;
+            if ((d & (d - 1)) == 0) {
+                auto at = [w](int id) { return Operand::ofReg(id, w); };
+                // a power of two: a shift, a negative number rounded toward zero by d - 1 first
+                int k2 = 0;
+                while ((1LL << k2) != d) ++k2;
+                Site site{k0, {}};
+                std::vector<Instr> &q = site.seq;
+                q.push_back(two("mov", at(RAX), at(RDX)));
+                if (sign) {
+                    q.push_back(two("mov", at(RAX), at(R)));
+                    if (k2 > 1) q.push_back(two("sar", Operand::ofImm(8 * w - 1), at(R)));
+                    q.push_back(two("shr", Operand::ofImm(8 * w - k2), at(R)));
+                    q.push_back(two("add", at(RAX), at(R)));
+                    q.push_back(two("mov", at(R), at(RAX)));
+                    q.push_back(two("sar", Operand::ofImm(k2), at(RAX)));
+                    q.push_back(two("and", Operand::ofImm(-d), at(R)));
+                    q.push_back(two("sub", at(R), at(RDX)));
+                } else {
+                    q.push_back(two("shr", Operand::ofImm(k2), at(RAX)));
+                    q.push_back(two("and", Operand::ofImm(d - 1), at(RDX)));
+                }
+                s[k0].dead = s[k1].dead = s[k].dead = true;
+                sites.push_back(site);
+                continue;
+            }
             unsigned long long M;
             int sh;
             if (sign) signedMagic(static_cast<unsigned>(d), M, sh);
