@@ -1229,8 +1229,9 @@ struct Section {
     int                        selection;     // IMAGE_COMDAT_SELECT_* of a COMDAT section, 0 otherwise
     int                        associated;    // selection 5 (associative): the 1-based section it goes with
     bool                       isCode;
+    bool                       uninitialized; // .bss: bytes holds zeros for its size only, the object carries none of them
     unsigned long              align;         // the largest alignment its contents ask for (ALIGN, COMDAT marker)
-    Section() : characteristics(0), selection(0), associated(0), isCode(false), align(1) {}
+    Section() : characteristics(0), selection(0), associated(0), isCode(false), uninitialized(false), align(1) {}
 };
 
 struct SymbolEntry {
@@ -1248,7 +1249,7 @@ struct SymbolEntry {
 struct DataPiece {
     Chunk    chunk;
     Encoder* enc;
-    int      kind;       // 2 data, 3 rdata, 4 CRT initialisers, 5 thread-locals (.tls$)
+    int      kind;       // 2 data, 3 rdata, 4 CRT initialisers, 5 thread-locals (.tls$), 6 zero data (.bss)
     bool     comdat;
     std::string assoc;   // ";@comdat assoc <symbol>": kept or dropped with the COMDAT data item of that symbol
     DataPiece(int k, bool c) : enc(0), kind(k), comdat(c) { enc = new Encoder(chunk); }
@@ -1263,6 +1264,7 @@ const unsigned long kCodeFlags  = 0x60500020UL;   // code | execute | read | ali
 const unsigned long kDataFlags  = 0xC0500040UL;   // initialized | read | write | align 16
 const unsigned long kRdataFlags = 0x40500040UL;   // initialized | read | align 16
 const unsigned long kCrtFlags   = 0x40400040UL;   // initialized | read | align 8
+const unsigned long kBssFlags   = 0xC0500080UL;   // uninitialized | read | write | align 16
 const unsigned long kComdat     = 0x00001000UL;   // IMAGE_SCN_LNK_COMDAT
 const int           kSelectAny  = 2;              // IMAGE_COMDAT_SELECT_ANY
 const int           kSelectAssociative = 5;       // IMAGE_COMDAT_SELECT_ASSOCIATIVE: kept or dropped with another section
@@ -1323,13 +1325,36 @@ void fillDebugSection(Section& sec, const CvSection& cv, const CvFiles* files)
 
 } // namespace
 
+bool asmLineWrites(const std::string& line, unsigned long& mask)
+{
+    std::string text = trimWs(line);
+    const size_t semi = text.find(';');
+    if (semi != std::string::npos) text = trimWs(text.substr(0, semi));
+    if (text.empty() || text[text.size() - 1] == ':' || text[0] == '.') return false;
+    const size_t sp = text.find_first_of(" \t");
+    std::string mn = lowerText(sp == std::string::npos ? text : text.substr(0, sp));
+    std::vector<std::string> opText;
+    if (sp != std::string::npos) splitOperands(text.substr(sp + 1), opText);
+    if (mn == "lock" && !opText.empty()) {
+        const std::string rest = trimWs(text.substr(sp + 1));
+        const size_t sp2 = rest.find_first_of(" \t");
+        mn = lowerText(sp2 == std::string::npos ? rest : rest.substr(0, sp2));
+        opText.clear();
+        if (sp2 != std::string::npos) splitOperands(rest.substr(sp2 + 1), opText);
+    }
+    std::vector<Operand> ops(opText.size());
+    for (size_t i = 0; i < opText.size(); ++i) { std::string err; if (!parseOperand(opText[i], ops[i], err)) return false; }
+    mask = writtenRegisters(mn, ops);
+    return true;
+}
+
 // objName: what S_OBJNAME records (the object's file name; empty when no object is written)
 // debugInfo: with -g, what the types and variables of the unit are made from (0: the object as it is without -g)
 static bool assembleCoffNamed(const std::string& masmText, const std::string& objName, int threads, std::string& objectBytes, CoffResult& result, const CvModule* debugInfo)
 {
     std::vector<CodeBlock> blocks;
     std::vector<DataPiece*> pieces;
-    DataPiece* plain[6] = { 0, 0, 0, 0, 0, 0 };  // the non-COMDAT piece of each data section kind
+    DataPiece* plain[7] = { 0, 0, 0, 0, 0, 0, 0 };  // the non-COMDAT piece of each data section kind
     DataPiece* currentPiece = 0;
     std::set<std::string> publics;
     std::vector<std::string> externs;
@@ -1484,6 +1509,7 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
         }
         if (u0 == ".CODE") { section = 1; currentPiece = 0; continue; }
         if (u0 == ".DATA") { section = 2; currentPiece = 0; continue; }
+        if (u0 == ".DATA?") { section = 6; currentPiece = 0; continue; }   // zero data, .bss (item 1.4)
         if (u0 == ".CONST" || u0 == ".RDATA") { section = 3; currentPiece = 0; continue; }
         if (u1 == "SEGMENT") { section = u0 == "CRT$XCU" ? 4 : TargetTls::isSegmentName(u0) ? 5 : 0; currentPiece = 0; if (section == 0) globalErrors.push_back("line " + numText(lineNo) + ": unknown segment " + w0); continue; }
         if (u1 == "ENDS") { section = 0; currentPiece = 0; continue; }
@@ -1512,7 +1538,8 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
         if (section == 1) {
             if (!current) { globalErrors.push_back("line " + numText(lineNo) + ": code outside PROC: " + text); continue; }
             current->lines.push_back(std::make_pair(lineNo, text));
-        } else if (section >= 2 && section <= 5) {
+        } else if (section >= 2 && section <= 6) {
+            if (section == 6 && comdatNext) { globalErrors.push_back("line " + numText(lineNo) + ": a COMDAT item in .DATA?: " + text); continue; }
             // a COMDAT data item ends where the next labelled definition begins: a symbol of internal linkage
             // has no PUBLIC line before it, and must not join the COMDAT section the linker may discard
             // (an ALIGN starts the next item too: it pads for the definition after it)
@@ -1551,6 +1578,9 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
     // object's sections are renumbered
     size_t tlsIndex = 0;
     if (plain[5]) { Section s; s.name = TargetTls::sectionName(); s.characteristics = TargetTls::sectionFlags; tlsIndex = secs.size(); secs.push_back(s); }
+    // the zero data (.DATA?, item 1.4): only in an object that has some, as the thread-locals
+    size_t bssIndex = 0;
+    if (plain[6]) { Section s; s.name = ".bss"; s.characteristics = kBssFlags; s.uninitialized = true; bssIndex = secs.size(); secs.push_back(s); }
     // the unwind info and function table of the functions in .text (a COMDAT function has its own)
     bool plainFrames = false;
     for (size_t i = 0; i < blocks.size(); ++i) if (blocks[i].frame && !blocks[i].comdat) plainFrames = true;
@@ -1743,6 +1773,12 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
             target = &secs.back(); sectionNumber = static_cast<int>(secs.size());
         } else if (dp.kind == 4) { target = &secs[crtIndex]; sectionNumber = static_cast<int>(crtIndex + 1); }
         else if (dp.kind == 5) { target = &secs[tlsIndex]; sectionNumber = static_cast<int>(tlsIndex + 1); }
+        else if (dp.kind == 6) {
+            target = &secs[bssIndex]; sectionNumber = static_cast<int>(bssIndex + 1);
+            // (what an uninitialised section holds is zeros, and nothing a relocation fills in)
+            if (!c.relocs.empty()) result.errors.push_back(".DATA?: an address in zero data");
+            for (size_t k = 0; k < c.bytes.size(); ++k) if (c.bytes[k] != 0) { result.errors.push_back(".DATA?: a byte that is not zero"); break; }
+        }
         else { target = &secs[static_cast<size_t>(dp.kind - 1)]; sectionNumber = dp.kind; }
         unsigned long base = static_cast<unsigned long>(target->bytes.size());
         if (c.maxAlign > target->align) target->align = c.maxAlign;
@@ -1915,8 +1951,8 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
     unsigned long offset = headerSize;
     std::vector<unsigned long> rawOffset(n), relocOffset(n), relocCount(n);
     for (size_t s = 0; s < n; ++s) {
-        rawOffset[s] = secs[s].bytes.empty() ? 0 : offset;
-        offset += static_cast<unsigned long>(secs[s].bytes.size());
+        rawOffset[s] = secs[s].bytes.empty() || secs[s].uninitialized ? 0 : offset;
+        if (!secs[s].uninitialized) offset += static_cast<unsigned long>(secs[s].bytes.size());
         relocCount[s] = static_cast<unsigned long>(secs[s].relocs.size());
         relocOffset[s] = relocCount[s] ? offset : 0;
         offset += (relocCount[s] + (relocCount[s] >= 0xFFFF ? 1 : 0)) * 10;
@@ -1933,7 +1969,7 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
         put32(o, secs[s].characteristics | (relocCount[s] >= 0xFFFF ? 0x01000000UL : 0));   // LNK_NRELOC_OVFL
     }
     for (size_t s = 0; s < n; ++s) {
-        o.append(reinterpret_cast<const char*>(secs[s].bytes.empty() ? 0 : &secs[s].bytes[0]), secs[s].bytes.size());
+        if (!secs[s].uninitialized) o.append(reinterpret_cast<const char*>(secs[s].bytes.empty() ? 0 : &secs[s].bytes[0]), secs[s].bytes.size());
         if (relocCount[s] >= 0xFFFF) { put32(o, relocCount[s] + 1); put32(o, 0); put16(o, 0); }
         for (size_t r = 0; r < secs[s].relocs.size(); ++r) {
             const Reloc& rl = secs[s].relocs[r];
@@ -1971,10 +2007,11 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
     for (int i = 0; i < 4; ++i) strings[i] = static_cast<char>((sl >> (8 * i)) & 0xFF);
     o += strings;
 
-    unsigned long relocations = 0, dataBytes = 0, rdataBytes = 0;
+    unsigned long relocations = 0, dataBytes = 0, rdataBytes = 0, bssBytes = 0;
     for (size_t s = 0; s < n; ++s) {
         relocations += static_cast<unsigned long>(secs[s].relocs.size());
         if (secs[s].isCode || secs[s].name == ".debug$S" || secs[s].name == ".debug$T") continue;
+        if (secs[s].uninitialized) { bssBytes += static_cast<unsigned long>(secs[s].bytes.size()); continue; }
         if (secs[s].name == ".data" || secs[s].name == TargetTls::sectionName()) dataBytes += static_cast<unsigned long>(secs[s].bytes.size()); else rdataBytes += static_cast<unsigned long>(secs[s].bytes.size());
     }
     result.relocations = static_cast<int>(relocations);
@@ -1982,6 +2019,7 @@ static bool assembleCoffNamed(const std::string& masmText, const std::string& ob
     result.textBytes = textBytes;
     result.dataBytes = dataBytes;
     result.rdataBytes = rdataBytes;
+    result.bssBytes = bssBytes;
     result.fileBytes = static_cast<unsigned long>(o.size());
     objectBytes.swap(o);
     return true;

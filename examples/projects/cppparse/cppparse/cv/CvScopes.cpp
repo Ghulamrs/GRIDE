@@ -63,12 +63,14 @@ CvScopes::CvScopes(const CvProcedureMarks& marks, unsigned long codeSize, bool h
     }
     m_pieces.assign(n + 1, Pieces());
     m_pieces[0].push_back(std::make_pair(0UL, codeSize));
-    // DbgStart behind the entry sequence, DbgEnd at the function's own epilogue (the first: a funclet's come after it)
+    // DbgStart behind the entry sequence, DbgEnd at the function's own epilogue (the first: a funclet's come after it;
+    // a function without a frame has no funclets, and returns with a ret of its own where it returns: the last,
+    // so that the code after the first ret is inside, item 1.4)
     bool started = false, ended = false;
     for (size_t i = 0; i < marks.positions.size(); ++i) {
         const unsigned long at = marks.positions[i].first;
         if (marks.positions[i].second == ";@prologend" && !started) { m_dbgStart = at; started = true; }
-        if (marks.positions[i].second == ";@epilog" && !ended) { m_dbgEnd = at; ended = true; }
+        if (marks.positions[i].second == ";@epilog" && (!ended || !hasFrame)) { m_dbgEnd = at; ended = true; }
     }
     if (m_dbgEnd < m_dbgStart) m_dbgEnd = m_dbgStart;
     // the runs of code of each scope, from the ;@scope markers (the code before the first one is the entry sequence)

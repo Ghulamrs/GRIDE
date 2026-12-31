@@ -39,12 +39,12 @@ struct CoffSymbolInfo {
 
 struct CoffResult {
     int functions, instructions, relocations, symbols;
-    unsigned long textBytes, dataBytes, rdataBytes, fileBytes;
+    unsigned long textBytes, dataBytes, rdataBytes, bssBytes, fileBytes;   // (bssBytes: zero data, none of it in the file)
     std::vector<std::string> errors;     // lines that could not be encoded (the file is not written)
     bool writeFailed;                    // the object assembled, but the file could not be written (errors holds the path)
     std::vector<CoffSectionInfo> sectionList;   // every section, in section-number order
     std::vector<CoffSymbolInfo>  symbolList;    // every defined symbol, by section and offset
-    CoffResult() : functions(0), instructions(0), relocations(0), symbols(0), textBytes(0), dataBytes(0), rdataBytes(0), fileBytes(0), writeFailed(false) {}
+    CoffResult() : functions(0), instructions(0), relocations(0), symbols(0), textBytes(0), dataBytes(0), rdataBytes(0), bssBytes(0), fileBytes(0), writeFailed(false) {}
 };
 
 class CvModule;
@@ -56,6 +56,11 @@ bool writeCoffObject(const std::string& masmText, const std::string& objPath, in
 
 // assembles into memory only (used by the writer and by tests)
 bool assembleCoff(const std::string& masmText, int threads, std::string& objectBytes, CoffResult& result, const CvModule* debugInfo = 0);
+
+// the registers one line of the code writes, as the encoder sees them (a mask of CvRegisters' families: rax 0, rcx 1,
+// rdx 2, ... r15 15, xmm0 16 ...); false for a line that is no instruction (a label, a comment, a directive) or that
+// the encoder could not read. X86's register check of a checked run (item 1.4) holds the code against its lists
+bool asmLineWrites(const std::string& line, unsigned long& mask);
 
 } // namespace cppparse
 

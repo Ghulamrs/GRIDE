@@ -28,7 +28,8 @@ struct BackEndOptions {
     unsigned    passes;
     std::string passNote;
     // --verify-ir: a checked run (Optimizer::setVerify; IrVerify.hpp), on one thread. verifyCount: faults are
-    // counted, not reported (--verify-count); verifyBreak: the IR is damaged for check n (--verify-break=<n>)
+    // counted, not reported (--verify-count); verifyBreak: the IR is damaged for check n (--verify-break=<n>; 11: the register check of the code
+    // claims rdx for no instruction, X86Module::setRegisterCheck)
     bool        verify, verifyCount;
     int         verifyBreak;
     // --opt-limit=N: only the first N applications of passes that change something are made (Optimizer::setLimit);

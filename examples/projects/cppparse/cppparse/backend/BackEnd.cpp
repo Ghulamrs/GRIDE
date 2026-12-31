@@ -103,6 +103,7 @@ void runBackEnd(std::vector<IrFunction*>& functions, X86Module* x86, const BackE
     for (size_t i = 0; i < n; ++i) functions[i]->debugOptimized = opt.optLevel > 0;
     LowerJob lj;
     lj.functions = &functions; lj.x86 = opt.x86 ? x86 : 0;
+    if (lj.x86) lj.x86->setRegisterCheck(opt.verify, opt.verifyBreak == 11);   // a checked run holds the code against the register lists (item 1.4)
     lj.vmText.resize(n); lj.x86Text.resize(n); lj.afterText.resize(n); lj.vmStats.resize(n);
     lj.irText = opt.irText; lj.vmLowering = opt.vmText; lj.listingMs.resize(n, 0.0);
     long tLower = millisecondsNow(); double pLower = millisecondsPrecise();
@@ -144,6 +145,26 @@ void runBackEnd(std::vector<IrFunction*>& functions, X86Module* x86, const BackE
     out.log = logOut.str();
     const double pFinish = millisecondsPrecise();
     out.msListings += pFinish - pTexts;
+    if (opt.x86 && x86 && opt.verify) {
+        // the register check (X86Module::setRegisterCheck): a register written that the lists do not claim is an
+        // error of cppparse, as the verifier's reports; the unit is not compiled
+        const std::vector<std::string>& r = x86->registerReports();
+        for (size_t k = 0; k < r.size(); ++k) {
+            std::vector<std::string> f;
+            for (size_t p = 0; p <= r[k].size();) { size_t e = r[k].find('\t', p); if (e == std::string::npos || f.size() == 3) e = r[k].size(); f.push_back(r[k].substr(p, e - p)); p = e + 1; }
+            while (f.size() < 4) f.push_back(std::string());
+            IrVerifyReport v;
+            v.function = f[0]; v.pass = "code generation (the register check)";
+            v.message = "the code of `" + f[1] + "` writes " + f[2] + ", which writesArgReg and the clobbers do not claim";
+            v.after = f[1] + "\n" + f[3];
+            out.verifyReports.push_back(v);
+        }
+        if (!out.verifyReports.empty()) {
+            if (x86->registerReportCount() > r.size()) out.verifyReports.back().message += " (" + intToString(static_cast<int>(x86->registerReportCount())) + " reports in all, the first 50 shown)";
+            return;
+        }
+        out.verifyNote += "; the code of " + intToString(static_cast<int>(x86->registerChecks())) + " instruction(s) held against the register lists";
+    }
     if (opt.x86 && x86) {
         for (size_t i = 0; i < n; ++i) x86->appendCode(lj.x86Text[i]);
         out.x86Text = x86->finish(); x86->describeSymbols(functions, out.symbolNames);

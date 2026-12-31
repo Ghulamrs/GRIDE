@@ -1,6 +1,8 @@
 // X86.cpp - x86-64 MASM code generation.
 #include "X86.hpp"
 #include "AsmWords.hpp"
+#include "Coff.hpp"
+#include "CvRegisters.hpp"
 #include "CvNames.hpp"
 #include "EhClFunclets.hpp"
 #include "EhRegions.hpp"
@@ -228,6 +230,8 @@ private:
     void layoutFrame();
     void emitBody();
     void emitInst(const IrInst& in, int blockIndex);
+    void emitChecked(const IrInst& in, int blockIndex);   // emitInst, and in a checked run the register check (item 1.4)
+    std::string m_checkedText;                             // a checked run: the text of the instructions already checked
     void emitCall(const IrInst& in, const char* callee = 0);
     void extend(const std::string& rd, const Type* t);
 
@@ -512,7 +516,7 @@ void X86Function::clEmitFunclets()
         m_out << label(static_cast<int>(b)) << ":" << (m_f.blocks[b].label.empty() ? "" : "        ; " + m_f.blocks[b].label) << "\n";
         if (fc.isCatch) clStates(m_regions.in(b));
         debugBlockStart(b);
-        for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitInst(m_f.blocks[b].insts[i], static_cast<int>(b));
+        for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitChecked(m_f.blocks[b].insts[i], static_cast<int>(b));
     }
     m_curFunclet = -1;
     debugCloseAll();
@@ -950,6 +954,9 @@ bool X86Function::writesArgReg(const IrInst& in, int p) const
         if (p != 1) return false;
         if (immediateOperand(in.args[1], typeSize(in.type))) return false;   // encoded in the instruction
         if (!inRegister(in.args[1])) return true;                        // b materialised in rdx
+        // the target is b's register: "mov rdx, b", but not where the emitter exchanges the operands instead (add,
+        // imul, and, or, xor; item 1.4)
+        if ((s == "add" || s == "mul" || s == "and" || s == "or" || s == "xor") && m_m.formOn(X86FormArgRegs)) return false;
         std::map<int, Interval>::const_iterator d = m_intervals.find(in.dst), b = m_intervals.find(in.args[1].id);
         return d != m_intervals.end() && b != m_intervals.end() && d->second.reg == b->second.reg;   // "mov rdx, b"
     }
@@ -1610,6 +1617,69 @@ void X86Function::emitCall(const IrInst& in, const char* callee)
     }
 }
 
+// a checked run (item 1.4, decision D8): the registers the lines of one IR instruction write, as the object writer
+// reads them (asmLineWrites, Coff's writtenRegisters), held against what the allocator was told: rcx and rdx by
+// writesArgReg, the volatile registers it hands out (r8-r11, xmm2, xmm3) by the clobbers of computeIntervals, the
+// callee-saved ones by nothing. The instruction's own target is left out. A register written and not claimed is
+// silent wrong code where a value lives in it: a report, an error of cppparse (the unit is not compiled)
+void X86Function::emitChecked(const IrInst& in, int blockIndex)
+{
+    if (!m_m.registerCheck()) { emitInst(in, blockIndex); return; }
+    m_checkedText += m_out.str();
+    m_out.str(std::string());
+    emitInst(in, blockIndex);
+    m_m.countRegisterCheck(1);
+    const std::string text = m_out.str();
+    // (an epilogue the instruction ends with, a funclet's in cl's model: the xmm restores from the stack, the stack
+    // adjustment and the pops right before a ret give the caller its registers back; what the function held in them
+    // is dead there, so they are no write)
+    unsigned long written = 0, epilogue = 0;
+    for (size_t p = 0; p < text.size();) {
+        size_t e = text.find('\n', p);
+        if (e == std::string::npos) e = text.size();
+        const std::string ln = text.substr(p, e - p);
+        p = e + 1;
+        unsigned long mask = 0;
+        if (!asmLineWrites(ln, mask)) continue;
+        size_t s = ln.find_first_not_of(" \t");
+        const std::string op = s == std::string::npos ? std::string() : ln.substr(s, ln.find_first_of(" \t;", s) == std::string::npos ? std::string::npos : ln.find_first_of(" \t;", s) - s);
+        if (op == "ret") { epilogue = 0; continue; }
+        const bool restore = (op == "movdqu" || op == "movaps") && ln.find("xmmword ptr [rsp+") != std::string::npos && ln.find(", xmmword ptr") != std::string::npos;
+        if (op == "pop" || restore || ln.compare(s, 8, "add rsp,") == 0 || ln.compare(s, 8, "lea rsp,") == 0) { epilogue |= mask; continue; }
+        written |= epilogue | mask;   // (not an epilogue after all: its lines count)
+        epilogue = 0;
+    }
+    written |= epilogue;
+    // the registers checked: every integer register but rax, rsp and rbp; xmm2, xmm3 and xmm6-xmm13
+    const unsigned long xmm2 = CvRegisters::bit(18), xmm3 = CvRegisters::bit(19);
+    unsigned long checked = 0;
+    for (int r = 1; r < 16; ++r) if (r != 4 && r != 5) checked |= CvRegisters::bit(r);
+    checked |= xmm2 | xmm3;
+    for (int r = 6; r <= 13; ++r) checked |= CvRegisters::bit(16 + r);
+    unsigned long claimed = 0;
+    if (writesArgReg(in, 0)) claimed |= CvRegisters::bit(1);
+    if (writesArgReg(in, 1)) claimed |= CvRegisters::bit(2);
+    const bool clobber = in.op == IrInst::Call || in.op == IrInst::VCall || in.op == IrInst::Throw || in.op == IrInst::CatchParam ||
+                         in.op == IrInst::CatchEnd || ((in.op == IrInst::TryBegin || in.op == IrInst::TryEnd) && !m_tableEh);
+    if (clobber) claimed |= CvRegisters::bit(1) | CvRegisters::bit(2) | CvRegisters::bit(8) | CvRegisters::bit(9) | CvRegisters::bit(10) | CvRegisters::bit(11) | xmm2 | xmm3;
+    if (m_m.registerBreak()) claimed &= ~CvRegisters::bit(2);   // (--verify-break=11: no claim of rdx, which a call writes: the check must say so)
+    if (in.dst >= 0) {
+        std::map<int, Interval>::const_iterator d = m_intervals.find(in.dst);
+        if (d != m_intervals.end() && d->second.reg >= 0) {
+            static const int kFamily[] = { 3, 6, 7, 12, 13, 14, 15, 8, 9, 10, 11, 1, 2, 0 };   // kIntRegs as CvRegisters' families
+            if (d->second.isFloat) claimed |= CvRegisters::bit(16 + (d->second.reg == kFloatVolatile ? 3 : d->second.reg == kFloatVolatile2 ? 2 : kFloatRegBase + d->second.reg));
+            else if (static_cast<size_t>(d->second.reg) < sizeof(kFamily) / sizeof(kFamily[0])) claimed |= CvRegisters::bit(kFamily[d->second.reg]);
+        }
+    }
+    const unsigned long wrong = written & checked & ~claimed;
+    if (!wrong) return;
+    static const char* const kNames[] = { "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
+    std::string regs;
+    for (int r = 0; r < 32; ++r)
+        if (wrong & CvRegisters::bit(r)) regs += (regs.empty() ? "" : ", ") + (r < 16 ? std::string(kNames[r]) : "xmm" + intToString(r - 16));
+    m_m.addRegisterReport(m_f.name + "\t" + in.str() + "\t" + regs + "\t" + text);
+}
+
 void X86Function::emitInst(const IrInst& in, int blockIndex)
 {
     // the line table (a comment to ml64, read by the COFF writer): the source line of the code from here on
@@ -1896,7 +1966,10 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             std::string a = use(in.args[0], "rax");
             const bool imm = immediateOperand(in.args[1], size);
             std::string b = imm ? intToString(static_cast<int>(in.args[1].ival)) : use(in.args[1], "rdx");
-            line("cmp " + regSized(a, size) + ", " + (imm ? b : regSized(b, size)));
+            // a compare with 0 is test r, r (item 1.4): both set ZF and SF from the value and clear CF and OF, so every
+            // condition reads the same; a byte shorter
+            if (imm && in.args[1].ival == 0 && m_m.formOn(X86FormTestZero)) line("test " + regSized(a, size) + ", " + regSized(a, size));
+            else line("cmp " + regSized(a, size) + ", " + (imm ? b : regSized(b, size)));
             cc = s == "eq" ? "e" : s == "ne" ? "ne" : s == "slt" ? "l" : s == "sle" ? "le" : s == "sgt" ? "g" : s == "sge" ? "ge" : s == "ult" ? "b" : s == "ule" ? "be" : s == "ugt" ? "a" : "ae";
         }
         if (m_fusedCmp.count(in.dst)) { m_pendingCc = cc; break; }   // the next instruction branches on the flags
@@ -2070,7 +2143,12 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         }
         // the exit code follows the last instruction of the last block: no jump needed there
         const IrBlock& last = m_f.blocks[static_cast<size_t>(m_order[m_hotCount > 0 ? m_hotCount - 1 : 0])];
-        if (last.insts.empty() || &in != &last.insts.back()) line("jmp " + localLabel(m_label, "exit"));
+        if (last.insts.empty() || &in != &last.insts.back()) {
+            // a function without a frame has nothing to undo: ret where it returns (item 1.4; -g: an epilogue of its
+            // own, so no variable's range holds the ret, and the blocks after it open theirs again)
+            if (m_frameless && m_m.formOn(X86FormLeafRet)) { debugEpilog(); line("ret"); }
+            else line("jmp " + localLabel(m_label, "exit"));
+        }
         break;
     }
     case IrInst::Throw: {
@@ -2403,7 +2481,7 @@ void X86Function::emitBody()
             const size_t b = static_cast<size_t>(m_order[o]);
             m_out << label(static_cast<int>(b)) << ":" << (m_f.blocks[b].label.empty() ? "" : "        ; " + m_f.blocks[b].label) << "\n";
             debugBlockStart(b);
-            for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitInst(m_f.blocks[b].insts[i], static_cast<int>(b));
+            for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitChecked(m_f.blocks[b].insts[i], static_cast<int>(b));
         }
         if (m_hotCount >= m_order.size()) { m_out << localLabel(m_label, "exit") << ":\n"; debugEpilog(); line("ret"); }
         debugCloseAll();
@@ -2475,7 +2553,7 @@ void X86Function::emitBody()
         if (m_cl) clStates(m_regions.in(b));
         else if (m_tableEh) m_ranges.set(m_regions.in(b), *this);
         debugBlockStart(b);
-        for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitInst(m_f.blocks[b].insts[i], static_cast<int>(b));
+        for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitChecked(m_f.blocks[b].insts[i], static_cast<int>(b));
     }
     if (m_cl) { m_clStack.clear(); m_clf.endStates(*this); }
     else if (m_tableEh) m_ranges.set(std::vector<long>(), *this);
@@ -2503,7 +2581,7 @@ void X86Function::emitBody()
         m_out << label(static_cast<int>(b)) << ":" << (m_f.blocks[b].label.empty() ? "" : "        ; " + m_f.blocks[b].label) << "\n";
         if (m_tableEh) m_ranges.set(m_regions.in(b), *this);
         debugBlockStart(b);
-        for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitInst(m_f.blocks[b].insts[i], static_cast<int>(b));
+        for (size_t i = 0; i < m_f.blocks[b].insts.size(); ++i) emitChecked(m_f.blocks[b].insts[i], static_cast<int>(b));
     }
     debugCloseAll();   // -g: the dispatch stubs follow
     if (m_tableEh) m_ranges.set(std::vector<long>(), *this);
@@ -2594,15 +2672,15 @@ std::string X86Function::run()
     decideFrame();
     if (m_frameless) { m_frameSize = 0; m_stats.frameSize = 0; }
     emitBody();
-    return m_out.str();
+    return m_checkedText.empty() ? m_out.str() : m_checkedText + m_out.str();
 }
 
 // ---- module ---------------------------------------------------------------------------------
 
-X86Module::X86Module(bool msvcNames) : m_msvc(msvcNames), m_eh(EhModelSjlj), m_formsOff(0), m_ehUsed(false), m_tlsUsed(false) {}
+X86Module::X86Module(bool msvcNames) : m_msvc(msvcNames), m_eh(EhModelSjlj), m_formsOff(0), m_registerCheck(false), m_registerBreak(false), m_registerReportCount(0), m_registerChecks(0), m_ehUsed(false), m_tlsUsed(false) {}
 
 namespace {
-const char* const kFormNames[X86FormCount] = { "movaps", "cvtclear", "fswap" };
+const char* const kFormNames[X86FormCount] = { "movaps", "cvtclear", "fswap", "leafret", "testzero", "bss", "argregs" };
 }
 
 const char* x86FormName(int form) { return form >= 0 && form < X86FormCount ? kFormNames[form] : ""; }
@@ -3043,6 +3121,20 @@ void X86Module::emitVtables()
     }
 }
 
+// a floating-point literal of the text that is +0.0: "0.0", "0.0e+00", MASM's hex form "000000000r" (not -0.0, whose
+// sign bit is set)
+static bool zeroFloatText(const std::string& t)
+{
+    if (t.empty()) return false;
+    const bool hex = t[t.size() - 1] == 'r' || t[t.size() - 1] == 'R';
+    for (size_t k = 0; k + (hex ? 1 : 0) < t.size(); ++k) {
+        const char c = t[k];
+        if (c == '0' || (!hex && (c == '.' || c == 'e' || c == 'E' || c == '+'))) continue;
+        return false;
+    }
+    return true;
+}
+
 void X86Module::emitGlobals()
 {
     std::set<std::string> done;
@@ -3081,8 +3173,25 @@ void X86Module::emitGlobals()
         // as cl: the type's (or the declared) alignment, and at least the natural boundary of the size up to 8 bytes
         int align = g.size >= 8 ? 8 : g.size >= 4 ? 4 : g.size >= 2 ? 2 : 1;
         if (g.align > align) align = g.align;
+        // zero contents in every spelling (DB 0 ... DQ 0, REAL4/REAL8 0.0, DB n DUP (0); an integer initialised with
+        // 0, a table of zero runs and zero integers; a float written as a constant stays where it is): a
+        // variable that is not read-only, COMDAT or thread-local lies in .bss (.DATA?), which has no bytes in the
+        // object (item 1.4; read-only zeros stay in .rdata, COMDAT and thread-locals where they are, decision D7)
+        bool zero = !numeric || (g.isFloat ? zeroFloatText(g.init) : g.init == "0");
+        for (size_t k = 0; k < g.data.size() && zero; ++k) {
+            const IrDataItem& it = g.data[k];
+            zero = it.kind == IrDataItem::Zero || (it.kind == IrDataItem::Int && it.value == 0) || (it.kind == IrDataItem::Float && zeroFloatText(it.text));
+        }
+        const bool bss = zero && !g.threadLocal && !g.readOnly && !g.linkOnce && formOn(X86FormBss);
+        if (bss) {
+            // its bytes, written as MASM spells data that has none in the object: ?, which ml64 and GRIDE's MASM take in
+            // .DATA? without a word (a literal 0 there is "initialised data" to ml64, A4014)
+            int bytes = g.size;
+            if (!g.data.empty()) { bytes = 0; for (size_t k = 0; k < g.data.size(); ++k) bytes += g.data[k].size; }
+            def = sym + " DB " + intToString(bytes) + " DUP (?)";
+        }
         // a COMDAT item is a section of its own: its alignment goes to the section (on the marker), not into padding
-        std::string& out = g.threadLocal ? m_tls : g.readOnly ? m_rdata : m_data;
+        std::string& out = g.threadLocal ? m_tls : g.readOnly ? m_rdata : bss ? m_bss : m_data;
         if (g.linkOnce) out += ";@comdat any" + (align > 1 ? " align " + intToString(align) : std::string("")) + "\n";
         out += (g.internal ? std::string("") : "        PUBLIC " + sym + "\n");
         if (!g.linkOnce && align > 1) out += "        ALIGN " + intToString(align) + "\n";
@@ -3129,6 +3238,7 @@ std::string X86Module::finish()
     // a thread-local's access reads the C runtime's index of this module's block (docs/design-selfhost.md 4.1)
     if (m_tlsUsed) s << "EXTERN " << TargetTls::indexSymbol() << ":DWORD\n";
     s << "\n.data\n" << m_data;
+    if (!m_bss.empty()) s << "\n.data?\n" << m_bss;   // (only where there is such data: other objects keep their sections)
     s << "\n.const\n";
     // the module's own names carry '@', which no name of a program can spell (row G316): sign@mask, fconst@<bits>,
     // str@<hashes>

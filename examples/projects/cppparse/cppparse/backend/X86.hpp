@@ -62,6 +62,10 @@ enum X86Form {
     X86FormMovaps,     // a float register to register move is movaps, not movsd or movss (item 1.2, release 6.1.70)
     X86FormCvtClear,   // a conversion into a float register clears it first, xorps (item 1.2)
     X86FormFswap,      // addsd/mulsd (and the single forms) whose target is the right operand exchange them (item 1.3)
+    X86FormLeafRet,    // a function without a frame returns with ret where it returns, not through a jump (item 1.4, 6.1.71)
+    X86FormTestZero,   // a compare of a register with 0 is test r, r (item 1.4)
+    X86FormBss,        // a zero global that is not read-only, COMDAT or thread-local lies in .bss, not .data (item 1.4)
+    X86FormArgRegs,    // writesArgReg knows that add, imul, and, or, xor exchange operands rather than copy to rdx (item 1.4)
     X86FormCount
 };
 const char* x86FormName(int form);
@@ -73,6 +77,19 @@ public:
     // --x86-off: the forms switched off, a bit for each X86Form (0: none)
     void        setFormsOff(unsigned set) { m_formsOff = set; }
     bool        formOn(X86Form form) const { return ((m_formsOff >> form) & 1u) == 0; }
+    // a checked run (--verify-ir, CPPPARSE_VERIFY=1; item 1.4, risk R1 of the review of release 6.1.58): for every IR
+    // instruction the registers its code writes (every integer register but rax, rsp and rbp; xmm2, xmm3, xmm6-xmm13)
+    // are held against what the allocator was told it writes (writesArgReg, the clobbers, its own target); a register
+    // written that was not claimed is a report, an error of cppparse
+    void        setRegisterCheck(bool on, bool broken = false) { m_registerCheck = on; m_registerBreak = broken; }
+    bool        registerBreak() const { return m_registerBreak; }   // --verify-break=11: no claim of rdx (by writesArgReg or a clobber)
+    bool        registerCheck() const { return m_registerCheck; }
+    void        addRegisterReport(const std::string& text) { Lock l(m_mutex); if (m_registerReports.size() < 50) m_registerReports.push_back(text); ++m_registerReportCount; }
+    void        countRegisterCheck(size_t n) { Lock l(m_mutex); m_registerChecks += n; }
+    // each report: the function, the IR instruction, the registers, the lines, separated by tabs
+    const std::vector<std::string>& registerReports() const { return m_registerReports; }
+    size_t      registerReportCount() const { return m_registerReportCount; }
+    size_t      registerChecks() const { return m_registerChecks; }   // the IR instructions checked
     // the exception handling model (cppparse/eh): try regions as range tables with landing pads (--eh=table) or as
     // setjmp frames
     void        setEhModel(EhModel model) { m_eh = model; }
@@ -139,6 +156,10 @@ private:
     bool                               m_msvc;
     EhModel                            m_eh;
     unsigned                           m_formsOff;
+    bool                               m_registerCheck, m_registerBreak;
+    std::vector<std::string>           m_registerReports;   // (the first 50; m_registerReportCount counts them all)
+    size_t                             m_registerReportCount, m_registerChecks;
+    std::string                        m_bss;               // the zero globals of .bss (X86FormBss), emitted as .DATA?
     std::map<std::string, std::string> m_functionNames;   // IR function name -> decorated name (read-only while generating)
     std::map<std::string, std::string> m_globalNames;     // qualified variable name -> decorated name
     std::set<std::string>              m_cFunctions;      // IR names of functions without a parameter list (registerCFunction)

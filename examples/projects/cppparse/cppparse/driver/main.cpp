@@ -71,8 +71,8 @@ using namespace cppparse;
 
 namespace {
 
-const char* const kVersion = "6.1.70";   // the release: --version prints it, crc32.txt at the repository root lists the files of it
-const char* const kUsageLine = "cppparse 6.1.70 - C++98 project reader and report generator\n\nusage: cppparse [options] <input>...\n";
+const char* const kVersion = "6.1.71";   // the release: --version prints it, crc32.txt at the repository root lists the files of it
+const char* const kUsageLine = "cppparse 6.1.71 - C++98 project reader and report generator\n\nusage: cppparse [options] <input>...\n";
 
 // -g: the preprocessor tells of every file it reads; each one's SHA-256, of those very bytes, goes into the module's
 // description under the name a line table gives the file, and from there into the object's file table (CvFiles)
@@ -104,7 +104,7 @@ void usage()
         "  <input>          .sln | .vcxproj | .vcproj | folder | header/source files\n"
         "\n"
         "options:\n"
-        "  --version        print the release (6.1.70) and exit\n"
+        "  --version        print the release (6.1.71) and exit\n"
         "  -o <dir>         output directory (default: next to the first input)\n"
         "  -n <name>        base name of the output files (default: input name)\n"
         "  --exclude <dir>  a folder input's scan skips this folder and everything under it (may be repeated;\n"
@@ -178,7 +178,8 @@ void usage()
         "                   preprocessing, parsing, semantic analysis, IR generation, local optimisation, inlining, the\n"
         "                   SSA passes, code generation, the object writer, the listings and the rest, and the total\n"
         "\n"
-        "for finding a faulty pass of the optimiser (version 6, --compile6):\n"
+        "for finding a faulty pass of the optimiser or a faulty form of the code generator (version 6,\n"
+        "--compile6; --x86-off in version 4 too):\n"
         "  --opt-off=<passes>  these passes are not applied, with commas between them: constantFold,\n"
         "                   copyPropagation, algebraic, localCse, deadCode, deadStores, simplifyCfg, licm, inlineCalls,\n"
         "                   removeDeadRegions, unrollLoops, ssa (the SSA phase as a whole), simplifyPhis, gvn; all; or\n"
@@ -193,10 +194,14 @@ void usage()
         "  --x86-off=<forms>  these forms of the x86-64 code generator are not used, with commas between them:\n"
         "                   movaps (a float register copied with movaps, not movsd or movss), cvtclear (a float\n"
         "                   register cleared before a conversion writes it), fswap (the operands of addsd, addss,\n"
-        "                   mulsd and mulss exchanged rather than copied); all; or none, which is the compiler\n"
-        "                   without the option (in a list it adds nothing). With a form off the code is what the\n"
-        "                   release before the form wrote. The last on the line counts; for finding a fault, as\n"
-        "                   --opt-off is; also without --compile6\n"
+        "                   mulsd and mulss exchanged rather than copied), leafret (a function without a frame\n"
+        "                   returns with ret where it returns, not through a jump to its end), testzero (a compare\n"
+        "                   of a register with 0 is test), bss (a zero variable that is neither const, COMDAT nor\n"
+        "                   thread-local is in .bss, not .data), argregs (a parameter stays in rdx across an add,\n"
+        "                   imul, and, or or xor whose target is the other operand's register); all; or none, which\n"
+        "                   is the compiler without the option (in a list it adds nothing). With a form off the\n"
+        "                   code is what the release before the form wrote. The last on the line counts; for\n"
+        "                   finding a fault, as --opt-off is; also without --compile6\n"
         "  --opt-limit=<N>  only the first N applications of passes that change something are made, counted over\n"
         "                   the unit in the order of the work; behind them no pass is applied (0: none). The unit's\n"
         "                   line says how many there are, or names application N. sandbox\\scripts\\bisect.ps1 finds\n"
@@ -206,7 +211,10 @@ void usage()
         "                   operations and their operands, locals, try regions, calls, the volatile mark). A fault is\n"
         "                   an error of cppparse, reported with the pass and the function; the function's IR before\n"
         "                   and behind the pass goes to <name>-verify6.txt, the unit is not compiled, the exit code\n"
-        "                   is 1. A unit that passes is compiled to the bytes it has without the option.\n"
+        "                   is 1. The code of every IR instruction is held against the registers the code\n"
+        "                   generator's lists say it writes (rcx, rdx, the volatile registers it hands out, the\n"
+        "                   callee-saved ones); a register written and not claimed is such an error too. A unit\n"
+        "                   that passes is compiled to the bytes it has without the option.\n"
         "                   CPPPARSE_VERIFY=1 in the environment: --verify-ir for a run without the option\n"
         "\n"
         "The version 6 outputs of an input are named after its stem (two_a.cpp -> two_a6.obj); -n names them,\n"
@@ -531,7 +539,7 @@ int cppparseMain(int argc, char* argv[])
         else if (a == "--verify-count") verifyAsked = verifyCount = true;
         else if (a.compare(0, 15, "--verify-break=") == 0) {
             verifyAsked = true; verifyBreak = std::atoi(a.substr(15).c_str());
-            if (verifyBreak < 1 || verifyBreak > 10) { std::cerr << "error: --verify-break=" << a.substr(15) << ": the checks are 1 to 10\n"; return 2; }
+            if (verifyBreak < 1 || verifyBreak > 11) { std::cerr << "error: --verify-break=" << a.substr(15) << ": the checks are 1 to 10, and 11 the register check of the code\n"; return 2; }
         }
         else if (a.compare(0, 12, "--opt-limit=") == 0) {
             const std::string digits = a.substr(12);
@@ -1040,6 +1048,7 @@ int cppparseMain(int argc, char* argv[])
             } else if (writeCoffObject(compiler.x86Text(), objPath, copt.threads, cr)) {
                 if (!quiet) std::cout << "  wrote " << objPath << "  (" << cr.functions << " functions, " << cr.instructions << " instructions, .text "
                                       << cr.textBytes << " bytes, .data " << cr.dataBytes << ", .rdata " << cr.rdataBytes << ", "
+                                      << (cr.bssBytes ? ".bss " + intToString(static_cast<int>(cr.bssBytes)) + ", " : std::string())
                                       << cr.relocations << " relocations, " << cr.symbols << " symbols)\n";
             } else if (cr.writeFailed) {
                 std::cerr << "error: cannot write " << objPath << "\n";
