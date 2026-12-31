@@ -63,6 +63,8 @@ public:
     // ---- costs ----
     // Roughly the cycles an instruction takes on its own (the inliner's and if-conversion's measure).
     virtual int cost(const Inst &i) const;
+    // Whether a compare leaves flags its branch or select reads: it is then kept just before that one.
+    virtual bool comparesSetFlags() const { return false; }
     // Whether a select of type t is cheap (x86 cmov, C6747 predication) - phi-to-select and if-conversion ask.
     virtual bool cheapSelect(Type t) const { (void)t; return true; }
     // The most instructions if-conversion runs on both sides of a branch to remove it.

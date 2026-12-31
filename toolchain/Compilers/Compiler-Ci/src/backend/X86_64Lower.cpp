@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -134,6 +135,7 @@ public:
         return TargetInfo::hasInstruction(op, t);
     }
     bool cheapSelect(ir::Type t) const override { return !t.isFloat() && !t.isVector(); }
+    bool comparesSetFlags() const override { return true; }
     bool hasScaledIndex() const override { return true; }
     // a switch of up to 8 sparse cases is one chain of tests: a balanced tree's first branches predict worse
     // (text_scan: 1.5x the chain's time)
@@ -225,38 +227,87 @@ bool x86Prepare(ir::Function &f, ir::PassContext &cx) {
 
 const ir::RegisterPass kX86Prepare("x86-addresses", ir::Stage::Late, 1, x86Prepare, 100);
 
-// The AST's for loops of a function, for the walker's own loop checks.
-class ForFinder final : public Visitor {
+// **How much of a function's work its walker loops are**: the operations of its statements, each times the turns its
+// loops make - as written where both ends are constants, else 64.
+class LoopWork final : public Visitor {
 public:
-    std::vector<const For *> loops;
+    explicit LoopWork(std::function<bool(const For &)> own) : own_(std::move(own)) {}
+    double own = 0, rest = 0;
     void visit(const Num &) override {}
     void visit(const Var &) override {}
-    void visit(const Assign &) override {}
-    void visit(const Unary &) override {}
-    void visit(const Binary &) override {}
-    void visit(const Postfix &) override {}
-    void visit(const Call &) override {}
-    void visit(const Cast &) override {}
+    void visit(const Assign &n) override { op(); n.target().accept(*this); n.value().accept(*this); }
+    void visit(const Unary &n) override { op(); n.operand().accept(*this); }
+    void visit(const Binary &n) override { op(); n.lhs().accept(*this); n.rhs().accept(*this); }
+    void visit(const Postfix &n) override { op(); n.target().accept(*this); }
+    void visit(const Call &n) override { for (int k = 0; k < 8; k++) op(); for (const ExprPtr &a : n.args()) a->accept(*this); }
+    void visit(const Cast &n) override { n.value().accept(*this); }
     void visit(const StrLit &) override {}
-    void visit(const VaStart &) override {}
-    void visit(const VaArg &) override {}
-    void visit(const MemberAccess &) override {}
-    void visit(const ExprStmt &) override {}
-    void visit(const Return &) override {}
+    void visit(const VaStart &) override { op(); }
+    void visit(const VaArg &) override { op(); }
+    void visit(const MemberAccess &n) override { n.object().accept(*this); }
+    void visit(const ExprStmt &n) override { n.expr().accept(*this); }
+    void visit(const Return &n) override { if (n.hasValue()) n.value().accept(*this); }
     void visit(const Block &n) override { for (const StmtPtr &s : n.body()) s->accept(*this); }
-    void visit(const If &n) override { n.thenArm().accept(*this); if (n.elseArm()) n.elseArm()->accept(*this); }
-    void visit(const While &n) override { n.body().accept(*this); }
-    void visit(const For &n) override { loops.push_back(&n); n.body().accept(*this); }
-    void visit(const DoWhile &n) override { n.body().accept(*this); }
-    void visit(const Switch &n) override { n.body().accept(*this); }
+    void visit(const If &n) override {
+        op();
+        n.cond().accept(*this);
+        n.thenArm().accept(*this);
+        if (n.elseArm()) n.elseArm()->accept(*this);
+    }
+    void visit(const While &n) override { loop(64, false, &n.cond(), nullptr, n.body()); }
+    void visit(const DoWhile &n) override { loop(64, false, &n.cond(), nullptr, n.body()); }
+    void visit(const For &n) override {
+        if (n.init()) n.init()->accept(*this);
+        loop(turns(n), own_(n), n.cond(), n.step(), n.body());
+    }
+    void visit(const Switch &n) override { op(); n.cond().accept(*this); n.body().accept(*this); }
     void visit(const Case &n) override { n.body().accept(*this); }
     void visit(const Goto &) override {}
     void visit(const Label &n) override { n.body().accept(*this); }
-    void visit(const Conditional &) override {}
-    void visit(const Comma &) override {}
+    void visit(const Conditional &n) override {
+        op();
+        n.cond().accept(*this);
+        n.thenArm().accept(*this);
+        n.elseArm().accept(*this);
+    }
+    void visit(const Comma &n) override { n.left().accept(*this); n.right().accept(*this); }
     void visit(const Break &) override {}
     void visit(const Continue &) override {}
     void visit(const AsmStmt &) override {}
+
+private:
+    std::function<bool(const For &)> own_;
+    double times_ = 1;
+    bool inOwn_ = false;
+    void op() { (inOwn_ ? own : rest) += times_; }
+    static bool constant(const Expr &e, long long &v) {
+        const Cast *c = dynamic_cast<const Cast *>(&e);
+        if (c != nullptr) return constant(c->value(), v);
+        const Num *n = dynamic_cast<const Num *>(&e);
+        if (n == nullptr || (n->type() != nullptr && n->type()->isFloating())) return false;
+        v = n->value();
+        return true;
+    }
+    static double turns(const For &n) {
+        const ExprStmt *first = dynamic_cast<const ExprStmt *>(n.init());
+        const Assign *set = first != nullptr ? dynamic_cast<const Assign *>(&first->expr()) : nullptr;
+        const Binary *test = dynamic_cast<const Binary *>(n.cond());
+        long long from, to;
+        if (set == nullptr || test == nullptr || (test->op() != BinOp::Lt && test->op() != BinOp::Le)) return 64;
+        if (!constant(set->value(), from) || !constant(test->rhs(), to)) return 64;
+        return static_cast<double>(std::max(1LL, to - from + (test->op() == BinOp::Le ? 1 : 0)));
+    }
+    void loop(double turns, bool mine, const Expr *cond, const Expr *step, const Stmt &body) {
+        const double times = times_;
+        const bool in = inOwn_;
+        times_ *= turns;
+        inOwn_ = inOwn_ || mine;
+        if (cond != nullptr) cond->accept(*this);
+        if (step != nullptr) step->accept(*this);
+        body.accept(*this);
+        times_ = times;
+        inOwn_ = in;
+    }
 };
 
 int bytesOf(ir::Type t) {
@@ -354,6 +405,7 @@ private:
     };
     std::map<const ir::Inst *, Decomp> decomp_;    // each address computed: its parts
     std::set<const ir::Inst *> folded_;            // addresses written into the loads and stores that use them
+    std::map<const ir::Inst *, std::pair<ir::Value *, int> > rotates_;     // an or of two shifts: what it turns right, and by how much
     std::set<const ir::Inst *> skipped_;           // shifts written into the addresses that use them
     std::set<const ir::Inst *> fused_;             // compares whose flags their one user reads
     std::map<const ir::Inst *, Cc> cc_;
@@ -420,6 +472,7 @@ private:
     void compare(ir::Inst *c);
     Cc condition(ir::Value *c);
     void setcc(ir::Inst *c, const Cc &cc);
+    void planRotates();
     void select(ir::Inst *s);
     void fbinary(ir::Inst *i);
     void convert(ir::Inst *i);
@@ -709,6 +762,30 @@ void X86Lower::plan() {
         if (!more) break;
     }
     planCompares();
+    planRotates();
+}
+
+// **`x >> n | x << (width - n)`, unsigned, is one rotate**, where x is still in its register at the or.
+void X86Lower::planRotates() {
+    rotates_.clear();
+    for (ir::Block *b : order_)
+        for (ir::Inst *i = b->first(); i != nullptr; i = i->next()) {
+            if ((i->op() != ir::Op::Or && i->op() != ir::Op::Xor && i->op() != ir::Op::Add) || bytesOf(i->type()) < 4) continue;
+            ir::Inst *l = i->op(0)->isInst() ? static_cast<ir::Inst *>(i->op(0)) : nullptr;
+            ir::Inst *r = i->op(1)->isInst() ? static_cast<ir::Inst *>(i->op(1)) : nullptr;
+            if (l == nullptr || r == nullptr || l == r) continue;
+            if (l->op() == ir::Op::LShr) std::swap(l, r);
+            if (l->op() != ir::Op::Shl || r->op() != ir::Op::LShr || l->op(0) != r->op(0)) continue;
+            if (l->parent() != b || r->parent() != b || l->useCount() != 1 || r->useCount() != 1) continue;
+            if (!isIntConst(l->op(1)) || !isIntConst(r->op(1)) || skipped_.count(l) != 0 || skipped_.count(r) != 0) continue;
+            const std::int64_t left = intValue(l->op(1)), right = intValue(r->op(1));
+            if (left <= 0 || right <= 0 || left + right != 8 * bytesOf(i->type())) continue;
+            ir::Value *x = l->op(0);
+            if (regOf(x) < 0 || !intact(x, l, i) || !intact(x, r, i)) continue;
+            rotates_[i] = std::make_pair(x, static_cast<int>(right));
+            skipped_.insert(l);
+            skipped_.insert(r);
+        }
 }
 
 void X86Lower::planAddresses() {
@@ -796,6 +873,14 @@ void X86Lower::planCompares() {
 void X86Lower::binary(ir::Inst *i) {
     const ir::Op op = i->op();
     const int w = opWidth(i->type());
+    const std::map<const ir::Inst *, std::pair<ir::Value *, int> >::const_iterator turn = rotates_.find(i);
+    if (turn != rotates_.end()) {
+        const int to = dst(i, R11);
+        if (regOf(turn->second.first) != to) iload(to, turn->second.first, w);
+        a_->ins("ror", imm(turn->second.second), reg(gpr(to, w)));
+        put(i, to, w);
+        return;
+    }
     ir::Value *a = i->op(0), *b = i->op(1);
     const int d = dst(i, R11);
     const char *m = op == ir::Op::Add ? "add" : op == ir::Op::Sub ? "sub" : op == ir::Op::Mul ? "imul"
@@ -1725,11 +1810,10 @@ bool X86_64Linux::loopInFullFits(const For &n) {
 
 bool X86_64Linux::walkerLoops(const Function &fn) {
     planRegisters(fn);
-    ForFinder loops;
-    fn.body().accept(loops);
-    for (const For *n : loops.loops)
-        if (vecLoop(*n, false) || loopInFullFits(*n)) return true;
-    return false;
+    // four elements a turn is worth more to such a loop than the IR's code is to the others: about twice as much
+    LoopWork work([this](const For &n) { return vecLoop(n, false) || loopInFullFits(n); });
+    fn.body().accept(work);
+    return work.own * 2 >= work.rest && work.own > 0;
 }
 
 bool X86_64Linux::emitFromIr(const Function &fn) {

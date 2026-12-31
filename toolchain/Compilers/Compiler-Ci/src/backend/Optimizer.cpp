@@ -206,7 +206,7 @@ constexpr Mnemonic kMnemonics[] = {
     // A shift by zero leaves the flags alone, so a shift is neither a
     // writer to stop at nor a reader; the flags stay live through it.
     MN("shl", IrSem::Rmw, 0),  MN("sal", IrSem::Rmw, 0),
-    MN("sar", IrSem::Rmw, 0),  MN("shr", IrSem::Rmw, 0),
+    MN("sar", IrSem::Rmw, 0),  MN("shr", IrSem::Rmw, 0),  MN("ror", IrSem::Rmw, 0),
     MN("shlq", IrSem::Rmw, 0), MN("salq", IrSem::Rmw, 0),
     MN("sarq", IrSem::Rmw, 0), MN("shrq", IrSem::Rmw, 0),
     MN("shll", IrSem::Rmw, 0), MN("sall", IrSem::Rmw, 0),

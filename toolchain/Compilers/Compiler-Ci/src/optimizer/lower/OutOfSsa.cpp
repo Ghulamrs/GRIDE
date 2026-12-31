@@ -55,6 +55,20 @@ bool foldCopyChains(Function &f, Block *b) {
     return changed;
 }
 
+// A compare only its block's branch or a select of the block reads goes down to just before that one: with a loop's
+// other counters stepped between the two, its flags were gone and its value was made, kept and tested again.
+void sinkCompares(Block *b) {
+    for (Inst *c = b->first(), *next; c != nullptr; c = next) {
+        next = c->next();
+        if ((c->op() != Op::ICmp && c->op() != Op::FCmp) || c->uses().size() != 1) continue;
+        Inst *user = c->uses()[0].user;
+        if (user->parent() != b || c->uses()[0].index != 0 || c->next() == user) continue;
+        if (user->op() != Op::CondBr && user->op() != Op::Select) continue;
+        b->unlink(c);
+        b->insertBefore(c, user);
+    }
+}
+
 } // namespace
 
 bool toConventionalSsa(Function &f) {
@@ -107,6 +121,8 @@ std::unique_ptr<LoweredUnit> lowerUnit(std::unique_ptr<Module> m, std::unique_pt
                                        std::ostream &diag, bool dump, int level) {
     std::unique_ptr<LoweredUnit> u(new LoweredUnit);
     for (std::unique_ptr<Function> &f : m->functions) {
+        if (target->comparesSetFlags())
+            for (std::size_t k = 0; k < f->numBlocks(); k++) sinkCompares(f->block(k));
         toConventionalSsa(*f);
         f->renumber();
         std::string why;

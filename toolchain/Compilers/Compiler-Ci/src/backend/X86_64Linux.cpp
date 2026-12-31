@@ -1497,6 +1497,8 @@ void X86_64Linux::genConversion(const Type *from, const Type *to) {
 
     if (!fromF && toF) {
         const char *op = genKind(to) == Kind::Double ? "cvtsi2sdq" : "cvtsi2ssq";
+        // the conversion writes the low lane alone and would wait for whatever wrote the register last
+        if (optimizing()) a_->ins("pxor", reg("%xmm0"), reg("%xmm0"));
 
         if (from->size(target_) == 8 && !from->isSigned(target_)) {
             int id = nextLabel();

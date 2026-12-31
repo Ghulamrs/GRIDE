@@ -383,7 +383,8 @@ void Driver::usage(char *file) {
         "         this program; ml64 has no such words)\n"
         "       -time reports how long each phase took\n"
         "       --ir compiles through the optimizer's IR at -O1 and -O2, which\n"
-        "         is the default for tms6747; --no-ir has the older generator\n"
+        "         is the default for tms6747 and, but under -g,\n"
+        "         for x86_64-linux; --no-ir has the older generator\n"
         "         write every function, the default for the other targets.\n"
         "         C90_IR=1 or C90_IR=0 in the environment says the same, and\n"
         "         the command line is heard after it\n"
@@ -1217,8 +1218,9 @@ bool Driver::parseArguments(int argc, char **argv) {
         }
     }
 
-    // 1.36: the IR is the rule on the C6747 at -O1 and -O2; elsewhere the walker, until --ir or C90_IR=1 asks
-    if (!irSaid_) ir_ = targetIsTi();
+    // the IR is the rule at -O1 and -O2 on the C6747 (1.36) and on x86_64-linux, -g there apart, whose lines the walker
+    // writes; elsewhere the walker, until --ir or C90_IR=1 asks
+    if (!irSaid_) ir_ = targetIsTi() || (std::strcmp(backend_->name(), "x86_64-linux") == 0 && !debug_);
 
     // 1.40: the C6747's loads are aligned only, as for `#pragma pack` there; -Zp8 and -Zp16 change nothing on it
     if (targetIsTi() && structPacking_ != 0 && structPacking_ < 8) {
