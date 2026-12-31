@@ -52,6 +52,8 @@ struct ToolDef {
     Named languageFlags, configFlags, asmSyntaxFlags, linkFlags;
     Named asLanguageFlags;                        // what tells it a file of another name is this language: "C++": "-xc++"
     std::map<std::string, Named> configFlagsByTarget;
+    // 1.28: how it is told a project's struct member alignment, "-Zp$(Value)" (c90, cpp11); "": it is not told
+    std::string structAlignmentFlag;
     Words environmentNames;                       // the variables the tool is documented to read
     std::vector<OperationDef> operations;
     // the tool's contract (1.18): what its compile writes, "assembly" or "object" ("": told from $(ObjFile), as before);
@@ -80,7 +82,11 @@ struct TargetDef {
     std::string refuseLibraryFlag;                // "/NODEFAULTLIB:" - how a link is told not to take a library
     Named roles;
     std::string runtime, linkerCommandFile;
-    TargetDef() : host(false), emulated(false) {}
+    // 1.28: the least struct member alignment its code may be built with (its "structAlignment"."least"; 0: any) and
+    // why, for the plan's error - the C6747's 8, "its loads are aligned only"
+    int leastStructAlignment;
+    std::string structAlignmentReason;
+    TargetDef() : host(false), emulated(false), leastStructAlignment(0) {}
     std::string role(const std::string &name) const;
 };
 

@@ -460,6 +460,14 @@ namespace Gride { namespace UI {
             compilerBox->Items->AddRange(CompilerChoices());
             compilerBox->SelectedItem = ChoiceOf(p->Toolchain);
             if (compilerBox->SelectedIndex < 0) compilerBox->SelectedIndex = 0;
+            // **Struct member alignment** (2026-12-30, as Visual Studio's): the .pro's "structAlignment", c90's and cpp11's
+            // -Zp<n>; 8 the default. A CCS or Visual Studio project's is shown, not changed: the shown configuration's
+            alignBox = gcnew ComboBox();
+            alignBox->Dock = DockStyle::Top;
+            alignBox->DropDownStyle = ComboBoxStyle::DropDownList;
+            alignBox->Items->AddRange(AlignmentChoices());
+            alignBox->SelectedItem = AlignmentChoice(p->StructAlignmentFor(config));
+            alignBox->Enabled = !p->IsReadOnly && !p->IsImported && !p->IsCcs3;
             emulateOnly = gcnew CheckBox();
             emulateOnly->Dock = DockStyle::Top;
             emulateOnly->Text = "Emulate only (TMS320C6747): no .out is linked, Run is Emulate on vm6747";
@@ -502,6 +510,8 @@ namespace Gride { namespace UI {
             split->Panel1->Controls->Add(argsBox);
             split->Panel1->Controls->Add(Heading("Program arguments (one per line)"));
             split->Panel1->Controls->Add(emulateOnly);
+            split->Panel1->Controls->Add(alignBox);
+            split->Panel1->Controls->Add(Heading("Struct member alignment"));
             split->Panel1->Controls->Add(compilerBox);
             split->Panel1->Controls->Add(Heading("Compiler (auto: C to c90, C++ to cpp11)"));
             split->Panel1->Controls->Add(targetsList);
@@ -613,6 +623,9 @@ namespace Gride { namespace UI {
                 if (!sameDeps) { project->DependsOn->Clear(); project->DependsOn->AddRange(deps); }
                 if (kindEdit != nullptr) kindEdit->Apply(project);
                 optionsEditor->Commit();
+                // the alignment, set only where another was chosen (a value the .pro has that Black cannot read stays then)
+                int aligned = AlignmentOf(safe_cast<String^>(alignBox->SelectedItem));
+                if (alignBox->Enabled && aligned != project->StructAlignment) project->StructAlignment = aligned;
             }
             // the compiler words, the arguments and emulateOnly: a .pro's own, an imported project's kept in
             // the workspace's entry (Workspace.h), never in Visual Studio's or CCS's files
@@ -647,6 +660,7 @@ namespace Gride { namespace UI {
         ComboBox^ configBox;
         ComboBox^ targetBox;
         ComboBox^ compilerBox;
+        ComboBox^ alignBox;
         CheckBox^ emulateOnly;
         TextBox^ argsBox;
         CheckedListBox^ targetsList;
@@ -690,6 +704,25 @@ namespace Gride { namespace UI {
                 if (choice == ChoiceFor(t)) return ToolchainRules::Word(t);
             return "auto";
         }
+        // the struct member alignments as the row names them: "1 byte" ... "8 bytes (default)", "16 bytes"
+        static String^ AlignmentChoice(int n)
+        {
+            if (!GrideProject::IsStructAlignment(n)) n = GrideProject::DefaultStructAlignment;
+            if (n == 1) return "1 byte";
+            if (n == GrideProject::DefaultStructAlignment) return n.ToString() + " bytes (default)";
+            return n.ToString() + " bytes";
+        }
+        static array<Object^>^ AlignmentChoices()
+        {
+            List<Object^>^ r = gcnew List<Object^>();
+            for each (int n in gcnew array<int>{ 1, 2, 4, 8, 16 }) r->Add(AlignmentChoice(n));
+            return r->ToArray();
+        }
+        static int AlignmentOf(String^ choice)
+        {
+            for each (int n in gcnew array<int>{ 1, 2, 4, 8, 16 }) if (choice == AlignmentChoice(n)) return n;
+            return GrideProject::DefaultStructAlignment;
+        }
 
     private:
         static Label^ MakeLabel(String^ s)
@@ -722,6 +755,8 @@ namespace Gride { namespace UI {
                 ShowLibraries();
             }
             if (optionsEditor != nullptr) optionsEditor->SetTarget(t);
+            // a Visual Studio project's alignment is its configuration's
+            if (alignBox != nullptr && !alignBox->Enabled) alignBox->SelectedItem = AlignmentChoice(project->StructAlignmentFor(cfg));
         }
 
         void OnSelectionChanged(Object^ sender, EventArgs^ e) { ShowCurrent(); }

@@ -2,6 +2,7 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 class Source {
@@ -30,6 +31,16 @@ public:
 
     const std::vector<std::string> &files() const { return files_; }
 
+    // **The packing in force** (1.40, Struct Member Alignment): `#pragma pack` and -Zp<n>, each change with the output
+    // line it takes effect from, as cpp11's Source keeps them. packAt is the packing at a place of the text, 0 for none -
+    // a struct's members aligned as their types ask.
+    struct Pack {
+        std::size_t line;
+        int value;
+    };
+    void setPacks(std::vector<Pack> packs) { packs_ = std::move(packs); }
+    int packAt(std::size_t pos) const;
+
     static Source fromFile(const std::string &path);
 
     [[noreturn]] void fail(std::size_t pos, const std::string &message) const;
@@ -44,6 +55,7 @@ private:
     std::string text_;
     std::vector<std::string> files_;
     std::vector<Line> lines_;
+    std::vector<Pack> packs_;
 
     mutable std::vector<std::size_t> lineStarts_;
     void indexLines() const;

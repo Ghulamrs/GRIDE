@@ -134,6 +134,15 @@ public:
     const std::string& openFile() const { return open_; }
     // "emulateOnly": true in the .pro - a tms6747 build with no .out, its Run the emulator's (D2).
     bool emulateOnly() const { return emulateOnly_; }
+    // **Struct member alignment** (2026-12-30, Visual Studio's C/C++ > Code Generation > Struct Member Alignment): the
+    // .pro's "structAlignment" - 1, 2, 4, 8 or 16 bytes, which c90 and cpp11 take as -Zp<n> (Toolchain::structAlignment).
+    // 8 is the default: a .pro without the key (or with "default") is 8, and 8 is written as no key. A CCS project's is 8.
+    // Set, it forgets a value the file had that is none of these (kept as written until then, for the block to say).
+    int structAlignment() const { return structAlignment_; }
+    void setStructAlignment(int bytes) { structAlignment_ = isStructAlignment(bytes) ? bytes : 8; structAlignmentUnread_ = false; }
+    static bool isStructAlignment(int bytes) { return bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8 || bytes == 16; }
+    // The key's value as a .pro has it: 1 2 4 8 16 (a number, or the same as text), "default" or none 8; 0 for anything else.
+    static int structAlignmentOf(const Json& value);
     void setOpenFile(const std::string& relative) { open_ = relative; }
     std::string fileToOpen() const;
     std::string mainFile() const;
@@ -280,6 +289,8 @@ private:
     std::vector<std::string> libraries_;
     std::string open_;
     bool emulateOnly_ = false;
+    int structAlignment_ = 8;
+    bool structAlignmentUnread_ = false;   // the .pro's "structAlignment" is none of the values: left as it is
     // Whether the file names its own indentation; unsaid, the
     // installation's settings.json answers and nothing is written.
     bool indentSaid_ = false;

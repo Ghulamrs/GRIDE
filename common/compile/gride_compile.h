@@ -191,8 +191,21 @@
 // 1.26 (2026-12-30): a header a referenced library lists is an input of each compile step that #includes it, directly
 // or through other headers, in the projects that reach the library by linked references: a Build after it changes
 // compiles those files again, and no others (an #include by a macro takes every header of the libraries).
-#define GRIDE_COMPILE_MINOR 25
-#define GRIDE_COMPILE_NUMBER "1.26"
+// 1.27 (2026-12-30; the user's choice for the evaluation's F2, "Clean own files"): a project whose output or object
+// folder is another project's too - two .pro files in one folder - has Clean and Rebuild delete its own files there
+// (Plan::cleanFiles) and empty no shared folder; a workspace's graph notes the projects that share a folder.
+// 1.28 (2026-12-30; the user: "Yes, add it", and "struct alignment's default value would be 8"): Struct Member Alignment,
+// Visual Studio's /Zp, a setting of a GRIDE project. A .pro's "structAlignment" is 1, 2, 4, 8 or 16 - none, or
+// "default", is 8 - and a configuration's entry may say its own. c90 and cpp11 are given -Zp<n> (toolchain.json's
+// structAlignmentFlag) for a value other than 8, in $(ConfigFlags): the dry run, the kept log and the steps' stamps have
+// it, so a change compiles every file again; shalimar, the assemblers and the linker are not told, and a compiler of C
+// or C++ with no such flag (cl, selected) is not told and said so in a note. Another value is an
+// error naming it; on the C6747 (its target's "structAlignment"."least": 8) 1, 2 or 4 is one error, "structAlignment 1 is
+// not supported for the C6747: its loads are aligned only". A compiler older than the first to take -Zp - c90 1.40,
+// cpp11 2.18, compatibility.json's "compile-switches" - is said once. gride-plan -patterns writes no "structAlignment" of
+// 8. toolchain.json's cl "projectSettings" maps a Visual Studio project's StructMemberAlignment to /Zp<n>.
+#define GRIDE_COMPILE_MINOR 28
+#define GRIDE_COMPILE_NUMBER "1.28"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
@@ -309,6 +322,8 @@ struct Plan {
     std::string program;              // what the link writes
     std::string outputFolder, objectFolder;
     std::vector<std::string> cleans;  // Clean and Rebuild: the folders to empty first
+    std::vector<std::string> cleanFiles;   // 1.27: and the files to delete first - the project's own, in a folder another
+                                      // project shares, which is not emptied
     std::vector<Listed> listed;       // the build's groups, entry by entry
     std::vector<std::string> notes;   // what the block decided and an outlook may show ("Microsoft's runtime is linked ...")
     Plan() : asksNative(false) {}
@@ -411,7 +426,8 @@ public:
     // An existing list of names: written as patterns where nothing is lost by it, else as it is.
     EntriesChange asPatterns(const std::string &project, const ProjectEntries &) const;
     // The same done to the .pro itself (gride-plan -patterns): its "groups" rewritten, every other key as it was
-    // read. `changed` says whether the file was written; `note` what to say, or why it could not be done.
+    // read - but a "structAlignment" of 8, the default, which is not written (1.28). `changed` says whether the file
+    // was written; `note` what to say, or why it could not be done.
     EntriesChange writeAsPatterns(const std::string &project) const;
     std::string describe() const;                          // "compile 1.1, toolchain.json as shipped; from <folder>";
                                                            // "as built in" where the file was not read (1.20)

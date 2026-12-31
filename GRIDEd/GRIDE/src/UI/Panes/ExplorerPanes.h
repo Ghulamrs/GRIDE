@@ -38,6 +38,7 @@ namespace Gride { namespace UI {
         property GrideSymbols::EntryPoint^ Entry;    // the file defines the project's main (2026-12-17), or null
         property GrideProject^ Used;                 // a Reference: the project it names, null where that is not there
         property ProjectReference^ Reference;        // a Reference: the .pro's entry, null for a dependsOn name
+        property String^ MissingName;                // a Reference: a dependsOn name that names no project, else null
         property PrebuiltLibrary^ Prebuilt;          // a Prebuilt node's library
         property MissingProject^ Missing;            // a MissingProject node's entry
         property String^ Key
@@ -352,7 +353,8 @@ namespace Gride { namespace UI {
         {
             List<ProjectUse^>^ uses = graph->UsesOf(p);
             List<ProjectReference^>^ gone = ProjectGraph::Unresolved(workspace->Projects, p);
-            if (uses->Count == 0 && gone->Count == 0) return;
+            List<String^>^ unnamed = ProjectGraph::UnmatchedNames(workspace->Projects, p);
+            if (uses->Count == 0 && gone->Count == 0 && unnamed->Count == 0) return;
             TreeNode^ heading = MakeNode("References", "folder", gcnew NodeInfo(NodeKind::References, p, nullptr, "References"));
             pn->Nodes->Add(heading);
             for each (ProjectUse^ u in uses)
@@ -373,6 +375,16 @@ namespace Gride { namespace UI {
                 TreeNode^ n = MakeNode(Path::GetFileNameWithoutExtension(r->Path) + "  (missing)", "project", i);
                 n->ForeColor = ThemeManager::Current->MutedText;
                 n->ToolTipText = r->Path;
+                heading->Nodes->Add(n);
+            }
+            // a dependsOn name that names no project of the workspace (F7): "y  (missing)", as a reference not there
+            for each (String^ name in unnamed)
+            {
+                NodeInfo^ i = gcnew NodeInfo(NodeKind::Reference, p, nullptr, "References");
+                i->MissingName = name;
+                TreeNode^ n = MakeNode(name + "  (missing)", "project", i);
+                n->ForeColor = ThemeManager::Current->MutedText;
+                n->ToolTipText = "dependsOn: " + name + " - no project of the workspace has this name";
                 heading->Nodes->Add(n);
             }
         }

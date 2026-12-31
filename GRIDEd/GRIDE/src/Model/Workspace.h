@@ -228,6 +228,15 @@ namespace Gride { namespace Model {
         // what one project reaches (recursively) followed by the project itself
         List<GrideProject^>^ BuildOrderFor(GrideProject^ root) { return Graph()->Order(root); }
 
+        // **a dependsOn name that names no project** (F7) is said when the workspace opens, once a project: "x: dependsOn
+        // 'y' names no project of the workspace - it orders nothing"; the tree shows it as "y  (missing)"
+        void SayUnmatchedNames()
+        {
+            for each (GrideProject^ p in Projects)
+                for each (String^ n in ProjectGraph::UnmatchedNames(Projects, p))
+                    LoadErrors->Add(p->Name + ": dependsOn '" + n + "' names no project of the workspace - it orders nothing");
+        }
+
         // **The list holds the whole graph** (4.8): a .pro that a project of the list references and the list does not
         // name is read and taken in, and said ("fir added - filters uses it"); one that is not there or does not read is
         // left to the build, which says so. True when one was taken in.
@@ -364,6 +373,7 @@ namespace Gride { namespace Model {
             w->savedText = JsonWriter::Write(w->ToJson());
             // after the text as read: a project taken in is a change the next save writes
             w->TakeInReferences();
+            w->SayUnmatchedNames();
             return w;
         }
 

@@ -1438,7 +1438,7 @@ void testBuiltIn() {
     const Json tc = Json::parse(builtIn("toolchain.json"), error);
     check(error.empty() && tc.get("tools").size() > 10, "built in: toolchain.json is in the program and reads - " + error);
     const Json rules = Json::parse(builtIn("compatibility.json"), error);
-    check(error.empty() && rules.get("interfaces").size() == 9, "built in: compatibility.json is in the program and reads - " + error);
+    check(error.empty() && rules.get("interfaces").size() == 10, "built in: compatibility.json is in the program and reads - " + error);
     check(builtIn("nothing.json").empty(), "built in: a name the program does not hold is nothing");
     check(builtInDefinitions("toolchain.json") == builtIn("toolchain.json") && builtInDefinitions("compatibility.json").find("\"interfaces\"") != std::string::npos,
           "built in: a caller with its own reader is given the same bytes");
@@ -1452,7 +1452,10 @@ void testBuiltIn() {
     for (size_t i = 0; i < rules.get("libraries").size(); ++i) named += real.library(rules.get("libraries").keyAt(i)) ? 1 : 0;
     check(named == rules.get("tools").size() + rules.get("libraries").size() && named == 12, "the rules name parts toolchain.json has");
     const ToolDef *c90 = real.tool("c90"), *cpp11 = real.tool("cpp11"), *masm = real.tool("masm"), *lnk = real.tool("lnk6x");
-    check(c90 && c90->needs.size() == 3 && c90->has.empty() && c90->needs[1].id == "win-asm" && c90->needs[1].at("1.30") == 1 && c90->needs[1].at("1.32") == 2,
+    // 1.28: c90 has one, the switches compile.dll gives it - -Zp from 1.40 on
+    check(c90 && c90->has.size() == 1 && c90->has[0].id == "compile-switches" && c90->has[0].at("1.39") == 1 && c90->has[0].at("1.40") == 2,
+          "the rules: c90 takes compile 1.28's -Zp from 1.40 on");
+    check(c90 && c90->needs.size() == 3 && c90->needs[1].id == "win-asm" && c90->needs[1].at("1.30") == 1 && c90->needs[1].at("1.32") == 2,
           "the rules: c90 needs level 2 of win-asm from 1.31 on");
     check(cpp11 && cpp11->needs.size() == 5 && cpp11->needs[0].at("2.12") == 4 && cpp11->needs[4].at("2.7") == 1 && cpp11->needs[4].at("2.8") == 2, "the rules: cpp11's levels");
     check(masm && masm->has.size() == 1 && masm->has[0].at("1.1") == 1 && masm->has[0].at("1.2") == 2 && masm->needs.size() == 1, "the rules: masm has level 2 of win-asm from 1.2 on");
@@ -1461,7 +1464,9 @@ void testBuiltIn() {
     // shalimar's bridges to C and C++ are checked by cpp11, and one before 2.14 lets unsafe calls through
     const ToolDef *shalimar = real.tool("shalimar");
     check(shalimar && shalimar->needs.size() == 3 && shalimar->needs[2].id == "shalimar-bridge" && shalimar->needs[2].at("1.4") == 0 && shalimar->needs[2].at("2.0") == 1 &&
-          cpp11 && cpp11->has.size() == 1 && cpp11->has[0].at("2.13") == 0 && cpp11->has[0].at("2.14") == 1, "the rules: shalimar 2.0 needs the cpp11 of 2.14 for its bridges");
+          cpp11 && cpp11->has.size() == 2 && cpp11->has[0].at("2.13") == 0 && cpp11->has[0].at("2.14") == 1, "the rules: shalimar 2.0 needs the cpp11 of 2.14 for its bridges");
+    check(cpp11 && cpp11->has.size() == 2 && cpp11->has[1].id == "compile-switches" && cpp11->has[1].at("2.17") == 1 && cpp11->has[1].at("2.18") == 2,
+          "the rules: cpp11 takes compile 1.28's -Zp from 2.18 on");
 
     {
         // a comma lost from toolchain.json: the built-in copy, a warning with the line and the column, and a plan
@@ -2121,6 +2126,60 @@ void testReferenceHeaders() {
         Plan order = PlanOf::of(b, "C:\\ws\\app\\app.pro", target);
         const Step *oo = Reads::of(order, "C:\\ws\\app\\other.cpp");
         check(order.runnable() && oo && !Reads::has(oo, "C:\\ws\\filters\\fir\\fir.h"), at + "a \"link\": false reference gives no header");
+    }
+}
+
+// **1.27: two projects in one folder share out\ and obj\** - each one's Clean and Rebuild delete its own files there and
+// empty no shared folder (the workspace evaluation's F2: tb's Rebuild emptied lib\out\Debug\Win, ta's library with it);
+// a project alone empties its folders as before; the graph notes the two
+void testSharedFolders() {
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t], at = "shared folders, " + target + ": ";
+        Bench b;
+        realTools(b);
+        b.fs.put("C:\\ws\\lib\\ta.pro", "{\"name\":\"ta\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"ta.c\"]}}");
+        b.fs.put("C:\\ws\\lib\\tb.pro", "{\"name\":\"tb\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"tb.c\"]}}");
+        b.fs.put("C:\\ws\\lib\\ta.c"); b.fs.put("C:\\ws\\lib\\tb.c");
+        b.fs.put("C:\\ws\\app\\tapp.pro", "{\"name\":\"tapp\",\"groups\":{\"Sources\":[\"main.c\"]},\"references\":[\"../lib/ta.pro\",\"../lib/tb.pro\"]}");
+        b.fs.put("C:\\ws\\app\\main.c");
+        b.fs.put("C:\\ws\\solo\\solo.pro", "{\"name\":\"solo\",\"kind\":\"library\",\"groups\":{\"Sources\":[\"solo.c\"]}}");
+        b.fs.put("C:\\ws\\solo\\solo.c");
+        // what a Build of each writes, there, and a file of the same stem beside its library
+        const char *names[] = { "ta", "tb" };
+        std::string libOf[2];
+        for (int n = 0; n < 2; ++n) {
+            Plan p = PlanOf::of(b, std::string("C:\\ws\\lib\\") + names[n] + ".pro", target);
+            for (size_t i = 0; i < p.steps.size(); ++i) for (size_t k = 0; k < p.steps[i].outputs.size(); ++k) b.fs.put(p.steps[i].outputs[k]);
+            libOf[n] = p.program;
+            b.fs.put(p.program);
+            b.fs.put(combine(parent(p.program), std::string(names[n]) + ".map"));
+        }
+        check(!libOf[0].empty() && samePath(parent(libOf[0]), parent(libOf[1])), at + "the two write into one folder: " + libOf[0] + " and " + libOf[1]);
+        for (int a = 0; a < 2; ++a) {
+            Request r = requestFor("C:\\ws\\lib\\tb.pro", "Debug", target);
+            r.action = a == 0 ? Clean : Rebuild;
+            const std::string what = a == 0 ? "Clean" : "Rebuild";
+            Plan c = Workspace::load(b.paths, b.fs, b.fs).plan(r);
+            check(c.runnable() && c.cleans.empty(), at + what + " of tb empties no shared folder: " + join(c.cleans, ", ") + problemsOf(c));
+            bool own = !c.cleanFiles.empty(), lib = false, map = false;
+            for (size_t i = 0; i < c.cleanFiles.size(); ++i) {
+                if (!startsWith(lower(leaf(c.cleanFiles[i])), "tb.")) own = false;
+                if (samePath(c.cleanFiles[i], libOf[1])) lib = true;
+                if (endsWith(c.cleanFiles[i], "\\tb.map")) map = true;
+            }
+            check(own && lib && map, at + what + " deletes tb's own files alone - its library, its objects and tb.map: " + join(c.cleanFiles, ", "));
+            check(PlanOf::notes(c).find("tb's own files there and empties no shared folder") != std::string::npos, at + what + " says so: " + PlanOf::notes(c));
+            if (a == 1) check(stepOf(c, "archive") != 0 || stepOf(c, "link") != 0, at + "and Rebuild builds tb all the same");
+        }
+        // a project alone: its folders are emptied, as before
+        Request r = requestFor("C:\\ws\\solo\\solo.pro", "Debug", target);
+        r.action = Clean;
+        Plan solo = Workspace::load(b.paths, b.fs, b.fs).plan(r);
+        check(solo.runnable() && solo.cleans.size() == 2 && solo.cleanFiles.empty(), at + "a project alone in its folder empties its two folders: " + join(solo.cleans, ", "));
+        // the graph says it
+        Graph g = Workspace::load(b.paths, b.fs, b.fs).graph(requestFor("C:\\ws\\app\\tapp.pro", "Debug", target));
+        check(g.usable() && GraphOf::problems(g).find("note: ta and tb share ") != std::string::npos &&
+              GraphOf::problems(g).find("a Clean or Rebuild of either deletes its own files there") != std::string::npos, at + "the graph notes it: " + GraphOf::problems(g));
     }
 }
 
@@ -2948,6 +3007,244 @@ int rewrite(const std::string &file, const std::string &toolchain) {
     return fs.write(file, root.document()) ? 0 : 1;
 }
 
+// **1.28: Struct Member Alignment** (the user: "Yes, add it"; "struct alignment's default value would be 8"). A .pro's
+// "structAlignment" is 1, 2, 4, 8 or 16 - none, or "default", is 8 - and c90 and cpp11 are given -Zp<n> where it is not 8,
+// and nothing else is; the stamp follows it; another value is an error naming it, and the C6747 refuses 1, 2 and 4.
+std::string compilesOf(const Plan &p, const std::string &tool) {
+    Words r;
+    for (size_t i = 0; i < p.steps.size(); ++i) if (p.steps[i].kind == "compile" && p.steps[i].tool == tool) r.push_back(join(p.steps[i].argv, " "));
+    return join(r, " || ");
+}
+
+bool anyOtherHas(const Plan &p, const std::string &word) {
+    for (size_t i = 0; i < p.steps.size(); ++i) {
+        const Step &s = p.steps[i];
+        if (s.kind == "compile" && (s.tool == "c90" || s.tool == "cpp11")) continue;
+        for (size_t k = 0; k < s.argv.size(); ++k) if (s.argv[k].find(word) != std::string::npos) return true;
+    }
+    return false;
+}
+
+size_t errorsSaying(const Plan &p, const std::string &text) {
+    size_t n = 0;
+    for (size_t i = 0; i < p.problems.size(); ++i) if (p.problems[i].severity == "error" && p.problems[i].text.find(text) != std::string::npos) ++n;
+    return n;
+}
+
+void testStructAlignment() {
+    // ---- the key read: every value, "default", none, and what is none of them ----
+    {
+        Fake fs;
+        struct { const char *json, *value, *written; } cases[] = {
+            { "", "8", "" }, { ",\"structAlignment\":\"default\"", "8", "" }, { ",\"structAlignment\":\"Default\"", "8", "" },
+            { ",\"structAlignment\":1", "1", "" }, { ",\"structAlignment\":2", "2", "" }, { ",\"structAlignment\":4", "4", "" },
+            { ",\"structAlignment\":8", "8", "" }, { ",\"structAlignment\":16", "16", "" },
+            { ",\"structAlignment\":3", "8", "3" }, { ",\"structAlignment\":32", "8", "32" }, { ",\"structAlignment\":4.5", "8", "4.5" },
+            { ",\"structAlignment\":\"4\"", "8", "\"4\"" }, { ",\"structAlignment\":true", "8", "true" } };
+        for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            Project p = projectOf(fs, std::string("{\"name\":\"demo\",\"groups\":{\"Sources\":[\"a.c\"]}") + cases[i].json + "}");
+            const std::string at = std::string("struct alignment: read from {") + cases[i].json + " }: ";
+            equal(p.structAlignment, cases[i].value, at + "its value");
+            equal(p.structAlignmentWritten, cases[i].written, at + "a value refused, as written");
+            check(!contains(p.unknownKeys, "structAlignment"), at + "a key GRIDE reads");
+        }
+    }
+    const char *values[] = { "absent", "\"default\"", "1", "2", "4", "8", "16" };
+    const char *flags[] = { "", "", "-Zp1", "-Zp2", "-Zp4", "", "-Zp16" };
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = bothTargets[t];
+        const bool c6747 = target == "tms6747";
+        Bench b;
+        realTools(b);
+        b.fs.put("C:\\gride\\shalimar.exe");
+        b.fs.put("C:\\p\\c\\main.c"); b.fs.put("C:\\p\\c\\util.c"); b.fs.put("C:\\p\\c\\start.s");
+        b.fs.put("C:\\p\\x\\main.cpp"); b.fs.put("C:\\p\\x\\util.c");
+        for (int v = 0; v < 7; ++v) {
+            const std::string key = std::string(values[v]) == "absent" ? std::string() : std::string(",\"structAlignment\":") + values[v];
+            const std::string at = "struct alignment, " + target + ", " + values[v] + ": ";
+            const bool refused = c6747 && (v == 2 || v == 3 || v == 4);
+            b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\",\"util.c\",\"start.s\"]}" + key + "}");
+            b.fs.put("C:\\p\\x\\x.pro", "{\"name\":\"x\",\"groups\":{\"Sources\":[\"main.cpp\",\"util.c\"]}" + key + "}");
+            const Plan c = PlanOf::of(b, "C:\\p\\c\\c.pro", target), x = PlanOf::of(b, "C:\\p\\x\\x.pro", target);
+            if (refused) {
+                const std::string said = std::string("structAlignment ") + values[v] + " is not supported for the C6747: its loads are aligned only";
+                check(!c.runnable() && errorsSaying(c, said) == 1 && c.problems.size() == 1, at + "c90's project: one error, \"" + said + "\" - " + problemsOf(c));
+                check(!x.runnable() && errorsSaying(x, said) == 1, at + "cpp11's project: the same - " + problemsOf(x));
+                check(compilesOf(c, "c90").find("-Zp") == std::string::npos, at + "and no compiler is given -Zp: " + compilesOf(c, "c90"));
+                continue;
+            }
+            check(c.runnable() && x.runnable(), at + "the projects plan: " + problemsOf(c) + problemsOf(x));
+            const std::string c90 = compilesOf(c, "c90"), cpp11 = compilesOf(x, "cpp11");
+            check(!c90.empty() && !cpp11.empty() && compilesOf(x, "c90").empty(), at + "c90 compiles the C project, cpp11 the C++ one: " + c90 + " / " + cpp11);
+            if (*flags[v]) {
+                const std::string flag = flags[v];
+                size_t count = 0;
+                for (size_t i = 0; i < c.steps.size(); ++i)
+                    if (c.steps[i].tool == "c90") count += std::count(c.steps[i].argv.begin(), c.steps[i].argv.end(), flag);
+                check(count == 2, at + "c90 is given " + flag + ", once in each of its two commands: " + c90);
+                // the C++ project's .c file too, which cpp11 compiles as C++
+                for (size_t i = 0; i < x.steps.size(); ++i)
+                    if (x.steps[i].kind == "compile") check(contains(x.steps[i].argv, flag), at + "each cpp11 compile, " + x.steps[i].shown + ": " + join(x.steps[i].argv, " "));
+            } else check(c90.find("-Zp") == std::string::npos && cpp11.find("-Zp") == std::string::npos, at + "8 gives no -Zp: " + c90 + " / " + cpp11);
+            check(!anyOtherHas(c, "-Zp") && !anyOtherHas(x, "-Zp"), at + "no assembler, linker or other step is given -Zp");
+            // the dry run and the kept log have it
+            Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+            BuildLog log(w, requestFor("C:\\p\\c\\c.pro", "Debug", target), c, "tests", "now");
+            const std::string dry = log.dryRun(), planned = log.planned();
+            if (*flags[v]) check(dry.find(std::string(" ") + flags[v]) != std::string::npos && planned.find(std::string(" ") + flags[v]) != std::string::npos,
+                                 at + "the dry run and the kept log's commands have " + flags[v]);
+            else check(dry.find("-Zp") == std::string::npos, at + "the dry run has no -Zp");
+        }
+        // Shalimar's compile is not told; its program's C is
+        b.fs.put("C:\\p\\s\\prog.shl"); b.fs.put("C:\\p\\s\\helper.c");
+        b.fs.put("C:\\p\\s\\s.pro", "{\"name\":\"s\",\"groups\":{\"Sources\":[\"prog.shl\",\"helper.c\"]},\"structAlignment\":16}");
+        const Plan s = PlanOf::of(b, "C:\\p\\s\\s.pro", target);
+        check(compilesOf(s, "shalimar").find("-Zp") == std::string::npos && !compilesOf(s, "shalimar").empty(),
+              "struct alignment, " + target + ": shalimar is not given -Zp - " + compilesOf(s, "shalimar") + problemsOf(s));
+        check(compilesOf(s, "c90").find(" -Zp16") != std::string::npos, "struct alignment, " + target + ": the Shalimar program's C file is - " + compilesOf(s, "c90"));
+        // cl, selected, is not told: said in a note
+        if (!c6747) {
+            b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"toolchain\":\"cl\",\"groups\":{\"Sources\":[\"main.c\"]},\"structAlignment\":2}");
+            const Plan cl = PlanOf::of(b, "C:\\p\\c\\c.pro", target);
+            check(compilesOf(cl, "cl").find("Zp") == std::string::npos && !compilesOf(cl, "cl").empty() &&
+                  PlanOf::notes(cl).find("structAlignment 2: cl is not told it - toolchain.json gives it no structAlignmentFlag") != std::string::npos,
+                  "struct alignment: cl is given nothing, and the note says so - " + compilesOf(cl, "cl") + " | " + PlanOf::notes(cl));
+        }
+        // a value that is none of them: an error that names it
+        b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\"]},\"structAlignment\":3}");
+        const Plan bad = PlanOf::of(b, "C:\\p\\c\\c.pro", target);
+        check(!bad.runnable() && errorsSaying(bad, "c.pro's \"structAlignment\" is 3, which is none of 1, 2, 4, 8 and 16") == 1,
+              "struct alignment, " + target + ": 3 is refused by name - " + problemsOf(bad));
+        b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\"]},\"structAlignment\":\"wide\"}");
+        check(errorsSaying(PlanOf::of(b, "C:\\p\\c\\c.pro", target), "is \"wide\", which is none of") == 1, "struct alignment, " + target + ": and a word");
+    }
+
+    // ---- a configuration's own value, in either form, over the project's ----
+    {
+        Bench b;
+        realTools(b);
+        b.fs.put("C:\\p\\c\\main.c");
+        b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\"]},\"structAlignment\":4,"
+                                     "\"configurations\":{\"Debug|Windows\":{\"structAlignment\":2}},\"buildConfigurations\":[{\"name\":\"Release\",\"structAlignment\":1}]}");
+        const std::string debug = compilesOf(PlanOf::of(b, "C:\\p\\c\\c.pro", "x86_64-windows", "Debug"), "c90");
+        const std::string release = compilesOf(PlanOf::of(b, "C:\\p\\c\\c.pro", "x86_64-windows", "Release"), "c90");
+        check(debug.find(" -Zp2") != std::string::npos && debug.find("-Zp4") == std::string::npos, "struct alignment: Black's configuration entry over the project's - " + debug);
+        check(release.find(" -Zp1") != std::string::npos && release.find("-Zp4") == std::string::npos, "struct alignment: Grey's configuration entry over the project's - " + release);
+        const std::string c6747 = compilesOf(PlanOf::of(b, "C:\\p\\c\\c.pro", "tms6747", "Debug"), "c90");
+        check(c6747.empty() && errorsSaying(PlanOf::of(b, "C:\\p\\c\\c.pro", "tms6747", "Debug"), "structAlignment 4 is not supported for the C6747") == 1,
+              "struct alignment: the C6747 has no entry of its own here, and the project's 4 is refused");
+        b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\"]},\"structAlignment\":1,\"configurations\":{\"Debug|TMS320C6747\":{\"structAlignment\":\"default\"}}}");
+        const Plan own = PlanOf::of(b, "C:\\p\\c\\c.pro", "tms6747", "Debug");
+        check(own.runnable() && compilesOf(own, "c90").find("-Zp") == std::string::npos, "struct alignment: a C6747 entry's \"default\" is 8, over the project's 1 - " + problemsOf(own));
+    }
+
+    // ---- the up-to-date key: a change compiles every file again, and nothing else ----
+    {
+        Bench b;
+        realTools(b);
+        b.fs.put("C:\\p\\c\\main.c"); b.fs.put("C:\\p\\c\\util.c");
+        const std::string pro = "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\",\"util.c\"]}";
+        b.fs.put("C:\\p\\c\\c.pro", pro + "}");
+        Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+        const Request r = requestFor("C:\\p\\c\\c.pro");
+        const Plan before = w.plan(r);
+        {
+            Stamps s(w, r, before);
+            for (size_t i = 0; i < before.steps.size(); ++i) {
+                for (size_t k = 0; k < before.steps[i].outputs.size(); ++k) b.fs.put(before.steps[i].outputs[k]);
+                s.ran(static_cast<int>(i), true);
+            }
+            s.save();
+        }
+        const char *same8[] = { "}", ",\"structAlignment\":8}", ",\"structAlignment\":\"default\"}" };
+        for (int k = 0; k < 3; ++k) {
+            b.fs.put("C:\\p\\c\\c.pro", pro + same8[k]);
+            const Plan again = w.plan(r);
+            Stamps s(w, r, again);
+            bool all = again.steps.size() == before.steps.size();
+            for (size_t i = 0; all && i < again.steps.size(); ++i) all = s.upToDate(static_cast<int>(i));
+            check(all, std::string("struct alignment: up to date with ") + same8[k] + " - 8 is what was built");
+        }
+        b.fs.put("C:\\p\\c\\c.pro", pro + ",\"structAlignment\":1}");
+        const Plan packed = w.plan(r);
+        Stamps s(w, r, packed);
+        int compiles = 0, stale = 0, others = 0;
+        for (size_t i = 0; i < packed.steps.size(); ++i) {
+            if (packed.steps[i].kind != "compile") { if (!s.upToDate(static_cast<int>(i))) ++others; continue; }
+            ++compiles;
+            if (!s.upToDate(static_cast<int>(i))) ++stale;
+        }
+        check(compiles == 2 && stale == 2, "struct alignment: 1 after 8 compiles both files again - " + std::to_string(stale) + " of " + std::to_string(compiles));
+        check(others == 0, "struct alignment: their assembles and the link wait on what the compiles write - none is out of date by its own stamp");
+    }
+
+    // ---- a compiler older than the first to take -Zp is said, once (compatibility.json) ----
+    {
+        Bench b;
+        realTools(b);
+        b.fs.put("C:\\p\\c\\main.c"); b.fs.put("C:\\p\\c\\util.c");
+        b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\",\"util.c\"]},\"structAlignment\":2}");
+        b.fs.answers[Fake::key("C:\\gride\\c90.exe")] = "c90 1.39 - GRIDE's C 90 compiler";
+        Plan old = PlanOf::of(b, "C:\\p\\c\\c.pro", "x86_64-windows");
+        size_t warned = 0;
+        for (size_t i = 0; i < old.problems.size(); ++i) if (old.problems[i].text.find("c90 1.39 does not take -Zp2") != std::string::npos) ++warned;
+        check(old.runnable() && warned == 1 && problemsOf(old).find("c90 1.40 or later does (compatibility.json)") != std::string::npos,
+              "struct alignment: c90 1.39 is said once, and the build goes on - " + problemsOf(old));
+        b.fs.answers[Fake::key("C:\\gride\\c90.exe")] = "c90 1.40 - GRIDE's C 90 compiler";
+        check(problemsOf(PlanOf::of(b, "C:\\p\\c\\c.pro", "x86_64-windows")).find("does not take") == std::string::npos, "struct alignment: c90 1.40 takes it");
+        b.fs.answers[Fake::key("C:\\gride\\c90.exe")] = "c90 1.39 - GRIDE's C 90 compiler";
+        b.fs.put("C:\\p\\c\\c.pro", "{\"name\":\"c\",\"groups\":{\"Sources\":[\"main.c\"]}}");
+        check(problemsOf(PlanOf::of(b, "C:\\p\\c\\c.pro", "x86_64-windows")).find("does not take") == std::string::npos, "struct alignment: and 8 asks nothing of it");
+    }
+
+    // ---- written: gride-plan -patterns keeps a value, and writes none of 8 ----
+    {
+        const char *kept[] = { "1", "16", "8", "\"default\"" };
+        for (int k = 0; k < 4; ++k) {
+            Bench b;
+            realTools(b);
+            b.fs.put("C:\\p\\c\\a.c"); b.fs.put("C:\\p\\c\\b.c");
+            b.fs.put("C:\\p\\c\\c.pro", std::string("{\"name\":\"c\",\"structAlignment\":") + kept[k] + ",\"groups\":{\"Sources\":[\"a.c\",\"b.c\"]}}");
+            Workspace w = Workspace::load(b.paths, b.fs, b.fs);
+            EntriesChange ch = w.writeAsPatterns("C:\\p\\c\\c.pro");
+            std::string text, why;
+            b.fs.read("C:\\p\\c\\c.pro", text);
+            const Json root = Json::parse(text, why);
+            const bool eight = k >= 2;
+            check(ch.changed && root.get("groups").get("Sources").at(0).text() == "*.c", std::string("struct alignment: the .pro is rewritten (") + kept[k] + "): " + ch.note);
+            if (eight) check(!root.has("structAlignment"), std::string("struct alignment: ") + kept[k] + " is not written - 8 is the default: " + text);
+            else check(root.get("structAlignment").write() == kept[k], std::string("struct alignment: ") + kept[k] + " is written as it was: " + text);
+            Project p;
+            check(readProject("C:\\p\\c\\c.pro", b.fs, p, why) && p.structAlignment == (eight ? std::string("8") : std::string(kept[k])),
+                  std::string("struct alignment: and reads back as ") + kept[k]);
+        }
+    }
+
+    // ---- toolchain.json: who is told, the C6747's least, and Visual Studio's StructMemberAlignment ----
+    {
+        std::string error;
+        const Json tc = Json::parse(builtIn("toolchain.json"), error);
+        const Json &tools = tc.get("tools");
+        check(tools.get("c90").get("structAlignmentFlag").text() == "-Zp$(Value)" && tools.get("cpp11").get("structAlignmentFlag").text() == "-Zp$(Value)",
+              "struct alignment: toolchain.json tells c90 and cpp11 by -Zp$(Value)");
+        const char *untold[] = { "shalimar", "cl", "masm", "link", "asm6x", "lnk6x", "ar6x" };
+        for (size_t i = 0; i < sizeof untold / sizeof *untold; ++i)
+            check(!tools.get(untold[i]).has("structAlignmentFlag"), std::string("struct alignment: toolchain.json tells ") + untold[i] + " nothing");
+        check(tc.get("targets").get("tms6747").get("structAlignment").get("least").integer() == 8 &&
+              tc.get("targets").get("tms6747").get("structAlignment").get("reason").text() == "its loads are aligned only" &&
+              !tc.get("targets").get("x86_64-windows").has("structAlignment"), "struct alignment: the C6747 takes 8 and more, Windows any");
+        const Json &map = tools.get("cl").get("projectSettings").get("StructMemberAlignment");
+        const char *vs[][2] = { { "Default", "" }, { "1Byte", "/Zp1" }, { "2Bytes", "/Zp2" }, { "4Bytes", "/Zp4" }, { "8Bytes", "/Zp8" }, { "16Bytes", "/Zp16" } };
+        check(map.size() == 6, "struct alignment: StructMemberAlignment has Visual Studio's six values");
+        for (size_t i = 0; i < 6; ++i)
+            check(map.has(vs[i][0]) && map.get(vs[i][0]).text("?") == vs[i][1], std::string("struct alignment: StructMemberAlignment ") + vs[i][0] + " -> \"" + vs[i][1] + "\"");
+        const Json rules = Json::parse(builtIn("compatibility.json"), error);
+        check(rules.get("tools").get("c90").get("has").get("compile-switches").get("1.40").integer() == 2 &&
+              rules.get("tools").get("cpp11").get("has").get("compile-switches").get("2.18").integer() == 2,
+              "struct alignment: compatibility.json says c90 1.40 and cpp11 2.18 take compile 1.28's -Zp");
+    }
+}
+
 }
 
 int main(int argc, char **argv) {
@@ -2990,6 +3287,7 @@ int main(int argc, char **argv) {
     testReferenceNotBuilt();
     testExportsDefault();
     testReferenceHeaders();
+    testSharedFolders();
     testPrebuilt();
     testLibrariesMissing();
     testRelink();
@@ -2998,6 +3296,7 @@ int main(int argc, char **argv) {
     testCcsEdits();
     testCcsEditsFile();
     testStamps();
+    testStructAlignment();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

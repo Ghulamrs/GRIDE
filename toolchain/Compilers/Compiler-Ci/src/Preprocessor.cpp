@@ -1019,6 +1019,12 @@ void Preprocessor::directive(const std::string &line, int fileIndex, int lineNo)
         if (word == "pack" && macros_.count("__TMS320C6X__") != 0)
             fail(fileIndex, lineNo, line, nameStart, "'#pragma pack' is not supported for the C6747: its loads are "
                  "aligned only, and c90 does not pack a structure - read the bytes one by one instead");
+        // 1.40: elsewhere it is read, as cpp11 reads it - before, it was dropped with nothing said, and every packing
+        // laid a structure out as none did (struct { char c; double d; short s; int i; } was 24 bytes under pack(1)).
+        if (word == "pack") {
+            pragmaPack(trim(p.substr(e)), fileIndex, lineNo, line, nameStart);
+            return;
+        }
         if (word == "DATA_ALIGN")
             warn(fileIndex, lineNo, line, nameStart, "'#pragma DATA_ALIGN' is TI's, and c90 ignores it - C90 has no "
                  "way to align an object further; build that object with cpp11 and alignas(N)");
@@ -1080,6 +1086,73 @@ void Preprocessor::directive(const std::string &line, int fileIndex, int lineNo)
     if (what.empty()) return;
 
     fail(fileIndex, lineNo, line, nameStart, "unknown directive '#" + what + "'");
+}
+
+// **`#pragma pack`** (1.40): cl's forms, read as cpp11's Preprocessor::pragmaPack reads them and refused in its words -
+// pack(n), pack(), pack(push [, id] [, n]), pack(pop [, id]), pack(show). pack() returns to the -Zp value, not to none.
+// The value in force is recorded against the next output line; the parser asks for it at each struct's head.
+void Preprocessor::pragmaPack(const std::string &args, int fileIndex, int lineNo, const std::string &line,
+                              std::size_t column) {
+    if (args.size() < 2 || args[0] != '(' || args[args.size() - 1] != ')')
+        fail(fileIndex, lineNo, line, column, "'#pragma pack' takes its arguments in parentheses: pack(n), pack(), "
+             "pack(push, n), pack(pop)");
+    std::vector<std::string> words;
+    const std::string inner = args.substr(1, args.size() - 2);
+    std::string w;
+    for (std::size_t i = 0; i <= inner.size(); i++) {
+        if (i == inner.size() || inner[i] == ',') { w = trim(w); if (!w.empty() || i < inner.size()) words.push_back(w); w.clear(); }
+        else w += inner[i];
+    }
+    struct Value {
+        static bool of(const std::string &t, int *n) {
+            if (t.empty()) return false;
+            for (std::size_t i = 0; i < t.size(); i++)
+                if (!std::isdigit(static_cast<unsigned char>(t[i]))) return false;
+            *n = std::atoi(t.c_str());
+            return *n == 1 || *n == 2 || *n == 4 || *n == 8 || *n == 16;
+        }
+    };
+    int n = 0;
+    std::size_t wi = 0;
+    if (words.empty()) pack_ = zp_;
+    else if (words[0] == "show") return;
+    else if (words[0] == "push" || words[0] == "pop") {
+        const bool push = words[0] == "push";
+        std::string id;
+        wi = 1;
+        // an identifier begins with a letter or '_': pack(push, 3) is a packing refused, not a push named "3"
+        if (wi < words.size() && !Value::of(words[wi], &n) &&
+            !(!words[wi].empty() && std::isdigit(static_cast<unsigned char>(words[wi][0])))) id = words[wi++];
+        if (push) {
+            packStack_.push_back(std::make_pair(id, pack_));
+            if (wi < words.size()) {
+                if (!Value::of(words[wi], &n))
+                    fail(fileIndex, lineNo, line, column, "'#pragma pack(push, " + words[wi] + ")' - the packing is 1, 2, 4, 8 or 16");
+                pack_ = n;
+                wi++;
+            }
+        } else {
+            if (wi < words.size())
+                fail(fileIndex, lineNo, line, column, "'#pragma pack(pop, " + words[wi] + ")' takes only an identifier after pop");
+            // pop to the named push, or the last one; an empty stack changes nothing
+            std::size_t to = packStack_.size();
+            if (!id.empty()) {
+                to = 0;
+                for (std::size_t i = packStack_.size(); i > 0; i--)
+                    if (packStack_[i - 1].first == id) { to = i; break; }
+            }
+            if (to != 0) {
+                pack_ = packStack_[to - 1].second;
+                packStack_.resize(to - 1);
+            }
+        }
+        if (wi < words.size())
+            fail(fileIndex, lineNo, line, column, "'#pragma pack' has more after '" + words[wi - 1] + "' than the form takes");
+    } else if (words.size() == 1 && Value::of(words[0], &n)) pack_ = n;
+    else
+        fail(fileIndex, lineNo, line, column, "'#pragma pack(" + inner + ")' is not a form this compiler reads: pack(n) with n "
+             "1, 2, 4, 8 or 16, pack(), pack(push [, id] [, n]), pack(pop [, id])");
+    packs_.push_back(Source::Pack{ lines_.size(), pack_ });
 }
 
 void Preprocessor::processFile(const std::string &path, int fileIndex) {
@@ -1153,9 +1226,11 @@ Source Preprocessor::run() {
     }
 
     files_.push_back(path_);
+    if (zp_ != 0) packs_.push_back(Source::Pack{ 0, zp_ });   // -Zp<n> from the first line
     processFile(path_, 0);
     Source s(path_, out_, files_, lines_);
     s.codeSections = codeSections_;
+    s.setPacks(packs_);
     return s;
 }
 

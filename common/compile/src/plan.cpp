@@ -232,6 +232,7 @@ public:
     Planner(const WorkspaceData &w, const Request &r) : w_(w), r_(r), cx_(w), d_(w.defs), t_(0), debug_(true), shalimar_(false) {}
 
     Plan run();
+    const Words &sharedFolders() const { return sharedDirs_; }
 
 private:
     const WorkspaceData &w_;
@@ -255,6 +256,10 @@ private:
     Table table_;
     std::set<std::string> said_;
     std::string runtime_;              // the runtime the link takes, for its line in the log
+    std::string packing_;              // the struct member alignment c90 and cpp11 are told (-Zp<n>); "" for 8, the default (1.28)
+    std::set<std::string> packingAsked_;   // the compilers whose version was held to it
+    void structAlignment();
+    void packingFlags(const ToolDef &compiler);
     // 1.22: what the project's references and prebuilt libraries give it - include folders for its compiles, after its
     // own; and for a program files for its link, users first, before its own libraries, each an input of the link
     struct Use {
@@ -264,6 +269,9 @@ private:
         Use() : error(false) {}
     };
     Words useIncludes_;
+    Words sharedDirs_;                // its output or object folder where another project's is the same (1.27)
+    Words sharedWith_;                // those projects' names
+    void findShared();
     Words useHeaders_;                // the headers of the libraries reached: inputs of every compile (1.26)
     std::vector<Use> uses_;
     void references();
@@ -585,6 +593,57 @@ Words Planner::includeFlags(const ToolDef &tool) {
     return r;
 }
 
+// ---- struct member alignment (1.28) ----
+// **A project's "structAlignment"** - Visual Studio's Struct Member Alignment, cl's /Zp: no member of a struct, union or
+// class is aligned beyond n bytes. 1, 2, 4, 8 or 16; 8 is the default (the user, 2026-12-30: "struct alignment's default
+// value would be 8"), so a .pro without the key, or with "default", gives nothing, and c90 and cpp11 are told -Zp<n> only
+// for another value - as a Compiler Option is, in $(ConfigFlags), so the dry run, the kept log and the step's stamp have
+// it and a change compiles every file again. Only a compiler whose toolchain.json entry has a structAlignmentFlag is told
+// (not shalimar, the assemblers, the linker). A configuration's own value stands over the project's. A value that is none
+// of them is an error naming it, and so is one below what the target takes - the C6747's loads are aligned only, said once.
+void Planner::structAlignment() {
+    packing_.clear();
+    const bool own = !c_.structAlignment.empty() || !c_.structAlignmentWritten.empty();
+    const std::string value = own ? c_.structAlignment : p_.structAlignment;
+    const std::string written = own ? c_.structAlignmentWritten : p_.structAlignmentWritten;
+    if (!written.empty()) {
+        error(leaf(p_.file) + "'s \"structAlignment\"" + (own ? " of " + configName_ : std::string()) + " is " + written +
+              ", which is none of 1, 2, 4, 8 and 16 (8, the default, where the key is left out)", p_.file);
+        return;
+    }
+    if (value.empty() || value == "8") return;
+    if (t_->leastStructAlignment > 0 && std::atoi(value.c_str()) < t_->leastStructAlignment) {
+        error("structAlignment " + value + " is not supported for the " + t_->folder +
+              (t_->structAlignmentReason.empty() ? std::string() : ": " + t_->structAlignmentReason), p_.file);
+        return;
+    }
+    packing_ = value;
+}
+
+// the compiler's -Zp<n> after its configuration's flags; one that is older than the first of its versions to take it is
+// said once, by compatibility.json's "compile-switches" (c90 1.40, cpp11 2.18), and the build goes on
+void Planner::packingFlags(const ToolDef &compiler) {
+    if (packing_.empty()) return;
+    // a compiler of C or C++ that toolchain.json gives no way to be told (cl): said, where it would build in silence
+    if (compiler.structAlignmentFlag.empty()) {
+        if (compiler.takes("C") || compiler.takes("C++"))
+            note("structAlignment " + packing_ + ": " + compiler.name + " is not told it - toolchain.json gives it no structAlignmentFlag, so it builds with its own default");
+        return;
+    }
+    Words given = cutWords(replaceAll(compiler.structAlignmentFlag, "$(Value)", packing_));
+    for (size_t k = 0; k < given.size(); ++k) table_["ConfigFlags"].push_back(given[k]);
+    if (!packingAsked_.insert(compiler.id).second) return;
+    const InterfaceLevels *takes = 0;
+    for (size_t i = 0; i < compiler.has.size(); ++i) if (compiler.has[i].id == "compile-switches") takes = &compiler.has[i];
+    if (!takes) return;
+    const std::string program = cx_.findTool(compiler, t_, 0);
+    const std::string version = program.empty() ? std::string() : cx_.versionOf(compiler, program);
+    if (version.empty() || takes->at(version) >= 2) return;
+    const std::string from = takes->first(2);
+    warn(compiler.name + " " + version + " does not take " + join(given, " ") + ", which the project's \"structAlignment\" gives it" +
+         (from.empty() ? std::string() : ": " + compiler.name + " " + from + " or later does") + " (compatibility.json)");
+}
+
 // ---- rule 3: the compiler of a source ----
 // The group's word; else the project's; else the settings'; else auto - the compiler whose role is the
 // language's on the target. A named compiler that does not take the language is refused, except one that takes
@@ -670,6 +729,32 @@ Words Planner::withIncluded(const Words &files) {
         }
     }
     return all;
+}
+
+// **Another project's folders**: a .pro or .pjt beside this one whose output or object folder, for the configuration and
+// target asked, is this one's (1.27; the workspace evaluation's F2: ta.pro and tb.pro in one folder share out\ and obj\,
+// and tb's Rebuild emptied them, ta's library with them). Such a folder is not emptied: the project's own files go.
+void Planner::findShared() {
+    sharedDirs_.clear();
+    sharedWith_.clear();
+    const Words names = cx_.fs.list(p_.folder);
+    for (size_t i = 0; i < names.size(); ++i) {
+        const std::string name = names[i];
+        if (name.empty() || name[name.size() - 1] == '\\' || name[name.size() - 1] == '/') continue;
+        const std::string ext = lower(extension(name));
+        const std::string file = combine(p_.folder, name);
+        if ((ext != ".pro" && ext != ".pjt") || samePath(file, p_.file)) continue;
+        Project q;
+        std::string why;
+        if (!readForPlan(cx_, file, std::string(), q, why, 0)) continue;
+        const ProjectOutput o = projectOutput(cx_, q, r_.configuration, *t_, r_.workspaceFolder);
+        if (!o.builds) continue;
+        bool shares = false;
+        const std::string mine[2] = { outDir_, objDir_ }, theirs[2] = { o.outDir, o.objDir };
+        for (int a = 0; a < 2; ++a) for (int b = 0; b < 2; ++b)
+            if (!theirs[b].empty() && samePath(mine[a], theirs[b])) { addOnce(sharedDirs_, mine[a]); shares = true; }
+        if (shares) addOnce(sharedWith_, q.name.empty() ? stem(name) : q.name);
+    }
 }
 
 // the names a C or C++ file #includes, as written, '/' made '\\'; an #include that names no file (a macro) gives an
@@ -1101,10 +1186,17 @@ Plan Planner::run() {
     if (r_.action == Clean || r_.action == Rebuild) {
         // Clean empties a folder, so the folder must lie strictly inside the project's
         std::string both[2] = { objDir_, outDir_ };
+        findShared();
         for (int i = 0; i < 2; ++i) {
             if (!under(p_.folder, both[i]) || samePath(p_.folder, both[i]))
                 error("Clean refused: " + both[i] + " is not a folder below the project's folder " + p_.folder);
-            else addOnce(plan_.cleans, both[i]);
+            else if (!contains(sharedDirs_, both[i])) addOnce(plan_.cleans, both[i]);
+        }
+        if (!sharedDirs_.empty()) {
+            Words shownDirs;
+            for (size_t i = 0; i < sharedDirs_.size(); ++i) shownDirs.push_back(relative(p_.folder, sharedDirs_[i]));
+            note(join(shownDirs, " and ") + (sharedDirs_.size() == 1 ? " is " : " are ") + join(sharedWith_, " and ") + "'s too: " +
+                 (r_.action == Clean ? "Clean" : "Rebuild") + " deletes " + p_.name + "'s own files there and empties no shared folder");
         }
         if (r_.action == Clean || !plan_.runnable()) return plan_;
     }
@@ -1113,6 +1205,7 @@ Plan Planner::run() {
         return plan_;
     }
 
+    structAlignment();
     // what the references and the prebuilt libraries give (1.22)
     references();
     if (!plan_.runnable()) return plan_;
@@ -1358,6 +1451,7 @@ Plan Planner::run() {
             table_["ConfigFlags"] = configFlags(*compiler, lineTable);
             // a file whose name is another language's: the compiler is told what it is where it goes by the name (cpp11's -xc++)
             if (s.asCpp) { Words told = cutWords(get(compiler->asLanguageFlags, s.language->name)); for (size_t k = 0; k < told.size(); ++k) table_["ConfigFlags"].push_back(told[k]); }
+            packingFlags(*compiler);
             table_["AsmSyntaxFlag"] = cutWords(syntax);
             table_["LangFlags"] = cutWords(get(compiler->languageFlags, s.language->name));
             table_["IncludeFlags"] = includeFlags(*compiler);
@@ -1790,9 +1884,50 @@ void Planner::link(const std::vector<Source> &sources, const Words &objects, con
 
 }
 
+// **The project's own files in a shared folder** (1.27): what its steps write there and the program, and every file
+// there of the same stem - the link's .pdb, .ilk, .map, a response file - that is there now
+static Words ownFiles(FileSystem &fs, const Plan &built, const Words &dirs) {
+    Words made, own;
+    for (size_t i = 0; i < built.steps.size(); ++i)
+        for (size_t k = 0; k < built.steps[i].outputs.size(); ++k) addOnce(made, built.steps[i].outputs[k]);
+    for (size_t i = 0; i < built.files.size(); ++i) addOnce(made, built.files[i].first);
+    if (!built.program.empty()) addOnce(made, built.program);
+    Words stems;
+    for (size_t i = 0; i < made.size(); ++i) {
+        bool in = false;
+        for (size_t d = 0; d < dirs.size() && !in; ++d) in = samePath(parent(made[i]), dirs[d]);
+        if (!in) continue;
+        if (fs.isFile(made[i])) addOnce(own, made[i]);
+        const std::string name = leaf(made[i]);
+        addOnce(stems, lower(name.substr(0, name.find('.'))) + "|" + lower(tidy(parent(made[i]))));
+    }
+    for (size_t d = 0; d < dirs.size(); ++d) {
+        const Words names = fs.list(dirs[d]);
+        for (size_t i = 0; i < names.size(); ++i) {
+            const std::string name = names[i];
+            if (name.empty() || name[name.size() - 1] == '\\' || name[name.size() - 1] == '/') continue;
+            if (contains(stems, lower(name.substr(0, name.find('.'))) + "|" + lower(tidy(dirs[d])))) addOnce(own, combine(dirs[d], name));
+        }
+    }
+    return own;
+}
+
 Plan makePlan(const WorkspaceData &w, const Request &r) {
     Planner planner(w, r);
     Plan plan = planner.run();
+    // a shared folder is not emptied: the files of this project in it are deleted, those a Build of it writes (1.27)
+    if ((r.action == Clean || r.action == Rebuild) && !planner.sharedFolders().empty() && plan.runnable()) {
+        Plan built;
+        if (r.action == Clean) {
+            Request b = r;
+            b.action = Build;
+            b.withReferences = true;      // the libraries it links need not be there for what it writes to be known
+            Planner inner(w, b);
+            built = inner.run();
+        } else built = plan;
+        Context fsOf(w);
+        plan.cleanFiles = ownFiles(fsOf.fs, built, planner.sharedFolders());
+    }
     // a tool outside the versions toolchain.json takes is said once, and the build goes on (1.18)
     Context cx(w);
     std::set<std::string> asked;

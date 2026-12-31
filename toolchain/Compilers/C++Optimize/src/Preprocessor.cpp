@@ -1075,13 +1075,15 @@ void Preprocessor::pragmaPack(const std::string &args, const Tok &at) {
     };
     int n = 0;
     std::size_t wi = 0;
-    if (words.empty()) pack_ = 0;
+    if (words.empty()) pack_ = zp_;   // 2.18: back to -Zp's packing, as cl's pack() goes back to /Zp's
     else if (words[0] == "show") return;
     else if (words[0] == "push" || words[0] == "pop") {
         const bool push = words[0] == "push";
         std::string id;
         wi = 1;
-        if (wi < words.size() && !Value::of(words[wi], &n)) id = words[wi++];
+        // an identifier begins with a letter or '_': pack(push, 3) is a packing refused, not a push named "3" (2.18)
+        if (wi < words.size() && !Value::of(words[wi], &n) &&
+            !(!words[wi].empty() && std::isdigit(static_cast<unsigned char>(words[wi][0])))) id = words[wi++];
         if (push) {
             packStack_.push_back(std::make_pair(id, pack_));
             if (wi < words.size()) {
@@ -1902,6 +1904,7 @@ Source Preprocessor::run() {
     }
 
     files_.push_back(path_);
+    if (zp_ != 0) packs_.push_back(Source::Pack{ 0, zp_ });   // -Zp<n> from the first line (2.18)
     enter(load(path_, 0));
     Ctx c;
     c.fromFile = true;

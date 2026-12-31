@@ -210,6 +210,7 @@
       "roles": { "cCompiler": "c90", "cppCompiler": "cpp11", "shalimarCompiler": "shalimar", "assembler": "asm6x", "linker": "lnk6x", "nativeLinker": "tilnk6x", "archiver": "ar6x", "simulator": "sim6747", "emulator": "vm6747", "debugger": "vm6747" },
       "runtime": "rts6x",
       "linkerCommandFile": "ti-link",
+      "structAlignment": { "least": 8, "reason": "its loads are aligned only" },
       "run": "simulator",
       "debug": "simulator",
       "shownRun": "$(Compiler) -S $(ArchFlag) $(Source) -o gride-run.s $(ConfigFlags) $(IncludeFlags) && $(Assembler) && $(Linker) -o gride-run.out && $(Simulator) --run gride-run.out",
@@ -230,7 +231,7 @@
       "lookup": { "env": "C90", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "tested": "1.39" },
+      "version": { "args": "--version", "tested": "1.40" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {
@@ -246,6 +247,7 @@
       "configFlags": { "Debug": "-g -D_DEBUG=1", "Release": "-O2 -DNDEBUG=1" },
       "configFlagsByTarget": {},
       "options": ["c.opt", "c.g", "c.defines", "c.undefines", "general.nologo", "general.jobs", "general.time"],
+      "structAlignmentFlag": "-Zp$(Value)",
       "asmSyntaxFlags": { "codeview": "-masm=gnu", "assemblerNamed": "", "ownCodeView": "-masm=masm", "nativeAssembler": "" },
       "operations": {
         "compileToAssembly": {
@@ -260,6 +262,7 @@
             "-g": "line table and debug information (Debug)",
             "-O2": "optimise (Release)",
             "-D": "define a macro: -D_DEBUG=1 / -DNDEBUG=1 by configuration, the project's own after",
+            "-Zp": "struct member alignment: no member aligned beyond 1, 2, 4 or 16 bytes - the project's structAlignment, given where it is not 8, the default (c90 1.40)",
             "-masm=gnu": "write the GNU spelling of x86-64 assembly (a Debug build's CodeView path)",
             "-I": "a header directory",
             "-nologo": "no banner line"
@@ -292,7 +295,7 @@
       "lookup": { "env": "CPP11", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "min": "1.90", "tested": "2.17" },
+      "version": { "args": "--version", "min": "1.90", "tested": "2.18" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {
@@ -309,6 +312,7 @@
       "configFlags": { "Debug": "-g -D_DEBUG=1", "Release": "-O2 -DNDEBUG=1" },
       "configFlagsByTarget": {},
       "options": ["cxx.opt", "cxx.g", "asm.compress", "cxx.defines", "cxx.undefines", "general.nologo", "general.jobs", "general.time", "cxx.declines"],
+      "structAlignmentFlag": "-Zp$(Value)",
       "asmSyntaxFlags": { "codeview": "-masm=gnu", "assemblerNamed": "-masm=masm", "ownCodeView": "-masm=masm", "nativeAssembler": "-masm=ml64" },
       "operations": {
         "compileToAssembly": {
@@ -323,6 +327,7 @@
             "-g": "line table and debug information (Debug)",
             "-O2": "optimise (Release)",
             "-D": "define a macro",
+            "-Zp": "struct member alignment: no member aligned beyond 1, 2, 4 or 16 bytes - the project's structAlignment, given where it is not 8, the default (cpp11 2.18)",
             "-masm=gnu": "the GNU spelling of x86-64 assembly (a Debug build's CodeView path)",
             "-masm=masm": "the MASM spelling, for the named assembler (Release on x86_64-windows)",
             "--no_compress": "no compression of the C6000 instruction stream (Compiler Options, tms6747)",
@@ -450,7 +455,8 @@
         "SDLCheck": { "true": "/sdl", "false": "" },
         "FunctionLevelLinking": { "true": "/Gy", "false": "" },
         "IntrinsicFunctions": { "true": "/Oi", "false": "" },
-        "MultiProcessorCompilation": { "*": "" }
+        "MultiProcessorCompilation": { "*": "" },
+        "StructMemberAlignment": { "Default": "", "1Byte": "/Zp1", "2Bytes": "/Zp2", "4Bytes": "/Zp4", "8Bytes": "/Zp8", "16Bytes": "/Zp16" }
       },
       "operations": {
         "compileToAssembly": {

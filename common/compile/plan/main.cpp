@@ -151,6 +151,7 @@ int one(Workspace &workspace, const Request &request, const std::string &outlook
         }
         for (size_t i = 0; i < plan.files.size(); ++i) out("file\t" + plan.files[i].first);
         for (size_t i = 0; i < plan.cleans.size(); ++i) out("clean\t" + plan.cleans[i]);
+        for (size_t i = 0; i < plan.cleanFiles.size(); ++i) out("cleanfile\t" + plan.cleanFiles[i]);
         if (!plan.program.empty()) out("program\t" + plan.program);
         return plan.runnable() ? 0 : 1;
     }
@@ -163,6 +164,7 @@ int one(Workspace &workspace, const Request &request, const std::string &outlook
     }
 
     for (size_t i = 0; i < plan.cleans.size(); ++i) emptyFolder(plan.cleans[i]);
+    for (size_t i = 0; i < plan.cleanFiles.size(); ++i) DeleteFileW(wide(plan.cleanFiles[i]).c_str());
     log.showCommands(commandLines);
     std::vector<std::string> lines = log.begin();
     for (size_t i = 0; i < lines.size(); ++i) out(lines[i]);

@@ -213,14 +213,35 @@ namespace Gride { namespace Model {
             return p != nullptr && levels->TryGetValue(p, l) ? l : 0;
         }
 
+        // a project's dependsOn names that name no project of the list, as written (F7)
+        static List<String^>^ UnmatchedNames(IEnumerable<GrideProject^>^ list, GrideProject^ p)
+        {
+            List<String^>^ names = gcnew List<String^>();
+            if (p == nullptr || p->DependsOn == nullptr) return names;
+            for each (String^ n in p->DependsOn)
+                if (!String::IsNullOrWhiteSpace(n) && FindByName(list, n) == nullptr && !names->Contains(n)) names->Add(n);
+            return names;
+        }
+
         // every ring of uses, once, in the block's words: "a cycle of references: app -> filters -> fir -> app"
         List<String^>^ Rings()
         {
             List<String^>^ r = gcnew List<String^>();
             HashSet<String^>^ seen = gcnew HashSet<String^>();
             Dictionary<GrideProject^, int>^ state = gcnew Dictionary<GrideProject^, int>();
-            for each (GrideProject^ p in projects) FindRings(p, state, gcnew List<GrideProject^>(), r, seen);
+            for each (GrideProject^ p in projects) FindRings(p, state, gcnew List<GrideProject^>(), r, seen, nullptr);
             return r;
+        }
+
+        // the same rings, each as its projects (the first again at its end), in the order Rings() names them
+        List<List<GrideProject^>^>^ RingProjects()
+        {
+            List<String^>^ r = gcnew List<String^>();
+            List<List<GrideProject^>^>^ members = gcnew List<List<GrideProject^>^>();
+            HashSet<String^>^ seen = gcnew HashSet<String^>();
+            Dictionary<GrideProject^, int>^ state = gcnew Dictionary<GrideProject^, int>();
+            for each (GrideProject^ p in projects) FindRings(p, state, gcnew List<GrideProject^>(), r, seen, members);
+            return members;
         }
 
         // ---- written back --------------------------------------------------------------------------------------------
@@ -378,7 +399,8 @@ namespace Gride { namespace Model {
             return false;
         }
 
-        void FindRings(GrideProject^ p, Dictionary<GrideProject^, int>^ state, List<GrideProject^>^ path, List<String^>^ rings, HashSet<String^>^ seen)
+        void FindRings(GrideProject^ p, Dictionary<GrideProject^, int>^ state, List<GrideProject^>^ path, List<String^>^ rings, HashSet<String^>^ seen,
+                       List<List<GrideProject^>^>^ members)
         {
             int s;
             if (state->TryGetValue(p, s) && s != 0) return;
@@ -396,8 +418,9 @@ namespace Gride { namespace Model {
                     if (!seen->Add(String::Join("|", key))) continue;
                     ring->Add(u->Project);
                     rings->Add("a cycle of references: " + Names(ring, " -> "));
+                    if (members != nullptr) members->Add(ring);
                 }
-                else FindRings(u->Project, state, path, rings, seen);
+                else FindRings(u->Project, state, path, rings, seen, members);
             }
             path->RemoveAt(path->Count - 1);
             state[p] = 2;

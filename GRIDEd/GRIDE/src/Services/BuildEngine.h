@@ -184,13 +184,56 @@ namespace Gride { namespace Services {
         {
             if (busy || requests == nullptr || requests->Count == 0) return false;
             busy = true;
-            pending = requests;
+            pending = InGraphOrder(requests);
             System::Threading::Thread^ t = gcnew System::Threading::Thread(
                 gcnew System::Threading::ThreadStart(this, &BuildEngine::ThreadMain));
             t->IsBackground = true;
             t->Name = "GRIDE build";
             t->Start();
             return true;
+        }
+
+        // **a batch in the graph's order** (Build > Batch Build): its requests of one project each, of one configuration
+        // and target, run in the order of the workspace's graph (Workspace::BuildOrder) - a library before what uses it -
+        // and the groups of one configuration and target in the order their first rows came. A request of several
+        // projects, or one with no workspace, keeps its place.
+        static List<BuildRequest^>^ InGraphOrder(List<BuildRequest^>^ requests)
+        {
+            if (requests->Count < 2) return requests;
+            List<String^>^ keys = gcnew List<String^>();
+            Dictionary<String^, List<BuildRequest^>^>^ groups = gcnew Dictionary<String^, List<BuildRequest^>^>();
+            for each (BuildRequest^ r in requests)
+            {
+                String^ k = BatchKey(r);
+                if (!groups->ContainsKey(k)) { keys->Add(k); groups[k] = gcnew List<BuildRequest^>(); }
+                groups[k]->Add(r);
+            }
+            List<BuildRequest^>^ ordered = gcnew List<BuildRequest^>();
+            for each (String^ k in keys)
+            {
+                List<BuildRequest^>^ g = groups[k];
+                bool single = true;
+                for each (BuildRequest^ r in g) if (r->Space == nullptr || r->Projects->Count != 1 || r->Space != g[0]->Space) single = false;
+                if (!single || g->Count < 2) { ordered->AddRange(g); continue; }
+                List<GrideProject^>^ order = g[0]->Space->BuildOrder();
+                // a stable sort: by the project's place in the graph's order, one the order lacks (a ring) after, as listed
+                array<BuildRequest^>^ a = g->ToArray();
+                array<int>^ at = gcnew array<int>(a->Length);
+                for (int i = 0; i < a->Length; i++)
+                {
+                    int j = order->IndexOf(a[i]->Projects[0]);
+                    at[i] = (j < 0 ? order->Count + i : j) * (a->Length + 1) + i;
+                }
+                Array::Sort(at, a);
+                ordered->AddRange(a);
+            }
+            return ordered;
+        }
+
+        // the requests of a batch that share what failed: one workspace, configuration and target
+        static String^ BatchKey(BuildRequest^ r)
+        {
+            return (r->Space == nullptr ? String::Empty : r->Space->Directory) + L"|" + r->Config + L"|" + ((int)r->TargetKind).ToString();
         }
 
         void Cancel()
@@ -464,6 +507,7 @@ namespace Gride { namespace Services {
         BuildSummary^ summary;
         GrideProject^ currentProject;
         bool currentWithReferences;  // the projects the current one references are built in this run, before it
+        List<String^>^ referenceIncludes;   // Black's own planner: the header folders the current project's libraries give it
         String^ currentWorkDir;
         Regex^ currentPattern;      // custom error pattern of the current toolchain (compiled before tools start)
         DiagnosticReader^ reader;   // reads the running tool's lines; one per tool run
@@ -1252,6 +1296,10 @@ namespace Gride { namespace Services {
             summary->Action = first->Action;
             DateTime start = DateTime::Now;
             runner->Reset();
+            // what failed, and what was skipped for it, kept across the requests of a batch of one workspace,
+            // configuration and target: a project of a later row is not built when a library it uses failed (F3)
+            Dictionary<String^, HashSet<GrideProject^>^>^ failedIn = gcnew Dictionary<String^, HashSet<GrideProject^>^>();
+            Dictionary<String^, Dictionary<GrideProject^, String^>^>^ blameIn = gcnew Dictionary<String^, Dictionary<GrideProject^, String^>^>();
             try
             {
                 for each (BuildRequest^ r in requests)
@@ -1267,8 +1315,10 @@ namespace Gride { namespace Services {
                     if (!GraphUsable(r)) continue;
                     ProjectGraph^ graph = r->Space == nullptr ? nullptr : r->Space->Graph();
                     if (Together(r)) { BuildTogether(r, graph); continue; }
-                    HashSet<GrideProject^>^ failedHere = gcnew HashSet<GrideProject^>();
-                    Dictionary<GrideProject^, String^>^ blame = gcnew Dictionary<GrideProject^, String^>();
+                    String^ key = BatchKey(r);
+                    if (!failedIn->ContainsKey(key)) { failedIn[key] = gcnew HashSet<GrideProject^>(); blameIn[key] = gcnew Dictionary<GrideProject^, String^>(); }
+                    HashSet<GrideProject^>^ failedHere = failedIn[key];
+                    Dictionary<GrideProject^, String^>^ blame = blameIn[key];
                     for each (GrideProject^ p in r->Projects)
                     {
                         if (runner->Cancelled) break;
@@ -1803,6 +1853,44 @@ namespace Gride { namespace Services {
             return BuildProject(p, r, native);
         }
 
+        // **the header folders of a project's libraries, for Black's own planner** (F6), by the block's rule (plan.cpp
+        // references()): every library reached through references that link, through any depth of libraries; of each,
+        // its "exports" "include" folders, or - it says no "exports" - the folders of the headers it lists
+        List<String^>^ ReferencedIncludes(GrideProject^ p, BuildRequest^ r)
+        {
+            List<String^>^ given = gcnew List<String^>();
+            if (r->Space == nullptr || p->References->Count == 0) return given;
+            ProjectGraph^ g = r->Space->Graph();
+            HashSet<GrideProject^>^ seen = gcnew HashSet<GrideProject^>();
+            seen->Add(p);
+            List<GrideProject^>^ todo = gcnew List<GrideProject^>();
+            todo->Add(p);
+            for (int i = 0; i < todo->Count; i++)
+                for each (ProjectUse^ u in g->UsesOf(todo[i]))
+                {
+                    GrideProject^ q = u->Project;
+                    if (u->ByName || !u->Link || !ProjectGraph::IsLibrary(q, r->Config) || !seen->Add(q)) continue;
+                    todo->Add(q);
+                    if (q->ExportsSaid)
+                    {
+                        for each (String^ e in q->ExportIncludes)
+                            if (!String::IsNullOrWhiteSpace(e))
+                            {
+                                String^ d = Path::GetFullPath(q->ToAbsolute(Filled(q, e->Trim())));
+                                if (!given->Contains(d)) given->Add(d);
+                            }
+                    }
+                    else
+                        for each (String^ f in q->AllFiles())
+                            if (IsHeader(f) && File::Exists(f))
+                            {
+                                String^ d = Path::GetDirectoryName(Path::GetFullPath(f));
+                                if (!given->Contains(d)) given->Add(d);
+                            }
+                }
+            return given;
+        }
+
         // "app's references are linked only when compile.dll plans the build - filters is not linked"; null where the
         // project links no project's library (a library links nothing: the program that uses it links what it uses)
         String^ UnlinkedReferences(GrideProject^ p, BuildRequest^ r)
@@ -1841,6 +1929,7 @@ namespace Gride { namespace Services {
         bool GraphUsable(BuildRequest^ r)
         {
             if (r->Action != BuildAction::Build && r->Action != BuildAction::Rebuild) return true;
+            if (!RingFree(r)) return false;
             if (Block::Problem != nullptr) return true;
             List<String^>^ roots = gcnew List<String^>();
             bool references = false;
@@ -1872,6 +1961,41 @@ namespace Gride { namespace Services {
                 else summary->Skipped = summary->Skipped + 1;
             }
             if (named->Count == 0) summary->Failed = summary->Failed + 1;
+            return false;
+        }
+
+        // **a ring of uses refused whichever planner builds** (F4): the block reads a .pro's references alone, but the
+        // workspace's graph also holds the dependsOn names - a .pro's, a Visual Studio solution's order, a CCS project's
+        // entry. A ring there that a project of the request is in is said as the Build Order dialog says it, under the
+        // ring's first project, and nothing of the request is built: the ring's projects count as failed, the others
+        // as skipped. False then.
+        bool RingFree(BuildRequest^ r)
+        {
+            if (r->Space == nullptr) return true;
+            HashSet<GrideProject^>^ asked = gcnew HashSet<GrideProject^>(r->Projects);
+            HashSet<GrideProject^>^ ringed = gcnew HashSet<GrideProject^>();
+            List<List<GrideProject^>^>^ rings = r->Space->Graph()->RingProjects();
+            bool any = false;
+            for each (List<GrideProject^>^ ring in rings)
+            {
+                bool ours = false;
+                for each (GrideProject^ p in ring) if (asked->Contains(p)) ours = true;
+                if (!ours) continue;
+                any = true;
+                List<String^>^ names = gcnew List<String^>();
+                for each (GrideProject^ p in ring) { names->Add(p->Name); ringed->Add(p); }
+                currentProject = ring[0];
+                Report(Severity::Error, String::IsNullOrEmpty(ring[0]->FilePath) ? nullptr : ring[0]->FilePath,
+                       "a cycle of references: " + String::Join(" -> ", names) + " - none of these is built");
+            }
+            currentProject = nullptr;
+            if (!any) return true;
+            Say("------ The references of these projects do not make a graph that can be built: nothing is built ------");
+            for each (GrideProject^ p in r->Projects)
+            {
+                if (ringed->Contains(p)) summary->Failed = summary->Failed + 1;
+                else summary->Skipped = summary->Skipped + 1;
+            }
             return false;
         }
 
@@ -2002,13 +2126,14 @@ namespace Gride { namespace Services {
                     Message(m);
                 }
                 if (!plan->Runnable) { SayLog(plan->Begin()); SayLog(plan->End(0)); failedStep = "plan"; return -1; }
-                if (plan->Steps->Count == 0 && plan->Cleans->Count == 0)
+                if (plan->Steps->Count == 0 && plan->Cleans->Count == 0 && plan->CleanFiles->Count == 0)
                 {
                     // nothing to do: a project that builds for another target, a library, an emulateOnly project
                     for each (String^ s in plan->Begin()) Say(s);
                     return plan->Problems->Count > 0 ? -2 : 1;
                 }
                 for each (String^ dir in plan->Cleans) CleanDir(dir);
+                CleanFiles(plan->CleanFiles);
                 if (r->Action == BuildAction::Clean) return 1;
 
                 System::Diagnostics::Stopwatch^ took = System::Diagnostics::Stopwatch::StartNew();
@@ -2238,6 +2363,7 @@ namespace Gride { namespace Services {
         {
             System::Diagnostics::Stopwatch^ took = System::Diagnostics::Stopwatch::StartNew();
             shownProgram = nullptr;
+            referenceIncludes = ReferencedIncludes(p, r);
             int result = PlanAndBuild(p, r, native);
             if (!dry && result != -2 && r->Action != BuildAction::Clean && !runner->Cancelled) EndLine(result >= 0, took->Elapsed.TotalSeconds);
             return result;
@@ -2468,6 +2594,14 @@ namespace Gride { namespace Services {
                     if (lang != Language::Assembly && !ToolchainRules::CanCompile(tool, lang))
                     {
                         Report(Severity::Error, src, ToolchainRules::Refusal(tool, lang));
+                        return -1;
+                    }
+                    // a packing of 1, 2 or 4 for the C6747's c90 or cpp11: the block's plan error, said once, nothing built
+                    String^ packingRefused = lang == Language::Assembly || (tool != CompilerKind::C90 && tool != CompilerKind::Cpp11) ? nullptr :
+                                             GrideProject::StructAlignmentRefusal(p->StructAlignmentFor(cfg->Config), t);
+                    if (packingRefused != nullptr)
+                    {
+                        Report(Severity::Error, nullptr, packingRefused);
                         return -1;
                     }
                     if (lang == Language::Shalimar) { shalimarProgram = true; shalimarSource = src; shalimarAssembly = asmFile; }
@@ -3026,7 +3160,7 @@ namespace Gride { namespace Services {
             catch (Exception^) { }
             return String::Join("\n", gcnew array<String^>{
                 ToolchainRules::Name(tool), compiler, when, lang.ToString(),
-                ToolchainRules::ConfigFlags(tool, debug, t, p->Options, p->Names),
+                ToolchainRules::ConfigFlags(tool, debug, t, p->Options, p->Names) + (PackingFlag(tool, p, cfg)->Length > 0 ? " " + PackingFlag(tool, p, cfg) : String::Empty),
                 cfg->IncludeDirs == nullptr ? String::Empty : String::Join(";", cfg->IncludeDirs),
                 cfg->Defines == nullptr ? String::Empty : String::Join(";", cfg->Defines),
                 cfg->ExtraCompileFlags == nullptr ? String::Empty : cfg->ExtraCompileFlags });
@@ -3094,6 +3228,16 @@ namespace Gride { namespace Services {
             return ToolchainRules::Resolve(named, lang);
         }
 
+        // **Struct member alignment** (2026-12-30): -Zp<n> to c90 and cpp11 where the project's is not the default 8 - a .pro's
+        // "structAlignment", a Visual Studio project's StructMemberAlignment. Nothing to cl (toolchain.json's projectSettings
+        // map gives it /Zp) or to TI's cl6x (no such switch); "" for those and for 8
+        static String^ PackingFlag(CompilerKind tool, GrideProject^ p, BuildConfiguration^ cfg)
+        {
+            if (tool != CompilerKind::C90 && tool != CompilerKind::Cpp11) return String::Empty;
+            int n = p->StructAlignmentFor(cfg->Config);
+            return n == GrideProject::DefaultStructAlignment ? String::Empty : "-Zp" + n.ToString();
+        }
+
         void SetCompilerMacros(MacroExpander^ mx, CompilerKind tool, Language lang, GrideProject^ p, BuildConfiguration^ cfg, ToolchainSettings^ tc)
         {
             bool debug = cfg->IsDebug;
@@ -3110,6 +3254,8 @@ namespace Gride { namespace Services {
             mx->Set("ArchFlag", ToolchainRules::ArchFlag(tool, cfg->TargetKind));
             // a .c that is C++ here (Treat .c as .cpp, or the project's --cpp_default): cpp11 goes by the name unless told
             if (tool == CompilerKind::Cpp11 && lang == Language::Cpp11 && PathUtil::HasExtension(mx->Get("Source"), ".c")) flags = (flags + " -xc++")->Trim();
+            String^ packing = PackingFlag(tool, p, cfg);
+            if (packing->Length > 0) flags = (flags + " " + packing)->Trim();
             mx->Set("ConfigFlags", flags);
             mx->Set("AsmSyntaxFlag", ToolchainRules::AssemblerFlag(tool, cfg->TargetKind, debug && !noLineTable, !String::IsNullOrWhiteSpace(tc->Assembler)));
             mx->Set("LangFlags", ToolchainRules::LanguageFlags(tool, lang));
@@ -3124,6 +3270,8 @@ namespace Gride { namespace Services {
             for each (String^ d in cfg->IncludeDirs) inc->Add(p->ToAbsolute(d));
             // the .pro's "include", for every configuration
             for each (String^ d in p->Includes) if (!String::IsNullOrWhiteSpace(d)) inc->Add(p->ToAbsolute(d->Trim()));
+            // and the header folders of the libraries it references (F6), as the block gives them
+            if (referenceIncludes != nullptr) for each (String^ d in referenceIncludes) if (!inc->Contains(d)) inc->Add(d);
             inc->AddRange(Filled(p, tc->IncludeDirs));
             for each (String^ d in settings->Env->SharedIncludes)
                 if (!String::IsNullOrWhiteSpace(d)) inc->Add(Filled(p, d->Trim()));
@@ -3266,6 +3414,8 @@ namespace Gride { namespace Services {
             for each (String^ d in cfg->IncludeDirs) inc->Add(p->ToAbsolute(d));
             // the .pro's "include", for every configuration
             for each (String^ d in p->Includes) if (!String::IsNullOrWhiteSpace(d)) inc->Add(p->ToAbsolute(d->Trim()));
+            // and the header folders of the libraries it references (F6), as the block gives them
+            if (referenceIncludes != nullptr) for each (String^ d in referenceIncludes) if (!inc->Contains(d)) inc->Add(d);
             inc->AddRange(Filled(p, tc->IncludeDirs));
             mx->Set("IncludeFlags", MacroExpander::JoinFlags(tc->IncludeFlag, inc));
             mx->Set("DefineFlags", MacroExpander::JoinDefines(tc->DefineFlag, Filled(p, cfg->Defines)));
@@ -3367,6 +3517,20 @@ namespace Gride { namespace Services {
                 "Clean refused: the {0} folder '{1}' is not a sub-folder of the project folder '{2}'. "
                 "Nothing was deleted. Change it in Project > Properties.", what, dir, p->ProjectDir));
             return false;
+        }
+
+        // the project's own files in a folder another project shares (compile 1.27): the folder is not emptied
+        void CleanFiles(List<String^>^ files)
+        {
+            if (files == nullptr || files->Count == 0) return;
+            int n = 0;
+            String^ where = nullptr;
+            for each (String^ f in files)
+            {
+                if (where == nullptr) where = Path::GetDirectoryName(f);
+                try { if (File::Exists(f)) { File::Delete(f); n++; } } catch (Exception^) { }
+            }
+            Say(String::Format("Cleaned {0} file(s) of the project's own in {1}, a folder another project shares", n, where));
         }
 
         void CleanDir(String^ dir)

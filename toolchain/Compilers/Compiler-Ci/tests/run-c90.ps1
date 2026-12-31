@@ -66,6 +66,15 @@
 #             pointers, a variadic function, _alloca, division by powers of two), each as cl prints it
 #   pragmasection  DATA_SECTION and CODE_SECTION ignored with a warning that says where the object goes instead - the
 #             section c90 gives it, which the linker command file places - and not that every section is in one memory
+#   pack40    c90 1.40, Struct Member Alignment: on Windows #pragma pack read - pack40.c's sizes, alignments and offsets
+#             under pack(1) to pack(16) and pack(), push and pop by name, a struct in a packed one, bit-fields, a union,
+#             an array (the layout cl gives: struct { char c; double d; short s; int i; } is 15, 16, 20, 24, 24 bytes);
+#             pack40bytes.c, a packed struct filled, its bytes printed and its members read back through every kind of
+#             access, at -O0 and -O2, by c90's line and by the IDE's (c90 -S, GRIDE's masm, GRIDE's link); -Zp1 to
+#             -Zp16, -Zp alone, /Zp2 and none, the packing a file starts with and what pack() and a pop return to
+#             (pack40zp.c, a line of pack40zp.expected for each); -Zp3 and a bad #pragma pack refused in cpp11's words;
+#             -Zp in --help. On the C6747 #pragma pack refused as before, -Zp1, -Zp2 and -Zp4 refused for the same
+#             reason, -Zp8, -Zp16 and none built and run, the natural layout (pack40c6x.c)
 #   fast34    c90 1.34, at -O0, -O1 and -O2 on both targets, as cl /Od prints it (fast34a.c): small functions walked in
 #             place at -O1 too, their locals in the registers the caller leaves over or in their slots where it leaves
 #             none, parameters given constants (and one the function writes), and `c ? a : b` between two leaves -
@@ -254,6 +263,77 @@ foreach ($target in "windows", "tms6747") {
     } else {
         Say ($b.Code -eq 0 -and $b.Text -match "object stays in the section c90 gives it \(\.bss, \.data or \.const\)" -and
              $b.Text -match "function stays in \.text, which the linker command file places" -and $b.Text -notmatch "one memory") "$target pragmasection: the warnings say where" $b.Text
+    }
+    # pack40 (c90 1.40, Struct Member Alignment): -Zp<n> and #pragma pack
+    function Keyed([string]$name) { $t = @{}; foreach ($l in (Get-Content (Join-Path $cases "$name.expected"))) { $k, $v = $l -split ' ', 2; $t[$k] = $v }; return $t }
+    $c6x = Keyed "pack40c6x"
+    if ($target -eq "windows") {
+        foreach ($lv in "-O0", "-O2") { foreach ($name in "pack40", "pack40bytes") {
+            $b = Run $c90 @("-nologo", $lv, (Join-Path $cases "$name.c"), "-o", (Join-Path $w "$name$lv.exe"))
+            Say ($b.Code -eq 0) "$target $name $($lv): built" $b.Text
+            if ($b.Code -eq 0) { $got = Program (Join-Path $w "$name$lv.exe"); Say ($got -eq (Expected $name)) "$target $name $($lv): as expected" "got: $got" }
+        } }
+        # the IDE's line - c90 -S, GRIDE's masm, GRIDE's link (Microsoft's CRT on LIB, as cpp11's conformance suite links)
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $vs = (& $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+        $msvc = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+        $kitLib = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Lib'
+        $sdk = (Get-ChildItem $kitLib -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'um\x64') } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
+        $hadLib = $env:LIB; $hadLd = $env:C90_LD
+        $env:LIB = (Join-Path $msvc.FullName 'lib\x64') + ";$kitLib\$sdk\ucrt\x64;$kitLib\$sdk\um\x64"
+        $env:C90_LD = Join-Path $Bin "link.exe"
+        foreach ($lv in "-O0", "-O2") {
+            $s = Join-Path $w "pack40bytes-ide$lv.s"; $o = Join-Path $w "pack40bytes-ide$lv.obj"; $e = Join-Path $w "pack40bytes-ide$lv.exe"
+            $b = Run $c90 @("-nologo", "-S", $lv, (Join-Path $cases "pack40bytes.c"), "-o", $s)
+            if ($b.Code -eq 0) { $b = Run (Join-Path $Bin "masm.exe") @("-t", "x64", $s, "-o", $o) }
+            if ($b.Code -eq 0) { $b = Run $c90 @("-nologo", $o, "-o", $e) }
+            Say ($b.Code -eq 0) "$target pack40bytes $($lv): built by the IDE's line (masm, link)" $b.Text
+            if ($b.Code -eq 0) { $got = Program $e; Say ($got -eq (Expected "pack40bytes")) "$target pack40bytes $($lv): (masm, link) as expected" "got: $got" }
+        }
+        $env:LIB = $hadLib; $env:C90_LD = $hadLd
+        # -Zp<n>: the packing the file starts with, and what pack() and a pop to the bottom return to
+        $zp = Keyed "pack40zp"
+        $n = 0
+        foreach ($sw in "-Zp1", "-Zp", "-Zp2", "/Zp2", "-Zp4", "-Zp8", "-Zp16", "none") {
+            $n++     # every program a name of its own: -Zp2 and /Zp2 are two
+            $exe = Join-Path $w "pack40zp-$n$($sw -replace '[-/]', '_').exe"
+            $b = Run $c90 (@("-nologo") + @(if ($sw -ne "none") { $sw }) + @((Join-Path $cases "pack40zp.c"), "-o", $exe))
+            Say ($b.Code -eq 0) "$target pack40zp $($sw): built" $b.Text
+            if ($b.Code -eq 0) { $got = Program $exe; Say ($got -eq $zp[$sw]) "$target pack40zp $($sw): as expected" "got: $got" }
+        }
+        foreach ($sw in "-Zp1", "-Zp2", "-Zp4") {
+            $exe = Join-Path $w "pack40c6x$sw.exe"
+            $b = Run $c90 @("-nologo", "-O2", $sw, (Join-Path $cases "pack40c6x.c"), "-o", $exe)
+            Say ($b.Code -eq 0) "$target pack40c6x $($sw): built" $b.Text
+            if ($b.Code -eq 0) { $got = Program $exe; Say ($got -eq $c6x[$sw]) "$target pack40c6x $($sw): as expected" "got: $got" }
+        }
+        foreach ($sw in "-Zp3", "-Zp32", "/Zp0", "-Zpx") {
+            $b = Run $c90 @("-nologo", "-S", $sw, (Join-Path $cases "pack40zp.c"), "-o", (Join-Path $w "pack40zp-bad.s"))
+            Say ($b.Code -ne 0 -and $b.Text -match ([regex]::Escape($sw) + ": the packing is 1, 2, 4, 8 or 16")) "$target pack40: $sw refused" $b.Text
+        }
+        foreach ($bad in @(@("pack40bad1", "'#pragma pack\(3\)' is not a form this compiler reads"),
+                           @("pack40bad2", "'#pragma pack\(push, 3\)' - the packing is 1, 2, 4, 8 or 16"),
+                           @("pack40bad3", "'#pragma pack\(pop, 2\)' takes only an identifier after pop"),
+                           @("pack40bad4", "'#pragma pack' takes its arguments in parentheses"))) {
+            $b = Run $c90 @("-nologo", "-S", (Join-Path $cases "$($bad[0]).c"), "-o", (Join-Path $w "$($bad[0]).s"))
+            Say ($b.Code -ne 0 -and $b.Text -match $bad[1]) "$target $($bad[0]): refused in cpp11's words" $b.Text
+        }
+        $b = Run $c90 @("--help")
+        Say ($b.Code -eq 0 -and $b.Text -match "-Zp<n> \(or /Zp<n>\) aligns no struct or union member beyond n") "$target pack40: -Zp in --help" $b.Text
+    } else {
+        # the C6747's loads are aligned only: #pragma pack refused as before, -Zp1, -Zp2 and -Zp4 for the same reason
+        $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "pack40.c"), "-o", (Join-Path $w "pack40.s")))
+        Say ($b.Code -ne 0 -and $b.Text -match "'#pragma pack' is not supported for the C6747: its loads are aligned only") "$target pack40: #pragma pack refused" $b.Text
+        foreach ($sw in "-Zp1", "-Zp2", "-Zp4", "/Zp1", "-Zp") {
+            $b = Run $c90 ($arch + @("-nologo", "-S", $sw, (Join-Path $cases "pack40c6x.c"), "-o", (Join-Path $w "pack40c6x.s")))
+            Say ($b.Code -ne 0 -and $b.Text -match ([regex]::Escape($sw) + " is not supported for the C6747: its loads are aligned only")) "$target pack40c6x: $sw refused" $b.Text
+        }
+        foreach ($sw in "-Zp8", "-Zp16", "none") {
+            $out = Join-Path $w "pack40c6x$($sw -replace '[-/]', '_').out"
+            $b = Run $c90 ($arch + @("-nologo", "-O2") + @(if ($sw -ne "none") { $sw }) + @((Join-Path $cases "pack40c6x.c"), "-o", $out))
+            Say ($b.Code -eq 0) "$target pack40c6x $($sw): built" $b.Text
+            if ($b.Code -eq 0) { $got = Program $out; Say ($got -eq $c6x[$sw]) "$target pack40c6x $($sw): as expected" "got: $got" }
+        }
     }
     $b = Run $c90 ($arch + @("-nologo", "-S", (Join-Path $cases "frontend20bad.c"), "-o", (Join-Path $w "frontend20bad.s")))
     Say ($b.Code -ne 0 -and $b.Text -match "member 'r' is declared twice in struct S") "$target frontend20: a member declared twice refused" $b.Text

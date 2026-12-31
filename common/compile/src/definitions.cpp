@@ -360,6 +360,10 @@ Definitions readDefinitions(const Json &root, Words &problems, Words *rules) {
         t.roles = named(j.get("roles"));
         t.runtime = j.get("runtime").text();
         t.linkerCommandFile = j.get("linkerCommandFile").text();
+        // 1.28: the least struct member alignment the target takes, and why ("the C6747's loads are aligned only")
+        const Json &packing = j.get("structAlignment");
+        if (packing.has("least")) t.leastStructAlignment = static_cast<int>(packing.get("least").integer());
+        t.structAlignmentReason = packing.get("reason").text();
         d.targets.push_back(t);
     }
     if (d.targets.empty()) problems.push_back("toolchain.json names no \"targets\"");
@@ -397,6 +401,7 @@ Definitions readDefinitions(const Json &root, Words &problems, Words *rules) {
         t.includeFlag = j.get("includeFlag").text();
         t.defineFlag = j.get("defineFlag").text();
         t.responseFile = j.get("responseFile").text();
+        t.structAlignmentFlag = j.get("structAlignmentFlag").text();
         t.languageFlags = named(j.get("languageFlags"));
         t.asLanguageFlags = named(j.get("asLanguageFlags"));
         t.configFlags = named(j.get("configFlags"));

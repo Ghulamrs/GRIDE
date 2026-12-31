@@ -1,0 +1,12 @@
+x 41 00 00 00 00 00 00 F8 3F FE FF 78 56 34 12
+x c=A d=1.5 s=-2 i=0x12345678
+ptr 41 00 00 00 00 00 00 02 40 2C 01 0D 0C 0B 0A
+ptr d=2.25 i=0xA0B0C0D s=300
+ops c=B d=2.75 s=900 i=0xA0B0C10 sum=168497112
+copy c=B d=2.75 s=900 i=0xA0B0C10
+arr1 5A 00 00 00 00 00 00 C0 BF 07 00 FB FF FF FF
+arr1 c=Z d=-0.125 s=7 i=0xFFFFFFFB
+arr2 d=1e+10 i=99
+raw c=B d=2.5 s=3 i=0x11223344
+frame 7E EF BE 0D F0 FE CA FE FF FF FF FF FF FF FF 00 00 00 3F
+frame 19: tag=7E len=BEEF crc=CAFEF00D stamp=-2 f=0.5

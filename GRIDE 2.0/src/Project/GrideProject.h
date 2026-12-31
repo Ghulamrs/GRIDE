@@ -205,6 +205,52 @@ namespace Gride
         // the program's arguments (GRIDEd's .grws entry of kind vs, in GRIDE 2.0's one-project form)
         [DataMember(Name = "visualStudio", Order = 14, EmitDefaultValue = false)] property String^ VisualStudio;
 
+        // **Struct member alignment** (2026-12-30, Visual Studio's C/C++ > Code Generation > Struct Member Alignment): the
+        // .pro's "structAlignment" - 1, 2, 4, 8 or 16 bytes, which c90 and cpp11 take as -Zp<n>. 8 is the default: a .pro
+        // without the key (or with "default") means 8, and 8 is written as no key. Project-wide; not a member of GRIDE 2.0's
+        // own form. Setting it forgets a value the file had that is none of these (kept as written until then, for the block)
+        literal int DefaultStructAlignment = 8;
+        property int StructAlignment
+        {
+            int get() { return structAlignment == 0 ? DefaultStructAlignment : structAlignment; }
+            void set(int n) { structAlignment = IsStructAlignment(n) ? n : DefaultStructAlignment; structAlignmentUnread = false; }
+        }
+        static bool IsStructAlignment(int n) { return n == 1 || n == 2 || n == 4 || n == 8 || n == 16; }
+        // the key's value as the .pro has it: a number 1 2 4 8 16, the same as a string, "default" = 8; 0 for anything else
+        static int StructAlignmentOf(JsonValue^ v)
+        {
+            if (v == nullptr || v->Kind == JsonKind::Null) return DefaultStructAlignment;
+            if (v->Kind == JsonKind::String && String::Equals(v->AsString()->Trim(), "default", StringComparison::OrdinalIgnoreCase)) return DefaultStructAlignment;
+            if (v->Kind != JsonKind::Number && v->Kind != JsonKind::String) return 0;
+            double d = v->AsNumber();
+            int n = (int)d;
+            return n == d && IsStructAlignment(n) ? n : 0;
+        }
+        // Visual Studio's StructMemberAlignment (1Byte, 2Bytes, 4Bytes, 8Bytes, 16Bytes; Default, or not said, is cl's 8 on x64)
+        static int StructAlignmentOfVs(String^ value)
+        {
+            if (String::IsNullOrWhiteSpace(value)) return DefaultStructAlignment;
+            String^ v = value->Trim();
+            for each (int n in gcnew array<int>{ 1, 2, 4, 8, 16 })
+                if (String::Equals(v, n == 1 ? gcnew String("1Byte") : String::Concat(n.ToString(), "Bytes"), StringComparison::OrdinalIgnoreCase)) return n;
+            return DefaultStructAlignment;
+        }
+        // the alignment a configuration's c90 and cpp11 compiles take: a Visual Studio project's from the configuration of its
+        // own it is built from (its ClCompile StructMemberAlignment), a CCS project's the default, a .pro's its own
+        int StructAlignmentFor(BuildConfiguration^ b)
+        {
+            if (IsCcs) return DefaultStructAlignment;
+            if (!IsVs) return StructAlignment;
+            String^ value;
+            return b != nullptr && b->VsConfig != nullptr && b->VsConfig->ClSettings->TryGetValue("StructMemberAlignment", value) ? StructAlignmentOfVs(value) : DefaultStructAlignment;
+        }
+        // the C6747's loads are aligned only: 1, 2 and 4 are refused there (compile.dll's plan error, in its words)
+        static String^ StructAlignmentRefusal(int n, TargetKind t)
+        {
+            if (t != TargetKind::TMS6747 || n == 8 || n == 16 || !IsStructAlignment(n)) return nullptr;
+            return String::Concat("structAlignment ", n.ToString(), " is not supported for the C6747: its loads are aligned only");
+        }
+
         List<String^>^ Arguments() { return ProgramArgs == nullptr ? gcnew List<String^>() : ProgramArgs; }
         CompilerOptionStore^ OptionStore() { return CompilerOptionStore::FromData(Options); }
         void SetOptionStore(CompilerOptionStore^ store) { Options = store == nullptr ? nullptr : store->ToData(); }
@@ -733,6 +779,10 @@ namespace Gride
             GrideProject^ p = j->Has("formatVersion") && !j->Has("groups") ? JsonLoad<GrideProject>(path) : FromOneFormat(j, path);
             if (p == nullptr) throw gcnew InvalidDataException("The project file is empty.");
             p->raw = j;
+            // "structAlignment" (either form): a value that is none of 1 2 4 8 16 builds as 8 and stays in the file as written
+            int aligned = StructAlignmentOf(j->Get("structAlignment"));
+            p->StructAlignment = aligned;
+            p->structAlignmentUnread = aligned == 0;
             p->FilePath = Path::GetFullPath(path);
             p->IsReadOnly = ccs3 != nullptr;
             p->Ccs3Notes = ccs3;
@@ -918,6 +968,9 @@ namespace Gride
             if (IncludePaths->Count > 0) j->SetList("include", IncludePaths); else j->Remove("include");
             if (Libraries->Count > 0) j->SetList("libraries", Libraries); else j->Remove("libraries");
             if (EmulateOnly) j->SetBool("emulateOnly", true); else j->Remove("emulateOnly");
+            // the default, 8, is no key ("default" read is never written back); a value Grey could not read stays as written
+            if (StructAlignment != DefaultStructAlignment) j->SetNumber("structAlignment", StructAlignment);
+            else if (!structAlignmentUnread) j->Remove("structAlignment");
             if (Options != nullptr && Options->Count > 0)
             {
                 JsonValue^ o = JsonValue::MakeObject();
@@ -1132,6 +1185,8 @@ namespace Gride
 
     private:
         JsonValue^ raw;
+        int structAlignment;                 // 0 until set: the default (a project read by DataContract runs no constructor)
+        bool structAlignmentUnread;          // the .pro's "structAlignment" is none of the values: left as it is
         static bool IsNullConfig(BuildConfiguration^ c) { return c == nullptr; }
     };
 }

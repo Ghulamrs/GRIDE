@@ -25,6 +25,10 @@ public:
 
     // the compiler's own header folders: a macro defined there the program may define again, with a warning
     Preprocessor &systemDirectories(const std::vector<std::string> &dirs) { systemDirs_ = dirs; return *this; }
+    // -Zp<n> (2.18, Struct Member Alignment): the packing the file starts with, and what `#pragma pack()` returns to;
+    // 0 is none, the members aligned as their types ask - -Zp8 on x86_64-windows and the C6747, where nothing is
+    // aligned beyond 8.
+    Preprocessor &structPacking(int n) { zp_ = n; pack_ = n; return *this; }
 
 private:
     // A preprocessing token - [lex.pptoken].
@@ -137,7 +141,8 @@ private:
     // **`#pragma once` - the include guard a file writes as a pragma.**
     std::set<std::string> pragmaOnce_;
     // `#pragma pack`: the value in force, the push stack (name, value), and every
-    // change with the output line it takes effect from.
+    // change with the output line it takes effect from; zp_ is -Zp's value, what pack() returns to (2.18).
+    int zp_ = 0;
     int pack_ = 0;
     std::vector<std::pair<std::string, int> > packStack_;
     std::vector<Source::Pack> packs_;

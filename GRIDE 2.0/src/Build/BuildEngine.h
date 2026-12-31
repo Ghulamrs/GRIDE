@@ -758,11 +758,18 @@ namespace Gride
                     if (message != nullptr) message->Invoke(m);
                 }
                 if (!plan->Runnable) { SayLog(plan->Begin()); SayLog(plan->End(0)); failedStep = "plan"; return false; }
-                if (plan->Steps->Count == 0 && plan->Cleans->Count == 0) { SayLog(plan->Begin()); return true; }
+                if (plan->Steps->Count == 0 && plan->Cleans->Count == 0 && plan->CleanFiles->Count == 0) { SayLog(plan->Begin()); return true; }
                 for each (String^ dir in plan->Cleans)
                 {
                     if (!Directory::Exists(dir)) continue;
                     try { Directory::Delete(dir, true); Out(String::Format("Deleted {0}", dir)); }
+                    catch (Exception^ ex) { AddMessage("error", String::Format("Clean failed: {0}", ex->Message), nullptr, 0); return false; }
+                }
+                // the project's own files in a folder another project shares (compile 1.27): the folder stays
+                for each (String^ f in plan->CleanFiles)
+                {
+                    if (!File::Exists(f)) continue;
+                    try { File::Delete(f); Out(String::Format("Deleted {0}", f)); }
                     catch (Exception^ ex) { AddMessage("error", String::Format("Clean failed: {0}", ex->Message), nullptr, 0); return false; }
                 }
                 if (action == BuildAction::Clean) return true;
@@ -1641,6 +1648,16 @@ namespace Gride
             return String::Join(" ", kept);
         }
 
+        // **Struct member alignment** (2026-12-30): -Zp<n> to c90 and cpp11 where the project's is not the default 8 - a .pro's
+        // "structAlignment", a Visual Studio project's StructMemberAlignment. Nothing to cl (toolchain.json's projectSettings
+        // map gives it /Zp) or to any other tool; "" for those and for 8
+        String^ PackingFlag(ToolDefinition^ compiler)
+        {
+            if (compiler == nullptr || (!String::Equals(compiler->Id, ToolIds::CompilerC90) && !String::Equals(compiler->Id, ToolIds::CompilerCpp11))) return String::Empty;
+            int n = project->StructAlignmentFor(config);
+            return n == GrideProject::DefaultStructAlignment ? String::Empty : String::Concat("-Zp", n.ToString());
+        }
+
         // the tool's flags for the configuration, as toolchain.json gives them (configFlags, with the
         // target's exception in configFlagsByTarget: shalimar's --debug off the C6747), without -g where
         // the target carries no debug information (emitsDebugInfo), or where no clang assembles it (NoClang)
@@ -1936,6 +1953,8 @@ namespace Gride
                 if (t != nullptr)
                 {
                     try { sb->AppendLine(ConfigFlags(t)); } catch (Exception^) { }
+                    // the struct member alignment: a line only where it gives -Zp, so a stamp of 8 is the stamp it was
+                    if (PackingFlag(t)->Length > 0) sb->AppendLine(PackingFlag(t));
                     try { String^ exe = t->ResolvedPath(); if (!String::IsNullOrEmpty(exe) && File::Exists(exe)) sb->AppendLine(File::GetLastWriteTimeUtc(exe).Ticks.ToString()); } catch (Exception^) { }
                 }
             }
@@ -2177,6 +2196,20 @@ namespace Gride
             return map;
         }
 
+        // a packing of 1, 2 or 4 for the C6747's c90 or cpp11: compile.dll's plan error, said once, nothing built
+        bool PackingTaken(List<Unit^>^ units)
+        {
+            for each (Unit^ u in units)
+            {
+                if (PackingFlag(u->CompilerId == nullptr ? nullptr : settings->GetTool(u->CompilerId))->Length == 0) continue;
+                String^ why = GrideProject::StructAlignmentRefusal(project->StructAlignmentFor(config), target->Kind);
+                if (why == nullptr) return true;
+                AddMessage("error", why, nullptr, 0);
+                return false;
+            }
+            return true;
+        }
+
         // the build's compile steps in project order (single: the one file of Compile File, which a
         // Shalimar file takes alone); nullptr with the refusal when the project's toolchain word names a
         // compiler that does not take a file
@@ -2361,6 +2394,11 @@ namespace Gride
                 v["LangFlags"] = LanguageFlagsFor(compiler, cAsCpp ? Path::ChangeExtension(first, ".cpp") : first);
                 // cpp11 goes by the name unless told: -xc++ with its configuration flags
                 if (cAsCpp && String::Equals(compiler->Id, ToolIds::CompilerCpp11) && v->ContainsKey("ConfigFlags")) v["ConfigFlags"] = String::Concat(v["ConfigFlags"], " -xc++")->Trim();
+                // the project's struct member alignment: -Zp<n> to c90 and cpp11 after their configuration flags, where not 8
+                String^ packing = PackingFlag(compiler);
+                if (packing->Length > 0)
+                    for each (String^ k in gcnew array<String^>{ "ConfigFlags", "configflags" })
+                        if (v->ContainsKey(k)) v[k] = String::Concat(v[k], " ", packing)->Trim();
                 if (IsHostCompiler(compiler))
                 {
                     // a Visual Studio project's own settings go to cl after the configuration's flags (/W4 /permissive- /EHsc /MT ...)
@@ -2617,6 +2655,7 @@ namespace Gride
             String^ refused;
             List<Unit^>^ units = Units(stems, full, refusal, refused);
             if (units == nullptr) { AddMessage("error", refusal, refused, 0); return false; }
+            if (!PackingTaken(units)) return false;
             if (units->Count == 0) return false;
             bool stopAtAssembly = target->CrossOnly || (target->Emulated && project->EmulateOnly);
             CompileStep^ one = PlanUnit(units[0], true, DateTime::MinValue, stopAtAssembly);
@@ -2654,6 +2693,7 @@ namespace Gride
             String^ refused;
             List<Unit^>^ units = Units(StemMap(), nullptr, refusal, refused);
             if (units == nullptr) { AddMessage("error", refusal, refused, 0); return false; }
+            if (!PackingTaken(units)) return false;
             if (units->Count == 0)
             {
                 AddMessage("error", "The project has no source files to build.", nullptr, 0);

@@ -31,6 +31,9 @@ struct Configuration {
     std::string greyEntry;            // the name of Grey's entry read ("Debug"), or ""
     Words fromBlack, fromGrey;        // the fields each form gave, as the .pro spells them, where both forms are read
     std::string optimise;             // Black's "optimise" of the entry read, which no build reads (1.15, I3)
+    // 1.28: the configuration's own "structAlignment", over the project's - "" where the entry says none; a value that
+    // is none of 1, 2, 4, 8, 16 and "default" in `structAlignmentWritten`, as written, which the plan refuses
+    std::string structAlignment, structAlignmentWritten;
     Configuration() : stored(false) {}
 };
 
@@ -83,7 +86,12 @@ struct Project {
     Words cAsCpp;                     // the C++ extensions where "Treat .c as .cpp" holds for this project, else none
     Words readNotes;                  // what reading it found to say: a CCS 3.x project's options GRIDE does not honour
     bool foreign;                     // read from another IDE's file (a CCS 3.x .pjt), which GRIDE never writes
-    Project() : exportsSaid(false), namesBuildGroups(false), emulateOnly(false), foreign(false) {}
+    // **Struct member alignment** (1.28, Visual Studio's /Zp): "1", "2", "4", "8" or "16" - no member of a struct,
+    // union or class aligned beyond that many bytes. 8 is the default: a .pro without "structAlignment", or with
+    // "default", means 8, and c90 and cpp11 are given -Zp<n> only for another value. A value that is none of them is in
+    // `structAlignmentWritten`, as written, and the plan refuses it.
+    std::string structAlignment, structAlignmentWritten;
+    Project() : exportsSaid(false), namesBuildGroups(false), emulateOnly(false), foreign(false), structAlignment("8") {}
 
     std::string programName() const { return target.empty() ? name : target; }
     const Group *group(const std::string &name) const;
@@ -93,6 +101,13 @@ struct Project {
     Configuration configuration(const std::string &config, const TargetDef &target, bool c6747CmdThere = false) const;
     std::string option(const Definitions &d, const std::string &config, const std::string &id) const;
 };
+
+// a "structAlignment" value (1.28): true with `value` "1" "2" "4" "8" or "16" for 1, 2, 4, 8, 16 and "default" (8, in
+// any case); false with the value as written in `written` for anything else
+bool readStructAlignment(const Json &j, std::string &value, std::string &written);
+// whether a .pro's "structAlignment" says the default, 8 - it is then not written (1.28, the user: "struct alignment's
+// default value would be 8")
+bool defaultStructAlignment(const Json &j);
 
 // reads a .pro, or a CCS 3.x .pjt as the .pro it means; false with `problem` said when it cannot be read
 // `edits`: GRIDE's own changes to a CCS 3.x project (Request::edits), "" for none

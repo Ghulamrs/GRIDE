@@ -434,6 +434,8 @@ void Project::begin(const std::string& dir, const std::string& name) {
     libraries_.clear();
     open_.clear();
     emulateOnly_ = false;
+    structAlignment_ = 8;
+    structAlignmentUnread_ = false;
     options_ = options::Store();
     options::setActive(&options_);
     ccs_ = false;
@@ -762,6 +764,12 @@ bool Project::load(const std::string& dir, std::string& error) {
     }
     open_ = withSlashes(root.get("open").text(std::string()));
     emulateOnly_ = root.get("emulateOnly").boolean(false);
+    // "structAlignment": a value that is none of 1 2 4 8 16 builds as 8 and stays in the file as written
+    {
+        const int aligned = structAlignmentOf(root.get("structAlignment"));
+        structAlignment_ = aligned == 0 ? 8 : aligned;
+        structAlignmentUnread_ = aligned == 0;
+    }
     options_.fromJson(root.get("options"));
     options::setActive(&options_);
 
@@ -914,6 +922,9 @@ bool Project::save(std::string& error) {
     else root.remove("open");
     if (emulateOnly_) root.set("emulateOnly", Json::fromBool(true));
     else root.remove("emulateOnly");
+    // the default, 8, is no key ("default" read is never written back); a value White could not read stays as written
+    if (structAlignment_ != 8) root.set("structAlignment", Json::fromNumber(static_cast<double>(structAlignment_)));
+    else if (!structAlignmentUnread_) root.remove("structAlignment");
     if (!options_.empty()) root.set("options", options_.toJson());
     else root.remove("options");
 
@@ -1017,9 +1028,27 @@ std::vector<std::string> Project::directories() const {
 
 Project::~Project() { options::release(&options_); }
 
+int Project::structAlignmentOf(const Json& value) {
+    if (value.is(Json::Null)) return 8;
+    long n = 0;
+    if (value.is(Json::String)) {
+        const std::string said = value.text();
+        if (said == "default" || said == "Default" || said == "DEFAULT") return 8;
+        if (said.empty() || said.size() > 2 || said.find_first_not_of("0123456789") != std::string::npos) return 0;
+        n = std::atol(said.c_str());
+    } else if (value.is(Json::Number)) {
+        // a whole number only: 4.5 is none of the values
+        if (value.write() != std::to_string(value.integer())) return 0;
+        n = value.integer();
+    } else return 0;
+    return isStructAlignment(static_cast<int>(n)) ? static_cast<int>(n) : 0;
+}
+
 void Project::close() {
     options_ = options::Store();
     options::release(&options_);
+    structAlignment_ = 8;
+    structAlignmentUnread_ = false;
     loaded_ = false;
     ccs_ = false;
     ccsWorkspace_.clear();
@@ -1617,6 +1646,8 @@ bool Project::loadCcs(const std::string& folder, std::string& error, const std::
     ccs_ = true;
     ccsUnkept_ = false;
     emulateOnly_ = false;
+    structAlignment_ = 8;            // TI's compiler has no such setting, and the C6747's loads are aligned only
+    structAlignmentUnread_ = false;
     ccsWorkspace_ = workspace.empty() ? std::string() : ws.dir;
     root_ = reading.dir;
     file_ = path::join(root_, ".ccsproject");

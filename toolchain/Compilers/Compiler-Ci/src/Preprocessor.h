@@ -19,6 +19,9 @@ public:
 
     // the compiler's own header folders: a macro of theirs defined again is said as the library's (1.14)
     Preprocessor &systemDirectories(const std::vector<std::string> &dirs) { systemDirs_ = dirs; return *this; }
+    // -Zp<n> (1.40): the packing the file starts with, and what `#pragma pack()` returns to; 0 is none, the members
+    // aligned as their types ask - which -Zp8 is on every target c90 has, no type there being aligned beyond 8.
+    Preprocessor &structPacking(int n) { zp_ = n; pack_ = n; return *this; }
 
 private:
     struct Macro {
@@ -48,6 +51,14 @@ private:
     std::map<std::string, std::string> codeSections_;    // #pragma CODE_SECTION on the C6747 (1.29): function -> section
     std::vector<std::string> files_;
     std::vector<Source::Line> lines_;
+
+    // `#pragma pack` (1.40): the -Zp value, the value in force, the push stack (name, value), and every change with the
+    // output line it takes effect from - cpp11's Preprocessor keeps the same.
+    int zp_ = 0;
+    int pack_ = 0;
+    std::vector<std::pair<std::string, int> > packStack_;
+    std::vector<Source::Pack> packs_;
+    void pragmaPack(const std::string &args, int fileIndex, int lineNo, const std::string &line, std::size_t column);
 
     std::vector<Cond> conds_;
     bool inBlockComment_ = false;

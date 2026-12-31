@@ -284,6 +284,8 @@ namespace Gride { namespace Model {
             Exclude = gcnew List<String^>();
             ExcludedByConfig = gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
             Toolchain = "auto";
+            structAlignment = DefaultStructAlignment;
+            structAlignmentUnread = false;
             EmulateOnly = false;
             ProgramArgs = gcnew List<String^>();
             Options = gcnew CompilerOptionStore();
@@ -338,6 +340,54 @@ namespace Gride { namespace Model {
         property String^ Toolchain;
         // a folder (the .pro's group) naming its own compiler, which takes every file in it
         property Dictionary<String^, String^>^ FolderToolchains;
+        // **Struct member alignment** (2026-12-30, Visual Studio's C/C++ > Code Generation > Struct Member Alignment): the
+        // .pro's "structAlignment" - 1, 2, 4, 8 or 16 bytes, which c90 and cpp11 take as -Zp<n>. 8 is the default: a .pro
+        // without the key (or with "default") means 8, and 8 is written as no key. Project-wide; setting it forgets a value
+        // the file had that is none of these (kept as written until then, for the block to say)
+        literal int DefaultStructAlignment = 8;
+        property int StructAlignment
+        {
+            int get() { return structAlignment; }
+            void set(int n) { structAlignment = IsStructAlignment(n) ? n : DefaultStructAlignment; structAlignmentUnread = false; }
+        }
+        static bool IsStructAlignment(int n) { return n == 1 || n == 2 || n == 4 || n == 8 || n == 16; }
+        // the key's value as the .pro has it: a number 1 2 4 8 16, the same as a string, "default" = 8; 0 for anything else
+        static int StructAlignmentOf(JsonValue^ v)
+        {
+            if (v == nullptr || v->Kind == JsonKind::Null) return DefaultStructAlignment;
+            if (v->Kind == JsonKind::String && String::Compare(v->AsString()->Trim(), "default", true) == 0) return DefaultStructAlignment;
+            if (v->Kind != JsonKind::Number && v->Kind != JsonKind::String) return 0;
+            double d = v->AsNumber();
+            int n = (int)d;
+            return n == d && IsStructAlignment(n) ? n : 0;
+        }
+        // Visual Studio's StructMemberAlignment (1Byte, 2Bytes, 4Bytes, 8Bytes, 16Bytes; Default, or not said, is cl's 8 on x64)
+        static int StructAlignmentOfVs(String^ value)
+        {
+            if (String::IsNullOrWhiteSpace(value)) return DefaultStructAlignment;
+            String^ v = value->Trim();
+            for each (int n in gcnew array<int>{ 1, 2, 4, 8, 16 })
+                if (String::Compare(v, n == 1 ? gcnew String("1Byte") : n.ToString() + "Bytes", true) == 0) return n;
+            return DefaultStructAlignment;
+        }
+        // the alignment a configuration's c90 and cpp11 compiles take: a Visual Studio project's from the configuration of its
+        // own that GRIDE's builds from (its ClCompile StructMemberAlignment), a CCS project's the default, a .pro's its own
+        int StructAlignmentFor(String^ config)
+        {
+            if (IsCcs) return DefaultStructAlignment;
+            if (!IsVs) return StructAlignment;
+            String^ name;
+            if (Vs == nullptr || Vs->Reading == nullptr || config == nullptr || !Vs->MappedConfigs->TryGetValue(config, name)) return DefaultStructAlignment;
+            VsProjectConfig^ c = Vs->Reading->Config(name);
+            String^ value;
+            return c != nullptr && c->ClSettings->TryGetValue("StructMemberAlignment", value) ? StructAlignmentOfVs(value) : DefaultStructAlignment;
+        }
+        // the C6747's loads are aligned only: 1, 2 and 4 are refused there (compile.dll's plan error, in its words)
+        static String^ StructAlignmentRefusal(int n, Target t)
+        {
+            if (t != Target::C6747 || n == 8 || n == 16 || !IsStructAlignment(n)) return nullptr;
+            return "structAlignment " + n.ToString() + " is not supported for the C6747: its loads are aligned only";
+        }
         // the .pro's emulateOnly: a tms6747 build stops at the assembly, which Run hands to vm6747; no .out is linked
         property bool EmulateOnly;
         // the .pro's build.args: what the program is given when it is run, one argument per entry, already split
@@ -922,6 +972,10 @@ namespace Gride { namespace Model {
             p->DependsOn = j->GetStringList("dependsOn");
             p->ExcludedFiles = j->GetStringList("excludeFromBuild");
             p->Toolchain = j->GetString("toolchain", "auto");
+            // "structAlignment": a value that is none of 1 2 4 8 16 builds as 8 here and stays in the file as written
+            int aligned = StructAlignmentOf(j->Get("structAlignment"));
+            p->StructAlignment = aligned;
+            p->structAlignmentUnread = aligned == 0;
             p->EmulateOnly = j->GetBool("emulateOnly", false);
             if (j->Has("programArgs")) p->ProgramArgs = j->GetStringList("programArgs");
             // "build": the program's name, the groups it is built from and its arguments
@@ -1060,6 +1114,9 @@ namespace Gride { namespace Model {
             if (Libraries->Count > 0) j->SetList("libraries", Libraries); else j->Remove("libraries");
             if (EmulateOnly) j->SetBool("emulateOnly", true);
             else j->Remove("emulateOnly");
+            // the default, 8, is no key ("default" read is never written back); a value Black could not read stays as written
+            if (StructAlignment != DefaultStructAlignment) j->SetNumber("structAlignment", StructAlignment);
+            else if (!structAlignmentUnread) j->Remove("structAlignment");
             if (!Options->Empty) j->SetValue("options", Options->ToJson());
             else j->Remove("options");
             JsonValue^ build = JsonValue::MakeObject();
@@ -1211,5 +1268,7 @@ namespace Gride { namespace Model {
     private:
         JsonValue^ raw;
         Dictionary<String^, String^>^ loadedKeys;   // each key of 4.2 as it was read (or last saved), null for none
+        int structAlignment;
+        bool structAlignmentUnread;                 // the .pro's "structAlignment" is none of the values: left as it is
     };
 }}

@@ -47,6 +47,7 @@ namespace GrideBlock {
         property List<BlockStep^>^ Steps;
         property List<BlockProblem^>^ Problems;
         property List<String^>^ Cleans;         // Clean and Rebuild: the folders to empty first
+        property List<String^>^ CleanFiles;     // and the files to delete: the project's own in a shared folder (1.27)
         property bool Runnable;                 // no error among the problems
         property bool AsksNative;
         property String^ Program;               // what the link writes, or ""

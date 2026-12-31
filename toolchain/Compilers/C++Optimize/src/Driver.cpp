@@ -250,7 +250,7 @@ void Driver::standardIncludeDirectories(const std::string &argv0) {
 void Driver::usage(char *file) {
     std::fprintf(stderr,
         "usage: %s <file.cpp> [more.cpp ...] [-S|-c] [-o out] [-D n[=v]] [-U n]\n"
-        "               [-I dir] [-j n] [-arch a] [-masm=m] [-rts=r] [-O0|-O1|-O2|-Os] [-g] [-time]\n"
+        "               [-I dir] [-j n] [-arch a] [-masm=m] [-rts=r] [-O0|-O1|-O2|-Os] [-Zp<n>] [-g] [-time]\n"
         "       with neither -S nor -c the inputs are compiled, assembled and\n"
         "         linked into a program, named by -o, or a.out - a.exe on a\n"
         "         Windows host; several inputs\n"
@@ -297,6 +297,11 @@ void Driver::usage(char *file) {
         "       -Os is -O1 choosing the smaller code where the two differ:\n"
         "         on tms6747 a division by a constant stays a call, no\n"
         "         entry test is duplicated ahead of the frame; elsewhere -O1\n"
+        "       -Zp<n> (or /Zp<n>) aligns no member of a struct, union or\n"
+        "         class beyond n bytes - n is 1, 2, 4, 8 or 16, -Zp alone -Zp1,\n"
+        "         none -Zp8 - as cl's Struct Member Alignment; #pragma pack()\n"
+        "         returns to it and alignas(N) still raises a member. tms6747\n"
+        "         takes -Zp8 and -Zp16 only: its loads are aligned\n"
         "       -g writes a line table, so a debugger can stop on a line of C++\n"
         "         and step through it: DWARF on x86_64-linux and arm64-darwin,\n"
         "         CodeView on x86_64-windows (linked with /debug into a PDB) -\n"
@@ -672,6 +677,12 @@ const char *Driver::hostLinker() {
 
 bool Driver::targetIsTi() const {
     return std::strcmp(backend_->name(), "tms6747") == 0;
+}
+
+// The packing the preprocessor starts each file with (2.18): -Zp's value, except on the C6747, where -Zp8 and -Zp16
+// are the layout it has anyway and a packing in force is refused (ParserType.cpp) - none is recorded there.
+int Driver::structPackingFor() const {
+    return targetIsTi() ? 0 : structPacking_;
 }
 
 // **A file name with `*` or `?` in it, expanded here**, as cl does: cmd hands the pattern through as
@@ -1299,6 +1310,25 @@ bool Driver::parseArguments(int argc, char **argv) {
             forSize_ = true;
         } else if (std::strcmp(argv[i], "-g") == 0) {
             debug_ = true;
+        } else if ((argv[i][0] == '-' || argv[i][0] == '/') && std::strncmp(argv[i] + 1, "Zp", 2) == 0) {
+            // 2.18: -Zp<n>, and cl's spelling /Zp<n>, which was read as an input file; -Zp alone is -Zp1, as cl has it
+            const char *n = argv[i] + 3;
+            int value = 1;
+            if (*n != '\0') {
+                value = 0;
+                if (std::strcmp(n, "1") == 0 || std::strcmp(n, "2") == 0 || std::strcmp(n, "4") == 0 ||
+                    std::strcmp(n, "8") == 0 || std::strcmp(n, "16") == 0) value = std::atoi(n);
+            }
+            if (value == 0) {
+                std::fprintf(stderr, "%s: %s: the packing is 1, 2, 4, 8 or 16\n", argv[0], argv[i]);
+                return false;
+            }
+            structPacking_ = value;
+            structPackingSaid_ = argv[i];
+        } else if (std::strcmp(argv[i], "--help") == 0) {
+            // 2.18: the usage asked for, as it is printed when no input is given, and an answer, not a failure
+            usage(argv[0]);
+            std::exit(0);
         } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
             std::fprintf(stderr, "%s: unknown option %s\n", argv[0], argv[i]);
             return false;
@@ -1306,6 +1336,14 @@ bool Driver::parseArguments(int argc, char **argv) {
             std::fprintf(stderr, "%s: no file matches %s\n", argv[0], argv[i]);
             return false;
         }
+    }
+
+    // 2.18: the C6747's loads are aligned only, as for `#pragma pack` there; -Zp8 and -Zp16 change nothing on it
+    if (targetIsTi() && structPacking_ != 0 && structPacking_ < 8) {
+        std::fprintf(stderr, "%s: %s is not supported for the C6747: its loads are aligned only, and the C6000 backend "
+                             "does not pack a structure - read the bytes one by one instead (-Zp8 and -Zp16 are taken)\n",
+                     argv[0], structPackingSaid_.c_str());
+        return false;
     }
 
     // C++ first, then C.
@@ -1335,7 +1373,8 @@ bool Driver::parseArguments(int argc, char **argv) {
                     const std::size_t dot = leaf.rfind('.');
                     to = (dot == std::string::npos || dot == 0 ? leaf : leaf.substr(0, dot)) + ".pp";
                 }
-                const std::string text = Preprocessor(in, searchPath_, macrosFor()).systemDirectories(systemPath_).run().text();
+                const std::string text = Preprocessor(in, searchPath_, macrosFor()).systemDirectories(systemPath_)
+                                             .structPacking(structPackingFor()).run().text();
                 if (to.empty()) { std::fputs(text.c_str(), stdout); continue; }
                 std::ofstream file(to.c_str(), std::ios::binary);
                 if (!file) { std::fprintf(stderr, "%s: cannot write %s\n", argv[0], to.c_str()); std::exit(1); }
@@ -1515,7 +1554,8 @@ bool Driver::compile(const Job &job) {
     TypeTable types;
 
     auto t0 = Clock::now();
-    Source src = Preprocessor(job.input, searchPath_, macros_).systemDirectories(systemPath_).run();
+    Source src = Preprocessor(job.input, searchPath_, macros_).systemDirectories(systemPath_)
+                     .structPacking(structPackingFor()).run();
     // **The preprocessed text beside a compile** (1.93): where GRIDE_PREPROCESS_DIR names a folder, <name>.pp is
     // written there and the compile goes on - cl6x's --preproc_with_compile. An outlook's "Preprocess File" is a
     // compile of the one file with the variable set, so the text is what this compile, with the project's own
@@ -1906,7 +1946,7 @@ int Driver::run(int argc, char **argv) {
         else if (std::strcmp(argv[i], "-D") == 0) i++;
         else if (std::strcmp(argv[i], "-U") == 0) i++;
         else if (std::strcmp(argv[i], "-S") == 0) sawS = true;
-        else if (argv[i][0] != '-')
+        else if (argv[i][0] != '-' && std::strncmp(argv[i], "/Zp", 3) != 0)   // /Zp<n> is a switch (2.18)
             inputs += std::strpbrk(argv[i], "*?") != nullptr ? 2 : 1;  // a pattern is a set
     }
     toStdout_ = (sawS && inputs == 1 && !sawO);

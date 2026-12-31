@@ -819,6 +819,7 @@ public ref class ProjectFacts {
 public:
     String^ name_; String^ folder_; String^ kind_; String^ target_; String^ configuration_; String^ toolchain_;
     String^ includes_; String^ libraries_; String^ program_; String^ arguments_; String^ planner_; String^ changes_;
+    String^ alignment_;
     [System::ComponentModel::Category("General")] property String^ Name { String^ get() { return name_; } }
     [System::ComponentModel::Category("General")] property String^ Folder { String^ get() { return folder_; } }
     [System::ComponentModel::Category("General")] property String^ Kind { String^ get() { return kind_; } }
@@ -837,6 +838,15 @@ public:
     property String^ ProgramArguments { String^ get() { return arguments_; } }
     [System::ComponentModel::Category("Build"), System::ComponentModel::Description("compile.dll's plan, or White's own planner and why.")]
     property String^ Planner { String^ get() { return planner_; } }
+    [System::ComponentModel::Category("Build"), System::ComponentModel::DisplayName("Struct member alignment"),
+     System::ComponentModel::Description("The .pro's \"structAlignment\": c90 and cpp11 are given -Zp<n> where it is not 8 bytes, the default. Project > Properties > Struct Alignment... changes it; a CCS project's is 8 bytes. On the C6747 only 8 and 16 build - its loads are aligned only.")]
+    property String^ StructAlignment { String^ get() { return alignment_; } }
+    // the row's words for a value: "1 byte", "2 bytes", "4 bytes", "8 bytes (default)", "16 bytes"
+    static String^ AlignmentChoice(int bytes) {
+        if (bytes == 1) return "1 byte";
+        if (bytes == 8) return "8 bytes (default)";
+        return bytes.ToString() + " bytes";
+    }
     [System::ComponentModel::Category("CCS"), System::ComponentModel::Description("What is changed in GRIDE and kept in .gride\\edits.json beside the project (the same file for the three outlooks), laid over CCS's files, which are never written; everything else is CCS's. Compiler Options' CCS project page takes a change back.")]
     property String^ ChangedInGride { String^ get() { return changes_; } }
 };
@@ -906,6 +916,56 @@ private:
     }
 };
 
+// **Project > Properties > Struct Alignment...** (2026-12-30, the user: "struct alignment's default value would be 8"):
+// the .pro's "structAlignment", as Visual Studio's C/C++ > Code Generation > Struct Member Alignment - five choices,
+// 8 bytes the default and written as no key. c90 and cpp11 take it as -Zp<n>; cl and TI's cl6x are given nothing.
+public ref class StructAlignmentDialog : public Form {
+public:
+    int chosen;
+    StructAlignmentDialog(String^ project, int given) : chosen(given) {
+        Text = "Struct member alignment - " + project;
+        FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedDialog;
+        StartPosition = FormStartPosition::CenterParent;
+        MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
+        ClientSize = System::Drawing::Size(420, 150);
+        Label^ label = gcnew Label();
+        label->Text = "Struct member alignment";
+        label->SetBounds(10, 12, 160, 18);
+        Controls->Add(label);
+        box_ = gcnew ComboBox();
+        box_->DropDownStyle = ComboBoxStyle::DropDownList;
+        for (int i = 0; i < Bytes->Length; ++i) {
+            box_->Items->Add(ProjectFacts::AlignmentChoice(Bytes[i]));
+            if (Bytes[i] == given) box_->SelectedIndex = i;
+        }
+        if (box_->SelectedIndex < 0) box_->SelectedIndex = 3;
+        box_->SetBounds(176, 9, 234, 24);
+        Controls->Add(box_);
+        Label^ said = gcnew Label();
+        said->Text = "Kept in the project's .pro (\"structAlignment\"); c90 and cpp11 are given -Zp<n> where it is not 8 bytes. "
+                     "On the C6747 only 8 and 16 build - its loads are aligned only.";
+        said->SetBounds(10, 44, 400, 54);
+        Controls->Add(said);
+        Button^ ok = gcnew Button();
+        ok->Text = "OK";
+        ok->DialogResult = System::Windows::Forms::DialogResult::OK;
+        ok->SetBounds(246, 110, 78, 28);
+        ok->Click += gcnew EventHandler(this, &StructAlignmentDialog::Accepted);
+        Controls->Add(ok);
+        Button^ cancel = gcnew Button();
+        cancel->Text = "Cancel";
+        cancel->DialogResult = System::Windows::Forms::DialogResult::Cancel;
+        cancel->SetBounds(332, 110, 78, 28);
+        Controls->Add(cancel);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+private:
+    static array<int>^ Bytes = gcnew array<int>{ 1, 2, 4, 8, 16 };
+    ComboBox^ box_;
+    void Accepted(Object^, EventArgs^) { chosen = Bytes[box_->SelectedIndex]; }
+};
+
 // **Project > Properties** (Alt+F7, as Black's and Grey's): the project's settings, and a button for each of White's
 // editors of them; the one chosen opens when this closes.
 public ref class ProjectPropertiesDialog : public Form {
@@ -916,30 +976,31 @@ public:
         FormBorderStyle = System::Windows::Forms::FormBorderStyle::Sizable;
         StartPosition = FormStartPosition::CenterParent;
         MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
-        ClientSize = System::Drawing::Size(560, 460);
+        ClientSize = System::Drawing::Size(640, 460);
         PropertyGrid^ grid = gcnew PropertyGrid();
-        grid->SetBounds(8, 8, 544, 400);
+        grid->SetBounds(8, 8, 624, 400);
         grid->Anchor = AnchorStyles::Top | AnchorStyles::Bottom | AnchorStyles::Left | AnchorStyles::Right;
         grid->ToolbarVisible = false;
         grid->SelectedObject = facts;
         Controls->Add(grid);
         // a CCS project's include folders, libraries and options are changed here too (2026-12-17), kept as GRIDE's
         // changes in .gride\edits.json beside the project
-        array<String^>^ labels = gcnew array<String^>{ "Include Paths...", "Libraries...", "Compiler Options..." };
+        // and the struct member alignment of a .pro (2026-12-30) - a CCS project's is 8 bytes, its row read only
+        array<String^>^ labels = gcnew array<String^>{ "Include Paths...", "Libraries...", "Compiler Options...", "Struct Alignment..." };
         for (int i = 0; i < labels->Length; ++i) {
             Button^ b = gcnew Button();
             b->Text = labels[i];
             b->Tag = labels[i];
             b->SetBounds(8 + i * 128, 420, 120, 28);
             b->Anchor = AnchorStyles::Bottom | AnchorStyles::Left;
-            b->Enabled = true;
+            b->Enabled = !(ccs && i == 3);
             b->Click += gcnew EventHandler(this, &ProjectPropertiesDialog::Choose);
             Controls->Add(b);
         }
         Button^ close = gcnew Button();
         close->Text = "Close";
         close->DialogResult = System::Windows::Forms::DialogResult::Cancel;
-        close->SetBounds(472, 420, 80, 28);
+        close->SetBounds(552, 420, 80, 28);
         close->Anchor = AnchorStyles::Bottom | AnchorStyles::Right;
         Controls->Add(close);
         CancelButton = close;
@@ -6128,6 +6189,8 @@ private:
         f->arguments_ = TakeUtf8(gride_project_arguments(project_));
         String^ why = WhyNotBlock();
         f->planner_ = why->Length == 0 ? "compile.dll" : "White's own: " + why;
+        f->alignment_ = ProjectFacts::AlignmentChoice(gride_project_struct_alignment(project_));
+        if (ccsProject) f->alignment_ += " - CCS's, not changed here";
         return f;
     }
 
@@ -6139,7 +6202,19 @@ private:
         if (d->ShowDialog(this) != System::Windows::Forms::DialogResult::OK || d->chosen == nullptr) return;
         if (d->chosen->StartsWith("Include")) OnProjectIncludes(nullptr, nullptr);
         else if (d->chosen->StartsWith("Libraries")) OnProjectLibraries(nullptr, nullptr);
+        else if (d->chosen->StartsWith("Struct")) OnStructAlignment();
         else OnCompilerOptions(nullptr, nullptr);
+    }
+
+    // Project > Properties > Struct Alignment...: the .pro's "structAlignment", written at once; 8 bytes is no key.
+    void OnStructAlignment() {
+        if (project_ == nullptr || gride_project_loaded(project_) == 0) { what_->Text = "no project is open"; return; }
+        if (gride_project_is_ccs(project_) != 0) { what_->Text = "a CCS project's struct member alignment is 8 bytes - TI's compiler has no such setting"; return; }
+        msclr::auto_handle<StructAlignmentDialog> box(gcnew StructAlignmentDialog(FromUtf8(gride_project_name(project_)),
+                                                                                 gride_project_struct_alignment(project_)));
+        if (box->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) { what_->Text = "the struct member alignment is unchanged"; return; }
+        Did(gride_project_set_struct_alignment(project_, box->chosen));
+        if (!side_->Panel2Collapsed) ShowProps();
     }
 
     // Project > CCS Mapping: what was read from a CCS project and where each option went, and what is changed in

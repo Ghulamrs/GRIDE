@@ -179,6 +179,135 @@ static void retitle(const std::string& folder, const std::string& from, const st
     spill(folder + "\\.project", text);
 }
 
+// **Struct member alignment** (2026-12-30): a .pro's "structAlignment" - 1, 2, 4, 8 or 16 bytes, 8 the default and no
+// key - read, kept as written, and given to c90 and cpp11 as -Zp<n> by White's own planner where it is not 8.
+static void putPro(const std::string& dir, const std::string& name, const std::string& extra, const std::string& sources) {
+    CreateDirectoryA(dir.c_str(), 0);
+    spill(dir + "\\" + name + ".pro", "{\n  \"name\": \"" + name + "\",\n  \"groups\": {\n    \"Sources\": [\"" + sources + "\"]\n  },\n"
+          "  \"build\": {\n    \"target\": \"" + name + "\",\n    \"groups\": [\"Sources\"]\n  },\n  \"toolchain\": \"auto\"" + extra + "\n}\n");
+}
+static int alignmentOf(const std::string& pro) {
+    Project p; std::string error;
+    return p.load(pro, error) ? p.structAlignment() : -1;
+}
+static void packingModel(const std::string& dir) {
+    CreateDirectoryA(dir.c_str(), 0);
+    const std::string pro = dir + "\\pack.pro";
+    std::string error;
+    // no key: 8, and a save writes none; another key the .pro has stays
+    putPro(dir, "pack", ",\n  \"kept\": \"as written\"", "*.c");
+    {
+        Project p;
+        check(p.load(pro, error) && p.structAlignment() == 8, "struct alignment: a .pro without the key is 8 bytes: " + error);
+        check(p.save(error) && !has(slurp(pro), "structAlignment") && has(slurp(pro), "\"kept\""),
+              "struct alignment: saved at 8, the .pro has no key and keeps its others: " + slurp(pro));
+        p.setStructAlignment(4);
+        check(p.save(error) && has(slurp(pro), "\"structAlignment\": 4") && has(slurp(pro), "\"kept\""),
+              "struct alignment: 4 is written as \"structAlignment\": 4: " + slurp(pro));
+    }
+    check(alignmentOf(pro) == 4, "struct alignment: read back, 4");
+    {
+        Project p;
+        p.load(pro, error);
+        p.setStructAlignment(8);
+        check(p.save(error) && !has(slurp(pro), "structAlignment"), "struct alignment: 8 chosen again takes the key away: " + slurp(pro));
+    }
+    // a value other outlooks or the user wrote: kept on a save that does not change it
+    putPro(dir, "pack", ",\n  \"structAlignment\": 16", "*.c");
+    {
+        Project p;
+        check(p.load(pro, error) && p.structAlignment() == 16, "struct alignment: 16 is read");
+        check(p.save(error) && has(slurp(pro), "\"structAlignment\": 16"), "struct alignment: kept on write: " + slurp(pro));
+    }
+    putPro(dir, "pack", ",\n  \"structAlignment\": \"2\"", "*.c");
+    check(alignmentOf(pro) == 2, "struct alignment: \"2\" as text is read as 2");
+    putPro(dir, "pack", ",\n  \"structAlignment\": \"default\"", "*.c");
+    {
+        Project p;
+        check(p.load(pro, error) && p.structAlignment() == 8, "struct alignment: \"default\" is 8 bytes");
+        check(p.save(error) && !has(slurp(pro), "structAlignment"), "struct alignment: \"default\" is never written back: " + slurp(pro));
+    }
+    putPro(dir, "pack", ",\n  \"structAlignment\": 3", "*.c");
+    {
+        Project p;
+        check(p.load(pro, error) && p.structAlignment() == 8, "struct alignment: 3 is none of the values - built as 8");
+        check(p.save(error) && has(slurp(pro), "\"structAlignment\": 3"), "struct alignment: and left in the .pro as written: " + slurp(pro));
+    }
+    check(!Project::isStructAlignment(0) && !Project::isStructAlignment(32) && Project::isStructAlignment(16), "struct alignment: 1 2 4 8 16 only");
+
+    // the flags: c90's and cpp11's -Zp<n>, nothing to cl or shalimar, nothing for 8
+    Toolchain tool;
+    tool.structAlignment = 4;
+    check(packingFlag(tool, ToolCc1) == " -Zp4" && packingFlag(tool, ToolCxx1) == " -Zp4", "struct alignment: c90 and cpp11 are given -Zp4");
+    check(packingFlag(tool, ToolMsvc).empty() && packingFlag(tool, ToolShc).empty() && packingFlag(tool, ToolCxx).empty(),
+          "struct alignment: cl, shalimar and the host's c++ are given nothing");
+    check(has(configFlags(tool, ToolCc1, ConfigDebug, "x86_64-windows"), " -Zp4") && !has(configFlags(tool, ToolMsvc, ConfigDebug, "x86_64-windows"), "Zp"),
+          "struct alignment: in c90's configuration flags, not cl's: " + configFlags(tool, ToolCc1, ConfigDebug, "x86_64-windows"));
+    const std::string shown = shownCommand(tool, ToolCc1, "main.c", LangC, "x86_64-windows", ConfigDebug);
+    check(has(shown, " -Zp4"), "struct alignment: c90's command: " + shown);
+    check(has(shownCommand(tool, ToolCxx1, "main.cpp", LangCpp, "x86_64-windows", ConfigRelease), " -Zp4"), "struct alignment: cpp11's command has -Zp4");
+    check(packingRefusal(tool, ToolCc1, "tms6747") == "structAlignment 4 is not supported for the C6747: its loads are aligned only" &&
+              packingRefusal(tool, ToolCc1, "x86_64-windows").empty(), "struct alignment: 4 refused for the C6747 only");
+    tool.structAlignment = 16;
+    check(packingRefusal(tool, ToolCxx1, "tms6747").empty() && has(configFlags(tool, ToolCxx1, ConfigDebug, "tms6747"), " -Zp16"),
+          "struct alignment: 16 for the C6747 is given");
+    tool.structAlignment = 8;
+    check(packingFlag(tool, ToolCc1).empty() && !has(configFlags(tool, ToolCc1, ConfigDebug, "x86_64-windows"), "Zp") &&
+              packingRefusal(tool, ToolCc1, "tms6747").empty(), "struct alignment: 8, the default, is no flag");
+}
+// White's own planner on a .pro of one file: what it ran, from what it told (a failed step's command line is kept there)
+static Built packedBuild(const std::string& dir, const std::string& source, const std::string& text, const std::string& extra,
+                         const std::string& arch, Configuration config) {
+    for (const char* old : { "main.c", "main.cpp" }) DeleteFileA((dir + "\\" + old).c_str());
+    putPro(dir, "pack", extra, source);
+    spill(dir + "\\" + source, text);
+    Built made;
+    Project p; std::string error, why;
+    if (!p.load(dir + "\\pack.pro", error)) { made.output = "not loaded: " + error; return made; }
+    std::vector<Part> parts;
+    if (!p.targetParts(parts, why)) { made.output = "no parts: " + why; return made; }
+    Toolchain tool;
+    tool.cc1 = path::besideProgram("c90.exe");
+    tool.cxx1 = path::besideProgram("cpp11.exe");
+    tool.shc = path::besideProgram("shalimar.exe");
+    tool.include = settings::includeDir();
+    tool.lib = settings::libDir();
+    tool.structAlignment = p.structAlignment();     // as bridge.cpp's toolFrom gives it
+    BuildScope scope;
+    made = buildParts(tool, parts, arch, config, p.targetProgram());
+    return made;
+}
+static std::string commandOf(const std::string& told, const std::string& tool) {
+    const std::vector<std::string> all = linesOf(told);
+    for (size_t i = 0; i < all.size(); ++i)
+        if (startsWith(all[i], "> ") && has(all[i], tool)) return all[i];
+    return std::string();
+}
+static void packingBuilds(const std::string& root) {
+    const std::string dir = root + "\\packing";
+    const std::string good = "#include <stdio.h>\nstruct s { char c; int i; };\nint main(void) { printf(\"%d\\n\", (int)sizeof(struct s)); return 0; }\n";
+    // the commands are what is checked - the tools here may not know -Zp yet: the source fails, and the planner keeps
+    // the failed step's command line among what it told
+    const std::string bad = "int main(void) { return undeclared_name; }\n";
+    Built b = packedBuild(dir, "main.c", good, "", "x86_64-windows", ConfigDebug);
+    check(b.ok, "struct alignment: a default build (no key) builds:\n" + b.output);
+    b = packedBuild(dir, "main.c", bad, ",\n  \"structAlignment\": 8", "x86_64-windows", ConfigDebug);
+    check(!commandOf(b.told, "c90").empty() && !has(commandOf(b.told, "c90"), "Zp"), "struct alignment: 8 gives c90 no -Zp: " + commandOf(b.told, "c90"));
+    b = packedBuild(dir, "main.c", bad, ",\n  \"structAlignment\": 4", "x86_64-windows", ConfigDebug);
+    std::printf("c90's command (structAlignment 4): %s\n", commandOf(b.told, "c90").c_str());
+    check(has(commandOf(b.told, "c90"), " -Zp4"), "struct alignment: White's own planner gives c90 -Zp4: " + commandOf(b.told, "c90"));
+    b = packedBuild(dir, "main.cpp", bad, ",\n  \"structAlignment\": 4", "x86_64-windows", ConfigRelease);
+    std::printf("cpp11's command (structAlignment 4): %s\n", commandOf(b.told, "cpp11").c_str());
+    check(has(commandOf(b.told, "cpp11"), " -Zp4"), "struct alignment: and cpp11 -Zp4: " + commandOf(b.told, "cpp11"));
+    b = packedBuild(dir, "main.c", bad, ",\n  \"structAlignment\": 16", "tms6747", ConfigDebug);
+    std::printf("c90's command (C6747, structAlignment 16): %s\n", commandOf(b.told, "c90").c_str());
+    check(has(commandOf(b.told, "c90"), "-arch tms6747") && has(commandOf(b.told, "c90"), " -Zp16"),
+          "struct alignment: the C6747's c90 is given -Zp16: " + commandOf(b.told, "c90"));
+    b = packedBuild(dir, "main.c", good, ",\n  \"structAlignment\": 4", "tms6747", ConfigDebug);
+    check(!b.ok && has(b.output, "structAlignment 4 is not supported for the C6747: its loads are aligned only") && !has(b.output, "c90 \xE2\x86\x92"),
+          "struct alignment: 4 for the C6747 is the plan error, and nothing is compiled:\n" + b.output);
+}
+
 static int builds(const std::string& root) {
     const std::string bank = root + "\\c-bank", lib = root + "\\MathLib", timer = root + "\\Timer";
     if (!exists(path::besideProgram("c90.exe"))) { std::printf("GRIDE's tools are not beside %s\n", path::programDirectory().c_str()); return 2; }
@@ -286,6 +415,7 @@ static int builds(const std::string& root) {
         check(startsWith(lastLine(b.console), "Success!      ") && has(lastLine(b.console), "MathLib.lib   0 errors, 0 warnings"),
               "library: Success! names the .lib: " + lastLine(b.console));
     }
+    packingBuilds(root);
     std::printf("%d checks, %d failed (builds)\n", checks, failed);
     return failed ? 1 : 0;
 }
@@ -550,6 +680,8 @@ int main(int argc, char** argv) {
                   has(console, "CCS project Hello: bare6x.lib: its member " + longName + tail), "said on the Console at open, a line each: " + console);
     }
     check(!has(slurp(settingsFile), "\"edits\""), "settings.json never held \"edits\"");
+    check(p.structAlignment() == 8, "struct alignment: a CCS project's is 8 bytes");
+    packingModel(folder + "\\..\\packing");
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

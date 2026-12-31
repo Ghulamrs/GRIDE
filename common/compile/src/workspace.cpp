@@ -216,6 +216,8 @@ EntriesChange Workspace::writeAsPatterns(const std::string &project) const {
         } else written.set(groups.keyAt(i), entries);
     }
     root.set("groups", written);
+    // 1.28: a struct member alignment of 8, the default - 8 or "default" - is not written
+    if (root.has("structAlignment") && defaultStructAlignment(root.get("structAlignment"))) root.remove("structAlignment");
     if (!fs.write(project, (bom ? std::string("\xEF\xBB\xBF") : std::string()) + root.document())) { r.note = "cannot write " + project; return r; }
     ProjectEntries none;
     r = answer(p, none, true, leaf(project) + ": " + note);

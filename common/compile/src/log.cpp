@@ -367,6 +367,11 @@ BuildLog::BuildLog(const Workspace &w, const Request &r, const Plan &plan, const
         for (size_t i = 0; i < plan.cleans.size(); ++i) shown.push_back(d.shownPath(plan.cleans[i]));
         d.head.push_back(padded("clean", 14) + join(shown, ", "));
     }
+    if (!plan.cleanFiles.empty()) {
+        Words shown;
+        for (size_t i = 0; i < plan.cleanFiles.size(); ++i) shown.push_back(d.shownPath(plan.cleanFiles[i]));
+        d.head.push_back(padded("clean", 14) + "its own files: " + join(shown, ", "));
+    }
     for (size_t i = 0; i < plan.problems.size(); ++i)
         d.head.push_back(padded(plan.problems[i].severity, 14) + d.shownPath(plan.problems[i].text));
     for (size_t i = 0; i < plan.notes.size(); ++i)

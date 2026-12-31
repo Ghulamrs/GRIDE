@@ -288,6 +288,11 @@ Built buildOnce(const Asked& asked, bool nativeTools, LineSink sink, void* conte
         path::removeTree(plan.cleans[i]);
         said.line("Deleted " + plan.cleans[i]);
     }
+    // the project's own files in a folder another project shares (compile 1.27): the folder stays
+    for (size_t i = 0; i < plan.cleanFiles.size(); ++i) {
+        if (!path::exists(plan.cleanFiles[i]) || path::isDirectory(plan.cleanFiles[i])) continue;
+        if (path::remove(plan.cleanFiles[i])) said.line("Deleted " + plan.cleanFiles[i]);
+    }
 
     const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
     // a folder that cannot be made: the first tool to write there says so
@@ -470,6 +475,10 @@ std::vector<std::string> clean(const Asked& asked) {
         if (!path::isDirectory(plan.cleans[i])) continue;
         path::removeTree(plan.cleans[i]);
         removed.push_back(plan.cleans[i]);
+    }
+    for (size_t i = 0; i < plan.cleanFiles.size(); ++i) {
+        if (!path::exists(plan.cleanFiles[i]) || path::isDirectory(plan.cleanFiles[i])) continue;
+        if (path::remove(plan.cleanFiles[i])) removed.push_back(plan.cleanFiles[i]);
     }
     return removed;
 }

@@ -665,6 +665,13 @@ Build build(const Toolchain& tool, ToolchainKind kind, const std::string& source
             LineSink sink, void* context) {
     Build result;
     if (refusedNames(tool, result, sink, context)) return result;
+    // a packing of 1, 2 or 4 for the C6747's c90 or cpp11: compile.dll's plan error, before anything runs
+    const std::string packing = packingRefusal(tool, kind, arch);
+    if (!packing.empty()) {
+        result.output = packing + "\n";
+        if (sink) sink(context, packing);
+        return result;
+    }
 
     if (!prepareFor(kind, config, arch)) {
         result.output = "no Visual Studio found - cl, ml64 and link cannot be run; name its vcvars64.bat under Tools\n";
@@ -1163,6 +1170,14 @@ bool refusedNamesHere(const Toolchain& tool, Console& console) {
     return true;
 }
 
+// A packing of 1, 2 or 4 for the C6747's c90 or cpp11 (the project's "structAlignment"): compile.dll's plan error, said once.
+bool refusedPackingHere(const Toolchain& tool, ToolchainKind kind, const std::string& arch, Console& console) {
+    const std::string why = packingRefusal(tool, kind, arch);
+    if (why.empty()) return false;
+    console.refuse(why);
+    return true;
+}
+
 bool refusedUnwritableHere(const std::string& program, Console& console) {
     const std::string why = unwritable(program);
     if (why.empty()) return false;
@@ -1180,6 +1195,7 @@ Built buildProgramWith(const Toolchain& tool, ToolchainKind kind, const std::str
                        Language lang, const std::string& arch, Configuration config, Console& console) {
     Built result;
     if (refusedNamesHere(tool, console)) return result;
+    if (refusedPackingHere(tool, kind, arch, console)) return result;
 
     if (!prepareFor(kind, config, arch)) {
         console.refuse(kNoVisualStudio);
@@ -1589,6 +1605,7 @@ Built buildTargetWith(const Toolchain& tool, ToolchainKind kind,
                       const std::string& program, Console& console) {
     Built result;
     if (refusedNamesHere(tool, console)) return result;
+    if (refusedPackingHere(tool, kind, arch, console)) return result;
 
     if (sources.empty()) {
         console.say("nothing to build");
@@ -1664,6 +1681,8 @@ Built buildPartsWith(const Toolchain& tool, const std::vector<Part>& parts,
                      const std::string& program, Console& console) {
     Built result;
     if (refusedNamesHere(tool, console)) return result;
+    for (size_t i = 0; i < parts.size(); ++i)
+        if (refusedPackingHere(tool, toolchainOf(tool, parts[i]), arch, console)) return result;
 
     if (parts.empty()) {
         console.say("nothing to build");

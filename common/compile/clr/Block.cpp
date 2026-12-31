@@ -159,6 +159,7 @@ namespace GrideBlock {
             r->Problems->Add(p);
         }
         r->Cleans = Lines(plan->cleans);
+        r->CleanFiles = Lines(plan->cleanFiles);
         r->Runnable = plan->runnable();
         r->AsksNative = plan->asksNative;
         r->Program = Wide(plan->program);

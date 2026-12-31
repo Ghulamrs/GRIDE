@@ -9,6 +9,7 @@
 // file it builds it copies under <its folder>\case first.
 #include "Build/BuildEngine.h"
 #include "Import/CcsImporter.h"
+#include "Import/VsImporter.h"
 using namespace System;
 using namespace System::IO;
 using namespace System::Collections::Generic;
@@ -290,6 +291,117 @@ static void Ccs(String^ examples)
     Run::Clean("CCS library");
 }
 
+// ---- Struct member alignment (2026-12-30): the .pro's "structAlignment" read and written, and -Zp<n> in the c90 and
+// cpp11 commands of Grey's own planner where it is not 8 (the default: no key, no switch). The compilers here may not
+// know -Zp yet: only the commands of a dry run are looked at.
+
+static JsonValue^ ReadPro(String^ path) { return JsonParser::ParseFile(path); }
+
+// the compile commands of a dry run, joined by a new line
+static String^ DryCompiles(GrideProject^ p, String^ title)
+{
+    Run::Build(p, BuildAction::Rebuild, title, nullptr, true);
+    List<String^>^ r = gcnew List<String^>();
+    for each (String^ l in Run::Lines) if (l->Contains("c90.exe\"") || l->Contains("cpp11.exe\"")) r->Add(l);
+    return String::Join("\n", r);
+}
+
+static bool Said(String^ text)
+{
+    for each (String^ l in Run::Lines) if (l->Contains(text)) return true;
+    for each (BuildMessage^ m in Run::Messages) if (m->Text != nullptr && m->Text->Contains(text)) return true;
+    return false;
+}
+
+static int Occurrences(String^ text, String^ what)
+{
+    int n = 0;
+    for (int at = text->IndexOf(what); at >= 0; at = text->IndexOf(what, at + 1)) n++;
+    return n;
+}
+
+static void Packing(String^ examples)
+{
+    Console::WriteLine("== Struct member alignment: the .pro's structAlignment and Grey's own planner's -Zp");
+    String^ dir = Path::Combine(Run::Case, "pack\\c-bank");
+    Run::CopyTree(Path::Combine(examples, "c-bank"), dir);
+    String^ pro = Path::Combine(dir, "c-bank.pro");
+    JsonValue^ j = ReadPro(pro);
+    j->SetNumber("structAlignment", 4);
+    JsonWriter::WriteFile(pro, j);
+    GrideProject^ p = GrideProject::Load(pro);
+    check(p->StructAlignment == 4, "\"structAlignment\": 4 read: " + p->StructAlignment);
+    p->ProgramArgs = gcnew List<String^>(gcnew array<String^>{ "x" });
+    p->Save();
+    check(ReadPro(pro)->GetNumber("structAlignment", 0) == 4 && ReadPro(pro)->Get("structAlignment")->Kind == JsonKind::Number, "a save for another change keeps \"structAlignment\": 4");
+    p->StructAlignment = 8;
+    p->Save();
+    check(!ReadPro(pro)->Has("structAlignment"), "8 (the default) chosen: the .pro has no \"structAlignment\"");
+    check(GrideProject::Load(pro)->StructAlignment == 8, "a .pro with no \"structAlignment\" is 8");
+    String^ said = Run::Put(Path::Combine(Run::Case, "pack\\d\\d.pro"), "{ \"name\": \"d\", \"groups\": { \"Sources\": [] }, \"structAlignment\": \"default\" }");
+    GrideProject^ d = GrideProject::Load(said);
+    check(d->StructAlignment == 8, "\"structAlignment\": \"default\" is read as 8");
+    d->ProgramArgs = gcnew List<String^>(gcnew array<String^>{ "y" }); d->Save();
+    check(!ReadPro(said)->Has("structAlignment"), "\"default\" is never written: no key after a save");
+    String^ odd = Run::Put(Path::Combine(Run::Case, "pack\\odd\\odd.pro"), "{ \"name\": \"odd\", \"groups\": { \"Sources\": [] }, \"structAlignment\": 3 }");
+    GrideProject^ o = GrideProject::Load(odd);
+    o->ProgramArgs = gcnew List<String^>(gcnew array<String^>{ "z" }); o->Save();
+    check(o->StructAlignment == 8 && ReadPro(odd)->GetNumber("structAlignment", 0) == 3, "a value that is none of 1 2 4 8 16 builds as 8 and stays in the .pro as written");
+    o->StructAlignment = 16; o->Save();
+    check(ReadPro(odd)->GetNumber("structAlignment", 0) == 16, "16 chosen over it: \"structAlignment\": 16");
+    GrideProject^ fresh = GrideProject::Create("fresh", Path::Combine(Run::Case, "pack\\fresh"), LanguageKind::C90, TargetKind::Windows);
+    Directory::CreateDirectory(Path::GetDirectoryName(fresh->FilePath));
+    fresh->Save();
+    check(!ReadPro(fresh->FilePath)->Has("structAlignment"), "a new project's .pro has no \"structAlignment\"");
+
+    // Grey's own planner (GRIDE_OLD_PLANNER): -Zp4 in the c90 and the cpp11 commands, nothing for 8
+    p = GrideProject::Load(pro); p->StructAlignment = 4; p->Save();
+    String^ c = DryCompiles(Run::Pro(dir, "Windows"), "c-bank, structAlignment 4, Windows, dry run");
+    Console::WriteLine("    c90, structAlignment 4: " + c);
+    check(Occurrences(c, "c90.exe\"") == 2 && Occurrences(c, " -Zp4") == 2, "Grey's own planner: each c90 command has -Zp4");
+    String^ cppDir = Path::Combine(Run::Case, "pack\\cpp");
+    Run::Put(Path::Combine(cppDir, "main.cpp"), "struct s { char c; double d; };\nint main() { return (int)sizeof(s) - 12; }\n");
+    String^ cppPro = Run::Put(Path::Combine(cppDir, "cpp.pro"), "{ \"name\": \"cpp\", \"groups\": { \"Sources\": [\"*.cpp\"] }, \"structAlignment\": 4 }");
+    c = DryCompiles(GrideProject::Load(cppPro), "cpp, structAlignment 4, Windows, dry run");
+    Console::WriteLine("    cpp11, structAlignment 4: " + c);
+    check(c->Contains("cpp11.exe\"") && Occurrences(c, " -Zp4") == 1, "Grey's own planner: the cpp11 command has -Zp4");
+    p = GrideProject::Load(pro); p->StructAlignment = 8; p->Save();
+    c = DryCompiles(Run::Pro(dir, "Windows"), "c-bank, structAlignment 8, Windows, dry run");
+    check(c->Contains("c90.exe\"") && !c->Contains("-Zp"), "8 (the default): no -Zp - " + c);
+    p = GrideProject::Load(pro); p->StructAlignment = 16; p->Save();
+    c = DryCompiles(Run::Pro(dir, "TMS6747"), "c-bank, structAlignment 16, C6747, dry run");
+    check(c->Contains("c90.exe\"") && c->Contains(" -Zp16"), "the C6747 takes 16: -Zp16 - " + c);
+    p = GrideProject::Load(pro); p->StructAlignment = 4; p->Save();
+    c = DryCompiles(Run::Pro(dir, "TMS6747"), "c-bank, structAlignment 4, C6747, dry run");
+    check(Said("structAlignment 4 is not supported for the C6747: its loads are aligned only") && c->Length == 0, "the C6747 with 4: the plan error, nothing compiled");
+    // a real build with the default still builds (the compilers may not know -Zp yet)
+    p = GrideProject::Load(pro); p->StructAlignment = 8; p->Save();
+    BuildResult^ built = Run::Build(Run::Pro(dir, "Windows"), BuildAction::Rebuild, "c-bank, structAlignment 8, Windows, Rebuild");
+    check(built->Success && Run::Has("1> account.c    c90" + Arrow + "masm - 0 errors"), "a build with the default alignment builds as before");
+
+    // a Visual Studio project (Grey's own planner whatever is set): its StructMemberAlignment is the configuration's
+    String^ vsDir = Path::Combine(Run::Case, "pack\\vs");
+    Run::Put(Path::Combine(vsDir, "main.c"), "int main(void) { return 0; }\r\n");
+    String^ vcx = Run::Put(Path::Combine(vsDir, "packed.vcxproj"),
+        "<?xml version='1.0' encoding='utf-8'?>\r\n<Project DefaultTargets='Build' xmlns='http://schemas.microsoft.com/developer/msbuild/2003'>\r\n"
+        "<ItemGroup><ProjectConfiguration Include='Debug|x64'><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>"
+        "<ProjectConfiguration Include='Release|x64'><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration></ItemGroup>\r\n"
+        "<ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\"><ClCompile><StructMemberAlignment>4Bytes</StructMemberAlignment></ClCompile></ItemDefinitionGroup>\r\n"
+        "<ItemGroup><ClCompile Include='main.c' /></ItemGroup>\r\n</Project>\r\n");
+    GrideProject^ v = VsImporter::Read(vcx, String::Empty);
+    int debugAlign = 0, releaseAlign = 0;
+    for each (BuildConfiguration^ b in v->Configurations)
+    {
+        if (String::Equals(b->Name, "Debug", StringComparison::OrdinalIgnoreCase)) debugAlign = v->StructAlignmentFor(b);
+        if (String::Equals(b->Name, "Release", StringComparison::OrdinalIgnoreCase)) releaseAlign = v->StructAlignmentFor(b);
+    }
+    check(debugAlign == 4 && releaseAlign == 8, String::Format("a Visual Studio project: Debug's 4Bytes is 4, Release (not said) 8 - {0}, {1}", debugAlign, releaseAlign));
+    v->ActiveConfiguration = "Debug";
+    c = DryCompiles(v, "a Visual Studio project, structMemberAlignment 4Bytes, Debug, dry run");
+    Console::WriteLine("    Visual Studio project, c90, Debug: " + c);
+    check(c->Contains("c90.exe\"") && Occurrences(c, " -Zp4") == 1, "a Visual Studio project built by c90: -Zp4 from its StructMemberAlignment");
+}
+
 int main(array<String^>^ args)
 {
     String^ examples = args->Length > 0 ? Path::GetFullPath(args[0]) : nullptr;
@@ -311,6 +423,8 @@ int main(array<String^>^ args)
         Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", "1");
         C6747(examples);
         Ccs(examples);
+        Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", "1");
+        Packing(examples);
     }
     catch (Exception^ ex) { check(false, "no exception: " + ex->ToString()); }
     Console::WriteLine(String::Format("{0} checks, {1} failed", checks, failed));

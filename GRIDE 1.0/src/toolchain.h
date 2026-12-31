@@ -127,11 +127,21 @@ struct Toolchain {
     // No .out, and the build still succeeds: the project's "emulateOnly", or an Emulate on vm6747 (D2, R5).
     bool emulateOnly = false;
     bool emulating = false;
+    // **Struct member alignment** (2026-12-30): the project's "structAlignment" - 1, 2, 4, 8 or 16 bytes - which c90 and
+    // cpp11 are given as -Zp<n> after their configuration's flags where it is not 8, the default (configFlags). Nothing to
+    // cl or the host's c++; a lone file, a CCS project: 8.
+    int structAlignment = 8;
 
     Toolchain()
         : kind(ToolAuto), cc1("c90.exe"), cl("cl"), shc("shalimar.exe"),
           cxx(hostCxxName()), cxx1("cpp11.exe") {}
 };
+
+// The project's struct member alignment as c90 and cpp11 take it, " -Zp<n>"; "" for 8 and for any other compiler.
+std::string packingFlag(const Toolchain& tool, ToolchainKind kind);
+// The C6747's loads are aligned only: a packing of 1, 2 or 4 for its c90 or cpp11 stops the build before anything runs,
+// in compile.dll's words ("structAlignment 4 is not supported for the C6747: its loads are aligned only"); "" otherwise.
+std::string packingRefusal(const Toolchain& tool, ToolchainKind kind, const std::string& arch);
 
 // The header directories a compiler is given, as flags: the project's first, then the shipped ones it reads - cc1 lib/, cxx1 include/; shc gets none.
 std::string includeFlags(const Toolchain& tool, ToolchainKind kind);

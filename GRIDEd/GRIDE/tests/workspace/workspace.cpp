@@ -917,6 +917,129 @@ static void OwnPlanner(String^ example)
           "the CCS library with an error: mathlib.c up to date, stats.c's errors, MathLib.lib not run, Failed! - " + LastLine(b));
 }
 
+// ---- Struct member alignment (2026-12-30): the .pro's "structAlignment", Project > Properties' row, Black's own planner's
+// -Zp<n> to c90 and cpp11 (8 the default: no key, no switch). The compilers here may not know -Zp yet: only the commands
+// of a dry run are looked at.
+
+// the compile commands of a dry run of Black's own planner, "" when it named none; `lines` gets every line it wrote
+static String^ OwnDryCompiles(GrideProject^ p, Target target, List<String^>^% lines)
+{
+    GrideSettings^ settings = GrideSettings::FromJson(JsonParser::Parse("{}"));
+    Workspace^ w = Workspace::ForSingleProject(p);
+    BuildEngine^ engine = gcnew BuildEngine(settings);
+    Built^ b = gcnew Built();
+    engine->Output += gcnew TextLineHandler(b, &Built::Line);
+    engine->Message += gcnew BuildMessageHandler(b, &Built::Listed);
+    engine->Finished += gcnew BuildFinishedHandler(b, &Built::Ended);
+    BuildRequest^ r = gcnew BuildRequest();
+    r->Projects = w->BuildOrder(); r->Config = "Debug"; r->TargetKind = target; r->Action = BuildAction::Rebuild;
+    r->DryRun = true; r->WorkspaceDir = w->Directory; r->Space = w;
+    lines = b->lines;
+    if (!engine->StartAsync(r)) { b->lines->Add("not started"); return String::Empty; }
+    if (!b->done->WaitOne(60000)) b->lines->Add("did not end in a minute");
+    List<String^>^ r2 = gcnew List<String^>();
+    for each (String^ l in b->lines) if (l->Contains("c90.exe\"") || l->Contains("cpp11.exe\"")) r2->Add(l);
+    return String::Join("\n", r2);
+}
+
+static int Occurrences(String^ text, String^ what)
+{
+    int n = 0;
+    for (int at = text->IndexOf(what); at >= 0; at = text->IndexOf(what, at + 1)) n++;
+    return n;
+}
+
+static void Packing()
+{
+    Console::WriteLine("-- Struct member alignment: the .pro's structAlignment and Black's own planner's -Zp");
+    // the model: read, kept on a write, no key for 8 ("default" read is 8, never written), a value Black cannot read left as written
+    String^ pro = Case::Put("pack/p4/p4.pro", "{ 'name': 'p4', 'groups': { 'Sources': ['*.c'] }, 'structAlignment': 4, 'toolchain': 'auto' }");
+    Case::Put("pack/p4/main.c", "struct s { char c; double d; };\nint main(void) { return (int)sizeof(struct s) - 12; }\n");
+    GrideProject^ p = GrideProject::Load(pro);
+    check(p->StructAlignment == 4, "\"structAlignment\": 4 read: " + p->StructAlignment);
+    p->ProgramArgs->Add("x");
+    p->IsDirty = true;
+    p->Save();
+    check(Read(pro)->Get("structAlignment") != nullptr && Read(pro)->GetInt("structAlignment", 0) == 4 && Read(pro)->Get("structAlignment")->Kind == JsonKind::Number,
+          "a save for another change keeps \"structAlignment\": 4 - " + File::ReadAllText(pro));
+    p->StructAlignment = 8;
+    p->Save();
+    check(!Read(pro)->Has("structAlignment"), "8 (the default) chosen: the .pro has no \"structAlignment\" - " + File::ReadAllText(pro));
+    check(GrideProject::Load(pro)->StructAlignment == 8, "a .pro with no \"structAlignment\" is 8");
+    String^ said = Case::Put("pack/d/d.pro", "{ 'name': 'd', 'groups': { 'Sources': [] }, 'structAlignment': 'default' }");
+    GrideProject^ d = GrideProject::Load(said);
+    check(d->StructAlignment == 8, "\"structAlignment\": \"default\" is read as 8");
+    d->ProgramArgs->Add("y"); d->Save();
+    check(!Read(said)->Has("structAlignment"), "\"default\" is never written: no key after a save");
+    String^ odd = Case::Put("pack/odd/odd.pro", "{ 'name': 'odd', 'groups': { 'Sources': [] }, 'structAlignment': 3 }");
+    GrideProject^ o = GrideProject::Load(odd);
+    o->ProgramArgs->Add("z"); o->Save();
+    check(o->StructAlignment == 8 && Read(odd)->GetInt("structAlignment", 0) == 3, "a value that is none of 1 2 4 8 16 builds as 8 and stays in the .pro as written");
+    o->StructAlignment = 16; o->Save();
+    check(Read(odd)->GetInt("structAlignment", 0) == 16, "16 chosen over it: \"structAlignment\": 16");
+    List<Target>^ win = gcnew List<Target>(); win->Add(Target::Windows);
+    GrideProject^ fresh = GrideProject::CreateNew(Case::At("pack"), "fresh", Language::C90, "Empty", win);
+    fresh->Save();
+    check(!Read(fresh->FilePath)->Has("structAlignment"), "a new project's .pro has no \"structAlignment\"");
+    check(String::Join(",", gcnew array<String^>{ GrideProject::StructAlignmentRefusal(1, Target::C6747), GrideProject::StructAlignmentRefusal(8, Target::C6747) == nullptr ? "-" : "?",
+                                                  GrideProject::StructAlignmentRefusal(2, Target::Windows) == nullptr ? "-" : "?" }) ==
+          "structAlignment 1 is not supported for the C6747: its loads are aligned only,-,-", "the C6747 refuses 1, 2 and 4, takes 8 and 16; Windows takes all");
+
+    // Black's own planner (GRIDE_OLD_PLANNER): -Zp4 in the c90 and the cpp11 commands, nothing for 8
+    List<String^>^ fakes = gcnew List<String^>();
+    for each (String^ t in gcnew array<String^>{ "c90.exe", "cpp11.exe", "masm.exe", "link.exe", "asm6x.exe", "lnk6x.exe" })
+    {
+        String^ at = Path::Combine(AppDomain::CurrentDomain->BaseDirectory, t);
+        if (File::Exists(at)) continue;
+        File::WriteAllText(at, String::Empty);
+        fakes->Add(at);
+    }
+    Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", "1");
+    try
+    {
+        List<String^>^ lines;
+        p = GrideProject::Load(pro);
+        p->StructAlignment = 4; p->Save();
+        String^ c = OwnDryCompiles(GrideProject::Load(pro), Target::Windows, lines);
+        Console::WriteLine("      c90, structAlignment 4: " + c);
+        check(c->Contains("c90.exe\"") && Occurrences(c, " -Zp4") == 1, "Black's own planner: the c90 command has -Zp4");
+        String^ cpp = Case::Put("pack/cpp/cpp.pro", "{ 'name': 'cpp', 'groups': { 'Sources': ['*.cpp'] }, 'structAlignment': 4 }");
+        Case::Put("pack/cpp/main.cpp", "struct s { char c; double d; };\nint main() { return (int)sizeof(s) - 12; }\n");
+        c = OwnDryCompiles(GrideProject::Load(cpp), Target::Windows, lines);
+        Console::WriteLine("      cpp11, structAlignment 4: " + c);
+        check(c->Contains("cpp11.exe\"") && Occurrences(c, " -Zp4") == 1, "Black's own planner: the cpp11 command has -Zp4");
+        p = GrideProject::Load(pro); p->StructAlignment = 8; p->Save();
+        c = OwnDryCompiles(GrideProject::Load(pro), Target::Windows, lines);
+        check(c->Contains("c90.exe\"") && !c->Contains("-Zp"), "8 (the default): no -Zp - " + c);
+        p = GrideProject::Load(pro); p->StructAlignment = 16; p->Save();
+        c = OwnDryCompiles(GrideProject::Load(pro), Target::C6747, lines);
+        check(c->Contains("c90.exe\"") && c->Contains(" -Zp16"), "the C6747 takes 16: -Zp16 - " + c);
+        p = GrideProject::Load(pro); p->StructAlignment = 4; p->Save();
+        c = OwnDryCompiles(GrideProject::Load(pro), Target::C6747, lines);
+        bool refused = false;
+        for each (String^ l in lines) if (l->Contains("structAlignment 4 is not supported for the C6747: its loads are aligned only")) refused = true;
+        check(refused && c->Length == 0, "the C6747 with 4: the plan error, nothing compiled - " + String::Join(" / ", lines));
+    }
+    finally { Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", nullptr); }
+
+    // a Visual Studio project (Black's own planner whatever is set): its StructMemberAlignment is the configuration's
+    String^ head = "<?xml version='1.0' encoding='utf-8'?>\r\n<Project DefaultTargets='Build' xmlns='http://schemas.microsoft.com/developer/msbuild/2003'>\r\n"
+                   "<ItemGroup><ProjectConfiguration Include='Debug|x64'><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>"
+                   "<ProjectConfiguration Include='Release|x64'><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration></ItemGroup>\r\n";
+    // written as it is (Case::Put would turn the condition's ' into ")
+    Case::Put("pack/vs/main.c", "int main(void) { return 0; }\r\n");
+    String^ vcx = Case::At("pack/vs/packed.vcxproj");
+    File::WriteAllText(vcx, head + "<ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\"><ClCompile><StructMemberAlignment>4Bytes</StructMemberAlignment></ClCompile></ItemDefinitionGroup>\r\n"
+                            "<ItemGroup><ClCompile Include='main.c' /></ItemGroup>\r\n</Project>\r\n");
+    GrideProject^ v = VsProjectReader::Read(vcx, String::Empty);
+    check(v->StructAlignmentFor("Debug") == 4 && v->StructAlignmentFor("Release") == 8, "a Visual Studio project: Debug's 4Bytes is 4, Release (not said) 8");
+    List<String^>^ vl;
+    String^ vc = OwnDryCompiles(v, Target::Windows, vl);
+    Console::WriteLine("      Visual Studio project, c90, Debug: " + vc);
+    check(vc->Contains("c90.exe\"") && Occurrences(vc, " -Zp4") == 1, "a Visual Studio project built by c90: -Zp4 from its StructMemberAlignment");
+    for each (String^ t in fakes) File::Delete(t);
+}
+
 int main(array<String^>^ args)
 {
     Case::Root = Path::Combine(AppDomain::CurrentDomain->BaseDirectory, "case");
@@ -935,6 +1058,7 @@ int main(array<String^>^ args)
         RemoveChecks();
         Solution();
         CompilerBox();
+        Packing();
         Levels(args->Length > 0 ? args[0] : nullptr);
         OwnPlanner(args->Length > 0 ? args[0] : nullptr);
     }

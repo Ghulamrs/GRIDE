@@ -1006,6 +1006,14 @@
 // specialization was used is a function of its own; and a class made in a trailing return type leaves the function's
 // default arguments alone, where a std::vector and more parameters were refused. The code of the other cases and of
 // the examples is as 2.13 wrote it, but for unnamed enumerations in five cases and three example files.
+// 2.18 (2026-12-30, Struct Member Alignment, the user's "Yes, add it" and "struct alignment's default value would be 8"):
+// -Zp<n>, and cl's spelling /Zp<n> (n 1, 2, 4, 8 or 16; -Zp alone -Zp1, none -Zp8 - the natural layout on
+// x86_64-windows and the C6747, where nothing is aligned beyond 8): no member of a struct, union or class is aligned
+// beyond n, as under `#pragma pack(n)` from the file's first line, and `#pragma pack()` returns to it where it returned
+// to none; alignas(N) still raises a member or a class. Before, -Zp1 was an unknown option and /Zp1 a second input
+// file. On the C6747, whose loads are aligned only, -Zp1, -Zp2 and -Zp4 are refused as #pragma pack is, and -Zp8 and
+// -Zp16 taken. `#pragma pack(push, 3)` is refused (the packing is 1, 2, 4, 8 or 16), where 3 was taken for the
+// push's name. --help prints the usage. tests/struct-alignment. A file compiled without -Zp is compiled as 2.17 did.
 // 2.17 (2026-12-30, Asghar's copy): the pipeliner's wantedAfter (optimizer/C6xPipe.cpp) walks the loop's body round
 // from the line after the one it asks about and wraps at the body's end; it started one past the end when that line was
 // the body's last, and a pipelined loop ending in a copy stopped cpp11 on the C6747 at -O2 (m216/codegen/cg01). With it
@@ -1037,7 +1045,7 @@
 // stand in a register that cannot be a predicate now stays as written (not met in cpp11's cases; c90's copy met it).
 // GRIDE1's 2.14 alone gave the wrong answers of cg01 and cg02; with the mends it gives the right ones at every level
 // and the same C6747 cycles as without them.
-#define CXX1_VERSION      "2.17"
+#define CXX1_VERSION      "2.18"
 #define CXX1_SEAL_DATE    "22-12-2026"
 #define CXX1_SEAL_FILE    "cxx1-2.9.dat"
 

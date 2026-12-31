@@ -1137,9 +1137,12 @@ namespace Gride { namespace UI {
         if (n == nullptr) return;
         GrideProject^ p = n->Project;
         if (n->Reference != nullptr) p->References->Remove(n->Reference);
-        else if (n->Used != nullptr)
+        else if (n->Used != nullptr || n->MissingName != nullptr)
+        {
+            String^ name = n->Used != nullptr ? n->Used->Name : n->MissingName;
             for (int i = p->DependsOn->Count - 1; i >= 0; i--)
-                if (String::Compare(p->DependsOn[i], n->Used->Name, true) == 0) p->DependsOn->RemoveAt(i);
+                if (String::Compare(p->DependsOn[i], name, true) == 0) p->DependsOn->RemoveAt(i);
+        }
         p->IsDirty = true;
         // a project Black does not write keeps its order in the workspace's entry
         if (p->IsImported) workspace->IsDirty = true;

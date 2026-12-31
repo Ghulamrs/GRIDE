@@ -219,6 +219,23 @@ ReadGraph Reader::run(const Words &roots) {
         if (first == byName.end()) { byName[lower(g.name)] = i; continue; }
         say("error", g.project, "two projects are named " + g.name + ": " + shown(from, result.graph.order[first->second].project) + " and " + shown(from, g.project));
     }
+    // **two projects with one output or object folder** (1.27): two .pro files in one folder take out\ and obj\ alike;
+    // each one's Clean and Rebuild then delete its own files there, and empty no shared folder
+    for (size_t i = 0; i < result.graph.order.size(); ++i) {
+        const ProjectOutput &oi = result.nodes[i].output;
+        if (!result.graph.order[i].builds) continue;
+        for (size_t j = i + 1; j < result.graph.order.size(); ++j) {
+            const ProjectOutput &oj = result.nodes[j].output;
+            if (!result.graph.order[j].builds) continue;
+            Words both;
+            const std::string mine[2] = { oi.outDir, oi.objDir }, theirs[2] = { oj.outDir, oj.objDir };
+            for (int a = 0; a < 2; ++a) for (int b = 0; b < 2; ++b)
+                if (!mine[a].empty() && samePath(mine[a], theirs[b])) addOnce(both, shown(from, mine[a]));
+            if (both.empty()) continue;
+            say("note", result.graph.order[j].project, result.graph.order[i].name + " and " + result.graph.order[j].name + " share " + join(both, " and ") +
+                ": a Clean or Rebuild of either deletes its own files there, and empties no shared folder");
+        }
+    }
     // a library linked that does not build for the target: there is nothing to link
     for (size_t i = 0; i < result.graph.order.size(); ++i) {
         const GraphProject &g = result.graph.order[i];

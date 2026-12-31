@@ -509,6 +509,34 @@ namespace Gride
         virtual StandardValuesCollection^ GetStandardValues(ITypeDescriptorContext^) override { return gcnew StandardValuesCollection(ToolWords::Words()); }
     };
 
+    // **Struct member alignment** (2026-12-30, as Visual Studio's C/C++ > Code Generation): the row's choices and the
+    // .pro's "structAlignment" behind them - 1, 2, 4, 8 (the default, no key) or 16, c90's and cpp11's -Zp<n>
+    public ref class StructAlignmentConverter : public StringConverter
+    {
+    public:
+        static String^ Choice(int n)
+        {
+            if (!GrideProject::IsStructAlignment(n)) n = GrideProject::DefaultStructAlignment;
+            if (n == 1) return "1 byte";
+            if (n == GrideProject::DefaultStructAlignment) return String::Concat(n.ToString(), " bytes (default)");
+            return String::Concat(n.ToString(), " bytes");
+        }
+        static array<String^>^ Choices()
+        {
+            List<String^>^ r = gcnew List<String^>();
+            for each (int n in gcnew array<int>{ 1, 2, 4, 8, 16 }) r->Add(Choice(n));
+            return r->ToArray();
+        }
+        static int Value(String^ choice)
+        {
+            for each (int n in gcnew array<int>{ 1, 2, 4, 8, 16 }) if (String::Equals(choice, Choice(n))) return n;
+            return GrideProject::DefaultStructAlignment;
+        }
+        virtual bool GetStandardValuesSupported(ITypeDescriptorContext^) override { return true; }
+        virtual bool GetStandardValuesExclusive(ITypeDescriptorContext^) override { return true; }
+        virtual StandardValuesCollection^ GetStandardValues(ITypeDescriptorContext^) override { return gcnew StandardValuesCollection(Choices()); }
+    };
+
     [DefaultProperty("Name")]
     public ref class ProjectPropertiesView
     {
@@ -521,6 +549,8 @@ namespace Gride
         property TargetKind Target;
         [Category("General"), TypeConverter(ToolWordConverter::typeid), Description("The .pro's toolchain word (the toolbar's Compiler box writes it too): auto (each file's own compiler), c90, cpp11 or shalimar (cc1, cxx1 and shc are the same). cpp11 compiles every .c file as C++; one C++ file makes the whole project cpp11's, c90 named or not. A compiler named for a file it does not take otherwise refuses the build.")]
         property String^ Toolchain;
+        [Category("General"), DisplayName("Struct member alignment"), TypeConverter(StructAlignmentConverter::typeid), Description("The .pro's structAlignment: no member of a struct, union or class is aligned beyond this many bytes - c90's and cpp11's -Zp<n>, as Visual Studio's Struct Member Alignment. 8 bytes is the default (no key in the .pro); the C6747 takes 8 and 16 only - its loads are aligned only.")]
+        property String^ StructAlignment;
         [Category("General"), Description("The .pro's emulateOnly (TMS6747): the build stops at the assembly, which vm6747 runs - no asm6x, no lnk6x, no .out.")]
         property bool EmulateOnly;
         [Category("Output"), Description("Output file name without extension.")]
@@ -557,6 +587,7 @@ namespace Gride
             v->Language = p->LanguageValue;
             v->Target = p->TargetValue;
             v->Toolchain = ToolWords::Canonical(p->Toolchain);     // its first word, as the drop-down lists it
+            v->StructAlignment = StructAlignmentConverter::Choice(p->StructAlignment);
             v->EmulateOnly = p->EmulateOnly;
             v->OutputName = p->OutputName;
             v->ProgramArguments = PathUtil::JoinArguments(p->Arguments());
@@ -579,6 +610,9 @@ namespace Gride
             p->Language = Names::LanguageName(Language);
             p->Target = Names::TargetName(Target);
             p->Toolchain = ToolWords::Canonical(Toolchain);
+            // set only where another was chosen: a value the .pro has that Grey cannot read stays then
+            int aligned = StructAlignmentConverter::Value(StructAlignment);
+            if (aligned != p->StructAlignment) p->StructAlignment = aligned;
             p->EmulateOnly = EmulateOnly;
             p->OutputName = String::IsNullOrWhiteSpace(OutputName) ? p->Name : OutputName->Trim();
             p->ProgramArgs = PathUtil::SplitArguments(ProgramArguments);
@@ -609,6 +643,8 @@ namespace Gride
         property String^ Configuration;
         [Category("Build"), TypeConverter(ToolWordConverter::typeid), Description("The compiler: auto (by each file's language: c90, cpp11, shalimar), c90, cpp11, or msvc - Visual Studio's own cl (cl is the same word), which a Visual Studio project is written for. Kept with GRIDE's state for this project (its .pro, else the settings), never in its files.")]
         property String^ Toolchain;
+        [Category("Build"), ReadOnly(true), DisplayName("Struct member alignment"), Description("The project's own, as its files give the active configuration (a Visual Studio project's StructMemberAlignment; 8 bytes, the default, where it says none): c90 and cpp11 take it as -Zp<n>, cl as its /Zp. Changed in the project's own IDE.")]
+        property String^ StructAlignment;
         [Category("Run"), Description("The program's arguments as a command line: separated by spaces, one that holds a space in double quotes. Kept with GRIDE's state for this project (its .pro, else the settings), not in its files.")]
         property String^ ProgramArguments;
         [Category("Run"), Description("emulateOnly (a TMS6747 build): the build stops at the assembly, which vm6747 runs - no asm6x, no lnk6x, no .out. Kept with GRIDE's state for this project.")]
@@ -620,6 +656,7 @@ namespace Gride
             v->Name = p->Name;
             v->ReadFrom = p->IsVs ? (p->Vs->StateFile->Length > 0 ? String::Format("{0} (through {1})", p->FilePath, p->Vs->StateFile) : p->FilePath) : p->ProjectDir;
             v->Toolchain = ToolWords::Canonical(p->Toolchain);     // its first word, as the drop-down lists it
+            v->StructAlignment = StructAlignmentConverter::Choice(p->StructAlignmentFor(p->ActiveConfig()));
             v->Configuration = p->ActiveConfig()->Name;
             v->ProgramArguments = PathUtil::JoinArguments(p->Arguments());
             v->EmulateOnly = p->EmulateOnly;
@@ -648,6 +685,8 @@ namespace Gride
         property String^ ReadFrom;
         [Category("Project"), ReadOnly(true), Description("The configuration shown and built. Change it from the toolbar.")]
         property String^ Configuration;
+        [Category("Project"), ReadOnly(true), DisplayName("Struct member alignment"), Description("A CCS project's is the default, 8 bytes: TI's compiler has no such setting, and the C6747's loads are aligned only.")]
+        property String^ StructAlignment;
 
         [Category("Active Configuration"), DisplayName("Include folders"), Description("The configuration's include folders as GRIDE builds with them: CCS's, with GRIDE's changes, separated by ';', relative to the project's folder or absolute. Bold: changed in GRIDE - Back to CCS takes CCS's again. Kept in .gride\\edits.json in the project's folder, never in CCS's files.")]
         property String^ IncludeFolders;
@@ -696,6 +735,7 @@ namespace Gride
             Name = p->Name;
             ReadFrom = p->IsCcs3 ? p->FilePath : p->ProjectDir;
             Configuration = p->ActiveConfig()->Name;
+            StructAlignment = StructAlignmentConverter::Choice(p->StructAlignmentFor(p->ActiveConfig()));
             CcsBaseConfig^ bc = b->Config(Configuration);
             CcsConfigEdits^ c = p->Edits == nullptr ? nullptr : p->Edits->For(Configuration, false);
             List<String^>^ none = gcnew List<String^>();

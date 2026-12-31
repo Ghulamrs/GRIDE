@@ -116,6 +116,10 @@ Configuration Project::configuration(const std::string &config, const TargetDef 
         if (!c.compileFlags.empty()) c.fromGrey.push_back("flags");
         if (!c.linkFlags.empty()) c.fromGrey.push_back("linkFlags");
         if (!c.asmFlags.empty()) c.fromGrey.push_back("asmFlags");
+        if (b.has("structAlignment")) {
+            readStructAlignment(b.get("structAlignment"), c.structAlignment, c.structAlignmentWritten);
+            c.fromGrey.push_back("structAlignment");
+        }
         std::string out = folderAsWritten(b.get("outputDir").text());
         if (!out.empty() && !same(out, "build\\$(Target)\\$(Config)") && !same(out, "out\\$(Config)\\$(TargetFolder)")) {
             out = replaceAll(replaceAll(replaceAll(replaceAll(out, "$(Target)", t.ideTarget), "$(TargetFolder)", t.folder), "$(Config)", config), "$(Name)", name);
@@ -169,6 +173,13 @@ Configuration Project::configuration(const std::string &config, const TargetDef 
         took.push_back(lists[i].key);
     }
     c.optimise = trim(j->get("optimise").text());
+    // 1.28: the entry's own struct member alignment, over Grey's and the project's
+    if (j->has("structAlignment")) {
+        c.structAlignment.clear();
+        c.structAlignmentWritten.clear();
+        readStructAlignment(j->get("structAlignment"), c.structAlignment, c.structAlignmentWritten);
+        took.push_back("structAlignment");
+    }
 
     // what each form gave, said where both are read: a field of Grey's that Black's replaced is Black's. Grey's one
     // folder gives two - the program's and, as "obj" under it, the objects' - and Black may have replaced one of them
@@ -180,6 +191,7 @@ Configuration Project::configuration(const std::string &config, const TargetDef 
                 g = contains(took, "outDir") ? "outputDir (objects)" : "outputDir (program)";
             bool replaced = (g == "defines" && contains(took, "defines")) || (g == "flags" && contains(took, "compileFlags")) ||
                             (g == "linkFlags" && contains(took, "linkFlags")) || (g == "asmFlags" && contains(took, "asmFlags")) ||
+                            (g == "structAlignment" && contains(took, "structAlignment")) ||
                             (g == "outputDir" && contains(took, "outDir") && contains(took, "objDir"));
             if (!replaced) grey.push_back(g);
         }
@@ -203,6 +215,23 @@ std::string Project::option(const Definitions &d, const std::string &config, con
     }
     const OptionDef *o = d.option(id);
     return o ? o->defaultFor(config) : std::string();
+}
+
+bool readStructAlignment(const Json &j, std::string &value, std::string &written) {
+    value.clear();
+    written.clear();
+    if (j.is(Json::String) && same(trim(j.text()), "default")) { value = "8"; return true; }
+    if (j.is(Json::Number)) {
+        const std::string n = j.write();
+        if (n == "1" || n == "2" || n == "4" || n == "8" || n == "16") { value = n; return true; }
+    }
+    written = j.write();
+    return false;
+}
+
+bool defaultStructAlignment(const Json &j) {
+    std::string value, written;
+    return readStructAlignment(j, value, written) && value == "8";
 }
 
 bool readProject(const std::string &file, FileSystem &fs, Project &p, std::string &problem, const std::string &edits) {
@@ -286,6 +315,9 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
     p.dependsOn = list(root.get("dependsOn"));
     p.paths = named(root.get("paths"));
     p.options = root.get("options");
+    // 1.28: "structAlignment" - 1, 2, 4, 8 or 16; none, or "default", is 8
+    if (root.has("structAlignment") && !readStructAlignment(root.get("structAlignment"), p.structAlignment, p.structAlignmentWritten))
+        p.structAlignment = "8";
     // Black's "configurations" is an object keyed "Debug|Windows"; Grey's "buildConfigurations" is a list (a list
     // under "configurations" is how Grey wrote it before)
     const Json &blacks = root.get("configurations");
@@ -323,7 +355,8 @@ bool readProject(const std::string &file, FileSystem &fs, Project &p, std::strin
                                          "options", "configurations", "buildConfigurations", "groups", "build", "open",
                                          "version", "description", "comment", "defines",
                                          "activeConfiguration", "indent", "tabs",
-                                         "kind", "references", "exports", "prebuilt" };      // 1.22
+                                         "kind", "references", "exports", "prebuilt",        // 1.22
+                                         "structAlignment" };                                // 1.28
     for (size_t i = 0; i < root.size(); ++i) {
         const std::string k = root.keyAt(i);
         bool seen = false;

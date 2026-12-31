@@ -176,6 +176,10 @@ const char* gride_find_header(GRIDEProject* project, const char* fromFile, const
 const char* gride_project_libraries(GRIDEProject* project);
 int gride_project_set_includes(GRIDEProject* project, const char* line);
 int gride_project_set_libraries(GRIDEProject* project, const char* line);
+/* **Struct member alignment** (2026-12-30): the .pro's "structAlignment" - 1, 2, 4, 8 or 16 bytes, 8 the default and
+   written as no key - which c90 and cpp11 take as -Zp<n>. A CCS project's is 8, and setting it is refused (0). */
+int gride_project_struct_alignment(GRIDEProject* project);
+int gride_project_set_struct_alignment(GRIDEProject* project, int bytes);
 
 // **Compiler Options** (src/options.h): the table both windows draw their tabbed dialog from, and a
 // draft the dialog edits - begun from the open project's options, or the installation's where none

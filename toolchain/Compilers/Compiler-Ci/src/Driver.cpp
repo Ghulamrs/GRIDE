@@ -303,7 +303,16 @@ void Driver::standardIncludeDirectory(const std::string &argv0) {
 // 1.39 (2026-12-30, Asghar's copy): its own copy of the pipeliner's wantedAfter (optimizer/c6x/C6xPipe.cpp) wraps at
 // the loop body's end as cpp11 2.17's does (case ir49i: values passed round a loop), and the trigraph warning's text
 // is written ?\?/ and ?\?( so that no compiler of c90 reads a trigraph in it. The code it writes is 1.38's.
-const char *cc1Version() { return "1.39"; }
+// 1.40 (2026-12-30, Struct Member Alignment, the user's "Yes, add it" and "struct alignment's default value would be 8"):
+// -Zp<n>, and cl's spelling /Zp<n> (n 1, 2, 4, 8 or 16; -Zp alone -Zp1, none -Zp8, natural alignment on every target
+// c90 has): no member of a struct or union is aligned beyond n. And `#pragma pack` is read on Windows, in cpp11's forms
+// and its words for a bad one - pack(n), pack(), pack(push [, id] [, n]), pack(pop [, id]), pack(show) - where it was
+// dropped with nothing said and every packing gave struct { char c; double d; short s; int i; } 24 bytes (cl: 15, 16,
+// 20, 24 under pack 1, 2, 4, 8); pack() returns to the -Zp value. The layout caps each member's alignment by the
+// packing in force at the struct's head, as cpp11's does; on x86-64 a packed member is read and written where it lies.
+// On the C6747, whose loads are aligned only, -Zp1, -Zp2 and -Zp4 are refused as #pragma pack is, and -Zp8 and -Zp16
+// taken. cases\pack40*.c. A file with no #pragma pack and no -Zp is compiled as 1.39 compiled it.
+const char *cc1Version() { return "1.40"; }
 
 // The line printed before each compile and by --version. `-nologo` omits it.
 const char *Driver::bannerLine() { return "©2026 G. R. Akhtar - ISO C 90"; }
@@ -313,7 +322,7 @@ void Driver::usage(char *file) {
         "%s %s - ISO C 90 compiler\n"
         "\n"
         "usage: %s <file.c> [more.c ...] [-S|-c] [-o out] [-D n[=v]] [-U n]\n"
-        "               [-I dir] [-j n] [-arch a] [-masm=m] [-g] [-time]\n"
+        "               [-I dir] [-j n] [-arch a] [-masm=m] [-Zp<n>] [-g] [-time]\n"
         "       with neither -S nor -c the inputs are compiled, assembled and\n"
         "         linked into a program, named by -o, or a.out - a.exe on a\n"
         "         Windows host; several inputs\n"
@@ -347,6 +356,10 @@ void Driver::usage(char *file) {
         "         ml64, which is the default; 'gnu' for the GNU spelling of a COFF\n"
         "         object, which clang assembles; 'gnu-elf' for the same code in\n"
         "         an ELF object, as the Linux suites run the Microsoft convention\n"
+        "       -Zp<n> (or /Zp<n>) aligns no struct or union member beyond n\n"
+        "         bytes - n is 1, 2, 4, 8 or 16, -Zp alone -Zp1, none -Zp8 - as\n"
+        "         cl's Struct Member Alignment; #pragma pack() returns to it.\n"
+        "         tms6747 takes -Zp8 and -Zp16 only: its loads are aligned\n"
         "       -g writes a line table, so a debugger can stop on a line of C\n"
         "         and step through it: DWARF; on x86_64-windows CodeView for cdb -\n"
         "         with -masm=gnu through clang, in the MASM spelling as the .FILE and\n"
@@ -579,6 +592,12 @@ const char *Driver::hostLinker() {
 
 bool Driver::targetIsTi() const {
     return std::strcmp(backend_->name(), "tms6747") == 0;
+}
+
+// The packing the preprocessor starts each file with (1.40): -Zp's value, except on the C6747, where -Zp8 and -Zp16
+// are the layout it has anyway and `#pragma pack` is refused - none is recorded there.
+int Driver::structPackingFor() const {
+    return targetIsTi() ? 0 : structPacking_;
 }
 
 // **A file name with `*` or `?` in it, expanded here**, as cl does: cmd hands the pattern through as
@@ -1112,6 +1131,11 @@ bool Driver::parseArguments(int argc, char **argv) {
             std::printf("%s %s - ISO C 90 compiler\n\xC2\xA9" "2026 G. R. Akhtar\n", program::kName, cc1Version());
             answered_ = true;
             return false;
+        } else if (std::strcmp(argv[i], "--help") == 0) {
+            // 1.40: the usage asked for, as it is printed when no input is given, and an answer, not a failure
+            usage(argv[0]);
+            answered_ = true;
+            return false;
         } else if (std::strcmp(argv[i], "-time") == 0) {
             timing_ = true;
         } else if (std::strcmp(argv[i], "-O0") == 0) {
@@ -1122,6 +1146,21 @@ bool Driver::parseArguments(int argc, char **argv) {
             optimize_ = 2;
         } else if (std::strcmp(argv[i], "-g") == 0) {
             debug_ = true;
+        } else if ((argv[i][0] == '-' || argv[i][0] == '/') && std::strncmp(argv[i] + 1, "Zp", 2) == 0) {
+            // 1.40: -Zp<n>, and cl's spelling /Zp<n>, which was read as an input file; -Zp alone is -Zp1, as cl has it
+            const char *n = argv[i] + 3;
+            int value = 1;
+            if (*n != '\0') {
+                value = 0;
+                if (std::strcmp(n, "1") == 0 || std::strcmp(n, "2") == 0 || std::strcmp(n, "4") == 0 ||
+                    std::strcmp(n, "8") == 0 || std::strcmp(n, "16") == 0) value = std::atoi(n);
+            }
+            if (value == 0) {
+                std::fprintf(stderr, "%s: %s: the packing is 1, 2, 4, 8 or 16\n", argv[0], argv[i]);
+                return false;
+            }
+            structPacking_ = value;
+            structPackingSaid_ = argv[i];
         } else if (std::strcmp(argv[i], "-nologo") == 0) {
             quiet_ = true;
         // **The optimizer group's hidden options** (Setup 1.10.49, its design's section 2: the IR is dark until it is no
@@ -1164,6 +1203,14 @@ bool Driver::parseArguments(int argc, char **argv) {
 
     // 1.36: the IR is the rule on the C6747 at -O1 and -O2; elsewhere the walker, until --ir or C90_IR=1 asks
     if (!irSaid_) ir_ = targetIsTi();
+
+    // 1.40: the C6747's loads are aligned only, as for `#pragma pack` there; -Zp8 and -Zp16 change nothing on it
+    if (targetIsTi() && structPacking_ != 0 && structPacking_ < 8) {
+        std::fprintf(stderr, "%s: %s is not supported for the C6747: its loads are aligned only, and c90 does not pack a "
+                             "structure - read the bytes one by one instead (-Zp8 and -Zp16 are taken)\n",
+                     argv[0], structPackingSaid_.c_str());
+        return false;
+    }
 
     const std::size_t givenDirectories = searchPath_.size();
     standardIncludeDirectory(argv[0]);
@@ -1210,7 +1257,8 @@ bool Driver::parseArguments(int argc, char **argv) {
                 const std::size_t dot = leaf.rfind('.');
                 to = (dot == std::string::npos || dot == 0 ? leaf : leaf.substr(0, dot)) + ".pp";
             }
-            const Source src = Preprocessor(in, searchPath_, macrosFor()).systemDirectories(systemPath_).run();
+            const Source src = Preprocessor(in, searchPath_, macrosFor()).systemDirectories(systemPath_)
+                                   .structPacking(structPackingFor()).run();
             if (to.empty()) { std::fputs(src.text().c_str(), stdout); continue; }
             std::ofstream file(to.c_str(), std::ios::binary);
             if (!file) { std::fprintf(stderr, "%s: cannot write %s\n", argv[0], to.c_str()); return false; }
@@ -1339,7 +1387,8 @@ bool Driver::compile(const Job &job) {
     TypeTable types;
 
     auto t0 = Clock::now();
-    Source src = Preprocessor(job.input, searchPath_, macrosFor()).systemDirectories(systemPath_).run();
+    Source src = Preprocessor(job.input, searchPath_, macrosFor()).systemDirectories(systemPath_)
+                     .structPacking(structPackingFor()).run();
     // **The preprocessed text beside a compile** (1.10): where GRIDE_PREPROCESS_DIR names a folder, <name>.pp is
     // written there and the compile goes on - cl6x's --preproc_with_compile. An outlook's "Preprocess File" is a
     // compile of the one file with the variable set, so the text is what this compile, with the project's own
@@ -1537,7 +1586,7 @@ int Driver::run(int argc, char **argv) {
         else if (std::strcmp(argv[i], "-D") == 0) i++;
         else if (std::strcmp(argv[i], "-U") == 0) i++;
         else if (std::strcmp(argv[i], "-S") == 0) sawS = true;
-        else if (argv[i][0] != '-') inputs++;
+        else if (argv[i][0] != '-' && std::strncmp(argv[i], "/Zp", 3) != 0) inputs++;   // /Zp<n> is a switch (1.40)
     }
     toStdout_ = (sawS && inputs == 1 && !sawO);
 

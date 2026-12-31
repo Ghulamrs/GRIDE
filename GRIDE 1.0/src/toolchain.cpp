@@ -554,6 +554,18 @@ std::string lineTableNote(ToolchainKind kind, const std::string& arch, Configura
            "debugger shows no lines";
 }
 
+std::string packingFlag(const Toolchain& tool, ToolchainKind kind) {
+    if (kind != ToolCc1 && kind != ToolCxx1) return std::string();
+    const int n = tool.structAlignment;
+    if (n == 8 || (n != 1 && n != 2 && n != 4 && n != 16)) return std::string();
+    return " -Zp" + std::to_string(n);
+}
+
+std::string packingRefusal(const Toolchain& tool, ToolchainKind kind, const std::string& arch) {
+    if (!isEmulated(arch) || packingFlag(tool, kind).empty() || tool.structAlignment == 16) return std::string();
+    return "structAlignment " + std::to_string(tool.structAlignment) + " is not supported for the C6747: its loads are aligned only";
+}
+
 std::string configFlags(const Toolchain& tool, ToolchainKind kind, Configuration config,
                         const std::string& arch) {
 
@@ -577,7 +589,7 @@ std::string configFlags(const Toolchain& tool, ToolchainKind kind, Configuration
             }
             flags = kept;
         }
-        return flags;
+        return flags + packingFlag(tool, kind);
     }
 
     // **cxx1's own -O2, not cl's.** This line passed -O2 while cxx1 had no -O flag at all, so every

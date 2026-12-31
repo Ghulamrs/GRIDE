@@ -80,6 +80,11 @@ namespace Gride { namespace Model {
                 {
                     mappedFrom->Add(name + " from " + c->Name);
                     p->Vs->MappedConfigs[name] = c->Name;
+                    // **the kind, from the Debug configuration** (F5): a StaticLibrary or a DynamicLibrary is a library, as
+                    // the graph says (ProjectGraph::IsLibrary) - Black's own planner, which builds a Visual Studio project,
+                    // then keeps its objects for its users and links no program of it
+                    if (name == "Debug" && c->ConfigurationType != nullptr && c->ConfigurationType->Length > 0)
+                        p->ProjectKind = c->ConfigurationType->EndsWith("Library", StringComparison::OrdinalIgnoreCase) ? "library" : "program";
                     b->Defines->AddRange(c->Defines);
                     for each (String^ inc in c->IncludeDirs) b->IncludeDirs->Add(Relative(p->ProjectDir, inc));
                     for each (String^ lib in c->Libs) b->Libs->Add(lib);

@@ -138,6 +138,11 @@ Type *Parser::tagType(Kind kind, const std::string &tag, bool declaresHere) {
 const Type *Parser::structOrUnionSpecifier(Kind kind) {
     const char *what = kind == Kind::Struct ? "struct" : "union";
     std::size_t pos = peek().pos;
+    // **The packing in force here** (1.40: `#pragma pack(n)` and -Zp<n>, as cl): no member is aligned beyond it, so a
+    // member's offset is a multiple of the smaller of its type's alignment and the packing, and the struct is aligned
+    // to the largest of those. 0 is none. cpp11's layout does the same (parser/ParserType.cpp, Packed::to).
+    const int pack = src_.packAt(pos);
+    auto packed = [pack](int a) { return pack != 0 && a > pack ? pack : a; };
 
     std::string tag;
     if (peek().kind == TokenKind::Ident) { tag = peek().text; at_++; }
@@ -207,7 +212,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
                 if (w < 0 || w > unitBits)
                     src_.fail(cpos, "a bit-field of " + std::to_string(w) +
                                     " bits does not fit in '" + base->describe() + "'");
-                int a = base->align(target_);
+                int a = packed(base->align(target_));
                 // A zero-width bit-field does not raise the struct's alignment,
                 // on either ABI: {char a; int :0; char b;} is 2 bytes aligned 1 on Microsoft.
                 if (a > widest && w != 0) widest = a;
@@ -263,7 +268,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
                                     " bits, which does not fit in '" +
                                     d.type->describe() + "'");
 
-                int a = d.type->align(target_);
+                int a = packed(d.type->align(target_));
                 if (a > widest) widest = a;
 
                 long long at, bitOff;
@@ -293,7 +298,7 @@ const Type *Parser::structOrUnionSpecifier(Kind kind) {
 
             if (!d.type->isComplete())
                 src_.fail(d.pos, "'" + d.name + "' has an incomplete type");
-            int a = d.type->align(target_);
+            int a = packed(d.type->align(target_));
             if (a > widest) widest = a;
             // A plain member goes after the open unit whole, and closes it.
             const long long openEnd = (msBits && msUnitBits != 0)

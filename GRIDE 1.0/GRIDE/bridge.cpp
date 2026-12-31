@@ -487,6 +487,8 @@ editor::Toolchain toolFrom(GRIDEProject* project, const char* cc1, const char* c
         if (ccsLink && config >= 0) tool.tiLink = project->project.tiLink(static_cast<editor::Configuration>(config));
         if (ccsLink && config >= 0 && !project->project.isCcs()) ownFiles(project->project, arch ? arch : "", tool);
         tool.emulateOnly = project->project.emulateOnly();
+        // the .pro's "structAlignment": c90's and cpp11's -Zp<n> where it is not 8 (a CCS project's is 8)
+        tool.structAlignment = project->project.structAlignment();
     }
     std::vector<std::string> shared = tool.names.expandAll(editor::settings::includes());
     tool.includes.insert(tool.includes.end(), shared.begin(), shared.end());
@@ -1328,6 +1330,34 @@ int gride_project_set_libraries(GRIDEProject* project, const char* line) {
     }
     project->project.setLibraries(wanted);
     project->last = editor::saveProject(project->project);
+    return project->last.ok ? 1 : 0;
+}
+
+int gride_project_struct_alignment(GRIDEProject* project) {
+    return project && project->project.loaded() ? project->project.structAlignment() : 8;
+}
+
+int gride_project_set_struct_alignment(GRIDEProject* project, int bytes) {
+    if (!project || !project->project.loaded()) return 0;
+    project->last = editor::Outcome();
+    if (project->project.isCcs()) {
+        project->last.message = "a CCS project's struct member alignment is 8 bytes - TI's compiler has no such setting";
+        return 0;
+    }
+    if (!editor::Project::isStructAlignment(bytes)) {
+        project->last.message = "struct member alignment is 1, 2, 4, 8 or 16 bytes";
+        return 0;
+    }
+    if (bytes == project->project.structAlignment()) {
+        project->last.ok = true;
+        project->last.message = "the struct member alignment is unchanged - nothing written";
+        return 1;
+    }
+    project->project.setStructAlignment(bytes);
+    project->last = editor::saveProject(project->project);
+    if (project->last.ok)
+        project->last.message = "struct member alignment: " + std::to_string(bytes) + (bytes == 1 ? " byte" : " bytes") +
+                                (bytes == 8 ? " (default) - written" : " - written");
     return project->last.ok ? 1 : 0;
 }
 

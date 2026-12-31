@@ -37,6 +37,11 @@ private:
     bool debug_ = false;
     // -O0, -O1 or -O2: how hard the code generator optimizes.
     int optimize_ = 0;
+    // -Zp<n> or /Zp<n> (1.40, Struct Member Alignment): the packing every file starts with, as written for what is
+    // said of it; 0 when none was given, which is -Zp8 - every type c90 has is aligned to 8 at most.
+    int structPacking_ = 0;
+    std::string structPackingSaid_;
+    int structPackingFor() const;
     // the optimizer group's hidden options (1.10.49): --ir, --dump-ir=, --opt-time, --ir-verify
     // --ir or C90_IR=1, --no-ir or C90_IR=0; where neither is said the target decides (1.36: on for tms6747)
     bool ir_ = false;

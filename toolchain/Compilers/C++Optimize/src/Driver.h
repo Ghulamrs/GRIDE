@@ -39,6 +39,12 @@ private:
     bool debug_ = false;
     int optimize_ = 0;
     bool forSize_ = false;      // -Os: -O1, the smaller code chosen where a backend offers the choice
+    // -Zp<n> or /Zp<n> (2.18, Struct Member Alignment): the packing every file starts with, as written for what is
+    // said of it; 0 when none was given, which is -Zp8 on x86_64-windows and the C6747 - nothing there is aligned
+    // beyond 8 - and the natural layout on the other targets.
+    int structPacking_ = 0;
+    std::string structPackingSaid_;
+    int structPackingFor() const;
     bool objectOnly_ = false;
     unsigned threads_ = 0;
     // **Which assembler the Windows target is written for.**
