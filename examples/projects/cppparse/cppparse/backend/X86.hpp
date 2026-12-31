@@ -56,9 +56,23 @@ struct IrGlobal {
     IrGlobal() : size(8), isFloat(false), readOnly(false), linkOnce(false), internal(false), align(0), threadLocal(false) {}
 };
 
+// The back end's forms that --x86-off=<names> switches off, a bit each (the phase-1 items of docs\review-6.1.58-speed.md:
+// with a form off the code is the release's before it, byte for byte; for finding a fault, not for tuning)
+enum X86Form {
+    X86FormMovaps,     // a float register to register move is movaps, not movsd or movss (item 1.2, release 6.1.70)
+    X86FormCvtClear,   // a conversion into a float register clears it first, xorps (item 1.2)
+    X86FormFswap,      // addsd/mulsd (and the single forms) whose target is the right operand exchange them (item 1.3)
+    X86FormCount
+};
+const char* x86FormName(int form);
+int         x86FormNamed(const std::string& name);   // -1: no such form
+
 class X86Module {
 public:
     explicit X86Module(bool msvcNames = false);
+    // --x86-off: the forms switched off, a bit for each X86Form (0: none)
+    void        setFormsOff(unsigned set) { m_formsOff = set; }
+    bool        formOn(X86Form form) const { return ((m_formsOff >> form) & 1u) == 0; }
     // the exception handling model (cppparse/eh): try regions as range tables with landing pads (--eh=table) or as
     // setjmp frames
     void        setEhModel(EhModel model) { m_eh = model; }
@@ -124,6 +138,7 @@ private:
     Mutex                    m_mutex;           // guards the pools above while functions are generated in parallel
     bool                               m_msvc;
     EhModel                            m_eh;
+    unsigned                           m_formsOff;
     std::map<std::string, std::string> m_functionNames;   // IR function name -> decorated name (read-only while generating)
     std::map<std::string, std::string> m_globalNames;     // qualified variable name -> decorated name
     std::set<std::string>              m_cFunctions;      // IR names of functions without a parameter list (registerCFunction)

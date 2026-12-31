@@ -71,8 +71,8 @@ using namespace cppparse;
 
 namespace {
 
-const char* const kVersion = "6.1.69";   // the release: --version prints it, crc32.txt at the repository root lists the files of it
-const char* const kUsageLine = "cppparse 6.1.69 - C++98 project reader and report generator\n\nusage: cppparse [options] <input>...\n";
+const char* const kVersion = "6.1.70";   // the release: --version prints it, crc32.txt at the repository root lists the files of it
+const char* const kUsageLine = "cppparse 6.1.70 - C++98 project reader and report generator\n\nusage: cppparse [options] <input>...\n";
 
 // -g: the preprocessor tells of every file it reads; each one's SHA-256, of those very bytes, goes into the module's
 // description under the name a line table gives the file, and from there into the object's file table (CvFiles)
@@ -104,7 +104,7 @@ void usage()
         "  <input>          .sln | .vcxproj | .vcproj | folder | header/source files\n"
         "\n"
         "options:\n"
-        "  --version        print the release (6.1.69) and exit\n"
+        "  --version        print the release (6.1.70) and exit\n"
         "  -o <dir>         output directory (default: next to the first input)\n"
         "  -n <name>        base name of the output files (default: input name)\n"
         "  --exclude <dir>  a folder input's scan skips this folder and everything under it (may be repeated;\n"
@@ -190,6 +190,13 @@ void usage()
         "                   with --opt-off. The last of each on the line counts; <name>-opt6.log says what was\n"
         "                   switched. The two are for finding a fault, not for tuning: a program must be right\n"
         "                   with every choice of passes, and nothing more is promised of its code\n"
+        "  --x86-off=<forms>  these forms of the x86-64 code generator are not used, with commas between them:\n"
+        "                   movaps (a float register copied with movaps, not movsd or movss), cvtclear (a float\n"
+        "                   register cleared before a conversion writes it), fswap (the operands of addsd, addss,\n"
+        "                   mulsd and mulss exchanged rather than copied); all; or none, which is the compiler\n"
+        "                   without the option (in a list it adds nothing). With a form off the code is what the\n"
+        "                   release before the form wrote. The last on the line counts; for finding a fault, as\n"
+        "                   --opt-off is; also without --compile6\n"
         "  --opt-limit=<N>  only the first N applications of passes that change something are made, counted over\n"
         "                   the unit in the order of the work; behind them no pass is applied (0: none). The unit's\n"
         "                   line says how many there are, or names application N. sandbox\\scripts\\bisect.ps1 finds\n"
@@ -337,6 +344,26 @@ std::string passNames(unsigned set)
     return s.empty() ? "none" : s;
 }
 
+// the back end's forms by name (--x86-off=<forms>): a bit for each X86Form; all and none are words too. false and
+// the word that is none of them
+bool parseForms(const std::string& text, unsigned& set, std::string& bad)
+{
+    set = 0;
+    size_t at = 0;
+    for (;;) {
+        const size_t comma = text.find(',', at);
+        const std::string word = text.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+        if (word == "all") set |= (1u << X86FormCount) - 1u;
+        else if (word != "none") {
+            const int form = x86FormNamed(word);
+            if (form < 0) { bad = word; return false; }
+            set |= 1u << form;
+        }
+        if (comma == std::string::npos) return true;
+        at = comma + 1;
+    }
+}
+
 // a listing that is not written leaves no file either: one of an earlier run would be taken for this one's
 void removeUnlisted(const std::string& base, int listing, int kinds)
 {
@@ -458,6 +485,7 @@ int cppparseMain(int argc, char* argv[])
     unsigned optOff = 0, optOnly = 0;
     bool optOffAsked = false, optOnlyAsked = false;
     long optLimit = -1;   // --opt-limit=<N> (-1: not asked)
+    unsigned formsOff = 0;   // --x86-off=<forms>
     // response files (@list.txt) are expanded into the argument list first
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
@@ -511,6 +539,15 @@ int cppparseMain(int argc, char* argv[])
             for (size_t k = 0; number && k < digits.size(); ++k) number = digits[k] >= '0' && digits[k] <= '9';
             if (!number) { std::cerr << "error: --opt-limit=" << digits << ": a number of applications is wanted, 0 to 999999999\n"; return 2; }
             optLimit = std::atol(digits.c_str());
+        }
+        else if (a.compare(0, 10, "--x86-off=") == 0) {
+            std::string bad;
+            if (!parseForms(a.substr(10), formsOff, bad)) {
+                std::string all;
+                for (int f = 0; f < X86FormCount; ++f) { if (f) all += ", "; all += x86FormName(f); }
+                std::cerr << "error: --x86-off=" << a.substr(10) << ": '" << bad << "' is no form; they are " << all << ", all or none\n";
+                return 2;
+            }
         }
         else if (a.compare(0, 10, "--opt-off=") == 0 || a.compare(0, 11, "--opt-only=") == 0) {
             const bool off = a.compare(0, 10, "--opt-off=") == 0;
@@ -585,6 +622,7 @@ int cppparseMain(int argc, char* argv[])
     if (!compile6 && (optOffAsked || optOnlyAsked)) { std::cerr << "error: " << (optOffAsked ? "--opt-off" : "--opt-only") << " needs --compile6\n"; return 2; }
     if (optOffAsked && optOnlyAsked) { std::cerr << "error: --opt-off and --opt-only do not go together\n"; return 2; }
     if (!compile6 && optLimit >= 0) { std::cerr << "error: --opt-limit needs --compile6\n"; return 2; }
+    copt.x86FormsOff = formsOff;   // (version 4's back end is the same X86Function: the forms and their switch are its too)
     // a checked run (--verify-ir; CPPPARSE_VERIFY=1 in the environment for a run without the option, 0 or nothing:
     // none). The variable is for the runs that can have it, as CPPPARSE_LIST is
     if (!compile6 && verifyAsked) { std::cerr << "error: --verify-ir needs --compile6\n"; return 2; }
@@ -766,6 +804,7 @@ int cppparseMain(int argc, char* argv[])
                     std::vector<IrFunction*> functions;
                     X86Module x86(copt.msvcNames);
                     x86.setEhModel(copt.eh);
+                    x86.setFormsOff(copt.x86FormsOff);
                     for (size_t k = 0; k < pp.linkerDirectives().size(); ++k) x86.addLinkerDirective(pp.linkerDirectives()[k]);   // #pragma comment(linker)
                     unsigned long unitId = 2166136261UL;   // FNV-1a of the input path: this unit's anonymous namespace id
                     for (size_t k = 0; k < inputs[i].size(); ++k) unitId = (unitId ^ static_cast<unsigned char>(inputs[i][k])) * 16777619UL;

@@ -256,6 +256,12 @@ private:
         return i.kind == IrOperand::Imm && size <= 1024 && i.ival >= -(1L << 20) && i.ival <= (1L << 20) && !(i.ival < 0 && i.type && i.type->isUnsigned);
     }
     std::string def(int temp, bool isFloat, const std::string& scratch, int& spill);
+    // item 1.2 (release 6.1.70): a float register to register move is movaps, which writes the whole register and so
+    // does not wait for its old value as movsd and movss do (--x86-off=movaps: the old mnemonic); a conversion into
+    // a float register (cvtsi2sd, cvtss2sd, cvtsd2ss: they write its low part only) clears it first, unless it
+    // reads it (--x86-off=cvtclear)
+    std::string fmov(const char* old) const { return m_m.formOn(X86FormMovaps) ? "movaps " : old; }
+    void clearFor(const std::string& rd, const std::string& src) { if (rd != src && m_m.formOn(X86FormCvtClear)) line("xorps " + rd + ", " + rd); }
     void        finish(int temp, int spill, bool isFloat, const std::string& reg);
     // a negative offset is a parameter in its home slot above the return address (a variadic function's)
     std::string localRef(int local) const
@@ -1540,7 +1546,7 @@ void X86Function::emitCall(const IrInst& in, const char* callee)
         // whose last use is this call; a cycle through xmm4); a floating-point argument also goes to its integer
         // register, see below, after the integer moves have read theirs
         std::vector<std::pair<std::string, std::string> >& mv = pass == 0 ? moves : fmoves;
-        const std::string scratch = pass == 0 ? "rax" : "xmm4", mnemonic = pass == 0 ? "mov " : "movsd ";
+        const std::string scratch = pass == 0 ? "rax" : "xmm4", mnemonic = pass == 0 ? "mov " : fmov("movsd ");
         while (!mv.empty()) {
             size_t m = 0;
             for (; m < mv.size(); ++m) {
@@ -1568,7 +1574,7 @@ void X86Function::emitCall(const IrInst& in, const char* callee)
         if (opIsFloat(o)) {
             const std::string x = "xmm" + intToString(k);
             std::string r = use(o, x);
-            if (r != x) line("movsd " + x + ", " + r);
+            if (r != x) line(fmov("movsd ") + x + ", " + r);
             // also in the integer register for a variadic callee (or one of unknown type), which reads its arguments
             // from the integer registers it spills to the home area, as the Microsoft x64 convention requires; any
             // other callee ignores that register
@@ -1598,7 +1604,7 @@ void X86Function::emitCall(const IrInst& in, const char* callee)
         if ((size == 2 || size == 1) && !m_byteTest.count(in.dst)) line(std::string(zero ? "movzx " : "movsx ") + "eax, " + regSized("rax", size));
         int spill;
         std::string rd = def(in.dst, fl, fl ? "xmm0" : "rax", spill);
-        if (fl) { if (rd != "xmm0") line("movsd " + rd + ", xmm0"); }
+        if (fl) { if (rd != "xmm0") line(fmov("movsd ") + rd + ", xmm0"); }
         else if (rd != "rax") line("mov " + rd + ", rax");
         finish(in.dst, spill, fl, rd);
     }
@@ -1642,7 +1648,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         std::string rs = use(in.args[0], dstFloat ? "xmm1" : "rdx");
         std::string rd = def(in.dst, dstFloat, dstFloat ? "xmm0" : "rax", spill);
         const bool w32 = !dstFloat && typeSize(in.type) > 0 && typeSize(in.type) <= 4;   // a narrow value: its low 32 bits (no REX prefix)
-        if (rd != rs) line(dstFloat ? "movsd " + rd + ", " + rs : w32 ? "mov " + reg32(rd) + ", " + reg32(rs) : "mov " + rd + ", " + rs);
+        if (rd != rs) line(dstFloat ? fmov("movsd ") + rd + ", " + rs : w32 ? "mov " + reg32(rd) + ", " + reg32(rs) : "mov " + rd + ", " + rs);
         finish(in.dst, spill, dstFloat, rd);
         break;
     }
@@ -1658,7 +1664,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             std::string rd = def(in.dst, dstFloat, dstFloat ? "xmm5" : "rax", spill);
             if (dstFloat) {
                 const std::string src = "xmm" + intToString(p);
-                if (rd != src) line(std::string(isSingle(in.type) ? "movss " : "movsd ") + rd + ", " + src + "      ; param " + m_f.locals[static_cast<size_t>(p)].name);
+                if (rd != src) line(fmov(isSingle(in.type) ? "movss " : "movsd ") + rd + ", " + src + "      ; param " + m_f.locals[static_cast<size_t>(p)].name);
             } else {
                 const std::string src = argRegs[p];
                 const bool zero = in.type && (in.type->isUnsigned || in.type->kind == Type::Bool);
@@ -1774,8 +1780,9 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             bool single = isSingle(in.type);
             std::string mn = s == "fadd" ? "adds" : s == "fsub" ? "subs" : s == "fmul" ? "muls" : "divs";
             mn += single ? "s" : "d";
-            if (rd == b && rd != a) { line("movsd xmm5, " + b); b = "xmm5"; }   // (xmm2 may hold a value: a volatile register of the pool)
-            if (rd != a) line(std::string(single ? "movss " : "movsd ") + rd + ", " + a);
+            if (rd == b && rd != a && (s == "fadd" || s == "fmul") && m_m.formOn(X86FormFswap)) std::swap(a, b);   // (item 1.3: rd op= a, no copy; only two NaNs could tell: the first one's payload and sign is the result)
+            if (rd == b && rd != a) { line(fmov("movsd ") + "xmm5, " + b); b = "xmm5"; }   // (xmm2 may hold a value: a volatile register of the pool)
+            if (rd != a) line(fmov(single ? "movss " : "movsd ") + rd + ", " + a);
             line(mn + " " + rd + ", " + b);
             finish(in.dst, spill, true, rd);
             break;
@@ -1847,7 +1854,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         if (in.sub == "fneg") {
             std::string a = use(in.args[0], "xmm0");
             std::string rd = def(in.dst, true, "xmm0", spill);
-            if (rd != a) line("movsd " + rd + ", " + a);
+            if (rd != a) line(fmov("movsd ") + rd + ", " + a);
             line("xorpd " + rd + ", xmmword ptr [sign@mask]");
             finish(in.dst, spill, true, rd);
             break;
@@ -1905,6 +1912,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             std::string a = use(in.args[0], "rax");
             std::string rd = def(in.dst, true, "xmm0", spill);
             const std::string cvt = isSingle(in.type) ? "cvtsi2ss " : "cvtsi2sd ";
+            clearFor(rd, a);   // (on every path below: xorps leaves the flags alone)
             if (s == "uitofp" && typeSize(in.args[0].type) == 8) {
                 // unsigned long long as cl: with the top bit set, half of it (the lost bit kept as a sticky bit)
                 // converted and doubled
@@ -1941,12 +1949,12 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
             const std::string cvt = isSingle(in.args[0].type) ? "cvttss2si " : "cvttsd2si ";
             if (to == 8 && uns) {
                 // x < 2^63 (or NaN): cvttsd2si x; else y = x - 2^63 and cvttsd2si y, plus 2^63 when y < 2^63
-                if (isSingle(in.args[0].type)) { line("cvtss2sd xmm0, " + a); a = "xmm0"; }
+                if (isSingle(in.args[0].type)) { clearFor("xmm0", a); line("cvtss2sd xmm0, " + a); a = "xmm0"; }
                 const std::string small = localLabel(m_label, "U" + intToString(in.dst) + "s"), done = localLabel(m_label, "U" + intToString(in.dst) + "d");
                 line("movsd xmm1, real8 ptr [" + floatConst(9223372036854775808.0) + "]");
                 line("comisd " + a + ", xmm1");
                 line("jb " + small);
-                if (a != "xmm0") line("movsd xmm0, " + a);
+                if (a != "xmm0") line(fmov("movsd ") + "xmm0, " + a);
                 line("subsd xmm0, xmm1");
                 line("comisd xmm0, xmm1");
                 line("cvttsd2si " + rd + ", xmm0");
@@ -1970,6 +1978,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         if (s == "fpext" || s == "fptrunc") {
             std::string a = use(in.args[0], "xmm0");
             std::string rd = def(in.dst, true, "xmm0", spill);
+            clearFor(rd, a);
             line(std::string(s == "fpext" ? "cvtss2sd " : "cvtsd2ss ") + rd + ", " + a);
             finish(in.dst, spill, true, rd);
             break;
@@ -2056,7 +2065,7 @@ void X86Function::emitInst(const IrInst& in, int blockIndex)
         if (!in.args.empty()) {
             bool fl = opIsFloat(in.args[0]);
             std::string r = use(in.args[0], fl ? "xmm0" : "rax");
-            if (fl && r != "xmm0") line("movsd xmm0, " + r);
+            if (fl && r != "xmm0") line(fmov("movsd ") + "xmm0, " + r);
             else if (!fl && r != "rax") line("mov rax, " + r);
         }
         // the exit code follows the last instruction of the last block: no jump needed there
@@ -2590,7 +2599,19 @@ std::string X86Function::run()
 
 // ---- module ---------------------------------------------------------------------------------
 
-X86Module::X86Module(bool msvcNames) : m_msvc(msvcNames), m_eh(EhModelSjlj), m_ehUsed(false), m_tlsUsed(false) {}
+X86Module::X86Module(bool msvcNames) : m_msvc(msvcNames), m_eh(EhModelSjlj), m_formsOff(0), m_ehUsed(false), m_tlsUsed(false) {}
+
+namespace {
+const char* const kFormNames[X86FormCount] = { "movaps", "cvtclear", "fswap" };
+}
+
+const char* x86FormName(int form) { return form >= 0 && form < X86FormCount ? kFormNames[form] : ""; }
+
+int x86FormNamed(const std::string& name)
+{
+    for (int f = 0; f < X86FormCount; ++f) if (name == kFormNames[f]) return f;
+    return -1;
+}
 
 namespace {
 

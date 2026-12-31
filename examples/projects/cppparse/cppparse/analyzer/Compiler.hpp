@@ -19,7 +19,8 @@ struct CompileOptions {
     int  threads;        // worker threads for the per-function phases
     bool msvcNames;      // version 5: MSVC-compatible decorated names in the x86-64 output
     EhModel eh;          // the exception handling model (--eh=): unwind range tables with landing pads, or setjmp frames
-    CompileOptions() : optLevel(0), emitAst(true), x86(true), threads(1), msvcNames(false), eh(EhModelTable) {}
+    unsigned x86FormsOff;   // --x86-off=<forms>: a bit for each X86Form not used (X86.hpp), for version 4 and 6 alike
+    CompileOptions() : optLevel(0), emitAst(true), x86(true), threads(1), msvcNames(false), eh(EhModelTable), x86FormsOff(0) {}
 };
 
 struct CompileSummary {
