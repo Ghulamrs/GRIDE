@@ -2193,3 +2193,4 @@ m219	speed	sp12_rotates_and_many_values	pos	output	0	rotations, and more values 
 m219	speed	sp13_small_objects_thrown_past	pos	output	0	small objects by value, through calls that throw; the expected output is g++'s
 m219	speed	sp14_sorted_and_ordered	pos	output	0	sort, map and set against a plain array; the expected output is g++'s
 m219	speed	sp15_parameters_nothing_reads	pos	output	0	parameters nothing reads, an address past an object, objects within objects; the expected output is g++'s
+m219	speed	sp16_a_vector_put_into_itself	pos	output	0	a range of a vector's own elements inserted into it; the expected output is the elements as they stood before it

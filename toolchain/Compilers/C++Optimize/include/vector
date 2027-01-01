@@ -301,8 +301,8 @@ public:
         return insertMoved(where, keep);
     }
     // **The range forms.** `at` is taken as an offset before anything grows, because `reserve`
-    // moves the buffer and would leave the caller's pointer behind. `first` and `last` must not
-    // point into this vector - [sequence.reqmts] says so, and the reallocation here is exactly why.
+    // moves the buffer and would leave the caller's pointer behind. A range of this vector's own
+    // elements, which [sequence.reqmts] leaves undefined, is copied out first.
     iterator insert(const_iterator at, size_type n, const T &v) {
         const size_type where = (size_type)(at - items_);
         vector keep(n, v);
@@ -315,6 +315,10 @@ public:
         const size_type where = (size_type)(at - items_);
         const size_type n = (size_type)(last - first);
         if (n == 0) return items_ + where;
+        if (first >= items_ && first < items_ + size_) {
+            vector keep(first, last);
+            return insert(at, (const T *)keep.items_, (const T *)(keep.items_ + keep.size_));
+        }
         if (size_ + n > cap_) grow(size_ + n > cap_ * 2 ? size_ + n : cap_ * 2);
         if (__vector_bytes<T, Alloc>::value) {
             std::memmove((void *)(items_ + where + n), (const void *)(items_ + where), (size_ - where) * sizeof(T));
