@@ -347,7 +347,7 @@ struct Loop;
 std::vector<Line> lead(const Loop &L);
 // The longest interval worth a schedule, 0 for any (widenLoops: a wide loop pays only under three quarters of the
 // loop's own cycles an element, and the intervals past that were most of the compiler's time on such loops).
-int mostII_ = 0;
+thread_local int mostII_ = 0;
 struct Loop {
     std::vector<Edge> spanEdges;        // (c90 1.34) a value named by the schedule: its reader, then its writer a turn on
     std::size_t head = 0, back = 0;
@@ -758,7 +758,7 @@ bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std:
 
 // (c90 1.34) In the loop buffer (sploopWide) the turns in flight are run out before an interrupt is taken, so a
 // writer may be issued before the value's last reader as long as it lands after it: no floor of nothing there.
-bool drained_ = false;
+thread_local bool drained_ = false;
 // (A store is counted as reading a cycle after its issue, as it is outside the buffer.)
 // (wlat: the latency of the register in question where it is not the writer's own - an address stepped lands a cycle on.)
 int antiDelay(const Node &r, const Node &w, int wlat = -1) {
@@ -4486,7 +4486,7 @@ struct Widened { int F = 0; std::string label; };
 // turn (`*++P(by)`, the pointer set back by that before the loop) and by no line of its own; 2, two halves multiplied
 // by two in one MPY2, and of the shifts by a constant so many by a multiply (MPY32 by a power of two, the high word
 // of the product) that .S and .M have even shares - sixteen shifts were eight cycles of the two .S.
-int wideWay_ = 0;
+thread_local int wideWay_ = 0;
 
 
 bool widenBy(const std::vector<Line> &v, const Loop &L, const Line &cmp, int F, std::vector<Line> &code, std::string &why) {
