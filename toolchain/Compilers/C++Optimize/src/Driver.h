@@ -38,6 +38,11 @@ private:
     bool preprocessOnly_ = false;
     bool debug_ = false;
     int optimize_ = 0;
+    // The optimizer group (src\\ir) writes what it can at -O1 and up; --no-ir leaves all to the older generator.
+    bool ir_ = true;
+    bool irVerify_ = false;
+    std::string dumpIr_;
+    bool optTime_ = false;
     bool forSize_ = false;      // -Os: -O1, the smaller code chosen where a backend offers the choice
     // -Zp<n> or /Zp<n> (2.18, Struct Member Alignment): the packing every file starts with, as written for what is
     // said of it; 0 when none was given, which is -Zp8 on x86_64-windows and the C6747 - nothing there is aligned

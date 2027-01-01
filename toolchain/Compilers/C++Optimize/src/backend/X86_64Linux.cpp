@@ -2034,6 +2034,7 @@ void X86_64Linux::setOptimize(int level) {
     if (level <= 0 || optimizer_) return;
     plain_ = a_;
     optimizer_.reset(new Optimizer(*a_, abi_, level));
+    irLevel_ = level;
     // A line, as a loop is kept in one: nothing moves against the lines when what is in front of a function changes.
     if (optimizer_->costs().loopLine() > 0) plain_->functionBoundary(optimizer_->costs().loopLine());
     else if (plain_->packFunctions(64)) optimizer_->keepTight(64);
@@ -2064,7 +2065,69 @@ bool X86_64Linux::mayWriteArea(const Expr &e) const {
     return false;
 }
 
+// Its label, the constant's bytes put by for emitPool.
+std::string X86_64Linux::pooled(const void *bytes, int size) {
+    const std::string key(static_cast<const char *>(bytes), static_cast<std::size_t>(size));
+    std::string &name = pool_[key];
+    if (name.empty()) {
+        name = ".L.k." + std::to_string(pool_.size());
+        plain_->predefine(std::vector<std::string>(1, name));
+    }
+    return name;
+}
+
+// The 16-byte ones first, so that each stands at a multiple of its size.
+void X86_64Linux::emitPool() {
+    if (pool_.empty()) return;
+    a_->rodataSection();
+    for (int size = 16; size >= 4; size /= 2) {
+        bool first = true;
+        for (const std::pair<const std::string, std::string> &k : pool_) {
+            if (static_cast<int>(k.first.size()) != size) continue;
+            if (first) a_->align(size);
+            first = false;
+            a_->defLabel(k.second);
+            for (int at = 0; at < size; at += 4) {
+                int v;
+                std::memcpy(&v, k.first.data() + at, 4);
+                a_->dataInt(4, v);
+            }
+        }
+    }
+    a_->textSection();
+    finishChunk();
+}
+
+void X86_64Linux::emitIsa() {
+    if (!asksIsa_) return;
+    optimizer_->finish();
+    Spelling &o = *plain_;
+    o.functionBegin("__cxx1_isa", false);
+    if (target_.microsoftNames()) o.noteHasEh(false);
+    o.prologue(0, std::string(), 0);
+    o.ins("mov", reg("%rbx"), reg("%r8"));
+    o.ins("movl", imm(1), reg("%eax"));
+    o.ins("cpuid");
+    o.ins("and", imm(0x80200), reg("%ecx"));       // SSSE3 and SSE4.1
+    o.ins("xor", reg("%eax"), reg("%eax"));
+    o.ins("cmp", imm(0x80200), reg("%ecx"));
+    o.ins("sete", reg("%al"));
+    o.ins("add", imm(1), reg("%eax"));
+    o.ins("movl", reg("%eax"), rip(".L.isa"));
+    o.ins("mov", reg("%r8"), reg("%rbx"));
+    o.ins("pop", reg("%rbp"));
+    o.ins("ret");
+    o.functionEnd("__cxx1_isa");
+    o.dataSection();
+    o.align(4);
+    o.defLabel(".L.isa");
+    o.dataInt(4, 0);
+    o.textSection();
+    finishChunk();
+}
+
 void X86_64Linux::emit(const Function &fn) {
+    if (emitFromIr(fn)) return;
     depth_ = 0;
     resetLabels();
     // Labels are built from the symbol rather than the name: two overloads
@@ -3085,6 +3148,7 @@ void X86_64Linux::run(const Program &program) {
     for (const Function &fn : program.functions) defined.push_back(fn.symbol());
     for (const Global &g : program.globals) defined.push_back(g.symbol);
     for (const StringLit &s : program.strings) defined.push_back(s.label);
+    if (optimizer_) { defined.push_back(".L.isa"); defined.push_back("__cxx1_isa"); }
     a_->predefine(defined);
     definedHere_.clear();
     definedHere_.insert(defined.begin(), defined.end());
@@ -3105,6 +3169,8 @@ void X86_64Linux::run(const Program &program) {
     for (const Function &fn : program.functions) bodies_[fn.symbol()] = &fn;
     if (inliner_) inliner_->summarize(program);
     for (const Function &fn : program.functions) emit(fn);
+    emitPool();
+    emitIsa();
     if (program.usesFlagExchange) {
         a_->flagExchange();
         finishChunk();

@@ -3,6 +3,7 @@
 #include "Tms6747.h"
 #include "X86_64Linux.h"
 #include "X86_64Windows.h"
+#include "../ir/Target.h"
 
 #include <cctype>
 #include <ctime>
@@ -12,6 +13,8 @@
 std::unique_ptr<CodeGen> X86_64LinuxBackend::codegen(std::ostream &sink, Syntax) const {
     return std::unique_ptr<CodeGen>(new X86_64Linux(sink, target_, abi()));
 }
+
+std::unique_ptr<ir::TargetInfo> Backend::irTarget(const ir::DataLayout &) const { return nullptr; }
 
 static const X86_64LinuxBackend kLinux;
 static const X86_64WindowsBackend kWindows;

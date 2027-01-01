@@ -4,6 +4,7 @@
 #include "Mangle.h"
 
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -712,6 +713,12 @@ public:
     // from clang's `and $-64, %rsp`. The parser records the widest slot it allocated.
     int frameAlign() const { return frameAlign_; }
     void setFrameAlign(int a) { frameAlign_ = a; }
+    // The arrays and classes of the frame, offset and size: an element or a member named by an offset of its own is
+    // still part of the object that holds it.
+    const std::map<int, int> &frameObjects() const { return frameObjects_; }
+    void addFrameObjects(const std::map<int, int> &o) {
+        for (const std::pair<const int, int> &k : o) { int &size = frameObjects_[k.first]; if (k.second > size) size = k.second; }
+    }
     bool isStatic() const { return isStatic_; }
     void setStatic() { isStatic_ = true; isInline_ = false; }
     int sretSlot() const { return sretSlot_; }
@@ -758,6 +765,7 @@ private:
     StmtPtr body_;
     int frameSize_;
     int frameAlign_ = 16;
+    std::map<int, int> frameObjects_;
     bool isStatic_;
     int sretSlot_;
     bool variadic_;

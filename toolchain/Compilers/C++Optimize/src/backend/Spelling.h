@@ -87,6 +87,7 @@ inline Op memIndexed(long long d, bool hasD, Str base, Str index, int scale) {
     return { Op::Mem, base, d, hasD, 0, false, false, index, scale };
 }
 inline Op rip(Str sym) { return { Op::Rip, sym, 0, false, 0, false, false, {}, 0 }; }
+inline Op rip(Str sym, long long d) { return { Op::Rip, sym, d, d != 0, 0, false, false, {}, 0 }; }
 inline Op ind(Str r)   { return { Op::Ind, r, 0, false, 0, false, false, {}, 0 }; }
 inline Op lbl(Str l)   { return { Op::Lbl, l, 0, false, 0, false, false, {}, 0 }; }
 inline Op seg(Str r, long long d) { return { Op::Seg, r, d, true, 0, false, false, {}, 0 }; }
@@ -134,6 +135,8 @@ public:
 // `realign` past 0 is the alignment a local asked for beyond the stack's: rbx is saved, rsp rounded down to it after the allocation, and the floor left in rbx, which every slot is addressed from (X86_64Linux::local) - clang's `andq $-64, %rsp`.
     virtual void prologue(int frameSize, const std::string &lsda, int outgoing, int realign = 0) = 0;
     virtual void functionEnd(const std::string &name) = 0;
+    // In the prologue's place for a function that moves the stack pointer nowhere: Microsoft's unwinder wants no entry for it.
+    virtual void noPrologue() {}
     // Said before the prologue, which saves them where the unwinder looks.
     virtual void calleeSaves(const std::vector<SavedReg> &saves) { assert(saves.empty()); (void)saves; }
 
@@ -214,6 +217,11 @@ public:
     virtual void align(int n) = 0;
     // A loop head, with the loop's estimated bytes: the pad that keeps it inside one line (OptAlign.cpp).
     virtual void loopAlign(int bytes) { (void)bytes; }
+    // The code from here on a multiple of 32, where the segment allows it: a chain of compares lying across the end of
+    // such a block ran at 1100 where it ran at 650 on the same instructions.
+    virtual void alignBlock() {}
+    // ... and the next function begun.
+    virtual void startOnBlock() {}
     // A small leaf, with its estimated bytes: the same pad, put in front of the label functionBegin wrote.
     virtual void functionAlign(int bytes) { (void)bytes; }
     // Where every function of the file starts, set before the first one. On Windows alone, whose functions had no
@@ -266,6 +274,7 @@ public:
                        bool mergeable = false) override;
     void prologue(int frameSize, const std::string &lsda, int outgoing, int realign) override;
     void functionEnd(const std::string &name) override;
+    void noPrologue() override;
     void calleeSaves(const std::vector<SavedReg> &saves) override { saves_ = saves; }
     void globl(const std::string &name) override;
     void weakDefinition(const std::string &name) override;
@@ -282,6 +291,9 @@ public:
     void objectSize(const std::string &name, int size) override;
     void align(int n) override;
     void loopAlign(int bytes) override;
+    void alignBlock() override;
+    void startOnBlock() override { onBlock_ = true; }
+    bool onBlock_ = false;
     void functionAlign(int bytes) override;
     void zero(int n) override;
     void dataInt(int size, long long v) override;
@@ -331,6 +343,8 @@ public:
     void objectSize(const std::string &name, int size) override;
     void prologue(int frameSize, const std::string &lsda, int outgoing, int realign) override;
     void functionEnd(const std::string &name) override;
+    void noPrologue() override { bare_ = true; }
+    bool bare_ = false;
     void noteHasEh(bool yes) override { hasEh_ = yes; }
     void initialiserEntry(const std::string &fn, bool dsoHandle) override;
     void flagExchange() override;

@@ -21,7 +21,11 @@ void GnuSpelling::op(const Op &x) {
         if (x.scale != 0) { o_ += ','; o_ += x.index; o_ += ','; appendNum(o_, x.scale); }
         o_ += ')';
         return;
-    case Op::Rip: o_ += sym(std::string(x.text.p, x.text.n)); o_ += "(%rip)"; return;
+    case Op::Rip:
+        o_ += sym(std::string(x.text.p, x.text.n));
+        if (x.hasDisp) { if (x.disp > 0) o_ += '+'; o_ += std::to_string(x.disp); }
+        o_ += "(%rip)";
+        return;
     case Op::Ind: o_ += '*'; o_ += x.text; return;
     case Op::Lbl: o_ += sym(std::string(x.text.p, x.text.n)); return;
     case Op::Seg: o_ += x.text; o_ += ':'; appendNum(o_, x.disp); return;
@@ -66,7 +70,8 @@ void GnuSpelling::functionBegin(const std::string &name, bool exported,
     // **A function starts on an even address**: the Itanium member pointer keeps
     // "virtual" in a code word's low bit, and a function at an odd address read
     // as a vtable offset. Two bytes is the ABI's need; 16 is a speed choice (S10).
-    o_ += "  .p2align 1\n";
+    o_ += onBlock_ ? "  .p2align 5\n" : "  .p2align 1\n";
+    onBlock_ = false;
     functionAt_ = o_.size();
     defLabel(name);
     functionLabel_ = o_.substr(functionAt_);
@@ -103,6 +108,10 @@ void GnuSpelling::prologue(int frameSize, const std::string &lsda, int outgoing,
     }
 }
 
+void GnuSpelling::noPrologue() {
+    afterCall_ = false;
+    o_ += "  .cfi_startproc\n";
+}
 void GnuSpelling::functionEnd(const std::string &) {
     o_ += "  .cfi_endproc\n";
     saves_.clear();
@@ -237,6 +246,7 @@ void GnuSpelling::stateLabel(const std::string &l) {
 
 void GnuSpelling::align(int n) { o_ += "  .align "; appendNum(o_, n); o_ += '\n'; }
 // `.p2align 6,,L-1` pads to the next 64-byte line exactly when the L bytes from here would cross one.
+void GnuSpelling::alignBlock() { o_ += "  .p2align 5\n"; }
 void GnuSpelling::loopAlign(int bytes) { o_ += "  .p2align 6,,"; appendNum(o_, bytes - 1); o_ += '\n'; }
 
 // **A small leaf called indirectly is given a line of its own to start in**: where unrelated code moved the shapes'
@@ -503,7 +513,7 @@ void CoffSpelling::prologue(int frameSize, const std::string &lsda, int outgoing
     o_ += "  mov %rsp, %rbp\n";
     o_ += "\"$LNfp$" + fnName_ + "\":\n";
     for (std::size_t i = 0; i < saves_.size(); ++i) {
-        ins("mov", reg(saves_[i].reg), mem(saves_[i].disp, "%rbp"));
+        ins(saves_[i].reg[1] == 'x' ? "movaps" : "mov", reg(saves_[i].reg), mem(saves_[i].disp, "%rbp"));
         o_ += "\"$LNsave" + std::to_string(i) + "$" + fnName_ + "\":\n";
     }
     o_ += "\"$LNprolog$" + fnName_ + "\":\n";
@@ -518,10 +528,12 @@ void CoffSpelling::prologue(int frameSize, const std::string &lsda, int outgoing
     // UWOP_SAVE_NONVOL is 4 with the register in the high nibble, and the
     // slot's offset up from rsp - which rbp equals - in eights.
     for (std::size_t i = saves_.size(); i-- > 0;) {
-        const int id = opt::parseReg(saves_[i].reg).id;
+        // UWOP_SAVE_XMM128 is 8, its offset in sixteens.
+        const bool wide = saves_[i].reg[1] == 'x';
+        const int id = wide ? std::atoi(saves_[i].reg.c_str() + 4) : opt::parseReg(saves_[i].reg).id;
         unwindData_ += "  .byte \"$LNsave" + std::to_string(i) + "$" + fnName_ + "\"-" + b + "\n";
-        unwindData_ += "  .byte " + std::to_string((id << 4) | 4) + "\n  .short " +
-                       std::to_string((frameSize + saves_[i].disp) / 8) + "\n";
+        unwindData_ += "  .byte " + std::to_string((id << 4) | (wide ? 8 : 4)) + "\n  .short " +
+                       std::to_string((frameSize + saves_[i].disp) / (wide ? 16 : 8)) + "\n";
         unwindCodes_ += 2;
     }
     // UWOP_SET_FPREG is 3; the frame offset is in the header and is zero
@@ -551,6 +563,11 @@ void CoffSpelling::prologue(int frameSize, const std::string &lsda, int outgoing
 }
 
 void CoffSpelling::functionEnd(const std::string &name) {
+    if (bare_) {
+        bare_ = mergeable_ = hasEh_ = false;
+        o_ += "  .text\n";
+        return;
+    }
     const std::string b = "\"$LNbeg$" + name + "\"";
     const std::string e = "\"$LNend$" + name + "\"";
     const std::string u = "\"$unwind$" + name + "\"";

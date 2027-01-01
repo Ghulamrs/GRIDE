@@ -2748,6 +2748,10 @@ Program Parser::parse() {
     finishDynamicInit(program);
     finishTlsInit(program);
     for (Function &f : program.functions) {
+        for (const std::string &key : { f.symbol(), f.name() }) {
+            const std::map<std::string, std::map<int, int> >::const_iterator o = frameObjects_.find(key);
+            if (o != frameObjects_.end()) f.addFrameObjects(o->second);
+        }
         const std::map<std::string, int>::const_iterator a = frameAligns_.find(f.symbol());
         if (a != frameAligns_.end()) f.setFrameAlign(a->second);
     }

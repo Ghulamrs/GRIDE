@@ -24,6 +24,9 @@ std::vector<const Call *> callsMade(const Node &n);
 // What stands under every `&` in it.
 std::vector<const Expr *> addressesTaken(const Node &n);
 
+// Whether a landing pad goes on to another of its function by a jump.
+bool padHandsOver(const Stmt &pad);
+
 class Walker : public CodeGen {
 public:
     // **What differs between the two Itanium tables, and it is only spelling.**
@@ -128,6 +131,7 @@ protected:
         bool cleanup = false;   // a trailing action record with filter 0
         bool terminate = false; // a throw out of here ends the program: a pad's own code
         bool handsOver = false; // a pad in this region, or its own, goes on to another by a jump
+        bool exact = false;     // the ranges and their order are the table's as they stand
         int at = 0;  // where it begins, in label (address) order: a sort key
     };
 
@@ -169,6 +173,7 @@ protected:
     // inner's landing pad and handler.
     std::vector<CallSite> closeRegion(const std::string &end,
                                       const std::string &resume, bool handsOver = false);
+    void addCallSite(const CallSite &s) { callSites_.push_back(s); }
     const std::vector<CallSite> &callSites() const { return callSites_; }
     void clearCallSites() { callSites_.clear(); open_.clear(); labelOrder_ = 0; }
 

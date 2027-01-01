@@ -59,6 +59,8 @@ public:
         return prefix + mangle(symbol);
     }
     void functionEnd(const std::string &name) override;
+    void noPrologue() override { bare_ = true; }
+    bool bare_ = false;
 
     // -g: the source files and lines, in the directives GRIDE's masm reads - `.FILE n, "path"` and
     // `.LINE line, n` - as c90 writes them; ml64 has no such words (1.29, 2026-10-22).
@@ -85,6 +87,7 @@ public:
     void objectSize(const std::string &name, int size) override;
     void align(int n) override;
     void loopAlign(int bytes) override;
+    void alignBlock() override { loopAlign(16); }
     void functionBoundary(int n) override { boundary_ = n; }
     bool packFunctions(int n) override { boundary_ = n; packed_ = true; return true; }
     void functionAlign(int bytes) override;

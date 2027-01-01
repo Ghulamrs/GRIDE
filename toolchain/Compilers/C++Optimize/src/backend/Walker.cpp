@@ -442,7 +442,7 @@ static void padJumps(const Stmt &s, std::set<std::string> &to, std::set<std::str
     }
 }
 
-static bool padHandsOver(const Stmt &pad) {
+bool padHandsOver(const Stmt &pad) {
     std::set<std::string> to, defined;
     padJumps(pad, to, defined);
     for (const std::string &l : to)

@@ -2149,6 +2149,7 @@ private:
     // build one and the backends realign the frame from this.
     int frameAlign_ = 16;
     std::map<std::string, int> frameAligns_;
+    std::map<std::string, std::map<int, int> > frameObjects_;     // Function::frameObjects, by symbol and by name
     // What a namespace-scope declaration says of its object's thread storage, recorded on the
     // symbol and checked against what an earlier declaration said - [dcl.stc]/4, clang's words.
     void noteThreadLocal(GlobalSym &g, bool prior, bool threadLocal, const std::string &name,

@@ -208,13 +208,13 @@ const Rule kRules[] = {
     { "setp", "setp", 0 }, { "setnp", "setnp", 0 },
 
     { "movsd", "movsd", 8 }, { "movss", "movss", 4 },
-    { "movapd", "movapd", 0 }, { "movaps", "movaps", 0 },
-    { "sqrtsd", "sqrtsd", 0 }, { "andpd", "andpd", 0 },          // sqrt and fabs as instructions (2026-12-20)
+    { "movapd", "movapd", 16 }, { "movaps", "movaps", 16 },
+    { "sqrtsd", "sqrtsd", 8 }, { "andpd", "andpd", 16 },          // sqrt and fabs as instructions (2026-12-20)
     { "movd", "movd", 4 },
     { "addsd", "addsd", 8 }, { "subsd", "subsd", 8 },
     { "mulsd", "mulsd", 8 }, { "divsd", "divsd", 8 },
-    { "addss", "addss", 0 }, { "subss", "subss", 0 },
-    { "mulss", "mulss", 0 }, { "divss", "divss", 0 },
+    { "addss", "addss", 4 }, { "subss", "subss", 4 },
+    { "mulss", "mulss", 4 }, { "divss", "divss", 4 },
     // Four or two lanes at once (Vectorize.cpp).
     { "movups", "movups", 16 }, { "movdqu", "movdqu", 16 }, { "movdqa", "movdqa", 16 }, { "paddd", "paddd", 16 },
     { "psubd", "psubd", 16 }, { "pmaddwd", "pmaddwd", 16 }, { "pmuludq", "pmuludq", 16 }, { "pand", "pand", 16 },
@@ -224,11 +224,11 @@ const Rule kRules[] = {
     { "psrlq", "psrlq", 0 }, { "psllq", "psllq", 0 }, { "psrldq", "psrldq", 0 }, { "addps", "addps", 16 },
     { "subps", "subps", 16 }, { "mulps", "mulps", 16 }, { "divps", "divps", 16 }, { "addpd", "addpd", 16 },
     { "subpd", "subpd", 16 }, { "mulpd", "mulpd", 16 }, { "divpd", "divpd", 16 },
-    { "ucomisd", "ucomisd", 0 }, { "ucomiss", "ucomiss", 0 },
-    { "pxor", "pxor", 0 }, { "xorpd", "xorpd", 0 }, { "xorps", "xorps", 0 },
+    { "ucomisd", "ucomisd", 8 }, { "ucomiss", "ucomiss", 4 },
+    { "pxor", "pxor", 16 }, { "xorpd", "xorpd", 16 }, { "xorps", "xorps", 16 },
     { "cvtsi2sdq", "cvtsi2sd", 8 }, { "cvtsi2ssq", "cvtsi2ss", 8 },
     { "cvttsd2si", "cvttsd2si", 0 }, { "cvttss2si", "cvttss2si", 0 },
-    { "cvtss2sd", "cvtss2sd", 0 }, { "cvtsd2ss", "cvtsd2ss", 0 },
+    { "cvtss2sd", "cvtss2sd", 4 }, { "cvtsd2ss", "cvtsd2ss", 8 },
 
     // **What the optimizer writes as well as the walker**: every condition its
     // inversion can reach, and the widths its shortening pass narrows to.
@@ -264,6 +264,10 @@ const Rule kRules[] = {
     { "cmovae", "cmovae", 0 }, { "cmovbe", "cmovbe", 0 }, { "cmova", "cmova", 0 },
     { "cmovs", "cmovs", 0 }, { "cmovns", "cmovns", 0 }, { "cmovp", "cmovp", 0 },
     { "cmovnp", "cmovnp", 0 }, { "cmovo", "cmovo", 0 }, { "cmovno", "cmovno", 0 },
+    // what the lowering of the IR writes besides
+    { "andps", "andps", 16 }, { "cpuid", "cpuid", 0 }, { "cvtsi2sdl", "cvtsi2sd", 4 },
+    { "cvtsi2ssl", "cvtsi2ss", 4 }, { "leave", "leave", 0 }, { "pabsd", "pabsd", 16 },
+    { "pmaxsd", "pmaxsd", 16 }, { "pminsd", "pminsd", 16 },
 };
 
 const Rule *ruleFor(const std::string &m) {
@@ -382,7 +386,9 @@ MasmSpelling::Rendered MasmSpelling::render(const Op &x) {
 
         std::string sym(x.text);
         referenced_.insert(sym);
-        return { "[" + mangle(sym) + "]", true, false, false };
+        std::string at = "[" + mangle(sym);
+        if (x.hasDisp && x.disp != 0) at += (x.disp > 0 ? "+" : "") + std::to_string(x.disp);
+        return { at + "]", true, false, false };
     }
     case Op::Ind:
         return { std::string(x.text.substr(1)), false, false, false };
@@ -567,7 +573,7 @@ void MasmSpelling::prologue(int frameSize, const std::string &lsda, int outgoing
     // **The callee-saved registers an optimizer took, stored up from rbp**, as
     // the COFF prologue does: each slot is `disp` below the frame's top.
     for (std::size_t i = 0; i < saves_.size(); ++i) {
-        o_ += "  mov QWORD PTR [rbp+" + std::to_string(frameSize + saves_[i].disp) + "], " +
+        o_ += (saves_[i].reg[1] == 'x' ? "  movaps XMMWORD PTR [rbp+" : "  mov QWORD PTR [rbp+") + std::to_string(frameSize + saves_[i].disp) + "], " +
               saves_[i].reg.substr(1) + "\n";
         o_ += "$LNsave" + std::to_string(i) + "$" + m + ":\n";
     }
@@ -581,12 +587,14 @@ void MasmSpelling::prologue(int frameSize, const std::string &lsda, int outgoing
     // UWOP_SAVE_NONVOL is 4 with the register in the high nibble, and the
     // slot's offset up from rsp - which rbp equals - in eights.
     for (std::size_t i = saves_.size(); i-- > 0;) {
-        const int id = opt::parseReg(saves_[i].reg).id;
+        // UWOP_SAVE_XMM128 is 8, its offset in sixteens.
+        const bool wide = saves_[i].reg[1] == 'x';
+        const int id = wide ? std::atoi(saves_[i].reg.c_str() + 4) : opt::parseReg(saves_[i].reg).id;
         char op[8];
-        std::snprintf(op, sizeof op, "0%02XH", (id << 4) | 4);
+        std::snprintf(op, sizeof op, "0%02XH", (id << 4) | (wide ? 8 : 4));
         unwindData_ += "  DB $LNsave" + std::to_string(i) + "$" + m + "-$LNbeg$" + m + "\n";
         unwindData_ += std::string("  DB ") + op + "\n";
-        unwindData_ += "  DW " + std::to_string((frameSize + saves_[i].disp) / 8) + "\n";
+        unwindData_ += "  DW " + std::to_string((frameSize + saves_[i].disp) / (wide ? 16 : 8)) + "\n";
         unwindCodes_ += 2;
     }
     // UWOP_SET_FPREG is 3; the frame offset lives in the header, and it is
@@ -634,6 +642,11 @@ void MasmSpelling::functionEnd(const std::string &name) {
     o_ += m + " ENDP\n";
     if (mergeable_) o_ += ".text$mn ENDS\n";
     else if (boundary_ > 0) o_ += ".text$n" + std::to_string(boundary_) + " ENDS\n";
+    if (bare_) {
+        bare_ = hasEh_ = false;
+        o_ += ".CODE\n";
+        return;
+    }
 
     // READONLY and the alignment, or the linker finds two .pdata
     // sections with different attributes and says so.

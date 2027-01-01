@@ -1309,6 +1309,12 @@ int Parser::allocateFrameSlot(const Type *type, int alignAtLeast) {
         const std::string &owner = currentFunction_.empty() ? functionName_ : currentFunction_;
         if (frameAligns_[owner] < align) frameAligns_[owner] = align;
     }
+    if (stored->isStructOrUnion() || stored->isArray())
+        for (const std::string *owner : { &currentFunction_, &functionName_ }) {
+            if (owner->empty()) continue;
+            int &size = frameObjects_[*owner][frameSize_];
+            size = std::max(size, stored->size(target_));
+        }
     return frameSize_;
 }
 

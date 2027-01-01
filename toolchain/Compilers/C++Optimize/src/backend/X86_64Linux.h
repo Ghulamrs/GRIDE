@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+namespace ir { struct DataLayout; class TargetInfo; struct LoweredUnit; }
+
 class LinuxX86_64Target final : public Target {
 public:
     int sizeOf(Kind) const override;
@@ -37,6 +39,7 @@ public:
     bool emits() const override { return true; }
     const char *const *identityMacros() const override;
     std::unique_ptr<CodeGen> codegen(std::ostream &sink, Syntax syntax) const override;
+    std::unique_ptr<ir::TargetInfo> irTarget(const ir::DataLayout &layout) const override;
     bool emitsLineTable(Syntax) const override { return true; }
     bool optimizesAroundVolatile() const override { return true; }
 private:
@@ -56,6 +59,7 @@ public:
     void run(const Program &program) override;
     void setOptimize(int level) override;
     void setOptimizeForSize(bool size) override;
+    void setIr(const ir::LoweredUnit *unit) override { ir_ = unit; }
 
     void visit(const Num &) override;
     void visit(const Var &) override;
@@ -225,6 +229,21 @@ private:
     int varGp_ = 0, varFp_ = 48, varOverflow_ = 16;
 
     void emit(const Function &fn);
+    // A function the optimizer group's IR holds, written from it (X86_64Lower.cpp); false where it is the walker's.
+    friend class X86Lower;
+    const ir::LoweredUnit *ir_ = nullptr;
+    int irLevel_ = 0;
+    bool emitFromIr(const Function &fn);
+    void beginFromIr(const Function &fn);
+    bool walkerLoops(const Function &fn);
+    bool vectorizes(const For &n);
+    // The floating constants and masks the lowering reads from memory, each once, written after the functions.
+    std::map<std::string, std::string> pool_;
+    std::string pooled(const void *bytes, int size);
+    void emitPool();
+    // Whether the machine has SSE4.1, asked once by the program: 0 not yet, 1 no, 2 yes.
+    bool asksIsa_ = false;
+    void emitIsa();
     void receiveParameters(const Function &fn);
     void walkBody(const Function &fn);
     std::vector<opt::Local> scalarsOf(const Function &fn) const;

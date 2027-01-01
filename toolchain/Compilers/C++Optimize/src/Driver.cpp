@@ -4,6 +4,11 @@
 #include "backend/X86_64Windows.h"
 
 #include "backend/Backend.h"
+#include "ir/Build.h"
+#include "optimizer/OptDeclines.h"
+#include "ir/Pipeline.h"
+#include "ir/Target.h"
+#include "ir/lower/Lowering.h"
 #include "Lexer.h"
 #include "parser/Parser.h"
 #include "Preprocessor.h"
@@ -1305,6 +1310,14 @@ bool Driver::parseArguments(int argc, char **argv) {
                    std::strcmp(argv[i], "-O2") == 0) {
             optimize_ = argv[i][2] - '0';
             forSize_ = false;
+        } else if (std::strcmp(argv[i], "--no-ir") == 0) {
+            ir_ = false;
+        } else if (std::strcmp(argv[i], "--ir-verify") == 0) {
+            irVerify_ = true;
+        } else if (std::strcmp(argv[i], "--opt-time") == 0) {
+            optTime_ = true;
+        } else if (std::strncmp(argv[i], "--dump-ir=", 10) == 0) {
+            dumpIr_ = argv[i] + 10;
         } else if (std::strcmp(argv[i], "-Os") == 0) {
             optimize_ = 1;
             forSize_ = true;
@@ -1629,12 +1642,31 @@ bool Driver::compile(const Job &job) {
     }
 
     bool ok = true;
+    // The IR of the unit's functions, optimized and with their registers given out, for a generator that writes from it.
+    std::unique_ptr<ir::LoweredUnit> lowered;
+    std::unique_ptr<ir::TargetInfo> machine;
+    if (ir_ && level > 0 && !debug_) machine = backend_->irTarget(ir::layoutFor(target));
+    if (machine) {
+        ir::OptimizerOptions oo;
+        oo.target = machine.get();
+        oo.level = level;
+        oo.verifyEach = irVerify_;
+        oo.dumpAfter = dumpIr_;
+        oo.time = optTime_;
+        std::ostringstream said;
+        std::unique_ptr<ir::Module> m = ir::optimizeUnit(program, target, backend_->name(), oo, said);
+        if (m) for (const std::pair<const std::string, std::string> &d : m->declined) opt::noteDecline(("ir: " + d.second).c_str(), d.first);
+        if (m) lowered = ir::lowerUnit(std::move(m), std::move(machine), irVerify_, said, dumpIr_ == "ra", level);
+        if (!said.str().empty()) std::fprintf(stderr, "%s", said.str().c_str());
+        if (!lowered) return false;
+    }
     std::ostringstream made;
     {
         std::unique_ptr<CodeGen> gen = backend_->codegen(made, syntax_);
         if (debug_) gen->setLineSource(&src, workingDirectory());
         gen->setOptimize(level);
         gen->setOptimizeForSize(forSize_ && level > 0);
+        gen->setIr(lowered.get());
         codegenStatementPos = 0;
         try {
             gen->run(program);

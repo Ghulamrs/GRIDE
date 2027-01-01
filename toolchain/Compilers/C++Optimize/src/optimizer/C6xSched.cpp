@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -50,6 +51,14 @@ int delaySlots(const std::string &m) {
     if (m == "SPDP" || m == "ABSDP") return 1;
     if (m == "MPYSP" || m == "ADDSP" || m == "SUBSP") return 3;
     if (m == "INTSP" || m == "INTSPU" || m == "SPTRUNC" || m == "DPTRUNC" || m == "SPINT" || m == "DPINT" || m == "DPSP") return 3;
+    // c90's copy: the sixteen-bit multiplies (C62x's: two cycles, SPRUFE8 3.87 on), which Tms6747.cpp writes for two
+    // operands that are shorts or chars
+    if (m == "MPY" || m == "MPYU" || m == "MPYUS" || m == "MPYSU") return 1;
+    // (1.34) ... and those of the high halves, which the wide loops write (MPYH, MPYHL, MPYLH and their unsigned
+    // forms; not MPYHI and MPYHIR, which are four): counted as three, a name given from where its value lands was
+    // written over two cycles before its reader
+    if (m == "ROTL") return 1;
+    if ((startsWith(m, "MPYH") && !startsWith(m, "MPYHI")) || startsWith(m, "MPYLH")) return 1;
     if (startsWith(m, "MPY")) return 3;
     if (endsWith(m, "DP")) return 9;
     if (endsWith(m, "SP")) return 3;
@@ -202,6 +211,8 @@ std::uint64_t maskOf(const char *const *names, std::size_t n) {
 // What the instruction reads and writes: the last operand is the destination
 // unless it is memory (a store) or a branch target, and MVKH keeps its low half.
 void readsAndWrites(const Line &l, std::vector<std::string> &reads, std::vector<std::string> &writes) {
+    if (reads.capacity() == 0) reads.reserve(4);        // (one block each, not one more at every register found)
+    if (writes.capacity() == 0) writes.reserve(2);
     if (!l.pred.empty()) reads.push_back(l.pred[0] == '!' ? l.pred.substr(1) : l.pred);
     if (l.ops.empty()) return;
     bool hasDest = !isStore(l.mnem) && l.mnem != "B" && l.mnem != "NOP" && l.ops.back()[0] != '*';
@@ -243,6 +254,37 @@ bool isNumber(const std::string &s) {
     for (; i < s.size(); i++) if (!std::isdigit(static_cast<unsigned char>(s[i]))) return false;
     return true;
 }
+
+// What readsAndWrites answers, as the registers' bits, with no list made: liveness asks it of every line of a text
+// at every asking, and the lists were most of what that cost.
+namespace {
+std::uint64_t maskIn(const std::string &op) {
+    std::uint64_t m = 0;
+    for (std::size_t i = 0; i < op.size(); i++) {
+        if ((op[i] != 'A' && op[i] != 'B') || (i > 0 && isNameChar(op[i - 1]))) continue;
+        std::size_t j = i + 1;
+        int n = 0;
+        while (j < op.size() && std::isdigit(static_cast<unsigned char>(op[j]))) { if (n < 1000) n = n * 10 + (op[j] - '0'); j++; }
+        if (j == i + 1 || (j < op.size() && isNameChar(op[j]))) continue;
+        if (n <= 31) m |= 1ull << (n + (op[i] == 'B' ? 32 : 0));
+        i = j - 1;
+    }
+    return m;
+}
+void readWriteMasks(const Line &l, std::uint64_t &reads, std::uint64_t &writes) {
+    reads = 0; writes = 0;
+    if (!l.pred.empty()) reads |= bitOf(l.pred[0] == '!' ? l.pred.substr(1) : l.pred);
+    if (l.ops.empty()) return;
+    const bool hasDest = !isStore(l.mnem) && l.mnem != "B" && l.mnem != "NOP" && l.ops.back()[0] != '*';
+    const std::size_t n = hasDest ? l.ops.size() - 1 : l.ops.size();
+    for (std::size_t i = 0; i < n; i++) reads |= maskIn(l.ops[i]);
+    for (std::size_t i = 0; i < l.ops.size(); i++)
+        if (l.ops[i][0] == '*' && (l.ops[i].find("++") != std::string::npos || l.ops[i].find("--") != std::string::npos)) writes |= maskIn(l.ops[i]);
+    if (!hasDest) return;
+    writes |= maskIn(l.ops.back());
+    if (l.mnem == "MVKH" || l.mnem == "ADDK") reads |= maskIn(l.ops.back());
+}
+}   // namespace
 
 bool isLabel(const Line &l) { return !l.instr && !l.raw.empty() && l.raw[0] != '\t'; }
 std::string labelName(const Line &l) { return l.raw.substr(0, l.raw.find(':')); }
@@ -328,10 +370,30 @@ int LabelIndex::uses(const std::string &name) const {
     return it == named.end() ? 0 : it->second;
 }
 
+// CPP11_C6XTIME: the scheduler's own time by stage, summed over the functions, on stderr when the compiler ends.
+namespace {
+struct StageTimes {
+    std::map<std::string, double> ms;
+    ~StageTimes() { for (std::map<std::string, double>::const_iterator it = ms.begin(); it != ms.end(); ++it) std::fprintf(stderr, "c6x time %9.3f ms %s\n", it->second, it->first.c_str()); }
+} stageTimes;
+struct Lap {
+    const char *stage;
+    std::chrono::steady_clock::time_point since;
+    explicit Lap(const char *s) : stage(std::getenv("CPP11_C6XTIME") ? s : nullptr) { if (stage) since = std::chrono::steady_clock::now(); }
+    ~Lap() { if (stage) stageTimes.ms[stage] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count(); }
+};
+}   // namespace
+
 // Every line takes the registers live at the end of its block: a label or a
 // directive opens a block, a branch closes one, a call reads its arguments
 // and clobbers the caller-saved registers, and a return leaves the exit set.
 void computeLiveness(std::vector<Line> &v) {
+    static const bool timed = std::getenv("CPP11_C6XTIME") != nullptr;
+    // (The compiler's own time: asked for a text it was computed for, with no edit since, there is nothing to do - the
+    // passes ask before each of their steps, and two in three of the askings were of a text unchanged; CPP11_C6XSKIP=
+    // livekept computes it every time, as until c90 1.34.)
+    if (liveCurrent(v) && !skipped("livekept")) return;
+    struct T { std::chrono::steady_clock::time_point s; bool on; ~T() { if (on) stageTimes.ms["liveness"] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s).count(); } } tt = { std::chrono::steady_clock::now(), timed };
     std::set<std::string> labels;
     for (std::size_t i = 0; i < v.size(); i++) if (isLabel(v[i])) labels.insert(labelName(v[i]));
     std::vector<std::size_t> starts;                       // the first line of each block
@@ -349,9 +411,8 @@ void computeLiveness(std::vector<Line> &v) {
         for (std::size_t i = starts[b]; i < end; i++) {
             const Line &l = v[i];
             if (!l.instr) continue;
-            std::vector<std::string> reads, writes;
-            readsAndWrites(l, reads, writes);
-            std::uint64_t r = maskOf(reads), w = maskOf(writes);
+            std::uint64_t r, w;
+            readWriteMasks(l, r, w);
             if (isBranch(l.mnem)) {
                 if (isCall(l, labels)) { r |= callReads(); w = callWrites(); if (l.mnem == "CALLP") { r &= ~bitOf("B3"); w |= bitOf("B3"); } }
                 else if (isReturn(l, labels)) { exits[b] = true; if (l.pred.empty()) fall = false; }      // `[P] B B3` goes on where P is not set
@@ -438,6 +499,47 @@ bool heldDeadAnswer(const std::vector<Line> &v, std::size_t i, const std::string
 bool deadAfter(const std::vector<Line> &v, std::size_t i, const std::string &reg) {
     if (!heldBy) { ensureLiveness(v); return deadAfterAsComputed(v, i, reg); }
     return heldDeadAnswer(v, i, reg, deadAfterAsComputed(v, i, reg));
+}
+
+// `SHRU X, n, S; SHL X, 32-n, T; OR S, T, D`, S and T read by nothing else, is `ROTL X, 32-n, D`.
+void foldRotates(std::vector<Line> &v) {
+    for (std::size_t i = 0; i < v.size(); i++) {
+        const Line &o = v[i];
+        if (!o.instr || o.mnem != "OR" || !o.pred.empty() || o.ops.size() != 3 || !sideOf(o.ops[0]) || !sideOf(o.ops[1]) || o.ops[0] == o.ops[1]) continue;
+        std::size_t at[2] = { i, i };
+        bool ok = true;
+        for (std::size_t k = i; ok && (at[0] == i || at[1] == i);) {
+            if (k == 0 || i - k > 24 || !v[k - 1].instr || isBranch(v[k - 1].mnem)) { ok = false; break; }
+            k--;
+            std::vector<std::string> r, w;
+            readsAndWrites(v[k], r, w);
+            for (int s = 0; s < 2; s++) {
+                if (at[s] != i) continue;
+                if (has(w, o.ops[static_cast<std::size_t>(s)])) at[s] = k;
+                else if (has(r, o.ops[static_cast<std::size_t>(s)])) ok = false;
+            }
+        }
+        if (!ok) continue;
+        const Line &a = v[at[0]], &b = v[at[1]];
+        const Line &left = a.mnem == "SHL" ? a : b, &right = a.mnem == "SHL" ? b : a;
+        if (left.mnem != "SHL" || right.mnem != "SHRU" || !left.pred.empty() || !right.pred.empty() || left.ops.size() != 3 || right.ops.size() != 3) continue;
+        if (left.ops[0] != right.ops[0] || !isNumber(left.ops[1]) || !isNumber(right.ops[1])) continue;
+        const long n = std::atol(left.ops[1].c_str());
+        if (n <= 0 || n >= 32 || n + std::atol(right.ops[1].c_str()) != 32) continue;
+        const std::string X = left.ops[0], D = o.ops[2];
+        for (std::size_t k = std::min(at[0], at[1]); k < i && ok; k++) {
+            std::vector<std::string> r, w;
+            readsAndWrites(v[k], r, w);
+            if (has(w, X)) ok = false;
+        }
+        for (std::size_t s = 0; s < 2 && ok; s++) if (o.ops[s] != D && !deadAfter(v, i, o.ops[s])) ok = false;
+        if (!ok) continue;
+        const std::size_t first = std::min(at[0], at[1]), second = std::max(at[0], at[1]);
+        v[i] = make("ROTL", X, std::to_string(n), D);
+        v.erase(v.begin() + static_cast<std::ptrdiff_t>(second));
+        v.erase(v.begin() + static_cast<std::ptrdiff_t>(first));
+        i -= 2;
+    }
 }
 
 // MVKL then MVKH of a constant that fits sixteen signed bits is one MVK. One pass, the lines kept slid down over the
@@ -538,7 +640,7 @@ std::string renamed(const std::string &op, const std::string &from, const std::s
 bool mayCross(const std::string &m, std::size_t o) {
     if (m == "ADD" || m == "AND" || m == "OR" || m == "XOR" || m == "SUB" || startsWith(m, "CMP")) return true;
     if (m == "MV" || m == "NEG" || m == "ABS" || m == "NOT" || m == "SPDP" || m == "INTSP" || m == "INTDP" || m == "SPTRUNC") return true;
-    if (m == "SHL" || m == "SHR" || m == "SHRU") return o == 0;
+    if (m == "SHL" || m == "SHR" || m == "SHRU" || m == "ROTL") return o == 0;
     if (startsWith(m, "MPY") || m == "ADDSP" || m == "SUBSP" || m == "ADDDP" || m == "SUBDP") return o == 1;
     return false;
 }
@@ -1251,8 +1353,15 @@ bool returnEarly(std::vector<Line> &v) {
     if (v.empty() || !v[0].instr || v[0].raw != "\tSTW\tA15, *B15") return false;
     std::map<std::string, std::size_t> at;
     for (std::size_t i = 0; i < v.size(); i++) if (isLabel(v[i])) at[labelName(v[i])] = i;
+    // A label in the block (a loop's head: a tail call made a loop comes back to the test): the way out is taken
+    // before the frame all the same, on what the function was entered with, and the block stays whole for the turns after.
     std::size_t b = 0;
-    for (; b < v.size(); b++) { if (!v[b].instr || v[b].verbatim) return false; if (isBranch(v[b].mnem)) break; }
+    bool looped = false;
+    for (; b < v.size(); b++) {
+        if (isLabel(v[b])) { looped = true; continue; }
+        if (!v[b].instr || v[b].verbatim) return false;
+        if (isBranch(v[b].mnem)) break;
+    }
     if (b >= v.size()) return false;
     const Line br = v[b];
     if (br.mnem != "B" || br.pred.empty() || br.ops.size() != 1 || !startsWith(br.ops[0], "L.return.") || !at.count(br.ops[0])) return false;
@@ -1277,6 +1386,7 @@ bool returnEarly(std::vector<Line> &v) {
     bool pWritten = false;
     for (std::size_t k = b; k-- > 0;) {
         const Line &l = v[k];
+        if (isLabel(l)) continue;
         std::vector<std::string> reads, writes;
         readsAndWrites(l, reads, writes);
         const std::uint64_t rm = maskOf(reads), wm = maskOf(writes);
@@ -1365,6 +1475,7 @@ bool returnEarly(std::vector<Line> &v) {
     std::vector<std::string> to(1, "B3");
     out.push_back(rebuilt("B", to, br.pred));
     for (std::size_t k = 0; k < v.size(); k++) {
+        if (looped) { out.push_back(v[k]); continue; }
         if (k == b || (k < b && in[k] && !v[k].pred.empty())) continue;
         if (k < b && !in[k] && v[k].mnem == "LDW" && v[k].ops.size() == 2 && v[k].ops[1] == "B3") continue;     // the return address read back for the branch that went
         out.push_back(v[k]);
@@ -1377,7 +1488,7 @@ bool returnEarly(std::vector<Line> &v) {
 // kinds passThrough knows. Not a landing pad (`.pad63`: the exception table names it, and that is not in this text),
 // not a call's return label, not a function's.
 bool flowLabel(const std::string &name) {
-    static const char *const kinds[] = { "begin", "step", "end", "else", "shortcut", "wide", "widend", "noresult", "case", "default", "inline" };
+    static const char *const kinds[] = { "begin", "step", "end", "else", "shortcut", "wide", "widend", "noresult", "case", "default", "inline", "ir" };
     std::size_t dot = name.rfind('.');
     if (dot == std::string::npos) return false;
     std::string kind = name.substr(dot + 1);
@@ -1961,7 +2072,7 @@ void inductionPointers(std::vector<Line> &v) {
         // Entered by falling in from the guard's branch over a straight run - the preheader, where the pointers are made.
         std::size_t g = h;
         while (g > 0 && v[g - 1].instr && !isBranch(v[g - 1].mnem)) g--;
-        if (g == 0 || !v[g - 1].instr || v[g - 1].mnem != "B" || v[g - 1].pred.empty()) continue;
+        if (g > 0 && !(isLabel(v[g - 1]) || (v[g - 1].instr && v[g - 1].mnem == "B" && !v[g - 1].pred.empty()))) continue;   // 1.34: or from a label or the function's start - a loop the IR turned has no guard
         bool ok = true;
         std::vector<std::size_t> body, exits;
         std::set<std::string> inside;
@@ -2003,17 +2114,19 @@ void inductionPointers(std::vector<Line> &v) {
         // The last write of r before b, with no read of r between it and b but at b itself; body.size() for none.
         auto reaches = [&](const std::string &r, std::size_t b) -> std::size_t {
             for (std::size_t k = b; k-- > 0;) {
-                if (has(writes[k], r)) return k;
+                // c90 1.34: a write under a predicate leaves the value before it where the predicate fails - it is no
+                // one write that reaches b
+                if (has(writes[k], r)) return v[body[k]].pred.empty() ? k : body.size();
                 if (has(reads[k], r)) return body.size();
             }
             return body.size();
         };
-        // Whether the value r holds at b is read again after b, before the loop writes r anew. A write under a predicate
-        // is no new value where the predicate is false: `k = i * 4; s += *(int *)((char *)a + k); if (a[i] & 1) k = 1;
-        // t += k;` lost its SHL at -O2 in 2.13, t summing whatever the register held.
+        // Whether the value r holds at b is read again after b, before the loop writes r anew.
         auto readAgain = [&](const std::string &r, std::size_t b) -> bool {
             for (std::size_t k = b + 1; k < body.size(); k++) {
                 if (has(reads[k], r)) return true;
+                // c90 1.34: only a write with no predicate ends the value. `if (c) k = 0;` was taken for a new k, the
+                // loop's shift of k went and a stepped pointer took its place, going on where k had gone back
                 if (has(writes[k], r) && v[body[k]].pred.empty()) return false;
             }
             return (liveAtExits & bitOf(r)) != 0 || (headIn & bitOf(r)) != 0;
@@ -2201,7 +2314,7 @@ void steppedBases(std::vector<Line> &v) {
         if (h == i || index.uses(v[i].ops[0]) != 1 || h == 0) continue;
         std::size_t g = h;
         while (g > 0 && v[g - 1].instr && !isBranch(v[g - 1].mnem)) g--;
-        if (g == 0 || !v[g - 1].instr || v[g - 1].mnem != "B" || v[g - 1].pred.empty()) continue;
+        if (g > 0 && !(isLabel(v[g - 1]) || (v[g - 1].instr && v[g - 1].mnem == "B" && !v[g - 1].pred.empty()))) continue;   // 1.34: or from a label or the function's start - a loop the IR turned has no guard
         bool ok = true;
         std::vector<std::size_t> body, exits;
         std::set<std::string> inside;
@@ -2457,7 +2570,7 @@ void widenFills(std::vector<Line> &v) {
         if (h == i || uses != 1 || h == 0) continue;
         std::size_t g = h;
         while (g > 0 && v[g - 1].instr && !isBranch(v[g - 1].mnem)) g--;
-        if (g == 0 || !v[g - 1].instr || v[g - 1].mnem != "B" || v[g - 1].pred.empty()) continue;
+        if (g > 0 && !(isLabel(v[g - 1]) || (v[g - 1].instr && v[g - 1].mnem == "B" && !v[g - 1].pred.empty()))) continue;   // 1.34: or from a label or the function's start - a loop the IR turned has no guard
         std::vector<std::size_t> body;
         bool ok = true;
         for (std::size_t k = h + 1; k < i && ok; k++) {
@@ -2570,7 +2683,7 @@ bool foldScaledIndex(std::vector<Line> &v, std::size_t i, const std::set<std::st
     struct Use { std::size_t add, access; std::string R, U; bool iWritten; };
     std::vector<Use> uses;
     std::vector<std::size_t> unfolded;                            // readers of T that are not such an ADD
-    bool iWritten = false, tLive = true;
+    bool iWritten = false, tLive = true, ended = false;        // ended: the last folded reader wrote its address over T
     std::size_t last = i;
     for (std::size_t j = i + 1; j < v.size(); j++) {
         if (isLabel(v[j]) && passThrough(v[j], named)) continue;
@@ -2578,39 +2691,45 @@ bool foldScaledIndex(std::vector<Line> &v, std::size_t i, const std::set<std::st
         std::vector<std::string> r2, w2;
         readsAndWrites(v[j], r2, w2);
         if (has(w2, I)) iWritten = true;
-        // A write of T under a predicate is no end of it: where the predicate is false T still holds I scaled, and what
-        // comes after may read it (`k = i * 4; x = *(int *)((char *)a + k); if (c) k = 0; return x + k;` lost its SHL at
-        // -O2 in 2.13, k left whatever the register held where c was 0).
+        // A write under a predicate leaves T what it was where the predicate is false: T is taken as read after it.
         if (has(w2, T) && !v[j].pred.empty()) { if (has(r2, T)) unfolded.push_back(j); tLive = true; break; }
-        if (has(r2, T) && has(w2, T)) { unfolded.push_back(j); tLive = false; break; }   // reads T, then ends it
-        if (has(w2, T)) { tLive = false; break; }                 // T written over: nothing after reads this value
-        if (!has(r2, T)) continue;
         const Line &a = v[j];
-        const bool shape = a.pred.empty() && a.mnem == "ADD" && a.ops.size() == 3 && a.ops[2] != T && a.ops[2] != I &&
+        // `ADD R, T, T`: the address written over the scaled index, its last reader - folded like the others where
+        // the index itself can be the offset.
+        const bool ends = has(r2, T) && has(w2, T);
+        const bool shape = a.pred.empty() && a.mnem == "ADD" && a.ops.size() == 3 && a.ops[2] != I &&
                            ((a.ops[0] == T && sideOf(a.ops[1]) && a.ops[1] != T) || (a.ops[1] == T && sideOf(a.ops[0]) && a.ops[0] != T));
+        if (ends && !shape) { unfolded.push_back(j); tLive = false; break; }   // reads T, then ends it
+        if (has(w2, T) && !ends) { tLive = false; break; }        // T written over: nothing after reads this value
+        if (!has(r2, T)) continue;
         if (!shape) { unfolded.push_back(j); continue; }
         Use u{ j, 0, a.ops[0] == T ? a.ops[1] : a.ops[0], a.ops[2], iWritten };
-        if (u.R == "A15" || u.R == "B15" || u.U == "A15" || u.U == "B15" || u.R == I) { unfolded.push_back(j); continue; }
+        if (u.R == "A15" || u.R == "B15" || u.U == "A15" || u.U == "B15" || u.R == I) { unfolded.push_back(j); if (ends) { tLive = false; break; } continue; }
         for (std::size_t k = j + 1; k < v.size() && u.access == 0; k++) {
             if (isLabel(v[k]) && passThrough(v[k], named)) continue;
             if (blockEnd(v[k])) break;
             std::vector<std::string> r3, w3;
             readsAndWrites(v[k], r3, w3);
             const bool access = v[k].pred.empty() && v[k].ops.size() == 2 && (isLoad(v[k].mnem) || isStore(v[k].mnem));
-            if (has(w3, u.R) || has(w3, T) || has(w3, I)) { if (!(access && isLoad(v[k].mnem) && v[k].ops[1] == u.R && has(r3, u.U) && !has(w3, T) && !has(w3, I))) break; }
+            if (has(w3, u.R) || has(w3, T) || has(w3, I)) {
+                const bool intoR = access && isLoad(v[k].mnem) && v[k].ops[1] == u.R && has(r3, u.U) && !has(w3, T) && !has(w3, I);
+                const bool intoOwn = ends && access && isLoad(v[k].mnem) && v[k].ops[1] == T && v[k].ops[0] == "*" + T;   // the load through the address into its register
+                if (!intoR && !intoOwn) break;
+            }
             if (!has(r3, u.U) && !has(w3, u.U)) continue;
             if (!access) break;
             const std::size_t m = isStore(v[k].mnem) ? 1 : 0;
             if (v[k].ops[m] != "*" + u.U || accessSize(v[k].mnem) != (1L << shift)) break;
             std::vector<std::string> data;
             registersIn(v[k].ops[1 - m], data);
-            if (has(data, u.R) || has(data, T) || has(data, I)) break;
+            if (has(data, u.R) || (has(data, T) && !(ends && isLoad(v[k].mnem))) || has(data, I)) break;
             if (!(has(data, u.U) || deadAfter(v, k, u.U))) break;
             u.access = k;
         }
-        if (u.access == 0) { unfolded.push_back(j); continue; }
+        if (u.access == 0) { unfolded.push_back(j); if (ends) { tLive = false; break; } continue; }
         uses.push_back(u);
         if (u.access > last) last = u.access;
+        if (ends) { tLive = false; ended = true; break; }
     }
     if (uses.empty()) return false;
     // Direct: I itself is the offset, so I must hold its value through the last folded access and sit on each R's side.
@@ -2621,7 +2740,7 @@ bool foldScaledIndex(std::vector<Line> &v, std::size_t i, const std::set<std::st
         if (v[j].instr) { readsAndWrites(v[j], r2, w2); if (has(w2, I)) direct = false; }
     }
     if (!direct) {
-        if (!unfolded.empty() || tLive) return false;
+        if (!unfolded.empty() || tLive || ended) return false;
         for (std::size_t k = 0; k < uses.size(); k++) if (sideOf(T) != sideOf(uses[k].R)) return false;
     }
     const std::string X = direct ? I : T;
@@ -2933,7 +3052,7 @@ unsigned unitsFor(const Line &l) {
     const std::string &m = l.mnem;
     if (isBranch(m) || m == "ADDK") return US;
     if (isLoad(m) || isStore(m)) return UD;
-    if (m == "MPY32" || m == "MPY32U" || m == "MPYSP" || m == "MPYDP" || startsWith(m, "MPY")) return UM;
+    if (m == "ROTL" || m == "MPY32" || m == "MPY32U" || m == "MPYSP" || m == "MPYDP" || startsWith(m, "MPY")) return UM;
     bool pair = false;
     for (std::size_t o = 0; o < l.ops.size(); o++) if (l.ops[o].find(':') != std::string::npos) pair = true;
     long k = 0; int at = -1;
@@ -2963,7 +3082,7 @@ unsigned unitsFor(const Line &l) {
     if (m == "ABS") return UL;
     if (m == "MV") return pair ? UL : UL | US | UD;
     if (m == "ZERO") return UL;
-    if (m == "CLR" || m == "EXT" || m == "EXTU" || m == "SHL" || m == "SHR" || m == "SHRU") return US;
+    if (m == "CLR" || m == "SET" || m == "EXT" || m == "EXTU" || m == "SHL" || m == "SHR" || m == "SHRU") return US;
     if (m == "MVK") return isNumber(l.ops[0]) && std::atol(l.ops[0].c_str()) >= -16 && std::atol(l.ops[0].c_str()) <= 15 ? UL | US : US;
     if (m == "MVKL" || m == "MVKH") return US;
     if (m == "CMPEQ" || m == "CMPGT" || m == "CMPLT" || m == "CMPGTU" || m == "CMPLTU") return UL;
@@ -3414,8 +3533,11 @@ void renameTemporaries(std::vector<Line> &v) {
     std::vector<std::string> pool[2];
     auto fixed = [](const std::string &r) -> bool {
         const int n = std::atoi(r.c_str() + 1);
-        return n <= 2 || (n >= 10 && n <= 15) || r == "B3";
+        return (n >= 10 && n <= 15) || r == "B3";
     };
+    // 1.34: A0-A2 and B0-B2 are renamed too, where no reader of the value stands under it - c90's lowering makes every
+    // constant and address it needs for one instruction in A0 or A2, and a run of them waited each for the one before
+    auto low = [](const std::string &r) -> bool { return std::atoi(r.c_str() + 1) <= 2; };
     auto inPair = [](const Line &l, const std::string &r) -> bool {
         for (std::size_t o = 0; o < l.ops.size(); o++) {
             if (l.ops[o].find(':') == std::string::npos) continue;
@@ -3463,6 +3585,7 @@ void renameTemporaries(std::vector<Line> &v) {
             for (; w < e && ok; w++) {
                 const Line &u = v[w];
                 if (inPair(u, R)) { ok = false; break; }
+                if (low(R) && !u.pred.empty() && (u.pred == R || u.pred == "!" + R)) { ok = false; break; }
                 std::vector<std::string> rr, ww;
                 readsAndWrites(u, rr, ww);
                 if (side == 1 && has(rr, R))
@@ -3497,6 +3620,276 @@ void renameTemporaries(std::vector<Line> &v) {
             busy[f] = w;
             renamedSince = true;
         }
+    }
+}
+
+// **A copy at the head of a loop of what the loop's foot wrote is made once, in front of it** (c90 1.34). The IR's
+// allocation keeps a value that lives across a call in the loop in two registers - `L: MV A6, A10 .. ADD 1, A10, A6;
+// CMPLT A6, A2, A1; [A1] B L` - the phi in one a call does not keep, its copy in one it does: a cycle of every turn.
+// Where X's last write in the loop comes after every read of Y, and X as it came in is read by the copy alone, that
+// write and the reads after it name Y and the copy stands before the loop's label (which only its own branch
+// names). X is dead after the loop: a copy back there would cost a loop of few turns what the turns saved (the
+// tail call of a recursion). The loop may call: its other branches are calls and its labels their returns.
+void hoistLoopCopies(std::vector<Line> &v) {
+    std::set<std::string> labels;
+    for (std::size_t i = 0; i < v.size(); i++) if (isLabel(v[i])) labels.insert(labelName(v[i]));
+    LabelIndex index;
+    for (std::size_t i = 0; i < v.size(); i++) {
+        if (!v[i].instr || v[i].mnem != "B" || v[i].pred.empty() || v[i].ops.empty() || !labels.count(v[i].ops[0])) continue;
+        index.refresh(v);
+        const std::size_t h = index.lastBefore(v[i].ops[0], i, i);
+        if (h == i || index.uses(v[i].ops[0]) != 1) continue;
+        bool ok = true, calls = false;
+        for (std::size_t k = h + 1; k < i && ok; k++) {
+            if (isLabel(v[k])) {
+                const std::string name = labelName(v[k]);
+                int halves = 0;
+                for (std::size_t j = h + 1; j < i; j++)
+                    if (v[j].instr && (v[j].mnem == "MVKL" || v[j].mnem == "MVKH") && v[j].ops.size() == 2 && v[j].ops[0] == name) halves++;
+                if (index.uses(name) != halves) ok = false;
+                continue;
+            }
+            if (!v[k].instr) { ok = false; continue; }
+            if (isBranch(v[k].mnem)) { if (isCall(v[k], labels)) calls = true; else ok = false; }
+        }
+        if (!ok) continue;
+        computeLiveness(v);
+        std::uint64_t after = 0;
+        for (std::size_t k = i + 1; k < v.size(); k++) if (v[k].instr) { after = liveInAt(v, k); break; }
+        struct Copy { std::string X, Y; std::size_t mv, write, first; };
+        std::vector<Copy> copies;
+        std::vector<std::vector<std::string> > reads(i + 1 - h), writes(i + 1 - h);
+        for (std::size_t k = h + 1; k <= i; k++) if (v[k].instr) readsAndWrites(v[k], reads[k - h], writes[k - h]);
+        std::set<std::string> seen;
+        for (std::size_t k = h + 1; k < i; k++) {
+            if (!v[k].instr) continue;
+            const Line &l = v[k];
+            if (l.mnem == "MV" && l.pred.empty() && l.ops.size() == 2 && sideOf(l.ops[0]) && sideOf(l.ops[0]) == sideOf(l.ops[1]) && l.ops[0] != l.ops[1] &&
+                !seen.count(l.ops[0]) && !seen.count(l.ops[1])) {
+                Copy c; c.X = l.ops[0]; c.Y = l.ops[1]; c.mv = k; c.write = 0; c.first = 0;
+                copies.push_back(c);
+            }
+            for (const std::string &r : reads[k - h]) seen.insert(r);
+            for (const std::string &r : writes[k - h]) seen.insert(r);
+        }
+        auto keptByCalls = [](const std::string &r) { const int n = std::atoi(r.c_str() + 1); return n >= 10 && n <= 15; };
+        for (std::size_t c = 0; c < copies.size(); ) {
+            Copy &x = copies[c];
+            bool fine = !(after & bitOf(x.Y)) && !(after & bitOf(x.X)) && (!calls || keptByCalls(x.Y));
+            int writers = 0;
+            for (std::size_t k = h + 1; k <= i && fine; k++) {
+                if (!v[k].instr || k == x.mv) continue;
+                if (has(writes[k - h], x.Y)) fine = false;
+                if (has(writes[k - h], x.X)) { if (writers++ == 0) x.first = k; x.write = k; }      // the last one is the loop's
+            }
+            if (fine && writers > 0 && x.first > x.mv && v[x.write].pred.empty() && !isBranch(v[x.write].mnem) && v[x.write].mnem != "CALLP") {
+                for (std::size_t k = h + 1; k <= i && fine; k++) {
+                    if (!v[k].instr || k == x.mv) continue;
+                    if (k <= x.first && has(reads[k - h], x.X)) fine = false;      // X as it came in is Y: none reads it so
+                    if (k > x.write && has(reads[k - h], x.Y)) fine = false;       // Y as it was, after the new value is there
+                    if (k > x.write && !v[k].pred.empty() && (v[k].pred == x.X || v[k].pred == "!" + x.X)) fine = false;
+                }
+            } else fine = false;
+            if (fine) c++; else copies.erase(copies.begin() + static_cast<long>(c));
+        }
+        if (copies.empty()) continue;
+        // the lines as they would stand: a pair is written whole or not at all
+        std::map<std::size_t, Line> next;
+        auto lineAt = [&](std::size_t k) -> Line & { if (!next.count(k)) next[k] = v[k]; return next[k]; };
+        std::set<std::string> dropped;
+        for (const Copy &x : copies) {
+            Line &w = lineAt(x.write);
+            std::vector<std::string> ops = w.ops;
+            if (ops.empty()) { dropped.insert(x.X); continue; }
+            ops.back() = renamed(ops.back(), x.X, x.Y);
+            w = rebuilt(w.mnem, ops, w.pred);
+            for (std::size_t k = x.write + 1; k <= i; k++) {
+                if (!v[k].instr || !has(reads[k - h], x.X)) continue;
+                Line &r = lineAt(k);
+                std::vector<std::string> o2 = r.ops;
+                for (std::size_t q = 0; q < o2.size(); q++) o2[q] = renamed(o2[q], x.X, x.Y);
+                r = rebuilt(r.mnem, o2, r.pred);
+            }
+        }
+        bool legal = true;
+        for (std::map<std::size_t, Line>::iterator it = next.begin(); it != next.end() && legal; ++it) {
+            // a pair is an odd register over the even one below it, on one side
+            const Line &l = it->second;
+            for (std::size_t q = 0; q < l.ops.size() && legal; q++) {
+                const std::size_t colon = l.ops[q].find(':');
+                if (colon == std::string::npos) continue;
+                const std::string hi = l.ops[q].substr(0, colon), lo = l.ops[q].substr(colon + 1);
+                if (!sideOf(hi) || sideOf(hi) != sideOf(lo) || std::atoi(lo.c_str() + 1) % 2 != 0 || std::atoi(hi.c_str() + 1) != std::atoi(lo.c_str() + 1) + 1) legal = false;
+            }
+            if (legal && !legalForm(it->second)) legal = false;
+            // every register the line wrote before it still writes, under its new name or its own
+            std::vector<std::string> r2, w2;
+            readsAndWrites(it->second, r2, w2);
+            if (w2.size() != writes[it->first - h].size()) legal = false;
+            for (const Copy &x : copies) if (has(w2, x.X) || has(r2, x.X)) legal = false;      // half a pair left behind
+        }
+        if (!legal || !dropped.empty()) continue;
+        for (std::map<std::size_t, Line>::iterator it = next.begin(); it != next.end(); ++it) v[it->first] = it->second;
+        std::vector<Line> front, back;
+        std::vector<std::size_t> gone;
+        for (const Copy &x : copies) {
+            front.push_back(v[x.mv]);
+            gone.push_back(x.mv);
+            if (after & bitOf(x.X)) back.push_back(rebuilt("MV", std::vector<std::string>{ x.Y, x.X }, ""));
+        }
+        v.insert(v.begin() + static_cast<long>(i + 1), back.begin(), back.end());
+        std::sort(gone.begin(), gone.end());
+        for (std::size_t g = gone.size(); g-- > 0;) v.erase(v.begin() + static_cast<long>(gone[g]));
+        v.insert(v.begin() + static_cast<long>(h), front.begin(), front.end());
+        i += back.size();
+        computeLiveness(v);
+    }
+}
+
+// **A pair written again in the same straight run gives its first value a pair of its own** (c90 1.34), as
+// renameTemporaries does for one register: the allocation hands every double of a run the same pair or two - a loop
+// written out sixteen times is sixteen `LDDW .., A19:A18; MPYDP A19:A18, .., A19:A18` - so each product waited for
+// the one before. A value written whole by a plain, unpredicated write of H:L and read only before the next such
+// write of H:L in the run - no line between writing a half, none naming a half in an address or under it - is
+// renamed, write and readers, to an aligned pair of its side that is free through the stretch.
+void renamePairTemporaries(std::vector<Line> &v) {
+    std::set<std::string> anywhere;
+    for (std::size_t k = 0; k < v.size(); k++) {
+        std::vector<std::string> regs;
+        registersIn(v[k].raw, regs);
+        anywhere.insert(regs.begin(), regs.end());
+    }
+    auto freeIn = [&](std::size_t from, std::size_t to, std::vector<std::string> pool[2]) {
+        std::set<std::string> named;
+        std::uint64_t live = 0;
+        for (std::size_t k = from; k < to; k++) {
+            std::vector<std::string> regs;
+            registersIn(v[k].raw, regs);
+            named.insert(regs.begin(), regs.end());
+            live |= v[k].liveIn | v[k].liveOut;
+        }
+        auto free = [&](const std::string &r) { return !anywhere.count(r) || (!named.count(r) && !(live & bitOf(r))); };
+        for (int side = 0; side < 2; side++) {
+            pool[side].clear();
+            const char c = side ? 'B' : 'A';
+            for (int n = 16; n < 32; n += 2) { const std::string l = std::string(1, c) + std::to_string(n), h = std::string(1, c) + std::to_string(n + 1); if (free(l) && free(h)) pool[side].push_back(l); }
+            for (int n = 6; n <= 8; n += 2) { const std::string l = std::string(1, c) + std::to_string(n), h = std::string(1, c) + std::to_string(n + 1); if (free(l) && free(h)) pool[side].push_back(l); }
+        }
+    };
+    auto upper = [](const std::string &l) { return std::string(1, l[0]) + std::to_string(std::atoi(l.c_str() + 1) + 1); };
+    std::vector<std::string> pool[2];
+    std::size_t from = 0, to = 0;
+    bool renamedSince = false;
+    std::size_t i = 0;
+    while (i < v.size()) {
+        if (!v[i].instr || v[i].verbatim || isBranch(v[i].mnem)) { i++; continue; }
+        const std::size_t s = i;
+        while (i < v.size() && v[i].instr && !v[i].verbatim && !isBranch(v[i].mnem)) i++;
+        const std::size_t e = i;
+        bool any = false;
+        for (std::size_t d = s; d < e && !any; d++) any = !v[d].ops.empty() && v[d].ops.back().find(':') != std::string::npos;
+        if (!any) continue;
+        if (s >= to || renamedSince) {
+            from = s; to = e;
+            while (from > 0 && !isLabel(v[from - 1])) from--;
+            while (to < v.size() && !isLabel(v[to])) to++;
+            freeIn(from, to, pool);
+            renamedSince = false;
+        }
+        if (pool[0].empty() && pool[1].empty()) continue;
+        std::map<std::string, std::size_t> busy;
+        int given[2] = { 0, 0 };
+        std::set<std::size_t> done;                                           // the writes renamed already
+        std::vector<std::pair<std::size_t, Line> > journal;                   // what a try changed, to take back
+        std::vector<std::pair<std::string, long> > busyJournal;
+        // The value written at d: its pair, and w, the next whole write of the pair in the run.
+        auto web = [&](std::size_t d, std::string &H, std::string &Lo, std::size_t &w) -> bool {
+            const Line &l = v[d];
+            if (!l.pred.empty() || l.ops.empty() || isStore(l.mnem) || l.ops.back().find(':') == std::string::npos) return false;
+            std::vector<std::string> dst, reads, writes;
+            registersIn(l.ops.back(), dst);
+            readsAndWrites(l, reads, writes);
+            if (dst.size() != 2 || writes.size() != 2) return false;
+            H = dst[0]; Lo = dst[1];
+            const int n = std::atoi(Lo.c_str() + 1);
+            if (!sideOf(Lo) || n % 2 != 0 || H != upper(Lo) || n <= 2 || (n >= 10 && n <= 15)) return false;
+            bool ok = true;
+            for (w = d + 1; w < e && ok; w++) {
+                const Line &u = v[w];
+                std::vector<std::string> rr, ww;
+                readsAndWrites(u, rr, ww);
+                if (!u.pred.empty() && (u.pred.find(H) != std::string::npos || u.pred.find(Lo) != std::string::npos)) ok = false;
+                for (std::size_t o = 0; o < u.ops.size(); o++)
+                    if (u.ops[o][0] == '*' && (renamed(u.ops[o], H, "B31") != u.ops[o] || renamed(u.ops[o], Lo, "B31") != u.ops[o])) ok = false;
+                if (has(ww, H) || has(ww, Lo)) break;
+            }
+            if (!ok || w >= e) return false;
+            const Line &next = v[w];
+            if (!next.pred.empty() || isStore(next.mnem) || next.ops.back() != l.ops.back()) return false;
+            std::vector<std::string> nr, nw;
+            readsAndWrites(next, nr, nw);
+            return nw.size() == 2;
+        };
+        // The value written at d given a pair of its own - of the side asked, where one is. A reader left with two
+        // crossings is mended by giving what it writes a pair of that side too (the instruction after a product of
+        // two B pairs must write B); a try that cannot be finished is taken back whole.
+        std::function<bool(std::size_t, int, int)> rename = [&](std::size_t d, int want, int depth) -> bool {
+            std::string H, Lo;
+            std::size_t w = 0;
+            if (done.count(d) || !web(d, H, Lo, w)) return false;
+            const int own = sideIndex(Lo);
+            // the pair that has stood unused longest: the next value given it is then far off in the text, and the
+            // two .M units share the products; of two as old, the side given fewer so far
+            std::vector<std::pair<long, std::string> > free;
+            for (int side = 0; side < 2; side++) {
+                if (want >= 0 && side != want) continue;
+                for (std::size_t x = 0; x < pool[side].size(); x++) {
+                    const std::map<std::string, std::size_t>::const_iterator b = busy.find(pool[side][x]);
+                    if (b != busy.end() && b->second >= d) continue;
+                    const long last = b == busy.end() ? -1 : static_cast<long>(b->second);
+                    free.push_back(std::make_pair(last * 4 + ((given[side] <= given[1 - side]) ? 0 : 2) + (side == own ? 0 : 1), pool[side][x]));
+                }
+            }
+            std::stable_sort(free.begin(), free.end(), [](const std::pair<long, std::string> &x, const std::pair<long, std::string> &y) { return x.first < y.first; });
+            for (std::size_t attempt = 0; attempt < free.size(); attempt++) {
+                const std::string f = free[attempt].second, fh = upper(f);
+                const int side = sideIndex(f);
+                const std::size_t mark = journal.size(), busyMark = busyJournal.size();
+                const std::set<std::size_t> doneWas = done;
+                const int givenWas[2] = { given[0], given[1] };
+                auto change = [&](std::size_t k, const Line &to) { journal.push_back(std::make_pair(k, v[k])); v[k] = to; };
+                {
+                    std::vector<std::string> ops = v[d].ops;
+                    ops.back() = fh + ":" + f;
+                    change(d, rebuilt(v[d].mnem, ops, v[d].pred));
+                }
+                done.insert(d);
+                const std::map<std::string, std::size_t>::const_iterator was = busy.find(f);
+                busyJournal.push_back(std::make_pair(f, was == busy.end() ? -1L : static_cast<long>(was->second)));
+                busy[f] = w;
+                given[side]++;
+                bool legal = isLoad(v[d].mnem) || legalForm(v[d]);
+                for (std::size_t k = d + 1; k <= w && legal; k++) {
+                    std::vector<std::string> o2 = v[k].ops;
+                    const std::size_t last = k == w ? o2.size() - 1 : o2.size();
+                    for (std::size_t o = 0; o < last; o++) o2[o] = renamed(renamed(o2[o], H, fh), Lo, f);
+                    if (o2 == v[k].ops) continue;
+                    change(k, rebuilt(v[k].mnem, o2, v[k].pred));
+                    if (isStore(v[k].mnem) || isLoad(v[k].mnem) || legalForm(v[k])) continue;
+                    legal = depth < 6 && rename(k, side, depth + 1) && legalForm(v[k]);
+                }
+                if (legal) { renamedSince = true; return true; }
+                while (journal.size() > mark) { v[journal.back().first] = journal.back().second; journal.pop_back(); }
+                while (busyJournal.size() > busyMark) {
+                    if (busyJournal.back().second < 0) busy.erase(busyJournal.back().first); else busy[busyJournal.back().first] = static_cast<std::size_t>(busyJournal.back().second);
+                    busyJournal.pop_back();
+                }
+                done = doneWas;
+                given[0] = givenWas[0]; given[1] = givenWas[1];
+            }
+            return false;
+        };
+        for (std::size_t d = s; d < e; d++) rename(d, -1, 0);
     }
 }
 
@@ -3960,20 +4353,28 @@ bool foldProducts(std::vector<Line> &v) {
 }
 
 void rounds(std::vector<Line> &lines) {
-    for (int round = 0; round < 8; round++) {
-        computeLiveness(lines);
-        bool changed = !skipped("products") && foldProducts(lines);
-        computeLiveness(lines);
-        changed = forwardMoves(lines) || changed;
-        computeLiveness(lines);
-        changed = (!skipped("pairmv") && forwardPairMoves(lines)) || changed;
-        computeLiveness(lines);
-        changed = forwardConstants(lines) || changed;
-        computeLiveness(lines);
-        changed = flipPredicates(lines) || changed;
-        computeLiveness(lines);
-        changed = (!skipped("dead") && removeDead(lines)) || changed;
-        if (!changed) break;
+    // (The compiler's own time: the six go round until none of them has changed the text since it last ran - a step
+    // that found nothing in a text finds nothing in the same text again, so the round after the last change is not
+    // run to its end. CPP11_C6XSKIP=ring runs whole rounds, as until c90 1.34.)
+    const bool whole = skipped("ring");
+    int quiet = 0;
+    for (int round = 0; round < 8 && quiet < 6; round++) {
+        bool any = false;
+        for (int step = 0; step < 6 && (whole || quiet < 6); step++) {
+            computeLiveness(lines);
+            bool changed = false;
+            switch (step) {
+            case 0: { Lap l("rounds: foldProducts"); changed = !skipped("products") && foldProducts(lines); } break;
+            case 1: { Lap l("rounds: forwardMoves"); changed = forwardMoves(lines); } break;
+            case 2: { Lap l("rounds: forwardPairMoves"); changed = !skipped("pairmv") && forwardPairMoves(lines); } break;
+            case 3: { Lap l("rounds: forwardConstants"); changed = forwardConstants(lines); } break;
+            case 4: { Lap l("rounds: flipPredicates"); changed = flipPredicates(lines); } break;
+            default: { Lap l("rounds: removeDead"); changed = !skipped("dead") && removeDead(lines); } break;
+            }
+            quiet = changed ? 0 : quiet + 1;
+            any = any || changed;
+        }
+        if (!any) break;
     }
 }
 
@@ -4016,8 +4417,23 @@ std::string c6xMarkVolatile(const std::string &text, std::size_t from) {
     return out;
 }
 
+C6xTimed::C6xTimed(const char *s) : stage(std::getenv("CPP11_C6XTIME") ? s : nullptr), since(0) {
+    if (stage) since = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+C6xTimed::~C6xTimed() {
+    if (stage) stageTimes.ms[stage] += static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() - since) / 1e6;
+}
+
 std::string c6xSchedule(const std::string &text, int level, bool *volatileLost, int result) {
     if (volatileLost) *volatileLost = false;
+    const bool timed = std::getenv("CPP11_C6XTIME") != nullptr;
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+    auto lap = [&](const char *stage) {
+        if (!timed) return;
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        stageTimes.ms[stage] += std::chrono::duration<double, std::milli>(now - since).count();
+        since = now;
+    };
     struct Result {     // for this text alone
         explicit Result(int words) { c6x::exitResult = words <= 0 ? 0 : words == 1 ? (1ull << 4) : (1ull << 4) | (1ull << 5); }
         ~Result() { c6x::exitResult = (1ull << 4) | (1ull << 5); }
@@ -4038,27 +4454,38 @@ std::string c6xSchedule(const std::string &text, int level, bool *volatileLost, 
         for (std::size_t i = 0; i < lines.size(); i++) std::fprintf(stderr, "%s\n", lines[i].raw.c_str());
     };
     trace("as the backend wrote it");
-    foldCalls(lines);
-    foldMvk(lines);
+    { Lap l("a: parse"); }
+    lap("a0 parse");
+    { Lap l("a: foldCalls"); foldCalls(lines); }
+    { Lap l("a: foldMvk"); foldMvk(lines); }
     computeLiveness(lines);
-    foldFrame(lines);
-    foldPushPop(lines);
+    { Lap l("a: foldFrame"); foldFrame(lines); }
+    { Lap l("a: foldPushPop"); foldPushPop(lines); }
+    if (!skipped("rotates")) foldRotates(lines);
     trace("after foldPushPop");
+    lap("a folds");
     if (!skipped("thread")) threadPredicates(lines);
     if (!skipped("labels")) dropUnnamedLabels(lines);
+    lap("b0 thread, labels");
     rounds(lines);
     trace("after rounds");
+    lap("b thread, rounds");
     if (!skipped("casearms") && predicateCaseArms(lines)) { dropDeadLabels(lines); tidyJumps(lines); rounds(lines); }
     if (!skipped("arms") && predicateArms(lines, level >= 2)) rounds(lines);
+    lap("c0 case arms, arms");
     rotateLoops(lines);
+    lap("c1 rotateLoops");
     tidyJumps(lines);
     if (!skipped("labels")) dropUnnamedLabels(lines);
     if (!skipped("arms") && !skipped("arms2") && predicateArms(lines, level >= 2)) { tidyJumps(lines); if (!skipped("labels")) dropUnnamedLabels(lines); rounds(lines); }
+    lap("c2 tidy, labels, arms2");
     if (!skipped("retaddr")) hoistReturnAddress(lines);
     if (!skipped("entry")) reuseEntryLoads(lines);
+    lap("c arms, rotate");
     if (level >= 2) {
         hoistInvariants(lines);
         trace("after hoistInvariants");
+    lap("d hoistInvariants");
         // After the invariants are out: a body is counted as what it does each turn. What an inner loop hoisted into the
         // body of the loop around it is invariant there too once the inner one is written out, so the two go twice.
         if (!skipped("unroll")) {
@@ -4073,38 +4500,61 @@ std::string c6xSchedule(const std::string &text, int level, bool *volatileLost, 
         // Registers the allocator gave several short-lived values each get one per value first, so that the loop passes
         // below see a base or a counter written once.
         trace("after unrolling");
+    lap("e unroll");
+        if (!skipped("loopcopies")) { computeLiveness(lines); hoistLoopCopies(lines); }
+        if (!skipped("renamepairs")) { computeLiveness(lines); renamePairTemporaries(lines); }
         if (!skipped("rename0")) { computeLiveness(lines); renameTemporaries(lines); computeLiveness(lines); }
         trace("after rename0");
-        if (!skipped("induct")) inductionPointers(lines);
+    lap("f loop copies, rename0");
+        { Lap l("g: inductionPointers"); if (!skipped("induct")) inductionPointers(lines); }
         trace("after inductionPointers");
-        if (!skipped("bases")) steppedBases(lines);
+        { Lap l("g: steppedBases"); if (!skipped("bases")) steppedBases(lines); }
         trace("after steppedBases");
-        if (!skipped("fill")) widenFills(lines);
+        { Lap l("g: widenFills"); if (!skipped("fill")) widenFills(lines); }
         // What the loop passes left dead goes, and an address formed by an ADD for one access becomes its offset, before
         // the pipeliner counts the body: a biquad stage's seven `ADD A10, k, X` and the MPY32 steppedBases replaced
         // took .L, .S, .D and .M slots of every turn.
         if (!skipped("prepipe")) { if (!skipped("slots")) forwardPrivateSlots(lines); lines.erase(std::remove_if(lines.begin(), lines.end(), [](const Line &l) { return !l.instr && !l.verbatim && l.raw.empty(); }), lines.end()); rounds(lines); computeLiveness(lines); foldAddressing(lines); computeLiveness(lines); }
         trace("before pipelineLoops");
+    lap("g induct, bases, fill, prepipe");
         pipelineLoops(lines);
         if (!skipped("pairs")) hoistConstantPairs(lines);
         trace("after pipelineLoops");
+    lap("h pipelineLoops");
+    }
+    if (!skipped("loopcopies")) { computeLiveness(lines); hoistLoopCopies(lines); }      // at -O1 too, where the loop passes do not run
+    // and a value its own registers there as well (c90 1.34): a pair the next load writes held the copies of the
+    // loop's sum back in front of that load
+    if (level < 2 && std::getenv("C90_C6XRENAME1") == nullptr) {
+        if (!skipped("renamepairs")) { computeLiveness(lines); renamePairTemporaries(lines); }
+        if (!skipped("rename0")) { computeLiveness(lines); renameTemporaries(lines); computeLiveness(lines); }
     }
     // After the loops are made: a value numbered across a pipelined kernel would lengthen the spans it schedules.
+    lap("i0 loop copies, O1 renames");
     computeLiveness(lines);
     if (!skipped("vn")) numberValues(lines);
+    lap("i O1 renames, numberValues");
     if (std::getenv("CPP11_C6XTRACE")) { std::fprintf(stderr, "--- after numberValues\n"); for (std::size_t i = 0; i < lines.size(); i++) std::fprintf(stderr, "%s\n", lines[i].raw.c_str()); }
     rounds(lines);
+    lap("j0 rounds");
     computeLiveness(lines);
     foldAddressing(lines);
+    lap("j1 foldAddressing");
     if (level >= 2 && !skipped("rename")) { computeLiveness(lines); renameTemporaries(lines); computeLiveness(lines); }
+    lap("j2 rename");
     // **No pass may drop a volatile access or merge two** (a loop turned round copies its test, so there may be more):
     // fewer here than came in is a pass that did, and the function is not to be trusted to this text.
     if (volatileCount(lines) < volatileIn || std::getenv("CPP11_C6XVOLLOSE")) { if (volatileLost) *volatileLost = volatileIn > 0; }
     if (std::getenv("CPP11_C6XTRACE")) { std::fprintf(stderr, "--- before schedule\n"); for (std::size_t i = 0; i < lines.size(); i++) std::fprintf(stderr, "%s\n", lines[i].raw.c_str()); }
     if (!skipped("early") && returnEarly(lines)) { computeLiveness(lines); removeDead(lines); computeLiveness(lines); }
+    lap("j3 early");
     if (!skipped("unfold")) { unfoldCalls(lines); computeLiveness(lines); }
+    lap("j4 unfold");
     if (!skipped("overlap")) overlapTests(lines);
+    lap("j rounds, addressing, rename, early, unfold");
     std::string text2 = unmarked(schedule(lines));
+    lap("k schedule");
+    struct Last { std::function<void()> f; ~Last() { f(); } } last = { [&]() { lap("l foldBranchNops"); } };
     std::size_t words = 0;
     for (std::size_t i = 0; i < text2.size(); i++) if (text2[i] == '\n') words++;
     return foldBranchNops(text2, words * 4 + 512 < 8192);

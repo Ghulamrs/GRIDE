@@ -11,6 +11,7 @@
 #include <vector>
 
 class Source;
+namespace ir { struct DataLayout; class TargetInfo; struct LoweredUnit; }
 
 // The source position of the statement whose code is being written, for a note under a message the code generator
 // gives (2.5, the full-scale audit's C8: "codegen: ... has no address" came with no file and no line). Each job's own.
@@ -26,6 +27,8 @@ public:
     virtual void setOptimize(int level) { (void)level; }
     // -Os: the smaller code where the generator has a choice; one with none takes -O1 as it stands.
     virtual void setOptimizeForSize(bool size) { (void)size; }
+    // The unit's functions as the optimizer group left them (src\ir), for a generator that writes from them.
+    virtual void setIr(const ir::LoweredUnit *unit) { (void)unit; }
 };
 
 // TlsData and TlsBss hold a thread_local's template, which every thread gets a copy of.
@@ -54,6 +57,8 @@ public:
     virtual std::unique_ptr<CodeGen> codegen(std::ostream &sink,
                                              Syntax syntax) const = 0;
     virtual bool emits() const = 0;
+    // What the optimizer group asks of the machine; null for a target whose generator does not write from the IR.
+    virtual std::unique_ptr<ir::TargetInfo> irTarget(const ir::DataLayout &layout) const;
 
     virtual bool emitsLineTable(Syntax syntax) const { (void) syntax; return false; }
     // Whether a function that touches a volatile lvalue is written past the optimizer one by one, so a

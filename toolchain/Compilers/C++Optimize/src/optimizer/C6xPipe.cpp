@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -17,12 +18,26 @@
 bool skipped(const char *pass);   // CPP11_C6XSKIP, C6xSched.cpp
 
 namespace c6x {
+// What the command line said of the loop buffer (c6xLoopBuffer, C6xSched.h): 1 --sploop, 0 --no-sploop, -1 nothing.
+int loopBufferSaid = -1;
 namespace {
 
 int tracing() {
     static const int t = std::getenv("CPP11_PIPE") ? std::atoi(std::getenv("CPP11_PIPE")) : 0;
     return t;
 }
+
+// CPP11_C6XTIME: the pipeliner's own time by part (one inside another counts in both), on stderr when the compiler ends.
+struct PartTimes {
+    std::map<std::string, std::pair<double, long> > ms;
+    ~PartTimes() { for (std::map<std::string, std::pair<double, long> >::const_iterator it = ms.begin(); it != ms.end(); ++it) std::fprintf(stderr, "c6x time %9.3f ms pipe: %s, %ld times\n", it->second.first, it->first.c_str(), it->second.second); }
+} partTimes;
+struct Timed {
+    const char *part;
+    std::chrono::steady_clock::time_point since;
+    explicit Timed(const char *p) : part(std::getenv("CPP11_C6XTIME") ? p : nullptr) { if (part) since = std::chrono::steady_clock::now(); }
+    ~Timed() { if (part) { std::pair<double, long> &e = partTimes.ms[part]; e.first += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count(); e.second++; } }
+};
 
 // ----- addresses as linear forms: term -> coefficient, "" the constant, "iv" the induction variable -----
 
@@ -65,14 +80,18 @@ struct Access { bool known = false; Form addr; };
 // function's entry). Two such bases are then two objects, as they are when the pair stands in the loop's preheader.
 // The epilogue's reload of a register the function must hand back - `LDW *-A15(k), R` with the return after it and no
 // read of R between - is no value the function's code sees, and is not counted.
+// So with a number (one `MVK k, R`) and an object of the frame (`MVK k, R` then `SUB A15, R, R`).
 thread_local std::map<std::string, std::string> functionSymbols;
+thread_local std::map<std::string, Form> functionForms;
 void findFunctionSymbols(const std::vector<Line> &v, const std::set<std::string> &labels) {
     functionSymbols.clear();
-    std::map<std::string, int> writes, low, high;
+    functionForms.clear();
+    std::map<std::string, int> writes, low, high, number, object;
+    std::map<std::string, long> value;
     std::map<std::string, std::string> sym;
     for (std::size_t i = 0; i < v.size(); i++) {
         const Line &l = v[i];
-        if (l.verbatim) { functionSymbols.clear(); return; }
+        if (l.verbatim) return;
         if (!l.instr) continue;
         std::vector<std::string> r, w;
         readsAndWrites(l, r, w);
@@ -93,6 +112,10 @@ void findFunctionSymbols(const std::vector<Line> &v, const std::set<std::string>
                 if (n >= 10 && n <= 15) continue;           // what a call hands back as it got it
                 writes[std::string(side ? "B" : "A") + std::to_string(n)] += 3;
             }
+        if (l.mnem == "MVK" && l.pred.empty() && l.ops.size() == 2 && isNumber(l.ops[0]) && sideOf(l.ops[1])) {
+            number[l.ops[1]]++;
+            value[l.ops[1]] = std::atol(l.ops[0].c_str());
+        } else if (l.mnem == "SUB" && l.pred.empty() && l.ops.size() == 3 && l.ops[0] == "A15" && l.ops[1] == l.ops[2] && number[l.ops[2]] == 1) object[l.ops[2]]++;
         if ((l.mnem == "MVKL" || l.mnem == "MVKH") && l.pred.empty() && l.ops.size() == 2 && !isNumber(l.ops[0]) && sideOf(l.ops[1])) {
             const std::string &R = l.ops[1];
             if (sym.count(R) && sym[R] != l.ops[0]) writes[R] += 3;
@@ -102,10 +125,16 @@ void findFunctionSymbols(const std::vector<Line> &v, const std::set<std::string>
     }
     for (std::map<std::string, std::string>::const_iterator it = sym.begin(); it != sym.end(); ++it)
         if (writes[it->first] == 2 && low[it->first] == 1 && high[it->first] == 1) functionSymbols[it->first] = it->second;
+    for (std::map<std::string, long>::const_iterator it = value.begin(); it != value.end(); ++it) {
+        if (writes[it->first] == 1) functionForms[it->first] = formOf("", it->second);
+        else if (writes[it->first] == 2 && number[it->first] == 1 && object[it->first] == 1) functionForms[it->first] = combine(formOf("A15"), formOf("", it->second), -1);
+    }
 }
 // What a register neither the loop nor its preheader writes is called: its symbol, or itself.
 Form unwrittenForm(const std::string &r, const char *kind) {
     if (r == "A15") return formOf("A15");
+    const std::map<std::string, Form>::const_iterator known = functionForms.find(r);
+    if (known != functionForms.end()) return known->second;
     const std::map<std::string, std::string>::const_iterator it = functionSymbols.find(r);
     return it != functionSymbols.end() ? formOf("@" + it->second) : formOf(kind + r);
 }
@@ -142,6 +171,7 @@ void evalLine(const Line &l, const std::vector<std::string> &writes, std::map<st
 // The address forms of the body's memory operands, from a walk over the body with the induction variable as
 // `iv`, a register the loop never writes as its own term, and a register written before its first read unknown.
 std::vector<Access> addressForms(const std::vector<Line> &body, const std::vector<Line> &pre, const std::string &iv, const std::set<std::string> &written) {
+    Timed timed_("addressForms");
     std::map<std::string, Form> val, before;
     std::set<std::string> lost;
     std::map<std::string, int> preVersion;
@@ -210,7 +240,7 @@ std::vector<Access> addressForms(const std::vector<Line> &body, const std::vecto
         }
         if (known) { stride[R] += c; stepWrites[R]++; }
     }
-    const Form turns = combine(formOf("iv"), formOf("reg:" + iv), -1);
+    const Form turns = combine(formOf("iv"), before.count(iv) && !before[iv].empty() ? before[iv] : formOf("reg:" + iv), -1);
     std::vector<Access> out(body.size());
     for (std::size_t o = 0; o < body.size(); o++) {
         const Line &l = body[o];
@@ -295,8 +325,17 @@ bool mayAliasAt(const Access &a, int sa, const Access &b, int sb, int d) {
 // - the electrical engineer's trial of 1.83 (a comb filter in place over interleaved I/Q, wrong in 59 of 62
 // samples). An edge of distance d holds the load d turns behind the store; those further on follow from it.
 static const int kMemReach = 256;
+// (The compiler's own time: the turns are not asked one by one - 256 differences of two forms for every pair of
+// accesses that never meet were most of what a loop cost to read. The two apart by a constant at each turn meet where
+// that constant comes within their sizes; apart by anything else, the answer is the same at every turn.)
 int nearestAlias(const Access &a, int sa, const Access &b, int sb) {
-    for (int d = 1; d <= kMemReach; d++) if (mayAliasAt(a, sa, b, sb, d)) return d;
+    if (!a.known || !b.known || hasTurns(a.addr) || hasTurns(b.addr)) return 1;
+    const Form diff = combine(b.addr, a.addr, -1);
+    long c;
+    if (!isConstForm(diff, c)) return mayAliasAt(a, sa, b, sb, 1) ? 1 : 0;
+    const Form::const_iterator iv = b.addr.find("iv");
+    const long by = iv != b.addr.end() ? iv->second : 0;
+    for (int d = 1; d <= kMemReach; d++) { const long at = c + d * by; if (at > -sb && at < sa) return d; }
     return 0;
 }
 
@@ -304,10 +343,21 @@ int nearestAlias(const Access &a, int sa, const Access &b, int sb) {
 
 struct Edge { int from, to, delay, dist; const char *why; };
 
+struct Loop;
+std::vector<Line> lead(const Loop &L);
+// The longest interval worth a schedule, 0 for any (widenLoops: a wide loop pays only under three quarters of the
+// loop's own cycles an element, and the intervals past that were most of the compiler's time on such loops).
+int mostII_ = 0;
 struct Loop {
+    std::vector<Edge> spanEdges;        // (c90 1.34) a value named by the schedule: its reader, then its writer a turn on
     std::size_t head = 0, back = 0;
     std::string label, exitName, P, C, iv, bound;
     bool negated = false, boundConst = false, plusOne = false;
+    // The turn ends in instructions done only where another turn follows (the copies for it): every turn the kernel
+    // runs is followed by one, so there they are done outright, and the last turn is the loop's as written.
+    bool leaveOne = false;
+    long offCount() const { return (plusOne ? 1 : 0) - (leaveOne ? 1 : 0); }
+    bool allTurns = false;                  // the kernel runs every turn, known before the loop: the loop as written goes
     long boundK = 0;
     std::size_t cmp = 0;
     std::vector<std::size_t> bodyAt;    // the body's instruction lines, the compare and the branch left out
@@ -340,6 +390,8 @@ struct Loop {
     std::vector<int> clusterOf;                 // per body line; -1 for none
     std::set<std::pair<int, int> > apart;
     std::set<std::string> preWritten;           // the registers the block before the head writes
+    std::vector<Line> above;                    // the lines above the test that passes the loop by (lead(): for the address forms)
+    std::uint64_t againFailed = 0;              // what scheduleAgain last did not settle (scheduleAt: not tried twice)
     std::set<std::string> guardWrites;          // the registers the guard writes before its test: no term of a difference
     bool tested = false;
     // **A counter nothing in the turn reads is not stepped in the kernel** (c90 1.31): every access through a pointer
@@ -350,6 +402,11 @@ struct Loop {
     // shorter for it: the loop is scheduled with the step (ivKeep) and, where that left II above 1, again without.
     bool ivFree = false, ivKeep = false;
     int II = 0;                                 // the interval the kernel was given
+    // **The body's own values named by the schedule** (c90 1.34, giveSpans): the registers whose values begin and end
+    // in one turn, each write of one a value of its own. Between them only what reads a value follows what wrote it.
+    bool cyclic = false;
+    std::vector<char> turnOwn;              // a line that makes a value of the turn's own (a span), for the schedule's order
+    std::set<std::string> cyc;
 };
 
 const char *const kCond[] = { "A0", "A1", "A2", "B0", "B1", "B2" };
@@ -571,7 +628,10 @@ bool recogniseStepped(const std::vector<Line> &v, Loop &L, std::string &why, con
     return true;
 }
 
+bool isWideLabel(const std::string &s) { return s.size() > 2 && s.compare(s.size() - 2, 2, "$w") == 0; }
+
 bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std::string> &labels, const std::set<std::string> &named, Loop &L, std::string &why) {
+    Timed timed_("recognise");
     const Line &b = v[back];
     if (b.pred.empty() || labels.count(b.ops[0]) == 0) { why = "no conditional branch to a label"; return false; }
     L.label = b.ops[0];
@@ -583,7 +643,25 @@ bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std:
     if (!found) { why = "the head is not above"; return false; }
     if (back + 1 >= v.size() || !isLabel(v[back + 1])) { why = "no exit label after the branch"; return false; }
     L.head = h; L.back = back; L.exitName = labelName(v[back + 1]);
-    for (std::size_t k = h; k-- > 0 && v[k].instr && !isBranch(v[k].mnem);) L.pre.insert(L.pre.begin(), v[k]);
+    // (the branch that passes a wide loop by, c90 1.34, is not the block's end for the wide loop under it: the
+    // lines above it are run on the way in all the same)
+    for (std::size_t k = h; k-- > 0 && v[k].instr;) {
+        if (isBranch(v[k].mnem)) {
+            const bool passes = v[k].mnem == "B" && !v[k].pred.empty() && v[k].ops.size() == 1 && v[k].ops[0] == L.label + "$no" && isWideLabel(L.label);
+            if (!passes) {
+                // (c90 1.34) Above a branch on a test that passes the loop by - `[!A1] B out` - the lines up to the
+                // label are run on the way in as well. They are not the block's (what is moved there or changed
+                // there would be read on the way out too), but what they compute is what the loop starts from:
+                // an array's address a function without a call keeps in a register from its first line on was a
+                // register and no more to the address forms, and a store and a load of two arrays not told apart.
+                if (v[k].mnem == "B" && !v[k].pred.empty() && v[k].ops.size() == 1 && !sideOf(v[k].ops[0]) && !skipped("above"))
+                    for (std::size_t a = k; a-- > 0 && v[a].instr && !isBranch(v[a].mnem);) L.above.insert(L.above.begin(), v[a]);
+                break;
+            }
+            continue;
+        }
+        L.pre.insert(L.pre.begin(), v[k]);
+    }
     int names = 0;
     for (std::size_t i = 0; i < v.size(); i++) if (v[i].instr) for (std::size_t o = 0; o < v[i].ops.size(); o++) if (v[i].ops[o] == L.label) names++;
     if (names != 1) { why = "the head is entered from elsewhere"; return false; }
@@ -598,7 +676,7 @@ bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std:
         if (has(writes, "A15") || has(writes, "B15")) { why = "the stack pointer is written"; return false; }
         L.bodyAt.push_back(i);
     }
-    if (L.bodyAt.size() < 2 || L.bodyAt.size() > 64) { why = "too small or too large"; return false; }
+    if (L.bodyAt.size() < 2 || L.bodyAt.size() > 160) { why = "too small or too large"; return false; }
     // The compare: the last writer of P, of a form the count can be read from.
     bool cmpFound = false;
     for (std::size_t k = L.bodyAt.size(); k-- > 0;) {
@@ -621,8 +699,14 @@ bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std:
     L.liveExit = v[back + 1].liveIn;
     if (L.liveExit & bitOf(L.P)) { why = "the predicate lives past the loop"; return false; }
     int ivWrites = 0, boundWrites = 0, pWrites = 0;
+    const std::string onward = L.negated ? "!" + L.P : L.P;
+    auto asDone = [&](std::size_t at) -> Line {
+        const Line &l = v[at];
+        return at > L.cmp && l.pred == onward && !skipped("leaveone") ? rebuilt(l.mnem, l.ops) : l;
+    };
     for (std::size_t k = 0; k < L.bodyAt.size(); k++) {
-        const Line &l = v[L.bodyAt[k]];
+        const Line l = asDone(L.bodyAt[k]);
+        if (l.pred != v[L.bodyAt[k]].pred) L.leaveOne = true;
         std::vector<std::string> reads, writes;
         readsAndWrites(l, reads, writes);
         if (has(reads, L.P) && pWrites == 0) { why = "the predicate's test is read in the loop"; return false; }
@@ -666,13 +750,20 @@ bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std:
                 if (sideIndex(kCond[k]) == other && !L.used.count(kCond[k]) && !(L.liveExit & bitOf(kCond[k])) && kCond[k] != L.P) { L.C = kCond[k]; break; }
     }
     for (std::size_t k = 0; k < L.bodyAt.size(); k++) {
-        const Line &l = v[L.bodyAt[k]];
+        const Line l = asDone(L.bodyAt[k]);
         if (L.bodyAt[k] != L.cmp && !(l.mnem == "MV" && l.ops.size() == 2 && l.ops[0] == l.ops[1])) L.body.push_back(l);
     }
     return true;
 }
 
-int antiDelay(const Node &r, const Node &w) { return std::max(r.store ? 1 : 0, r.late - w.lat + 1); }
+// (c90 1.34) In the loop buffer (sploopWide) the turns in flight are run out before an interrupt is taken, so a
+// writer may be issued before the value's last reader as long as it lands after it: no floor of nothing there.
+bool drained_ = false;
+// (A store is counted as reading a cycle after its issue, as it is outside the buffer.)
+// (wlat: the latency of the register in question where it is not the writer's own - an address stepped lands a cycle on.)
+int antiDelay(const Node &r, const Node &w, int wlat = -1) {
+    return drained_ ? (r.store ? std::max(1, r.late) : r.late) - (wlat < 0 ? w.lat : wlat) + 1 : std::max(r.store ? 1 : 0, r.late - w.lat + 1);
+}
 
 // ----- two clusters' difference where the loop is entered, as registers the guard can read -----
 
@@ -713,8 +804,10 @@ bool apartTestable(const Loop &L, int ca, int cb) {
 // The dependences of one iteration and the next: register flow, anti and output orders in program order, the
 // same wrapped round the back edge - the anti and output ones only for a register kept under one name - and memory.
 void buildEdges(Loop &L, const std::set<std::string> &renameable) {
+    Timed timed_("buildEdges");
     std::vector<Node> &n = L.nodes;
     L.edges.clear();
+    L.spanEdges.clear();
     std::map<std::string, std::vector<std::pair<int, bool> > > acc;     // register -> (op, isWrite) in order
     for (std::size_t o = 0; o < n.size(); o++) {
         std::vector<std::string> reads, writes;
@@ -729,6 +822,23 @@ void buildEdges(Loop &L, const std::set<std::string> &renameable) {
         int firstW = -1, lastW = -1;
         for (std::size_t k = 0; k < a.size(); k++) if (a[k].second) { if (firstW < 0) firstW = static_cast<int>(k); lastW = static_cast<int>(k); }
         if (firstW < 0) continue;
+        if (L.cyc.count(it->first)) {
+            // a value of the turn's own: its readers after its writer, and no order with the register's other values
+            for (std::size_t k = 0; k < a.size(); k++) {
+                if (a[k].second) continue;
+                for (int m = static_cast<int>(k) - 1; m >= 0; m--)
+                    if (a[static_cast<std::size_t>(m)].second) {
+                        const int w = a[static_cast<std::size_t>(m)].first;
+                        if (w != a[k].first) {
+                            Edge e = { w, a[k].first, latOf(w), 0, "flow" }; L.edges.push_back(e);
+                            // and the next turn's writer not before this turn's reader: one name does for the value
+                            Edge s = { a[k].first, w, 0, 1, "span" }; L.spanEdges.push_back(s);
+                        }
+                        break;
+                    }
+            }
+            continue;
+        }
         for (std::size_t k = 0; k < a.size(); k++) {
             int prevW = -1, nextW = -1;
             for (int m = static_cast<int>(k) - 1; m >= 0; m--) if (a[static_cast<std::size_t>(m)].second) { prevW = m; break; }
@@ -737,8 +847,8 @@ void buildEdges(Loop &L, const std::set<std::string> &renameable) {
             if (!a[k].second) {
                 if (prevW >= 0 && a[static_cast<std::size_t>(prevW)].first != op) { Edge e = { a[static_cast<std::size_t>(prevW)].first, op, latOf(a[static_cast<std::size_t>(prevW)].first), 0, "flow" }; L.edges.push_back(e); }
                 if (prevW < 0) { Edge e = { a[static_cast<std::size_t>(lastW)].first, op, latOf(a[static_cast<std::size_t>(lastW)].first), 1, "flow1" }; L.edges.push_back(e); }
-                if (nextW >= 0 && a[static_cast<std::size_t>(nextW)].first != op && (prevW >= 0 || !renameable.count(it->first))) { const Node &w = n[static_cast<std::size_t>(a[static_cast<std::size_t>(nextW)].first)]; Edge e = { op, a[static_cast<std::size_t>(nextW)].first, antiDelay(n[static_cast<std::size_t>(op)], w), 0, "anti" }; L.edges.push_back(e); }
-                if (nextW < 0 && !renameable.count(it->first)) { const Node &w = n[static_cast<std::size_t>(a[static_cast<std::size_t>(firstW)].first)]; Edge e = { op, a[static_cast<std::size_t>(firstW)].first, antiDelay(n[static_cast<std::size_t>(op)], w), 1, "anti1" }; L.edges.push_back(e); }
+                if (nextW >= 0 && a[static_cast<std::size_t>(nextW)].first != op && (prevW >= 0 || !renameable.count(it->first))) { const Node &w = n[static_cast<std::size_t>(a[static_cast<std::size_t>(nextW)].first)]; Edge e = { op, a[static_cast<std::size_t>(nextW)].first, antiDelay(n[static_cast<std::size_t>(op)], w, latOf(a[static_cast<std::size_t>(nextW)].first)), 0, "anti" }; L.edges.push_back(e); }
+                if (nextW < 0 && !renameable.count(it->first)) { const Node &w = n[static_cast<std::size_t>(a[static_cast<std::size_t>(firstW)].first)]; Edge e = { op, a[static_cast<std::size_t>(firstW)].first, antiDelay(n[static_cast<std::size_t>(op)], w, latOf(a[static_cast<std::size_t>(firstW)].first)), 1, "anti1" }; L.edges.push_back(e); }
             } else if (nextW >= 0) {
                 const Node &w1 = n[static_cast<std::size_t>(op)], &w2 = n[static_cast<std::size_t>(a[static_cast<std::size_t>(nextW)].first)];
                 // (a double's low word lands a cycle before its latency - C6xSched.cpp's lowWordFirst)
@@ -750,7 +860,7 @@ void buildEdges(Loop &L, const std::set<std::string> &renameable) {
         }
     }
     if (tracing() > 3) for (std::size_t e = 0; e < L.edges.size(); e++) std::fprintf(stderr, "  edge %s %d->%d (%d,%d)\n", L.edges[e].why, L.edges[e].from, L.edges[e].to, L.edges[e].delay, L.edges[e].dist);
-    std::vector<Access> addr = addressForms(L.body, L.pre, L.iv, L.written);
+    std::vector<Access> addr = addressForms(L.body, lead(L), L.iv, L.written);
     L.clusters.clear();
     L.clusterOf.assign(n.size(), -1);
     L.apart.clear();
@@ -809,6 +919,26 @@ void buildEdges(Loop &L, const std::set<std::string> &renameable) {
     }
 }
 
+// Whether the dependences that go round the back edge can be kept at this interval: no ring of them asks for more
+// cycles than its turns give (the recurrence bound of modulo scheduling, by the longest paths settling). Where one
+// does, no placing of the lines keeps it, and scheduleAt - asked up to 64 times an interval, each time with the lines
+// pushed further - was most of what a loop that cannot be pipelined cost the compiler.
+bool recurrencesFit(const Loop &L, int II) {
+    const std::size_t n = L.nodes.size();
+    std::vector<int> at(n, 0);
+    for (std::size_t round = 0; round <= n; round++) {
+        bool moved = false;
+        for (std::size_t e = 0; e < L.edges.size(); e++) {
+            const Edge &d = L.edges[e];
+            if (d.from == d.to) { if (d.delay > d.dist * II) return false; continue; }
+            const int least = at[static_cast<std::size_t>(d.from)] + d.delay - d.dist * II;
+            if (least > at[static_cast<std::size_t>(d.to)]) { at[static_cast<std::size_t>(d.to)] = least; moved = true; }
+        }
+        if (!moved) return true;
+    }
+    return false;
+}
+
 // The longest path through one iteration, as a list schedule would take at least - what pipelining is measured against.
 int criticalPath(const Loop &L) {
     std::vector<int> t(L.nodes.size(), 0);
@@ -822,18 +952,197 @@ int criticalPath(const Loop &L) {
         const std::uint64_t gate = bitOf(L.stepped ? L.P : L.iv);
         if (L.nodes[o].writes & gate) len = std::max(len, t[o] + L.nodes[o].lat + (L.stepped ? 0 : 1) + 6);
     }
+    // Nor is it shorter than its instructions on the fuller side take of that side's .L, .S and .D, and its branch.
+    if (!skipped("seqwork")) {
+        int work[2] = { 0, 0 };
+        for (std::size_t o = 0; o < L.nodes.size(); o++) if (L.nodes[o].units != UM && L.nodes[o].side >= 0) work[L.nodes[o].side]++;
+        if (L.nodes.size() > 24) len = std::max(len, (std::max(work[0], work[1]) + 2) / 3 + 6);
+    }
     if (L.ivFree) len = std::max(len, 8);       // the step left out: as it stood at the turn's first cycle
     return std::max(len, 6);
 }
 
 // One try at an initiation interval: each instruction in program order at the first cycle in the window its
 // scheduled neighbours leave it whose modulo slot has room - the branch and the count's step reserved first.
+
+// Two writes of one renamed register in one slot are different iterations' copies: q must tell them apart.
+void sameSlotCopies(const Loop &L, int II, const std::vector<int> &t, std::uint64_t renameMask, std::map<std::string, int> &minQ) {
+    const std::size_t n = L.nodes.size();
+    for (std::size_t o = 0; o < n; o++)
+        for (std::size_t p = 0; p < o; p++) {
+            const std::uint64_t both = L.nodes[p].writes & L.nodes[o].writes & renameMask;
+            if (!both || t[p] % II != t[o] % II) continue;
+            for (int r = 0; r < 64; r++) if (both & (1ull << r)) { std::string name = std::string(r < 32 ? "A" : "B") + std::to_string(r % 32); minQ[name] = std::max(minQ[name], std::abs(t[o] - t[p]) / II + 1); }
+        }
+}
+
+// (c90 1.34) The lines placed one at a time, the one with the most after it first, each at the first cycle after
+// what it waits for where its units are free - and where no cycle of the interval has them free, at a cycle taken
+// from the line that holds it, which is placed again; so is a line found standing too early for one placed after
+// it, or a writer whose value's reader came to stand more than an interval after it (one name does for the value
+// only while the next turn's writer is not issued before this turn's last reader). The scheme is the iterative
+// modulo scheduling of the open literature (Rau, 1994), written here for these tables. A loop of sixteen elements
+// a turn has its units nine tenths full, and the placing above, which never takes a line up again, left it at
+// eleven cycles where nine do. False where the lines do not settle in the tries given: the placing above is used.
+bool scheduleAgain(Loop &L, int II, std::vector<int> &t, std::uint64_t looseMask, bool buffer = false) {
+    Timed timed_("scheduleAgain");
+    const std::size_t n = L.nodes.size();
+    for (std::size_t o = 0; o < n; o++) if (L.nodes[o].late || L.nodes[o].units == 0) return false;
+    std::vector<Edge> edges = L.edges;
+    edges.insert(edges.end(), L.spanEdges.begin(), L.spanEdges.end());
+    std::vector<std::vector<std::size_t> > in(n), out(n);
+    for (std::size_t e = 0; e < edges.size(); e++) {
+        const Edge &d = edges[e];
+        if (d.from == d.to) { if (d.delay > d.dist * II) return false; continue; }
+        out[static_cast<std::size_t>(d.from)].push_back(e);
+        in[static_cast<std::size_t>(d.to)].push_back(e);
+    }
+    // what is after each line: the longest way from it to a turn's end
+    std::vector<int> height(n, 0);
+    bool moving = true;
+    for (std::size_t round = 0; round <= n + 1 && moving; round++) {
+        moving = false;
+        for (std::size_t e = 0; e < edges.size(); e++) {
+            const Edge &d = edges[e];
+            const int h = height[static_cast<std::size_t>(d.to)] + d.delay - d.dist * II;
+            if (d.from != d.to && h > height[static_cast<std::size_t>(d.from)]) { height[static_cast<std::size_t>(d.from)] = h; moving = true; }
+        }
+    }
+    if (moving) { if (tracing() > 2) std::fprintf(stderr, "    II=%d: a round of the turn's lines longer than the interval\n", II); return false; }
+    std::vector<Node> own(n);
+    for (std::size_t o = 0; o < n; o++) { own[o] = L.nodes[o]; own[o].writes &= ~looseMask; }
+    std::vector<Node> fixed;
+    std::set<std::string> lab;
+    lab.insert(L.label + "$pipe");
+    // (the loop buffer counts and goes round by itself: no branch and no count among the lines)
+    if (!buffer) fixed.push_back(makeNode(rebuilt("B", std::vector<std::string>(1, L.label + "$pipe"), L.stepped ? (L.negated ? "!" + L.P : L.P) : L.C), lab));
+    if (!buffer && !L.stepped) fixed.push_back(makeNode(make("ADD", "-1", L.C, L.C), std::set<std::string>()));
+    const std::size_t sb = static_cast<std::size_t>((6 % II) == 0 ? 0 : II - 6 % II);
+    std::vector<std::vector<std::size_t> > at(static_cast<std::size_t>(II));
+    std::vector<Packet> mrt(static_cast<std::size_t>(II));
+    auto rebuild = [&](std::size_t s, std::size_t without) {
+        Packet p;
+        if (s == sb) for (std::size_t k = 0; k < fixed.size(); k++) add(p, fixed[k]);
+        std::vector<std::size_t> kept;
+        for (std::size_t k = 0; k < at[s].size(); k++) if (at[s][k] != without) { add(p, own[at[s][k]]); kept.push_back(at[s][k]); }
+        at[s] = kept;
+        mrt[s] = p;
+    };
+    for (std::size_t k = 0; k < fixed.size(); k++) { if (!fits(mrt[sb], fixed[k])) return false; add(mrt[sb], fixed[k]); }
+    t.assign(n, -1);
+    std::vector<int> last(n, -1);
+    const int gap = skipped("gap") ? 0 : 2;
+    auto near = [&](std::size_t o, int c) {
+        if (!own[o].mem) return false;
+        for (int k = 1; k < gap; k++) {
+            const std::size_t s = static_cast<std::size_t>(own[o].store ? (c + k) % II : ((c - k) % II + II) % II);
+            for (std::size_t m = 0; m < at[s].size(); m++) if (own[at[s][m]].mem && own[at[s][m]].store != own[o].store) return true;
+        }
+        return false;
+    };
+    auto unplace = [&](std::size_t o) { rebuild(static_cast<std::size_t>(t[o] % II), o); t[o] = -1; };
+    int budget = static_cast<int>(n) * (buffer ? 60 : 12) + 64;
+    std::size_t left = n;
+    while (left) {
+        if (budget-- <= 0) {
+            if (tracing() > 2) {
+                std::fprintf(stderr, "    II=%d: not settled, %zu lines left:", II, left);
+                for (std::size_t k = 0; k < n; k++) if (t[k] < 0) std::fprintf(stderr, " [%s]", L.nodes[k].line.raw.c_str() + 1);
+                std::fprintf(stderr, "\n");
+            }
+            return false;
+        }
+        std::size_t o = n;
+        for (std::size_t k = 0; k < n; k++) if (t[k] < 0 && (o == n || height[k] > height[o])) o = k;
+        int from = 0;
+        for (std::size_t k = 0; k < in[o].size(); k++) {
+            const Edge &d = edges[in[o][k]];
+            if (t[static_cast<std::size_t>(d.from)] >= 0) from = std::max(from, t[static_cast<std::size_t>(d.from)] + d.delay - d.dist * II);
+        }
+        auto early = [&](int c) {               // for a line placed after this one
+            for (std::size_t k = 0; k < out[o].size(); k++) {
+                const Edge &d = edges[out[o][k]];
+                if (t[static_cast<std::size_t>(d.to)] >= 0 && t[static_cast<std::size_t>(d.to)] < c + d.delay - d.dist * II) return false;
+            }
+            return true;
+        };
+        int c = -1;
+        for (int pass = 0; pass < 3 && c < 0; pass++)
+            for (int k = from; k < from + II && c < 0; k++) {
+                if (!fits(mrt[static_cast<std::size_t>(k % II)], own[o])) continue;
+                if (pass < 2 && !early(k)) continue;
+                if (pass < 1 && near(o, k)) continue;
+                c = k;
+            }
+        if (c < 0) {
+            // no cycle free: the next one after where it last stood, and what is in its way is placed again
+            for (int k = std::max(from, last[o] + 1), tries = 0; tries < II && c < 0; k++, tries++) {
+                const std::size_t s = static_cast<std::size_t>(k % II);
+                const std::vector<std::size_t> members = at[s];
+                std::size_t one = n;
+                for (std::size_t m = 0; m < members.size(); m++) {
+                    Packet p;
+                    if (s == sb) for (std::size_t f = 0; f < fixed.size(); f++) add(p, fixed[f]);
+                    for (std::size_t q = 0; q < members.size(); q++) if (q != m) add(p, own[members[q]]);
+                    if (fits(p, own[o]) && (one == n || height[members[m]] < height[one])) one = members[m];
+                }
+                if (one != n) { unplace(one); left++; c = k; break; }
+                Packet p;
+                if (s == sb) for (std::size_t f = 0; f < fixed.size(); f++) add(p, fixed[f]);
+                if (!fits(p, own[o])) continue;
+                for (std::size_t m = 0; m < members.size(); m++) { unplace(members[m]); left++; }
+                c = k;
+            }
+            if (c < 0) return false;
+        }
+        const std::size_t s = static_cast<std::size_t>(c % II);
+        t[o] = c;
+        last[o] = c;
+        at[s].push_back(o);
+        add(mrt[s], own[o]);
+        left--;
+        for (std::size_t k = 0; k < out[o].size(); k++) {
+            const Edge &d = edges[out[o][k]];
+            const std::size_t to = static_cast<std::size_t>(d.to);
+            if (t[to] >= 0 && t[to] < c + d.delay - d.dist * II) { unplace(to); left++; }
+        }
+    }
+    return true;
+}
+
 bool scheduleAt(Loop &L, int II, std::vector<int> &t, const std::set<std::string> &renameable, std::map<std::string, int> &minQ, std::vector<int> &push) {
+    Timed timed_("scheduleAt");
     const std::size_t n = L.nodes.size();
     t.assign(n, -1);
     minQ.clear();
     std::uint64_t renameMask = 0;
     for (std::set<std::string>::const_iterator it = renameable.begin(); it != renameable.end(); ++it) renameMask |= bitOf(*it);
+    std::uint64_t looseMask = renameMask;       // and the names the schedule gives: two values of one are told apart there
+    for (std::set<std::string>::const_iterator it = L.cyc.begin(); it != L.cyc.end(); ++it) looseMask |= bitOf(*it);
+    // (the compiler's own time: the lines taken up again stand where they stood whatever the caller pushes, and the
+    // caller comes back with another push up to 64 times an interval - what did not settle is not tried again)
+    std::uint64_t asked = 1469598103934665603ULL;
+    {
+        auto mix = [&](std::uint64_t x) { asked = (asked ^ x) * 1099511628211ULL; };
+        mix(static_cast<std::uint64_t>(II)); mix(looseMask); mix(n); mix(drained_ ? 1 : 0);
+        for (std::size_t o = 0; o < n; o++) {
+            const Node &x = L.nodes[o];
+            mix(x.writes); mix(x.reads); mix(x.stepped); mix(x.early);
+            mix(static_cast<std::uint64_t>(x.units) << 32 | static_cast<std::uint32_t>(x.lat) << 16 | static_cast<std::uint32_t>(x.late) << 8 |
+                static_cast<std::uint32_t>(x.side + 1) << 6 | static_cast<std::uint32_t>(x.cross + 1) << 4 | static_cast<std::uint32_t>(x.tpath + 1) << 2 | (x.mem ? 2u : 0u) | (x.store ? 1u : 0u));
+        }
+        for (std::size_t o = 0; o < L.turnOwn.size(); o++) mix(static_cast<std::uint64_t>(L.turnOwn[o]));
+        for (std::size_t e = 0; e < L.edges.size(); e++) { mix(static_cast<std::uint64_t>(L.edges[e].from) << 32 | static_cast<std::uint32_t>(L.edges[e].to)); mix(static_cast<std::uint64_t>(static_cast<std::uint32_t>(L.edges[e].delay)) << 8 | static_cast<std::uint32_t>(L.edges[e].dist)); }
+        for (std::size_t e = 0; e < L.spanEdges.size(); e++) mix(static_cast<std::uint64_t>(L.spanEdges[e].from) << 32 | static_cast<std::uint32_t>(L.spanEdges[e].to));
+        if (asked == 0) asked = 1;
+    }
+    if (!L.cyc.empty() && !skipped("again") && L.againFailed != asked) {
+        const bool settled = scheduleAgain(L, II, t, looseMask);
+        if (!settled) L.againFailed = asked;
+        if (tracing() > 2) std::fprintf(stderr, "    II=%d: the lines taken up again %s\n", II, settled ? "settled" : "did not settle");
+        if (settled) { sameSlotCopies(L, II, t, renameMask, minQ); return true; }
+    }
+    t.assign(n, -1);
     std::vector<Packet> mrt(static_cast<std::size_t>(II));
     // A load goes off the slot after a store, and a store off the slot before a load, where another slot is free at the
     // same II: back to back they wait on data memory - matmul's kernel at II 4 took 1,072,868 cycles, 963,482 apart.
@@ -848,12 +1157,83 @@ bool scheduleAt(Loop &L, int II, std::vector<int> &t, const std::set<std::string
     if (!L.stepped) extra.push_back(makeNode(make("ADD", "-1", L.C, L.C), std::set<std::string>()));
     const int sb = ((6 % II) == 0 ? 0 : II - 6 % II);
     for (std::size_t k = 0; k < extra.size(); k++) { if (!fits(mrt[static_cast<std::size_t>(sb)], extra[k])) return false; add(mrt[static_cast<std::size_t>(sb)], extra[k]); }
-    for (std::size_t o = 0; o < n; o++) {
+    // (c90 1.34) Where the schedule names the registers, a load is placed after what reads it, as late as that allows
+    // (downward from there): placed first at its earliest, it waited on a full .M for fifteen cycles with its pair of
+    // names, and the names ran out. The lines that only step a pointer the loads walk come last, between them.
+    std::vector<std::size_t> order;
+    std::vector<const Node *> placedAs(n, nullptr);
+    std::vector<int> phase(n, 0);
+    const bool gridded = !L.cyc.empty() && skipped("back") && !skipped("grid");    // (placed from the end, each is beside the next as it is)
+    std::vector<std::vector<std::size_t> > edgesOf(n);
+    for (std::size_t e = 0; e < L.edges.size(); e++) {
+        edgesOf[static_cast<std::size_t>(L.edges[e].to)].push_back(e);
+        if (L.edges[e].from != L.edges[e].to) edgesOf[static_cast<std::size_t>(L.edges[e].from)].push_back(e);
+    }
+    if (!L.cyc.empty() && !skipped("sink")) {
+        std::uint64_t walked = 0;
+        const bool back = L.turnOwn.size() == n && !skipped("back");
+        for (std::size_t o = 0; o < n; o++) {
+            if (L.nodes[o].mem && !L.nodes[o].store) { phase[o] = 1; walked |= L.nodes[o].stepped; }
+            else if (back && L.turnOwn[o]) phase[o] = 1;
+        }
+        // (and the step of a pointer held under its own name, which waits for no line and for which none waits)
+        if (!skipped("stage0"))
+            for (std::map<std::string, Loop::Held>::const_iterator h = L.held.begin(); h != L.held.end(); ++h) walked |= bitOf(h->first);
+        for (std::size_t o = 0; o < n; o++) if (!L.nodes[o].mem && (L.nodes[o].writes & walked) && (L.nodes[o].writes & ~walked) == 0) phase[o] = 2;
+    }
+    for (std::size_t o = 0; o < n; o++) if (phase[o] == 0) order.push_back(o);
+    for (std::size_t o = n; o-- > 0;) if (phase[o] == 1) order.push_back(o);
+    for (std::size_t o = 0; o < n; o++) if (phase[o] == 2) order.push_back(o);
+    for (std::size_t at = 0; at < n; at++) {
+        const std::size_t o = order[at];
         const Node &x = L.nodes[o];
         if (x.late + 1 > II) return false;
-        int lo = push[o], hi = 1 << 30, hiBy = -1;
-        for (std::size_t e = 0; e < L.edges.size(); e++) {
-            const Edge &d = L.edges[e];
+        // (c90 1.34) A load about to be placed after what reads it, and its readers further apart than the interval
+        // leaves a name: the late ones are moved up beside the first (what they make waits in its own register).
+        // Two differences of one wide load stood a cycle apart, each before its ABS on the one .L, and the load's
+        // pair of names was held seven cycles where five do.
+        if (phase[o] == 1 && x.mem && !x.store && !skipped("gather")) {
+            int first = 1 << 30, delay = 0;
+            for (std::size_t ei = 0; ei < edgesOf[o].size(); ei++) {
+                const Edge &d = L.edges[edgesOf[o][ei]];
+                if (d.from != static_cast<int>(o) || d.dist || d.to == static_cast<int>(o) || t[static_cast<std::size_t>(d.to)] < 0) continue;
+                first = std::min(first, t[static_cast<std::size_t>(d.to)]);
+                delay = std::max(delay, d.delay);
+            }
+            for (std::size_t ei = 0; ei < edgesOf[o].size() && first != (1 << 30); ei++) {
+                const Edge &d = L.edges[edgesOf[o][ei]];
+                const std::size_t r = static_cast<std::size_t>(d.to);
+                const int limit = first + std::max(0, II - delay - 1);
+                if (d.from != static_cast<int>(o) || d.dist || r == o || t[r] <= limit || phase[r] != 1 || L.nodes[r].late || L.nodes[r].mem || !placedAs[r]) continue;
+                int least = first;
+                for (std::size_t k = 0; k < edgesOf[r].size(); k++) {
+                    const Edge &in = L.edges[edgesOf[r][k]];
+                    if (in.to == static_cast<int>(r) && in.from != in.to && t[static_cast<std::size_t>(in.from)] >= 0) least = std::max(least, t[static_cast<std::size_t>(in.from)] + in.delay - in.dist * II);
+                }
+                Packet &was = mrt[static_cast<std::size_t>(t[r] % II)];
+                for (int c = limit; c >= least; c--) {
+                    Packet &to = mrt[static_cast<std::size_t>(c % II)];
+                    if (&to == &was || !fits(to, *placedAs[r])) continue;
+                    Packet left;
+                    for (int s = 0; s < 2; s++) for (int u = 0; u < 4; u++) left.held[s][u] = was.held[s][u];
+                    for (std::size_t m = 0; m < was.members.size(); m++) if (was.members[m] != placedAs[r]) add(left, *was.members[m]);
+                    was = left;
+                    add(to, *placedAs[r]);
+                    if (tracing() > 3) std::fprintf(stderr, "    gathered%s from %d to %d\n", L.nodes[r].line.raw.c_str(), t[r], c);
+                    t[r] = c;
+                    break;
+                }
+            }
+        }
+        int lo = phase[o] ? 0 : push[o], hi = 1 << 30, hiBy = -1;
+        // (a pointer's step, placed last: not before the turn's first line, which would be a stage more for it alone)
+        if (phase[o] == 2 && !skipped("stage0")) {
+            int first = 1 << 30;
+            for (std::size_t p = 0; p < n; p++) if (t[p] >= 0) first = std::min(first, t[p]);
+            if (first != (1 << 30)) lo = first;
+        }
+        for (std::size_t ei = 0; ei < edgesOf[o].size(); ei++) {
+            const Edge &d = L.edges[edgesOf[o][ei]];
             if (d.to == static_cast<int>(o) && d.from == static_cast<int>(o)) { if (d.delay > d.dist * II) return false; continue; }
             if (d.to == static_cast<int>(o) && t[static_cast<std::size_t>(d.from)] >= 0) lo = std::max(lo, t[static_cast<std::size_t>(d.from)] + d.delay - d.dist * II);
             if (d.from == static_cast<int>(o) && t[static_cast<std::size_t>(d.to)] >= 0) {
@@ -865,10 +1245,19 @@ bool scheduleAt(Loop &L, int II, std::vector<int> &t, const std::set<std::string
         // A renamed register may be written twice in one slot: the two are different iterations' copies, so q says so.
         extra.push_back(x);
         Node &xv = extra.back();
-        xv.writes &= ~renameMask;
-        for (int pass = gap > 1 && x.mem ? 0 : 1; pass < 2 && !placed; pass++)
-        for (int c = lo; c <= hi && c < lo + II; c++) {
+        xv.writes &= ~looseMask;
+        // (c90 1.34) an instruction that holds its unit goes, where it can, at a multiple of what it holds: sixteen MPYDP
+        // of four cycles each on two .M are 32 cycles end to end and found no interval under 39 with gaps of one, two
+        // and three cycles between them
+        const bool grid = gridded && x.late > 1;
+        const bool down = phase[o] == 1 && hi != (1 << 30);
+        for (int pass = grid ? -1 : gap > 1 && x.mem ? 0 : 1; pass < 2 && !placed; pass++)
+        for (int c0 = lo; c0 <= hi && c0 < lo + II; c0++) {
+            const int c = down ? hi - (c0 - lo) : c0;
+            if (c < lo) break;
             const std::size_t s = static_cast<std::size_t>(c % II);
+            if (pass < 0 && (c % II) % (x.late + 1) != 0) continue;
+            if (pass == 0 && !(gap > 1 && x.mem)) break;
             if (!fits(mrt[s], xv)) continue;
             bool near = false;
             for (int k = 1; pass == 0 && k < gap && !near; k++)
@@ -881,6 +1270,7 @@ bool scheduleAt(Loop &L, int II, std::vector<int> &t, const std::set<std::string
             }
             if (!held) continue;
             t[o] = c;
+            placedAs[o] = &xv;
             if (x.mem) (x.store ? storeIn : loadIn)[s]++;
             add(mrt[s], xv);
             for (int k = 1; k <= x.late; k++) {
@@ -894,16 +1284,23 @@ bool scheduleAt(Loop &L, int II, std::vector<int> &t, const std::set<std::string
         if (!placed) {
             if (tracing() > 1) std::fprintf(stderr, "  II=%d: no slot for%s in [%d,%d]\n", II, x.line.raw.c_str(), lo, hi);
             if (hi < lo && hiBy >= 0) push[static_cast<std::size_t>(hiBy)] += lo - hi;
+            // a load placed after its reader and left without a slot: the reader a cycle later, for the next try
+            // ... or, the reader placed so itself, the lines at the end of it all (placed first, forward) a cycle later
+            if (phase[o] == 1) {
+                bool pushed = false;
+                for (std::size_t e = 0; e < L.edges.size() && !pushed; e++) {
+                    const Edge &d = L.edges[e];
+                    if (d.from == static_cast<int>(o) && d.dist == 0 && phase[static_cast<std::size_t>(d.to)] == 0 && t[static_cast<std::size_t>(d.to)] >= 0) {
+                        push[static_cast<std::size_t>(d.to)] = t[static_cast<std::size_t>(d.to)] + 1;
+                        pushed = true;
+                    }
+                }
+                if (!pushed) for (std::size_t p = 0; p < n; p++) if (phase[p] == 0) push[p] = std::max(push[p], t[p]) + (hi < lo ? lo - hi : 1);
+            }
             return false;
         }
     }
-    // Two writes of one renamed register in one slot are different iterations' copies: q must tell them apart.
-    for (std::size_t o = 0; o < n; o++)
-        for (std::size_t p = 0; p < o; p++) {
-            const std::uint64_t both = L.nodes[p].writes & L.nodes[o].writes & renameMask;
-            if (!both || t[p] % II != t[o] % II) continue;
-            for (int r = 0; r < 64; r++) if (both & (1ull << r)) { std::string name = std::string(r < 32 ? "A" : "B") + std::to_string(r % 32); minQ[name] = std::max(minQ[name], std::abs(t[o] - t[p]) / II + 1); }
-        }
+    sameSlotCopies(L, II, t, renameMask, minQ);
     return true;
 }
 
@@ -965,6 +1362,7 @@ bool heldForm(const std::string &op, const std::string &P, long &off, std::strin
 }
 
 void holdPointers(Loop &L) {
+    Timed timed_("holdPointers");
     L.held.clear();
     if (L.stepped || skipped("hold")) return;
     // A pointer one access steps as it goes (`STW A9, *B27++(4)`) and others read (`LDW *B27, A27`, twenty cycles
@@ -1140,6 +1538,7 @@ bool readElsewhere(const Loop &L, const std::string &r, const std::set<std::size
 //   after it alone, and nowhere as an address - takes a register of the other side from the pool, and its readers with
 //   it, each left with one crossing at most.
 void balanceBody(Loop &L, std::vector<std::string> &pool) {
+    Timed timed_("balanceBody");
     std::vector<Line> &b = L.body;
     auto special = [&](const std::string &r) {
         return r == "A15" || r == "B15" || r == "B3" || r == "B14" || r == L.iv || r == L.bound || r == L.P || r == L.C || L.pinned(r) || (L.liveExit & bitOf(r));
@@ -1250,6 +1649,20 @@ void balanceBody(Loop &L, std::vector<std::string> &pool) {
     };
     const int now = bound(b);
     if (now <= 1) return;
+    // (The compiler's own time: a way is counted from the lines it changes - the body was copied and every line of it
+    // read again for each of up to 1023 ways - and the body is written once, for the way taken.)
+    struct Use { unsigned units; int side, cross, tpath; bool mem; };
+    struct Asked { int lsd[2], mu[2], du[2], xu[2], tu[2]; };
+    auto useOf = [&](const Line &l) { const Node n = makeNode(l, none); const Use u = { n.units, n.side, n.cross, n.tpath, n.mem }; return u; };
+    auto count = [](Asked &a, const Use &n, int by) {
+        if (n.units == 0 || n.side < 0) return;
+        if (n.units == UM) a.mu[n.side] += by;
+        else { a.lsd[n.side] += by; if (n.mem) { a.du[n.side] += by; a.tu[n.tpath] += by; } }
+        if (n.cross >= 0) a.xu[n.cross] += by;
+    };
+    std::vector<Use> uses;
+    Asked whole = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    for (std::size_t o = 0; o < b.size(); o++) { uses.push_back(useOf(b[o])); count(whole, uses.back(), 1); }
     struct Cand { std::size_t at; std::string D; std::vector<std::size_t> readers; };
     std::vector<Cand> cands;
     for (std::size_t o = 0; o < b.size() && cands.size() < 10; o++) {
@@ -1277,12 +1690,17 @@ void balanceBody(Loop &L, std::vector<std::string> &pool) {
     }
     if (cands.empty()) return;
     int best = now, bestMoves = 0;
-    std::vector<Line> bestBody;
+    std::map<std::size_t, Line> bestBody;
     std::vector<std::string> bestUsed;
+    // A line as a way leaves it: by the steps taken on it - its destination given another name, or a name it reads
+    // given another - in their order. Many ways leave a line the same, and each such line is made, and asked whether
+    // it is a form of the machine and what it asks of the units, once.
+    struct Step { bool writes; const std::string *D; std::string X; };
+    struct Variant { bool legal; Line line; Use use; };
+    std::map<std::string, Variant> variants;
     for (unsigned mask = 1; mask < (1u << cands.size()); mask++) {
-        std::vector<Line> next = b;
+        std::map<std::size_t, std::vector<Step> > steps;        // the lines this way changes
         std::vector<std::string> used;
-        std::set<std::size_t> touched;
         bool ok = true;
         int moves = 0;
         for (std::size_t c = 0; c < cands.size() && ok; c++) {
@@ -1293,31 +1711,52 @@ void balanceBody(Loop &L, std::vector<std::string> &pool) {
                 if (sideOf(pool[f]) != sideOf(cands[c].D) && std::find(used.begin(), used.end(), pool[f]) == used.end()) X = pool[f];
             if (X.empty()) { ok = false; break; }
             used.push_back(X);
-            Line &wl = next[cands[c].at];
-            std::vector<std::string> ops = wl.ops;
-            ops.back() = X;
-            wl = rebuilt(wl.mnem, ops, wl.pred);
-            touched.insert(cands[c].at);
-            for (std::size_t k = 0; k < cands[c].readers.size(); k++) {
-                Line &u = next[cands[c].readers[k]];
-                std::vector<std::string> o2 = u.ops;
-                for (std::size_t q = 0; q + 1 < o2.size() || (q < o2.size() && isStore(u.mnem)); q++) o2[q] = renamed(o2[q], cands[c].D, X);
-                u = rebuilt(u.mnem, o2, u.pred);
-                touched.insert(cands[c].readers[k]);
-            }
+            const Step w = { true, &cands[c].D, X }, r = { false, &cands[c].D, X };
+            steps[cands[c].at].push_back(w);
+            for (std::size_t k = 0; k < cands[c].readers.size(); k++) steps[cands[c].readers[k]].push_back(r);
         }
-        for (std::set<std::size_t>::const_iterator it = touched.begin(); it != touched.end() && ok; ++it) if (!legalForm(next[*it])) ok = false;
         if (!ok) continue;
-        const int cost = bound(next);
-        if (cost < best || (cost == best && cost < now && moves < bestMoves)) { best = cost; bestMoves = moves; bestBody.swap(next); bestUsed.swap(used); }
+        std::vector<std::pair<std::size_t, const Variant *> > next;
+        for (std::map<std::size_t, std::vector<Step> >::const_iterator it = steps.begin(); it != steps.end() && ok; ++it) {
+            std::string key = std::to_string(it->first);
+            for (std::size_t s = 0; s < it->second.size(); s++) key += (it->second[s].writes ? ";w>" : ";" + *it->second[s].D + ">") + it->second[s].X;
+            std::map<std::string, Variant>::iterator at = variants.find(key);
+            if (at == variants.end()) {
+                Variant v;
+                v.line = b[it->first];
+                for (std::size_t s = 0; s < it->second.size(); s++) {
+                    const Step &st = it->second[s];
+                    std::vector<std::string> ops = v.line.ops;
+                    if (st.writes) ops.back() = st.X;
+                    else for (std::size_t q = 0; q + 1 < ops.size() || (q < ops.size() && isStore(v.line.mnem)); q++) ops[q] = renamed(ops[q], *st.D, st.X);
+                    v.line = rebuilt(v.line.mnem, ops, v.line.pred);
+                }
+                v.legal = legalForm(v.line);
+                v.use = useOf(v.line);
+                at = variants.insert(std::make_pair(key, v)).first;
+            }
+            if (!at->second.legal) ok = false;
+            next.push_back(std::make_pair(it->first, &at->second));
+        }
+        if (!ok) continue;
+        Asked a = whole;
+        for (std::size_t k = 0; k < next.size(); k++) { count(a, uses[next[k].first], -1); count(a, next[k].second->use, 1); }
+        int cost = 1;
+        for (int s = 0; s < 2; s++) cost = std::max(cost, std::max(std::max((a.lsd[s] + 2) / 3, a.mu[s]), std::max(a.du[s], std::max(a.xu[s], a.tu[s]))));
+        if (cost < best || (cost == best && cost < now && moves < bestMoves)) {
+            best = cost; bestMoves = moves; bestUsed.swap(used);
+            bestBody.clear();
+            for (std::size_t k = 0; k < next.size(); k++) bestBody.insert(std::make_pair(next[k].first, next[k].second->line));
+        }
     }
     if (best >= now) return;
     if (tracing()) std::fprintf(stderr, "  unit balance: %d cycles a turn asked of the fuller side, were %d (%d moved)\n", best, now, bestMoves);
-    b.swap(bestBody);
+    for (std::map<std::size_t, Line>::const_iterator it = bestBody.begin(); it != bestBody.end(); ++it) b[it->first] = it->second;
     for (std::size_t k = 0; k < bestUsed.size(); k++) pool.erase(std::find(pool.begin(), pool.end(), bestUsed[k]));
 }
 
 void renameWebs(Loop &L, std::vector<std::string> &pool) {
+    Timed timed_("renameWebs");
     std::vector<Web> webs;
     std::map<std::string, int> cur;
     std::set<std::string> fixed;                            // registers no web of which may be renamed
@@ -1341,10 +1780,9 @@ void renameWebs(Loop &L, std::vector<std::string> &pool) {
         bool hasDest = !l.ops.empty() && !isStore(l.mnem) && l.mnem != "B" && l.ops.back()[0] != '*';
         for (int pass = 0; pass < 2; pass++) {
             if (pass == 1) for (std::size_t w = 0; w < writes.size(); w++) {
-                // A write that keeps what was there (under a predicate, or half a constant) and is the turn's first
-                // sight of the register goes on from the turn before, and keeps its name: `[!A1] MV A4, A11 ..
-                // ADD A11, A5, A11` (`if (v > t) s = v; s += b[i];`) gave the move a name of its own in 2.13, and the
-                // sum read a register nothing had set where the test failed.
+                // c90 1.34: a write that keeps what was there (under a predicate, or half a constant) and is the
+                // turn's first sight of the register goes on from the turn before - `[A2] MV A28, A5 .. ADD A5, A7, A5`
+                // took a name of its own for the move, and the sum read a register nothing had set where A2 was 0
                 if (!rmw || !cur.count(writes[w])) { Web nw; nw.reg = writes[w]; nw.keep = rmw; cur[writes[w]] = static_cast<int>(webs.size()); webs.push_back(nw); }
                 opWebs[o].push_back(std::make_pair(cur[writes[w]], 1));
             }
@@ -1523,6 +1961,58 @@ bool steppedGuard(const Loop &L, std::vector<Line> &out, const std::vector<std::
     const std::string khi = std::string(1, klo[0]) + std::to_string(std::atoi(klo.c_str() + 1) + 1);
     const std::string skip = L.negated ? L.P : "!" + L.P;    // the branch past the pipelined copy, taken where the loop would not go on
     Line toHead = rebuilt("B", std::vector<std::string>(1, L.label), L.P);
+    // **c90's copy, the one-word counter's short entry**: with the bound and the step both in 0..2^24-1 - one shift of
+    // the two or'ed says so - the step is not negative, K and Kg (m and g under 128) fit, and neither difference can
+    // overflow: every check below holds, and none is made. That test is folded into the entry test - the two bounds
+    // are worked out whatever it says, registers only - so the entry is one branch and about six cycles where the
+    // checks, each with its own branch, were fifty: once for every prime of a sieve's inner loop. Any larger bound or
+    // step takes the loop as written, which is right for every value. CPP11_C6XSKIP=shortguard leaves the checks.
+    if (!L.wide && m > 0 && g > 0 && m < 128 && g < 128 && !skipped("shortguard")) {
+        std::vector<Line> fast;
+        std::string ignore;
+        bool ok = true;
+        auto product = [&](int k, const std::string &into) {     // k * step
+            if (constant) {
+                const long kk = k * std::atol(slo.c_str());
+                if (kk < 0 || kk > 0xffffff) { ok = false; return; }
+                if (kk <= 32767) fast.push_back(make("MVK", std::to_string(kk), into));
+                else { fast.push_back(make("MVKL", std::to_string(kk), into)); fast.push_back(make("MVKH", std::to_string(kk), into)); }
+            } else if ((k & (k - 1)) == 0) {
+                int by = 0;
+                while ((1 << by) < k) by++;
+                ok = ok && emitLegal(fast, by == 0 ? make("MV", slo, into) : make("SHL", slo, std::to_string(by), into), ignore);
+            } else {
+                fast.push_back(make("MVK", std::to_string(k), into));
+                ok = ok && emitLegal(fast, make("MPY32", slo, into, into), ignore);
+            }
+        };
+        // t2: not zero where the short entry does not hold - and, for a loop that goes on while P is set, then turned
+        // into 1 where it does. (Made in a predicate register of its own, with the test under it, the entry was a
+        // cycle shorter and the sieve slower: the branch before it could no longer take the entry's packets.)
+        if (constant) ok = emitLegal(fast, make("SHRU", nlo, "24", t2), ignore);
+        else ok = emitLegal(fast, make("OR", slo, nlo, t2), ignore) && emitLegal(fast, make("SHRU", t2, "24", t2), ignore);
+        if (!L.negated) ok = ok && emitLegal(fast, make("CMPEQ", "0", t2, t2), ignore);
+        product(m, tm);
+        ok = ok && emitLegal(fast, make("SUB", nlo, tm, moved[0]), ignore);
+        product(g, klo);
+        ok = ok && emitLegal(fast, make("SUB", nlo, klo, klo), ignore);
+        // The test into a scratch register and P written once, by the fold: every line of the entry but the last
+        // leaves P alone, so a branch on P before it can take them all into its slots.
+        const std::string &scratch = !xt.empty() ? xt : tb;
+        std::vector<Line> once;
+        if (ok && sideOf(scratch) == sideOf(L.ivs[0]) && emitLegal(once, make(L.plusOne ? "CMPGT" : "CMPLT", L.ivs[0], klo, scratch), ignore) &&
+            emitLegal(once, make(L.negated ? "OR" : "AND", t2, scratch, L.P), ignore))
+            fast.insert(fast.end(), once.begin(), once.end());
+        else {
+            ok = ok && steppedTest(L, fast, klo, khi, xt, xtb, ignore);
+            ok = ok && emitLegal(fast, make(L.negated ? "OR" : "AND", t2, L.P, L.P), ignore);
+        }
+        if (ok) {
+            out.insert(out.end(), fast.begin(), fast.end());
+            out.push_back(rebuilt("B", std::vector<std::string>(1, L.label), skip));
+            return true;
+        }
+    }
     if (!constant && !emitLegal(out, make("CMPGT", "0", L.wide ? shi : slo, L.P), why)) return false;
     if (!constant) out.push_back(toHead);
     // K = k*s into khi:klo, checked to fit: a 31-bit value for one word, a 47-bit step for two.
@@ -1641,7 +2131,810 @@ void emitApart(Loop &L, std::vector<Line> &out, const std::vector<std::string> &
 }
 
 // The whole rewrite of one recognised loop; false, with the reason, where it is not worth it or cannot be done.
+// ----- registers by the schedule -----
+//
+// **A long body's own values are given their registers once their cycles are known** (c90 1.34). The allocator named
+// the body for one turn after another: matmul's j loop with its k loop written out is 16 loads, products and sums
+// through a dozen pairs, each pair used again and again, and every reuse an order the kernel had to keep - no
+// interval under four fifths of its 129 cycles. A register whose every value begins and ends inside one turn (a
+// span: one write, the reads up to the next write) is taken out of those orders: the schedule is made with flow
+// edges alone for it, and then each span is given a name of its side for the cycles it lives, turn over turn - the
+// interval's modulo. Two spans share a name where each one's write comes after the other's last read, round the
+// interval, by the same distances the edges would have asked (antiDelay, and a write landing after the one before).
+// The scheme is the usual one of modulo scheduling - registers after the schedule, as GCC's SMS and the literature
+// on it describe (Rau's iterative modulo scheduling, Lam's modulo variable expansion); the code is c90's own. No
+// span is given copies: one longer than the interval, or more spans than names, and the next interval is tried.
+
+struct Span { std::vector<std::string> regs; int def = 0; std::vector<int> readers; };      // regs: a pair's low half first
+
+// Every register of an operand given the name `to` has for it, all at once.
+std::string respelt(const std::string &op, const std::map<std::string, std::string> &to) {
+    auto nameChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$' || c == '.' || c == '|'; };
+    std::string out;
+    for (std::size_t i = 0; i < op.size();) {
+        if ((op[i] == 'A' || op[i] == 'B') && (i == 0 || !nameChar(op[i - 1]))) {
+            std::size_t j = i + 1;
+            while (j < op.size() && std::isdigit(static_cast<unsigned char>(op[j]))) j++;
+            if (j > i + 1 && (j >= op.size() || !nameChar(op[j]))) {
+                const std::map<std::string, std::string>::const_iterator it = to.find(op.substr(i, j - i));
+                out += it == to.end() ? op.substr(i, j - i) : it->second;
+                i = j;
+                continue;
+            }
+        }
+        out += op[i++];
+    }
+    return out;
+}
+
+// The registers the schedule may name, and their spans in the body's order. Not: a register read before the turn
+// writes it or live past the loop, one written under a predicate or read as one, an address a load steps, the
+// destination of MVKH or ADDK, the counter's and the test's, and what `kept` holds. A pair is one span where one line
+// writes it whole, and is read as a pair only from such a span: a pair made a half at a time keeps its names.
+// **A register that carries a value into the turn and then holds others of the turn's own** (the allocator put a running
+// sum where the value it starts from was) lets no turn begin before the last of them is read. Each of them but the one
+// carried on is given a name of its side that holds nothing meanwhile: one the turn writes before it reads, or a free one.
+void splitCarried(Loop &L, std::vector<std::string> &pool) {
+    const std::size_t n = L.body.size();
+    std::vector<std::vector<std::string> > reads(n), writes(n);
+    std::set<std::string> written, carried, unfit;
+    std::vector<std::string> order;
+    auto scan = [&]() {
+        written.clear(); carried.clear(); unfit.clear(); order.clear();
+        for (std::size_t o = 0; o < n; o++) {
+            const Line &l = L.body[o];
+            reads[o].clear(); writes[o].clear();
+            readsAndWrites(l, reads[o], writes[o]);
+            for (std::size_t r = 0; r < reads[o].size(); r++) if (!written.count(reads[o][r]) && carried.insert(reads[o][r]).second) order.push_back(reads[o][r]);
+            for (std::size_t w = 0; w < writes[o].size(); w++) written.insert(writes[o][w]);
+            const bool keeps = !l.pred.empty() || l.mnem == "MVKH" || l.mnem == "ADDK";
+            if (keeps) unfit.insert(writes[o].begin(), writes[o].end());
+            for (std::size_t k = 0; k < l.ops.size(); k++) {
+                const std::string &op = l.ops[k];
+                if (op.find(':') == std::string::npos && op.find("++") == std::string::npos && op.find("--") == std::string::npos) continue;
+                std::vector<std::string> regs;
+                registersIn(op, regs);
+                unfit.insert(regs.begin(), regs.end());
+            }
+        }
+    };
+    scan();
+    auto barred = [&](const std::string &r) {
+        return !sideOf(r) || unfit.count(r) || r == L.iv || r == L.bound || r == L.C || r == L.P || L.pinned(r) || L.held.count(r) || r == "A15" || r == "B15" || r == "B3" || r == "B14";
+    };
+    // ... and one that holds, last of the turn's values, what the loop leaves in it
+    std::vector<std::string> asked = order;
+    for (std::set<std::string>::const_iterator w = written.begin(); w != written.end(); ++w) if (!carried.count(*w) && (L.liveExit & bitOf(*w))) asked.push_back(*w);
+    for (std::size_t a = 0; a < asked.size(); a++) {
+        const std::string r = asked[a];
+        if (barred(r)) continue;
+        std::vector<std::size_t> at;
+        for (std::size_t o = 0; o < n; o++) if (has(writes[o], r)) at.push_back(o);
+        for (std::size_t k = 0; k + 1 < at.size(); k++) {
+            std::size_t last = at[k];
+            for (std::size_t o = at[k] + 1; o <= at[k + 1]; o++) if (has(reads[o], r)) last = o;
+            if (last == at[k]) continue;
+            std::vector<std::string> names;
+            for (std::set<std::string>::const_iterator w = written.begin(); w != written.end(); ++w) if (!carried.count(*w) && !(L.liveExit & bitOf(*w))) names.push_back(*w);
+            names.insert(names.end(), pool.begin(), pool.end());
+            for (std::size_t c = 0; c < 6; c++) if (!carried.count(kCond[c]) && !written.count(kCond[c]) && !(L.liveExit & bitOf(kCond[c]))) names.push_back(kCond[c]);
+            std::string to;
+            for (std::size_t c = 0; c < names.size() && to.empty(); c++) {
+                const std::string &x = names[c];
+                if (barred(x) || sideOf(x) != sideOf(r)) continue;
+                bool free = true;
+                for (std::size_t o = at[k] + 1; o < last && free; o++) if (has(reads[o], x) || has(writes[o], x)) free = false;
+                if (has(reads[last], x)) free = false;
+                if (free && !has(writes[last], x))
+                    for (std::size_t o = last + 1; o < n; o++) { if (has(reads[o], x)) { free = false; break; } if (has(writes[o], x)) break; }
+                if (free) to = x;
+            }
+            if (to.empty()) continue;
+            for (std::size_t o = at[k]; o <= last; o++) {
+                Line &l = L.body[o];
+                std::vector<std::string> ops = l.ops;
+                const bool hasDest = !ops.empty() && !isStore(l.mnem) && ops.back()[0] != '*';
+                for (std::size_t q = 0; q < ops.size(); q++) {
+                    const bool dest = hasDest && q + 1 == ops.size();
+                    if (dest == (o == at[k])) ops[q] = renamed(ops[q], r, to);
+                }
+                l = rebuilt(l.mnem, ops, l.pred);
+            }
+            const std::vector<std::string>::iterator p = std::find(pool.begin(), pool.end(), to);
+            if (p != pool.end()) pool.erase(p);
+            scan();
+        }
+    }
+    L.used.clear(); L.written.clear();
+    for (std::size_t o = 0; o < n; o++) { L.used.insert(reads[o].begin(), reads[o].end()); L.used.insert(writes[o].begin(), writes[o].end()); L.written.insert(writes[o].begin(), writes[o].end()); }
+    L.used.insert(L.P);
+}
+
+bool findSpans(const Loop &L, const std::set<std::string> &kept, std::set<std::string> &cyc, std::vector<Span> &spans) {
+    Timed timed_("findSpans");
+    const std::size_t n = L.body.size();
+    std::vector<std::vector<std::string> > reads(n), writes(n);
+    std::set<std::string> out(kept), written;
+    for (std::size_t o = 0; o < n; o++) {
+        const Line &l = L.body[o];
+        readsAndWrites(l, reads[o], writes[o]);
+        if (!l.pred.empty()) out.insert(l.pred[0] == '!' ? l.pred.substr(1) : l.pred);
+        for (std::size_t k = 0; k < l.ops.size(); k++) {
+            const std::string &op = l.ops[k];
+            std::vector<std::string> regs;
+            registersIn(op, regs);
+            if (!op.empty() && op[0] == '*' && (op.find("++") != std::string::npos || op.find("--") != std::string::npos)) out.insert(regs.begin(), regs.end());
+            if (op.find(':') != std::string::npos && regs.size() != 2) out.insert(regs.begin(), regs.end());
+        }
+        if (l.mnem == "MVKH" || l.mnem == "ADDK") out.insert(writes[o].begin(), writes[o].end());
+        for (std::size_t r = 0; r < reads[o].size(); r++) if (!written.count(reads[o][r])) out.insert(reads[o][r]);
+        for (std::size_t w = 0; w < writes[o].size(); w++) {
+            written.insert(writes[o][w]);
+            if (!l.pred.empty()) out.insert(writes[o][w]);
+        }
+    }
+    for (std::set<std::string>::const_iterator it = written.begin(); it != written.end(); ++it) {
+        const std::string &r = *it;
+        if (!sideOf(r) || (L.liveExit & bitOf(r)) || r == "A15" || r == "B15" || r == "B14" || r == "B3" || r == L.C || r == L.P || r == L.iv || r == L.bound ||
+            L.pinned(r) || L.held.count(r) || L.predicated.count(r) || L.rmwFirst.count(r)) out.insert(r);
+    }
+    for (int round = 0; round < 16; round++) {
+        bool again = false;
+        cyc.clear();
+        spans.clear();
+        for (std::set<std::string>::const_iterator it = written.begin(); it != written.end(); ++it) if (!out.count(*it)) cyc.insert(*it);
+        if (cyc.empty()) return false;
+        std::map<std::string, std::size_t> cur;
+        for (std::size_t o = 0; o < n && !again; o++) {
+            const Line &l = L.body[o];
+            const bool hasDest = !l.ops.empty() && !isStore(l.mnem) && l.mnem != "B" && l.mnem != "NOP" && l.ops.back()[0] != '*';
+            for (std::size_t p = 0; p < (hasDest ? l.ops.size() - 1 : l.ops.size()); p++) {
+                if (l.ops[p].find(':') == std::string::npos) continue;
+                std::vector<std::string> pr;
+                registersIn(l.ops[p], pr);
+                if (pr.size() != 2 || (!cyc.count(pr[0]) && !cyc.count(pr[1]))) continue;
+                if (!cyc.count(pr[0]) || !cyc.count(pr[1]) || cur[pr[0]] != cur[pr[1]]) { out.insert(pr[0]); out.insert(pr[1]); again = true; }
+            }
+            if (again) break;
+            for (std::size_t r = 0; r < reads[o].size(); r++) {
+                if (!cyc.count(reads[o][r])) continue;
+                Span &s = spans[cur[reads[o][r]]];
+                if (s.readers.empty() || s.readers.back() != static_cast<int>(o)) s.readers.push_back(static_cast<int>(o));
+            }
+            if (!hasDest) continue;
+            std::vector<std::string> dr;
+            registersIn(l.ops.back(), dr);
+            Span s;
+            s.def = static_cast<int>(o);
+            for (std::size_t w = 0; w < dr.size(); w++) if (cyc.count(dr[w])) s.regs.push_back(dr[w]);
+            if (s.regs.empty()) continue;
+            bool whole = s.regs.size() == dr.size() && dr.size() <= 2;
+            if (whole && dr.size() == 2) {
+                if (std::atoi(s.regs[0].c_str() + 1) % 2) std::swap(s.regs[0], s.regs[1]);
+                whole = l.ops.back().find(':') != std::string::npos && sideOf(s.regs[0]) == sideOf(s.regs[1]) && std::atoi(s.regs[0].c_str() + 1) % 2 == 0 &&
+                        std::atoi(s.regs[1].c_str() + 1) == std::atoi(s.regs[0].c_str() + 1) + 1;
+            }
+            if (!whole) { out.insert(dr.begin(), dr.end()); again = true; break; }
+            for (std::size_t h = 0; h < s.regs.size(); h++) cur[s.regs[h]] = spans.size();
+            spans.push_back(s);
+        }
+        if (!again) return true;
+    }
+    cyc.clear();
+    spans.clear();
+    return false;
+}
+
+// Each span a name for the schedule t at interval II - its own where that is free for its cycles, else another of the
+// body's, else one of `free` (taken out of it), `held` apart - and the body respelt. False, and nothing changed,
+// where a span is longer than the interval or the names run out.
+bool giveSpans(Loop &L, const std::vector<int> &t, int II, const std::vector<Span> &spans, std::vector<std::string> &free, const std::set<std::string> &held,
+               const std::set<std::string> &labels, int *unnamed = nullptr) {
+    Timed timed_("giveSpans");
+    // the first cycle a write by w may be issued over x's value: after x's own write lands before it, and its last read
+    auto bound = [&](const Span &x, const Node &w) -> int {
+        const Node &w1 = L.nodes[static_cast<std::size_t>(x.def)];
+        int b = t[static_cast<std::size_t>(x.def)] + std::max(1, w1.lat - w.lat + 1 + (w.early ? 1 : 0));
+        for (std::size_t r = 0; r < x.readers.size(); r++) b = std::max(b, t[static_cast<std::size_t>(x.readers[r])] + antiDelay(L.nodes[static_cast<std::size_t>(x.readers[r])], w));
+        return b;
+    };
+    // a's turn n, then b's turn n + m, then a's turn n + 1: for the first m that lets b's write follow a
+    auto apartIn = [&](const Span &a, const Span &b) -> bool {
+        const int ta = t[static_cast<std::size_t>(a.def)], tb = t[static_cast<std::size_t>(b.def)];
+        if (modq(ta - tb, II) == 0) return false;           // two writes of one name in one packet
+        const int ba = bound(a, L.nodes[static_cast<std::size_t>(b.def)]), bb = bound(b, L.nodes[static_cast<std::size_t>(a.def)]);
+        const int d = ba - tb, m = d >= 0 ? (d + II - 1) / II : -((-d) / II);
+        return ta + II >= bb + m * II;
+    };
+    std::vector<std::string> names(L.cyc.begin(), L.cyc.end());
+    for (std::size_t f = 0; f < free.size(); f++) if (!held.count(free[f]) && !L.cyc.count(free[f])) names.push_back(free[f]);
+    const std::set<std::string> have(names.begin(), names.end());
+    std::map<std::string, std::vector<std::size_t> > on;
+    std::vector<std::size_t> order(spans.size());
+    std::vector<std::vector<std::string> > given(spans.size());
+    if (tracing() > 2) {
+        int tied[2] = { 0, 0 }, have2[2] = { 0, 0 };
+        for (std::size_t s = 0; s < spans.size(); s++) {
+            int e = t[static_cast<std::size_t>(spans[s].def)] + 1;
+            for (std::size_t r = 0; r < spans[s].readers.size(); r++) e = std::max(e, t[static_cast<std::size_t>(spans[s].readers[r])]);
+            tied[sideIndex(spans[s].regs[0])] += (e - t[static_cast<std::size_t>(spans[s].def)]) * static_cast<int>(spans[s].regs.size());
+        }
+        for (std::size_t c = 0; c < names.size(); c++) have2[sideIndex(names[c])]++;
+        int peak[2] = { 0, 0 };
+        for (int c = 0; c < II; c++) {
+            int alive[2] = { 0, 0 };
+            for (std::size_t s = 0; s < spans.size(); s++) {
+                const int a = t[static_cast<std::size_t>(spans[s].def)], b = bound(spans[s], L.nodes[static_cast<std::size_t>(spans[s].def)]);
+                for (int k = a; k < b; k++) if (k % II == c) alive[sideIndex(spans[s].regs[0])] += static_cast<int>(spans[s].regs.size());
+            }
+            peak[0] = std::max(peak[0], alive[0]); peak[1] = std::max(peak[1], alive[1]);
+        }
+        std::fprintf(stderr, "    II=%d: names held for %d and %d cycles, %d and %d names, at most %d and %d at once\n", II, tied[0], tied[1], have2[0], have2[1], peak[0], peak[1]);
+    }
+    // The values go round the interval, and the first free name for each in the order they begin is not the fewest
+    // names wherever the round is begun: it is begun at each cycle in turn until the names do (matmul's 64 values at
+    // II 47 want all twelve of side A and all sixteen of side B at once, and went round from one cycle in five).
+    bool named = false;
+    int lastBad = -1;
+    std::vector<signed char> apart(spans.size() * spans.size(), -1);
+    auto apartOf = [&](std::size_t a, std::size_t b) -> bool {
+        signed char &c = apart[a * spans.size() + b];
+        if (c < 0) { c = apartIn(spans[a], spans[b]) ? 1 : 0; apart[b * spans.size() + a] = c; }
+        return c != 0;
+    };
+    for (std::size_t s = 0; s < spans.size(); s++)
+        if (bound(spans[s], L.nodes[static_cast<std::size_t>(spans[s].def)]) > t[static_cast<std::size_t>(spans[s].def)] + II) {
+            if (tracing() > 2) std::fprintf(stderr, "    a span longer than the interval:%s at %d\n", L.nodes[static_cast<std::size_t>(spans[s].def)].line.raw.c_str(), t[static_cast<std::size_t>(spans[s].def)]);
+            if (unnamed) *unnamed = -2 - spans[s].def;
+            return false;
+        }
+    const int cuts = skipped("spancut") ? 1 : II;
+    for (int cut = 0; cut < cuts && !named; cut++) {
+    on.clear();
+    for (std::size_t s = 0; s < spans.size(); s++) { order[s] = s; given[s].clear(); }
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const int ta = t[static_cast<std::size_t>(spans[a].def)], tb = t[static_cast<std::size_t>(spans[b].def)];
+        if (cut == 0) return ta < tb;
+        const long ka = modq(ta - cut, II), kb = modq(tb - cut, II);
+        return ka != kb ? ka < kb : ta < tb;
+    });
+    named = true;
+    for (std::size_t k = 0; k < order.size(); k++) {
+        const Span &x = spans[order[k]];
+        if (bound(x, L.nodes[static_cast<std::size_t>(x.def)]) > t[static_cast<std::size_t>(x.def)] + II) {
+            if (tracing() > 2) std::fprintf(stderr, "    a span of %d cycles:%s at %d\n", bound(x, L.nodes[static_cast<std::size_t>(x.def)]) - t[static_cast<std::size_t>(x.def)], L.nodes[static_cast<std::size_t>(x.def)].line.raw.c_str(), t[static_cast<std::size_t>(x.def)]);
+            return false;
+        }
+        std::vector<std::vector<std::string> > tries(1, x.regs);
+        for (std::size_t c = 0; c < names.size(); c++) {
+            if (sideOf(names[c]) != sideOf(x.regs[0])) continue;
+            if (x.regs.size() == 1) { tries.push_back(std::vector<std::string>(1, names[c])); continue; }
+            const int num = std::atoi(names[c].c_str() + 1);
+            const std::string hi = std::string(1, names[c][0]) + std::to_string(num + 1);
+            if (num % 2 == 0 && have.count(hi)) { std::vector<std::string> p; p.push_back(names[c]); p.push_back(hi); tries.push_back(p); }
+        }
+        bool got = false;
+        for (std::size_t c = 0; c < tries.size() && !got; c++) {
+            bool ok = true;
+            for (std::size_t h = 0; h < tries[c].size() && ok; h++) {
+                const std::vector<std::size_t> &there = on[tries[c][h]];
+                for (std::size_t o = 0; o < there.size() && ok; o++) ok = apartOf(order[k], there[o]);
+            }
+            if (!ok) continue;
+            given[order[k]] = tries[c];
+            for (std::size_t h = 0; h < tries[c].size(); h++) on[tries[c][h]].push_back(order[k]);
+            got = true;
+        }
+        if (!got && tracing() > 4)
+            for (std::size_t c = 0; c < tries.size(); c++)
+                for (std::size_t h = 0; h < 1; h++) {
+                    const std::vector<std::size_t> &there = on[tries[c][h]];
+                    std::fprintf(stderr, "      %s:", tries[c][h].c_str());
+                    for (std::size_t o = 0; o < there.size(); o++) {
+                        const Span &y = spans[there[o]];
+                        std::fprintf(stderr, " [%d..%d%s]", t[static_cast<std::size_t>(y.def)], bound(y, L.nodes[static_cast<std::size_t>(x.def)]), apartIn(x, y) ? "" : "!");
+                    }
+                    std::fprintf(stderr, "  wants [%d..%d]\n", t[static_cast<std::size_t>(x.def)], bound(x, L.nodes[static_cast<std::size_t>(x.def)]));
+                }
+        if (!got) { named = false; lastBad = x.def; break; }
+    }
+    }
+    if (!named) {
+        if (unnamed) *unnamed = lastBad;
+        else if (tracing() > 2) std::fprintf(stderr, "    no name left:%s at %d\n", L.nodes[static_cast<std::size_t>(lastBad)].line.raw.c_str(), t[static_cast<std::size_t>(lastBad)]);
+        return false;
+    }
+    if (unnamed) { *unnamed = -1; return true; }
+    std::vector<int> defOf(L.nodes.size(), -1);
+    for (std::size_t s = 0; s < spans.size(); s++) defOf[static_cast<std::size_t>(spans[s].def)] = static_cast<int>(s);
+    std::map<std::string, std::string> cur;
+    std::set<std::string> now;
+    for (std::size_t o = 0; o < L.nodes.size(); o++) {
+        const Line l = L.nodes[o].line;
+        std::vector<std::string> ops = l.ops;
+        const bool hasDest = !ops.empty() && !isStore(l.mnem) && l.mnem != "B" && l.mnem != "NOP" && ops.back()[0] != '*';
+        for (std::size_t p = 0; p < ops.size(); p++) if (!(hasDest && p + 1 == ops.size())) ops[p] = respelt(ops[p], cur);
+        if (defOf[o] >= 0) {
+            const std::size_t s = static_cast<std::size_t>(defOf[o]);
+            std::map<std::string, std::string> mine;
+            for (std::size_t h = 0; h < spans[s].regs.size(); h++) { mine[spans[s].regs[h]] = given[s][h]; cur[spans[s].regs[h]] = given[s][h]; now.insert(given[s][h]); }
+            if (hasDest) ops.back() = respelt(ops.back(), mine);
+        }
+        const Line nl = rebuilt(l.mnem, ops, l.pred);
+        L.body[o] = nl;
+        L.nodes[o] = makeNode(nl, labels);
+    }
+    for (std::set<std::string>::const_iterator it = now.begin(); it != now.end(); ++it) {
+        const std::vector<std::string>::iterator f = std::find(free.begin(), free.end(), *it);
+        if (f != free.end()) free.erase(f);
+    }
+    if (tracing() > 1) std::fprintf(stderr, "  II=%d: %zu spans on %zu names\n", II, spans.size(), now.size());
+    L.cyc = now;
+    return true;
+}
+
+// The body's registers and what is written under a predicate or over itself, counted again after its lines changed.
+void recountBody(Loop &L) {
+    L.used.clear(); L.written.clear(); L.predicated.clear(); L.rmwFirst.clear();
+    std::set<std::string> seen;
+    for (std::size_t o = 0; o < L.body.size(); o++) {
+        std::vector<std::string> reads, writes;
+        readsAndWrites(L.body[o], reads, writes);
+        long by;
+        const std::string stepped = steppedRegister(L.body[o], by);
+        for (std::size_t r = 0; r < reads.size(); r++) L.used.insert(reads[r]);
+        for (std::size_t w = 0; w < writes.size(); w++) {
+            L.used.insert(writes[w]); L.written.insert(writes[w]);
+            if (!L.body[o].pred.empty()) L.predicated.insert(writes[w]);
+            if (!seen.count(writes[w]) && (L.body[o].mnem == "MVKH" || L.body[o].mnem == "ADDK")) L.rmwFirst.insert(writes[w]);
+            if (writes[w] == stepped) L.rmwFirst.insert(writes[w]);
+            seen.insert(writes[w]);
+        }
+    }
+    L.used.insert(L.P);
+}
+
+// An instruction that only computes: no memory, no flag, nothing lost where it is not run.
+bool pureLine(const Line &l) {
+    static const char *const ok[] = { "ADD", "SUB", "SHL", "SHR", "SHRU", "MV", "MVK", "AND", "OR", "XOR", "NEG", "NOT", "EXT", "EXTU", "ADDAB", "ADDAH", "ADDAW", "ADDAD",
+                                      "SUBAB", "SUBAH", "SUBAW", "MPY", "MPYU", "MPYSU", "MPYUS", "MPYH", "MPYHL", "MPYLH", "MPY32", "ZERO" };
+    if (!l.instr || !l.pred.empty() || l.ops.size() < 2 || l.ops.back()[0] == '*') return false;
+    for (std::size_t k = 0; k < sizeof ok / sizeof ok[0]; k++) if (l.mnem == ok[k]) return true;
+    return false;
+}
+
+// **The body shaped for a schedule that names its registers** (c90 1.34), before the schedule is looked for. What the
+// allocator wrote for one turn after another keeps a value across the turn that the kernel would have to keep across
+// three or four turns in flight - a copy for each:
+//   - a value made of what the loop never writes (`SHL A5, 3, A3; ADD A28, A3, A7`, a row's address in the loop over
+//     its columns) and read by two lines or more is made once, before the kernel, in a register of its own;
+//   - an access whose address moves by a constant each turn (`*+A8[A3]`, A8 made of the counter) goes through a
+//     pointer of the kernel's own, made before it: up to four accesses of one array walk one pointer in the body's
+//     order, each stepping it to the next (`*P++(128)`) and the last on to the next turn's first - a name for four
+//     accesses, and no register that holds the turn's index for all of its 130 cycles;
+//   - a multiply's .M is held for its late reads (MPYDP four cycles), and the allocator's choice of side put thirteen
+//     of sixteen on .M2: products are moved, with the loads only they read, to the side with fewer, where every line
+//     that reads them still has a form (one crossed source, a double's the second);
+//   - what nothing reads any more goes, and every span is named again, in the body's order, from the body's names
+//     and the free ones - as few as the order needs, the rest left for the schedule (giveSpans).
+// The loop as written is not touched: it runs the turns the kernel leaves, from its own registers. `init` is what
+// stands before the kernel (and, for the address forms, at the end of L.pre); `made` the names it writes.
+bool shapeSpans(Loop &L, std::vector<std::string> &pool, const std::set<std::string> &kept, std::vector<Line> &init, std::set<std::string> &made) {
+    Timed timed_("shapeSpans");
+    std::set<std::string> cyc;
+    std::vector<Span> spans;
+    if (!findSpans(L, kept, cyc, spans)) return false;
+    const std::vector<Access> addr = addressForms(L.body, lead(L), L.iv, L.written);
+    std::vector<Line> body = L.body;
+    std::vector<char> gone(body.size(), 0);
+    std::vector<std::map<std::string, std::size_t> > rd(body.size());     // a line's sources: the name in its text -> the span
+    std::vector<int> wr(body.size(), -1);                                 // and the span its destination begins
+    std::vector<int> side(spans.size(), 0);
+    std::vector<std::string> fixed(spans.size());                         // the name of a span made before the kernel
+    std::vector<char> dead(spans.size(), 0);
+    for (std::size_t s = 0; s < spans.size(); s++) {
+        wr[static_cast<std::size_t>(spans[s].def)] = static_cast<int>(s);
+        side[s] = sideIndex(spans[s].regs[0]);
+        for (std::size_t r = 0; r < spans[s].readers.size(); r++) {
+            std::vector<std::string> reads, writes;
+            readsAndWrites(body[static_cast<std::size_t>(spans[s].readers[r])], reads, writes);
+            for (std::size_t h = 0; h < spans[s].regs.size(); h++) if (has(reads, spans[s].regs[h])) rd[static_cast<std::size_t>(spans[s].readers[r])][spans[s].regs[h]] = s;
+        }
+    }
+    auto sources = [](const Line &l) -> std::size_t {
+        const bool hasDest = !l.ops.empty() && !isStore(l.mnem) && l.mnem != "B" && l.mnem != "NOP" && l.ops.back()[0] != '*';
+        return hasDest ? l.ops.size() - 1 : l.ops.size();
+    };
+    auto recount = [&]() {
+        for (std::size_t s = 0; s < spans.size(); s++) spans[s].readers.clear();
+        for (std::size_t o = 0; o < body.size(); o++) {
+            if (gone[o]) continue;
+            for (std::map<std::string, std::size_t>::const_iterator it = rd[o].begin(); it != rd[o].end(); ++it) {
+                std::vector<int> &rs = spans[it->second].readers;
+                if (rs.empty() || rs.back() != static_cast<int>(o)) rs.push_back(static_cast<int>(o));
+            }
+        }
+    };
+    auto sweep = [&]() {
+        for (bool again = true; again;) {
+            again = false;
+            recount();
+            for (std::size_t s = 0; s < spans.size(); s++) {
+                const std::size_t d = static_cast<std::size_t>(spans[s].def);
+                if (dead[s] || !fixed[s].empty() || !spans[s].readers.empty() || !pureLine(body[d])) continue;
+                gone[d] = 1; dead[s] = 1; rd[d].clear(); again = true;
+            }
+        }
+        recount();
+    };
+    // names not yet chosen: A100, B101, ... - a side each, the number no register's
+    int nextName = 100;
+    std::vector<std::pair<std::string, bool> > fresh;                     // the placeholder, and whether its side is free to choose
+    std::set<std::string> passing;                                        // of them, what is read only before the kernel
+    auto newName = [&](int sd, bool eitherSide) { const std::string p = std::string(sd ? "B" : "A") + std::to_string(nextName++); fresh.push_back(std::make_pair(p, eitherSide)); return p; };
+
+    // ---- made once, before the kernel ----
+    if (!skipped("spanhoist")) {
+        std::vector<char> inv(spans.size(), 0), up(spans.size(), 0);
+        auto invariant = [&](std::size_t s) {
+            const std::size_t d = static_cast<std::size_t>(spans[s].def);
+            const Line &l = body[d];
+            if (spans[s].regs.size() != 1 || !pureLine(l)) return false;
+            for (std::size_t p = 0; p < sources(l); p++) {
+                std::vector<std::string> regs;
+                registersIn(l.ops[p], regs);
+                for (std::size_t k = 0; k < regs.size(); k++) {
+                    const std::map<std::string, std::size_t>::const_iterator b = rd[d].find(regs[k]);
+                    if (b != rd[d].end() ? !inv[b->second] : L.written.count(regs[k]) != 0) return false;
+                }
+            }
+            return true;
+        };
+        for (bool again = true; again;) { again = false; for (std::size_t s = 0; s < spans.size(); s++) if (!inv[s] && invariant(s)) { inv[s] = 1; again = true; } }
+        for (std::size_t s = 0; s < spans.size(); s++) if (inv[s] && spans[s].readers.size() >= 2) up[s] = 1;
+        for (bool again = true; again;) {
+            again = false;
+            for (std::size_t s = 0; s < spans.size(); s++) {
+                if (!inv[s] || up[s]) continue;
+                for (std::size_t r = 0; r < spans[s].readers.size() && !up[s]; r++) {
+                    const int w = wr[static_cast<std::size_t>(spans[s].readers[r])];
+                    if (w >= 0 && up[static_cast<std::size_t>(w)]) { up[s] = 1; again = true; }
+                }
+            }
+        }
+        for (std::size_t s = 0; s < spans.size(); s++) {
+            if (!up[s]) continue;
+            const std::size_t d = static_cast<std::size_t>(spans[s].def);
+            const std::string H = newName(side[s], false);
+            fixed[s] = H;
+            Line l = body[d];
+            std::vector<std::string> ops = l.ops;
+            ops.back() = renamed(ops.back(), spans[s].regs[0], H);
+            init.push_back(rebuilt(l.mnem, ops, l.pred));          // its sources were respelt as each was made
+            gone[d] = 1; rd[d].clear();
+            const std::vector<int> readers = spans[s].readers;
+            for (std::size_t r = 0; r < readers.size(); r++) {
+                const std::size_t o = static_cast<std::size_t>(readers[r]);
+                Line u = body[o];
+                std::vector<std::string> uo = u.ops;
+                for (std::size_t p = 0; p < sources(u); p++) uo[p] = renamed(uo[p], spans[s].regs[0], H);
+                body[o] = rebuilt(u.mnem, uo, u.pred);
+                rd[o].erase(spans[s].regs[0]);
+            }
+        }
+        recount();
+    }
+
+    // ---- accesses that move by a constant a turn: pointers of the kernel's own ----
+    if (!skipped("spanptr")) {
+        struct Use { std::size_t o; long c; };
+        std::map<std::string, std::vector<Use> > groups;
+        std::map<std::string, Form> formOfGroup;
+        for (std::size_t o = 0; o < addr.size(); o++) {
+            const Line &l = body[o];
+            if (gone[o] || !addr[o].known || l.ops.size() != 2 || (!isLoad(l.mnem) && !isStore(l.mnem))) continue;
+            const std::string &m = l.ops[isStore(l.mnem) ? 1 : 0];
+            if (m.find("++") != std::string::npos || m.find("--") != std::string::npos || m.find('!') != std::string::npos) continue;
+            const long size = accessSize(l.mnem);
+            Form f = addr[o].addr;
+            const Form::const_iterator iv = f.find("iv");
+            if (iv == f.end() || iv->second <= 0 || iv->second > 1024 || size <= 0 || iv->second % size) continue;
+            long c = 0;
+            { Form::iterator c0 = f.find(""); if (c0 != f.end()) { c = c0->second; f.erase(c0); } }
+            bool ok = true;
+            std::string key;
+            for (Form::const_iterator it = f.begin(); it != f.end() && ok; ++it) {
+                const std::string &t = it->first;
+                const bool reg = t.compare(0, 4, "reg:") == 0 || t.compare(0, 6, "entry:") == 0;
+                if (t != "iv" && !reg && t[0] != '@') ok = false;
+                if (it->second <= 0 || (it->second & (it->second - 1)) || (t[0] == '@' && it->second != 1)) ok = false;
+                key += t + "=" + std::to_string(it->second) + ";";
+            }
+            if (!ok) continue;
+            key += l.mnem.substr(0, 2) + std::to_string(size);
+            Use u = { o, c };
+            groups[key].push_back(u);
+            formOfGroup[key] = f;
+        }
+        int dside[2] = { 0, 0 };
+        {
+            std::set<std::size_t> taken;
+            for (std::map<std::string, std::vector<Use> >::const_iterator g = groups.begin(); g != groups.end(); ++g) for (std::size_t k = 0; k < g->second.size(); k++) taken.insert(g->second[k].o);
+            for (std::size_t o = 0; o < body.size(); o++) {
+                const Line &l = body[o];
+                if (gone[o] || taken.count(o) || l.ops.size() != 2 || (!isLoad(l.mnem) && !isStore(l.mnem))) continue;
+                std::vector<std::string> a;
+                registersIn(l.ops[isStore(l.mnem) ? 1 : 0], a);
+                if (!a.empty()) dside[sideIndex(a[0])]++;
+            }
+        }
+        std::string scratch;
+        for (std::map<std::string, std::vector<Use> >::iterator g = groups.begin(); g != groups.end(); ++g) {
+            std::vector<Use> &us = g->second;
+            // in the body's order, which the pointer's own edges keep in the schedule
+            const Form &f = formOfGroup[g->first];
+            const long stride = f.find("iv")->second, size = accessSize(body[us[0].o].mnem);
+            std::string firstOf;
+            long firstC = 0;
+            for (std::size_t first = 0; first < us.size();) {
+                std::size_t last = first;
+                auto reach = [&](long d) { return d % size == 0 && d <= 31 * size && d >= -31 * size; };
+                const std::size_t walkMost = std::getenv("C90_C6XWALK") ? static_cast<std::size_t>(std::atoi(std::getenv("C90_C6XWALK"))) : 3;
+                while (last + 1 < us.size() && last - first < walkMost && reach(us[last + 1].c - us[last].c)) last++;
+                const long c0 = us[first].c;
+                const int sd = dside[0] <= dside[1] ? 0 : 1;
+                const std::string Pn = newName(sd, true);
+                // the pointer where the kernel is entered: the symbol, then each register by its power of two, then the constant
+                std::vector<Line> mk;
+                bool ok = c0 >= -32768 && c0 <= 32767, begun = false;
+                if (!firstOf.empty() && c0 - firstC >= -32768 && c0 - firstC <= 32767) {
+                    // the group's first pointer, moved: two lines for the five a symbol and a shifted counter take
+                    Line mv = make("MV", firstOf, Pn);
+                    init.push_back(mv);
+                    init.push_back(parse("\tADDK\t" + std::to_string(c0 - firstC) + ", " + Pn));
+                    ok = false; begun = true;
+                }
+                std::vector<std::pair<long, std::string> > terms;
+                for (Form::const_iterator it = f.begin(); it != f.end(); ++it) {
+                    if (it->first[0] == '@') { mk.push_back(make("MVKL", it->first.substr(1), Pn)); mk.push_back(make("MVKH", it->first.substr(1), Pn)); begun = true; }
+                    else terms.push_back(std::make_pair(-it->second, it->first == "iv" ? L.iv : it->first.substr(it->first.find(':') + 1)));
+                }
+                std::sort(terms.begin(), terms.end());
+                for (std::size_t k = 0; k < terms.size() && ok; k++) {
+                    int log = 0;
+                    while ((1L << log) < -terms[k].first) log++;
+                    Line a;
+                    if (!begun) { a = log ? make("SHL", terms[k].second, std::to_string(log), Pn) : make("MV", terms[k].second, Pn); begun = true; }
+                    else if (!log) a = make("ADD", terms[k].second, Pn, Pn);
+                    else {
+                        if (scratch.empty()) { scratch = newName(sd, true); passing.insert(scratch); }
+                        Line sh = make("SHL", terms[k].second, std::to_string(log), scratch);
+                        ok = legalForm(sh);
+                        mk.push_back(sh);
+                        a = make("ADD", scratch, Pn, Pn);
+                    }
+                    if (a.mnem != "MV" && !legalForm(a)) ok = false;
+                    mk.push_back(a);
+                }
+                if (ok && c0) mk.push_back(parse("\tADDK\t" + std::to_string(c0) + ", " + Pn));
+                if (!ok && !begun) { first = last + 1; continue; }
+                if (ok) { init.insert(init.end(), mk.begin(), mk.end()); if (firstOf.empty()) { firstOf = Pn; firstC = c0; } }
+                for (std::size_t k = first; k <= last; k++) {
+                    const std::size_t o = us[k].o;
+                    Line l = body[o];
+                    const std::size_t at = isStore(l.mnem) ? 1 : 0;
+                    std::vector<std::string> was;
+                    registersIn(l.ops[at], was);
+                    for (std::size_t w = 0; w < was.size(); w++) rd[o].erase(was[w]);
+                    std::vector<std::string> ops = l.ops;
+                    // on to the next access, the last one on to the next turn's first where the access can step that far
+                    const long d = k < last ? us[k + 1].c - us[k].c : stride + c0 - us[k].c;
+                    const bool steps = d != 0 && reach(d);
+                    ops[at] = !steps ? "*" + Pn : "*" + Pn + (d > 0 ? "++(" : "--(") + std::to_string(d > 0 ? d : -d) + ")";
+                    body[o] = rebuilt(l.mnem, ops, l.pred);
+                    dside[sd]++;
+                    if (k == last && d != 0 && !steps) {
+                        body.push_back(d >= -16 && d <= 15 ? make("ADD", std::to_string(d), Pn, Pn) : parse("\tADDK\t" + std::to_string(d) + ", " + Pn));
+                        gone.push_back(0); rd.push_back(std::map<std::string, std::size_t>()); wr.push_back(-1);
+                    }
+                }
+                first = last + 1;
+            }
+        }
+        sweep();
+    }
+
+    // a line as its registers' sides stand: every span a stand-in of its side, for the forms to be asked
+    auto standIn = [&](std::size_t o) {
+        const Line &l = body[o];
+        std::map<std::string, std::string> sm, dm;
+        for (std::map<std::string, std::size_t>::const_iterator it = rd[o].begin(); it != rd[o].end(); ++it) {
+            const Span &x = spans[it->second];
+            sm[it->first] = std::string(side[it->second] ? "B" : "A") + (x.regs.size() == 2 && x.regs[1] == it->first ? "31" : "30");
+        }
+        if (wr[o] >= 0) {
+            const Span &x = spans[static_cast<std::size_t>(wr[o])];
+            for (std::size_t h = 0; h < x.regs.size(); h++) dm[x.regs[h]] = std::string(side[static_cast<std::size_t>(wr[o])] ? "B" : "A") + (h ? "29" : "28");
+        }
+        std::vector<std::string> ops = l.ops;
+        for (std::size_t p = 0; p < ops.size(); p++) ops[p] = respelt(ops[p], p < sources(l) ? sm : dm);
+        return rebuilt(l.mnem, ops, l.pred);
+    };
+
+    // ---- the multiplies between the two .M ----
+    // The first half of them, in the body's order, on one side and the second on the other, each with the loads only
+    // it reads and the values made of it (a sum's next term): the halves then cross once, where a product of one
+    // side added to a sum of the other would cross at every step - and the cross path, read for two cycles by ADDDP
+    // and four by MPYDP, is one a side.
+    if (!skipped("spanside") && !isWideLabel(L.label)) {            // (a wide loop is written with its sides)
+        std::vector<std::size_t> cands;
+        std::vector<int> cost;
+        int total = 0;
+        for (std::size_t o = 0; o < body.size(); o++) {
+            if (gone[o] || unitsFor(body[o]) != UM || wr[o] < 0) continue;
+            const std::size_t s = static_cast<std::size_t>(wr[o]);
+            if (!fixed[s].empty() || dead[s]) continue;
+            cands.push_back(s);
+            cost.push_back(lateReads(body[o].mnem) + 1);
+            total += cost.back();
+        }
+        std::set<std::size_t> isCand(cands.begin(), cands.end());
+        std::vector<int> want(cands.size(), 0);
+        int cum = 0, agree = 0;
+        for (std::size_t i = 0; i < cands.size(); i++) { want[i] = !skipped("spanalt") ? static_cast<int>(i % 2) : 2 * cum < total ? 0 : 1; cum += cost[i]; if (side[cands[i]] == want[i]) agree++; }
+        if (2 * agree < static_cast<int>(cands.size())) for (std::size_t i = 0; i < cands.size(); i++) want[i] = 1 - want[i];
+        // what is made of the products - a sum's next term - on the side with more names where the products alternate
+        int room[2] = { 0, 0 };
+        for (std::size_t c = 0; c < pool.size(); c++) room[sideIndex(pool[c])]++;
+        for (std::set<std::string>::const_iterator it = cyc.begin(); it != cyc.end(); ++it) if (std::find(pool.begin(), pool.end(), *it) == pool.end()) room[sideIndex(*it)]++;
+        for (std::size_t k = 0; k < fresh.size(); k++) if (!passing.count(fresh[k].first)) room[fresh[k].first[0] == 'B' ? 1 : 0]--;
+        // ... each on the side that is then the less full for its names: a product and the two values it reads hold
+        // their names for some 22 cycles between them, a sum for 7 (c90 1.34: all sixteen sums on side B filled its
+        // eight pairs to seven in eight at II 41, side A's six to three in four)
+        const bool spread = !skipped("spanalt") && !skipped("spansum");
+        const bool even = skipped("spaneven");
+        int full[2] = { 0, 0 };
+        const int cap[2] = { std::max(1, room[0] / 2), std::max(1, room[1] / 2) };
+        for (std::size_t i = 0; i < cands.size(); i++) full[want[i]] += 22;
+        // every side at once - a sum follows its product, and the next product's line is asked only when both stand -
+        // then what has no form goes back, and whatever that undoes after it
+        const std::vector<int> was = side;
+        for (std::size_t i = 0; i < cands.size(); i++) {
+            const std::size_t s = cands[i], d = static_cast<std::size_t>(spans[s].def);
+            side[s] = want[i];
+            for (std::map<std::string, std::size_t>::const_iterator it = rd[d].begin(); it != rd[d].end(); ++it) {
+                const std::size_t x = it->second;
+                if (!dead[x] && fixed[x].empty() && isLoad(body[static_cast<std::size_t>(spans[x].def)].mnem) && spans[x].readers.size() == 1) side[x] = want[i];
+            }
+            for (std::size_t r = 0; r < spans[s].readers.size(); r++) {
+                const std::size_t o = static_cast<std::size_t>(spans[s].readers[r]);
+                if (wr[o] < 0 || unitsFor(body[o]) == UM) continue;
+                const std::size_t x = static_cast<std::size_t>(wr[o]);
+                if (dead[x] || !fixed[x].empty() || isCand.count(x)) continue;
+                if (!spread) { side[x] = want[i]; continue; }
+                side[x] = even ? (cap[1] > cap[0] ? 1 : 0) : (full[0] + 7) * cap[1] <= (full[1] + 7) * cap[0] ? 0 : 1;
+                full[side[x]] += 7;
+            }
+        }
+        auto formed = [&](std::size_t o, bool &turn) {
+            Line x = standIn(o);
+            turn = false;
+            if (isLoad(x.mnem) || isStore(x.mnem)) return true;
+            const std::string first = x.ops.empty() ? std::string() : x.ops[0];
+            if (!legalForm(x) || unitsFor(x) == 0) return false;
+            turn = !x.ops.empty() && x.ops[0] != first;
+            return true;
+        };
+        bool all = false;
+        for (int round = 0; round < 16 && !all; round++) {
+            all = true;
+            for (std::size_t o = 0; o < body.size(); o++) {
+                bool turn = false;
+                if (gone[o] || formed(o, turn)) continue;
+                all = false;
+                if (tracing() > 3) std::fprintf(stderr, "    side: no form for%s\n", body[o].raw.c_str());
+                if (wr[o] >= 0) side[static_cast<std::size_t>(wr[o])] = was[static_cast<std::size_t>(wr[o])];
+                for (std::map<std::string, std::size_t>::const_iterator it = rd[o].begin(); it != rd[o].end(); ++it) side[it->second] = was[it->second];
+            }
+        }
+        if (!all) side = was;
+        for (std::size_t o = 0; o < body.size(); o++) {
+            bool turn = false;
+            if (gone[o] || !formed(o, turn) || !turn) continue;
+            Line &l = body[o];
+            std::vector<std::string> ops = l.ops;
+            std::swap(ops[0], ops[1]);
+            l = rebuilt(l.mnem, ops, l.pred);
+        }
+    }
+
+    // ---- names: the new registers first, then every span in the body's order ----
+    std::vector<std::string> names(pool);
+    for (std::set<std::string>::const_iterator it = cyc.begin(); it != cyc.end(); ++it) if (std::find(names.begin(), names.end(), *it) == names.end()) names.push_back(*it);
+    auto mateOf = [](const std::string &r) { return std::string(1, r[0]) + std::to_string(std::atoi(r.c_str() + 1) ^ 1); };
+    auto in = [&](const std::string &r) { return std::find(names.begin(), names.end(), r) != names.end(); };
+    std::map<std::string, std::string> real;
+    // (what only the lines before the kernel read comes last, and keeps no name from the kernel: a pointer's shifted
+    // term stood in B17 and left B16:B17 no pair, the seventh of side B where the turn's values want eight)
+    std::stable_sort(fresh.begin(), fresh.end(), [&](const std::pair<std::string, bool> &a, const std::pair<std::string, bool> &b) { return passing.count(a.first) < passing.count(b.first); });
+    for (std::size_t k = 0; k < fresh.size(); k++) {
+        const char want = fresh[k].first[0];
+        std::string got;
+        if (passing.count(fresh[k].first)) {
+            for (int pass = 0; pass < 2 && got.empty(); pass++)
+                for (std::size_t c = names.size(); c-- > 0 && got.empty();) if ((names[c][0] == want) == (pass == 0)) got = names[c];
+            if (got.empty()) return false;
+            real[fresh[k].first] = got;
+            continue;
+        }
+        for (int pass = 0; pass < 4 && got.empty(); pass++) {           // of its side, one whose other half is gone already first
+            if (pass >= 2 && !fresh[k].second) break;
+            for (std::size_t c = 0; c < names.size() && got.empty(); c++)
+                if ((names[c][0] == want) == (pass < 2) && (pass % 2 == 1 || !in(mateOf(names[c])))) got = names[c];
+        }
+        if (got.empty()) return false;
+        names.erase(std::find(names.begin(), names.end(), got));
+        real[fresh[k].first] = got;
+        made.insert(got);
+    }
+    std::map<std::string, int> until;
+    std::vector<std::vector<std::string> > given(spans.size());
+    std::set<std::string> usedNames;
+    for (std::size_t s = 0; s < spans.size(); s++) {
+        if (dead[s] || !fixed[s].empty()) continue;
+        const int d = spans[s].def, e = spans[s].readers.empty() ? d : std::max(d, spans[s].readers.back());
+        auto isFree = [&](const std::string &r) { const std::map<std::string, int>::const_iterator u = until.find(r); return u == until.end() || u->second <= d; };
+        std::vector<std::string> got;
+        for (int pass = 0; pass < 2 && got.empty(); pass++)
+            for (std::size_t c = 0; c < names.size() && got.empty(); c++) {
+                const std::string &r = names[c];
+                if (sideIndex(r) != side[s] || !isFree(r)) continue;
+                if (spans[s].regs.size() == 1) { if (pass == 1 || !in(mateOf(r)) || usedNames.count(r)) got.push_back(r); continue; }
+                if (pass == 0 && !usedNames.count(r)) continue;         // a pair used before, before a new one
+                const std::string hi = mateOf(r);
+                if (std::atoi(r.c_str() + 1) % 2 == 0 && in(hi) && isFree(hi)) { got.push_back(r); got.push_back(hi); }
+            }
+        if (got.empty()) return false;
+        given[s] = got;
+        for (std::size_t h = 0; h < got.size(); h++) { until[got[h]] = e; usedNames.insert(got[h]); }
+    }
+    std::vector<Line> shaped;
+    for (std::size_t o = 0; o < body.size(); o++) {
+        if (gone[o]) continue;
+        const Line &l = body[o];
+        std::map<std::string, std::string> sm(real), dm(real);
+        for (std::map<std::string, std::size_t>::const_iterator it = rd[o].begin(); it != rd[o].end(); ++it) {
+            const Span &x = spans[it->second];
+            sm[it->first] = given[it->second][x.regs.size() == 2 && x.regs[1] == it->first ? 1 : 0];
+        }
+        if (wr[o] >= 0) {
+            const std::size_t s = static_cast<std::size_t>(wr[o]);
+            for (std::size_t h = 0; h < spans[s].regs.size(); h++) dm[spans[s].regs[h]] = given[s][h];
+        }
+        std::vector<std::string> ops = l.ops;
+        for (std::size_t p = 0; p < ops.size(); p++) ops[p] = respelt(ops[p], p < sources(l) ? sm : dm);
+        shaped.push_back(rebuilt(l.mnem, ops, l.pred));
+    }
+    for (std::size_t k = 0; k < init.size(); k++) {
+        std::vector<std::string> ops = init[k].ops;
+        for (std::size_t p = 0; p < ops.size(); p++) ops[p] = respelt(ops[p], real);
+        init[k] = rebuilt(init[k].mnem, ops, init[k].pred);
+    }
+    L.body = shaped;
+    L.pre.insert(L.pre.end(), init.begin(), init.end());
+    pool.clear();
+    for (std::size_t c = 0; c < names.size(); c++) if (!usedNames.count(names[c])) pool.push_back(names[c]);
+    recountBody(L);
+    if (tracing() > 1) {
+        std::fprintf(stderr, "  shaped: %zu lines of %zu, %zu before the kernel, %zu names for the spans, %zu free:", shaped.size(), body.size(), init.size(), usedNames.size(), pool.size());
+        for (std::size_t c = 0; c < names.size(); c++) std::fprintf(stderr, " %s", names[c].c_str());
+        std::fprintf(stderr, "\n");
+    }
+    return true;
+}
+
 bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::string &why) {
+    Timed timed_("pipeline");
     // The pool of names the loop may take: caller-saved, unused in it, dead at its exit.
     std::vector<std::string> pool;
     for (int side = 0; side < 2; side++)
@@ -1688,6 +2981,16 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
         l = rebuilt(l.mnem, ops, l.pred);
     }
     foldBodyCopies(L);
+    std::vector<Line> spanInit;
+    std::set<std::string> spanKept;
+    if (L.cyclic && !skipped("splitcarried")) splitCarried(L, pool);
+    if (L.cyclic) {
+        spanKept.insert(X); spanKept.insert(xt); spanKept.insert(xtb);
+        for (std::size_t w = 0; w < moved.size(); w++) spanKept.insert(moved[w]);
+        std::set<std::string> made;
+        if (!skipped("shape") && !shapeSpans(L, pool, spanKept, spanInit, made)) { why = "no value of the turn's own to name by the schedule, or no names for them"; return false; }
+        spanKept.insert(made.begin(), made.end());
+    }
     if (!L.stepped && !L.ivKeep && !skipped("ivfree")) {
         std::size_t stepAt = L.body.size();
         bool readElsewhere = false;
@@ -1704,11 +3007,11 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
             L.ivFree = true;
         }
     }
-    if (!skipped("balance")) balanceBody(L, pool);
+    if (!L.cyclic && !skipped("balance")) balanceBody(L, pool);
     if (tracing() > 4) for (std::size_t o = 0; o < L.body.size(); o++) std::fprintf(stderr, "  as written%s\n", L.body[o].raw.c_str());
     {
         std::set<std::string> before = L.used;
-        renameWebs(L, pool);
+        if (L.cyclic) recountBody(L); else renameWebs(L, pool);
         // A name the renaming moved every web off is free again: the copies a long-lived value wants may take it (the
         // scheduler's renaming gives each value of a body a register of its own, which left a biquad's stepped pointer
         // without the four copies three overlapped stages read).
@@ -1753,7 +3056,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     std::vector<std::string> apartScratch, apartCand[2], apartSpare;
     std::string apartM;
     L.preWritten.clear();
-    for (std::size_t p = 0; p < L.pre.size(); p++) { std::vector<std::string> pr, pw; readsAndWrites(L.pre[p], pr, pw); L.preWritten.insert(pw.begin(), pw.end()); }
+    { const std::vector<Line> all = lead(L); for (std::size_t p = 0; p < all.size(); p++) { std::vector<std::string> pr, pw; readsAndWrites(all[p], pr, pw); L.preWritten.insert(pw.begin(), pw.end()); } }
     L.tested = !L.stepped && !skipped("apart");
     L.guardWrites.clear();
     L.guardWrites.insert(X); L.guardWrites.insert(L.P); L.guardWrites.insert(L.C);
@@ -1832,12 +3135,78 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
         if (ok) for (std::size_t h = 0; h < units[u].regs.size(); h++) { if (L.held.count(units[u].regs[h])) heldWasFree.insert(units[u].regs[h]); else renameable.insert(units[u].regs[h]); }
     }
     if (tracing() > 3) for (std::size_t o = 0; o < L.body.size(); o++) std::fprintf(stderr, "  body%s\n", L.body[o].raw.c_str());
+    // The schedule's own names, out of the renaming's: a span is never given copies.
+    std::vector<Span> spans;
+    if (L.cyclic) {
+        if (!findSpans(L, spanKept, L.cyc, spans)) { why = "no value of the turn's own to name by the schedule"; return false; }
+        for (std::set<std::string>::const_iterator it = L.cyc.begin(); it != L.cyc.end(); ++it) { renameable.erase(*it); heldWasFree.erase(*it); }
+        L.turnOwn.assign(L.body.size(), 0);
+        for (std::size_t s = 0; s < spans.size(); s++) L.turnOwn[static_cast<std::size_t>(spans[s].def)] = 1;
+        if (tracing() > 2) { std::fprintf(stderr, "  by the schedule:"); for (std::set<std::string>::const_iterator it = L.cyc.begin(); it != L.cyc.end(); ++it) std::fprintf(stderr, " %s", it->c_str()); std::fprintf(stderr, " (%zu spans)\n", spans.size()); }
+    }
     if (tracing() > 2) { std::fprintf(stderr, "  renameable:"); for (std::set<std::string>::const_iterator it = renameable.begin(); it != renameable.end(); ++it) std::fprintf(stderr, " %s", it->c_str()); std::fprintf(stderr, "\n"); }
     std::vector<int> t;
     std::map<std::string, int> minQ;
     std::vector<std::string> free;          // the pool less the copies: what a guard may still take
     std::string unevenLo, unevenHi;         // the pair the guard's multiply writes, for rounds of 3, 5 or 6
     int II = 1, S = 0, u = 1, seq = 0;
+    // **The turns, where the text before the loop says them** (c90 1.34): the counter's start and the bound each a
+    // number moved into its register on the straight way in (through one copy: `MVK 0, A4; MV A4, A5`). A round is
+    // then chosen that leaves the loop as written no turns: 1024 turns in nine stages are 8 + 6 * 169 + 2, and the
+    // two cost what the rounds of thirteen did; in rounds of 8 they are 8 + 8 * 127.
+    long turns = -1;
+    if (!L.stepped && !skipped("turns")) {
+        auto everywhere = [&](const std::string &reg, long &k) {      // one number in the whole function
+            const std::map<std::string, Form>::const_iterator f = functionForms.find(reg);
+            return f != functionForms.end() && isConstForm(f->second, k);
+        };
+        auto numberIn = [&](std::string reg, long &k) {
+            if (everywhere(reg, k)) return true;
+            for (std::size_t o = L.head; o-- > 0;) {
+                const Line &d = v[o];
+                if (isLabel(d) || d.verbatim || (d.instr && isBranch(d.mnem) && (d.pred.empty() || d.mnem == "CALLP"))) return false;
+                if (!d.instr) continue;
+                std::vector<std::string> r, w;
+                readsAndWrites(d, r, w);
+                if (std::find(w.begin(), w.end(), reg) == w.end()) continue;
+                if (!d.pred.empty() || d.ops.size() != 2) return false;
+                if (d.mnem == "MVK" && isNumber(d.ops[0])) { k = std::atol(d.ops[0].c_str()); return true; }
+                if (d.mnem == "MV" && sideOf(d.ops[0])) { reg = d.ops[0]; if (everywhere(reg, k)) return true; continue; }
+                return false;
+            }
+            return false;
+        };
+        long from = 0, to = L.boundK;
+        int named = 0;                                      // the loop is come into from the text before it alone
+        for (std::size_t o = 0; o < v.size(); o++) if (v[o].instr) for (std::size_t q = 0; q < v[o].ops.size(); q++) if (v[o].ops[q] == L.label) named++;
+        if (named == 1 && numberIn(L.iv, from) && (L.boundConst || (sideOf(L.bound) && !L.written.count(L.bound) && numberIn(L.bound, to)))) turns = to - from + L.offCount();
+    }
+    // **What lives past the loop and is not read in it waits on the side with room**: a body with more values at once than
+    // its side has names is given those of values it only passes by, each held in a free register of the other side for the
+    // kernel. Only where the turns are known: the kernel is then come into with no test that goes round it.
+    std::vector<std::pair<std::string, std::string> > parked;
+    if (L.cyclic && turns >= 24 && !skipped("park")) {
+        std::size_t room[2] = { 0, 0 };
+        for (std::size_t k = 0; k < pool.size(); k++) room[sideIndex(pool[k])]++;
+        for (int side = 0; side < 2; side++) {
+            for (int k = 3; k < 32 && room[side] < 9 && room[1 - side] > 10; k++) {
+                if ((k >= 10 && k <= 15) || (side == 1 && k == 3)) continue;
+                const std::string r = std::string(side ? "B" : "A") + std::to_string(k);
+                if (L.used.count(r) || !(L.liveExit & bitOf(r)) || r == L.C || r == L.P || r == L.iv || r == L.bound || r == X || L.pinned(r) || std::find(pool.begin(), pool.end(), r) != pool.end()) continue;
+                bool named = false;
+                for (std::size_t i = 0; i < spanInit.size(); i++) if (spanInit[i].raw.find(r) != std::string::npos) named = true;
+                if (named) continue;
+                std::size_t at = pool.size();
+                while (at > 0 && sideIndex(pool[at - 1]) == side) at--;
+                if (at == 0) break;
+                parked.push_back(std::make_pair(r, pool[at - 1]));
+                pool.erase(pool.begin() + static_cast<long>(at - 1));
+                pool.push_back(r);
+                L.liveExit &= ~bitOf(r);
+                room[side]++; room[1 - side]--;
+            }
+        }
+    }
     for (int attempt = 0; attempt < 8; attempt++) {
         const bool testing = L.tested;
         L.tested = false;
@@ -1855,13 +3224,126 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
         for (std::size_t o = 0; o < L.nodes.size(); o++) lateMax = std::max(lateMax, L.nodes[o].late);
         // Each II in turn: a schedule, then the copies its spans need; an II whose copies the pool cannot
         // give is passed over for the next, and only past the bound are the units without them left unrenamed.
-        bool any = false, done = false;
+        // **Each line as late as what reads it lets it be** (c90 1.34), where the schedule names the registers: placed
+        // as early as its sources allow, the sixteen products of a row stood ready in forty cycles for sums that take
+        // them seven cycles apart, each a pair for seventy cycles - longer than any interval. The latest start along
+        // the turn's own edges is where the search for a slot begins.
+        std::vector<int> late0, early0;
+        if (L.cyclic && !skipped("alap")) {
+            const std::size_t n = L.nodes.size();
+            std::vector<int> early(n, 0);
+            for (std::size_t o = 0; o < n; o++)
+                for (std::size_t e = 0; e < L.edges.size(); e++)
+                    if (L.edges[e].dist == 0 && L.edges[e].to == static_cast<int>(o) && L.edges[e].from < static_cast<int>(o)) early[o] = std::max(early[o], early[static_cast<std::size_t>(L.edges[e].from)] + L.edges[e].delay);
+            late0 = early;
+            for (std::size_t o = n; o-- > 0;) {
+                int m = 1 << 30;
+                for (std::size_t e = 0; e < L.edges.size(); e++)
+                    if (L.edges[e].dist == 0 && L.edges[e].from == static_cast<int>(o) && L.edges[e].to > static_cast<int>(o)) m = std::min(m, late0[static_cast<std::size_t>(L.edges[e].to)] - L.edges[e].delay);
+                if (m != (1 << 30)) late0[o] = std::max(early[o], m);
+            }
+            early0 = early;
+        }
+        bool any = false, done = false, spanless = false;
         std::vector<std::string> failed;
-        for (II = lateMax + 1; II <= 64 && 5 * II <= 4 * seq; II++) {
+        int from = lateMax + 1;
+        if (L.cyclic) {
+            // no interval under what the units allow: a multiply's .M for the cycles it is held, two accesses a cycle, eight instructions
+            int held = 0, mem = 0;
+            for (std::size_t o = 0; o < L.nodes.size(); o++) { if (L.nodes[o].units == UM) held += L.nodes[o].late + 1; if (L.nodes[o].mem) mem++; }
+            from = std::max(from, std::max((held + 1) / 2, std::max((mem + 1) / 2, static_cast<int>(L.nodes.size() + 7) / 8)));
+            // ... and an access a cycle for each side's .D, and for each side's data path
+            int dOf[2] = { 0, 0 }, tOf[2] = { 0, 0 };
+            for (std::size_t o = 0; o < L.nodes.size(); o++)
+                if (L.nodes[o].mem) { if (L.nodes[o].side >= 0) dOf[L.nodes[o].side]++; if (L.nodes[o].tpath >= 0) tOf[L.nodes[o].tpath]++; }
+            from = std::max(from, std::max(std::max(dOf[0], dOf[1]), std::max(tOf[0], tOf[1])));
+        }
+        if (tracing() > 1) std::fprintf(stderr, "  intervals from %d, a turn of %d cycles as written\n", from, seq);
+        for (II = from; II <= 64 && 5 * II <= 4 * seq && (mostII_ == 0 || II <= mostII_); II++) {
             bool ok = false;
             std::vector<int> push(L.nodes.size(), 0), was;
-            for (int retry = 0; retry < 8 && !ok; retry++) { was = push; ok = scheduleAt(L, II, t, renameable, minQ, push); if (push == was) break; }
+            // the latest start by what follows a line: in its turn, or a turn or more on (a walked pointer's last step,
+            // which only the next turn's first access waits for) - from the starts in `at`
+            auto latest = [&](const std::vector<int> &at, const std::vector<int> &least) {
+                std::vector<int> l = at;
+                for (int round = 0; round < 3; round++)
+                    for (std::size_t o = l.size(); o-- > 0;) {
+                        int m = 1 << 30;
+                        for (std::size_t e = 0; e < L.edges.size(); e++)
+                            if (L.edges[e].from == static_cast<int>(o) && L.edges[e].to != static_cast<int>(o)) m = std::min(m, l[static_cast<std::size_t>(L.edges[e].to)] + L.edges[e].dist * II - L.edges[e].delay);
+                        if (m != (1 << 30)) l[o] = std::max(least[o], m);
+                    }
+                // what only a later turn waits for starts where it can: its latest start is for the lines before it
+                for (std::size_t o = 0; o < l.size(); o++) {
+                    bool inTurn = false;
+                    for (std::size_t e = 0; e < L.edges.size() && !inTurn; e++) inTurn = L.edges[e].from == static_cast<int>(o) && L.edges[e].dist == 0 && L.edges[e].to != static_cast<int>(o);
+                    if (!inTurn) l[o] = least[o];
+                }
+                return l;
+            };
+            if (!skipped("recurrence") && !recurrencesFit(L, II)) { if (tracing() > 1) std::fprintf(stderr, "  II=%d: a value carried round takes longer\n", II); if (std::getenv("CPP11_C6XTIME")) partTimes.ms["an interval under the recurrences"].second++; continue; }
+            if (!late0.empty()) push = latest(late0, early0);
+            int askedTimes = 0;
+            // (the compiler's own time: sixteen tries of an interval where the schedule names the registers, not 64 -
+            // none of the loops of the tests and the kernels was placed after the eleventh, and each interval that
+            // has no schedule was asked all 64; CPP11_C6XSKIP=tries16 asks 64)
+            for (int retry = 0; retry < (L.cyclic ? (skipped("tries16") ? 64 : 16) : 8) && !ok; retry++) { was = push; ok = scheduleAt(L, II, t, renameable, minQ, push); askedTimes++; if (push == was) break; }
+            if (std::getenv("CPP11_C6XTIME")) { char key[64]; std::snprintf(key, sizeof key, "%s %s try %02d", L.cyclic ? "cyclic" : "plain", ok ? "placed at" : "none by", askedTimes); partTimes.ms[key].second++; }
             if (!ok) continue;
+            // and again from where the lines came to stand: what feeds a line that found its slot late starts late too
+            for (int round = 0; round < 4 && !late0.empty(); round++) {
+                std::vector<int> push2 = latest(t, t), t2;
+                if (push2 == t) break;
+                std::map<std::string, int> minQ2;
+                if (!skipped("sink") || !scheduleAt(L, II, t2, renameable, minQ2, push2)) break;
+                int len = 0, len2 = 0;
+                for (std::size_t o = 0; o < t.size(); o++) { len = std::max(len, t[o]); len2 = std::max(len2, t2[o]); }
+                if (len2 > len + II / 2) break;             // not at the price of another stage
+                t = t2; minQ = minQ2;
+            }
+            // (c90 1.34) Where the names do not go round, the value left without one starts a cycle later - a load's
+            // with what reads it - and the rest is placed again from where it stood: the values of a turn crowd where
+            // the multiplies do, and a cycle's shift takes one out of the crowd. Not at the price of another stage.
+            if (L.cyclic && !spans.empty() && !skipped("nudge")) {
+                int len0 = 0;
+                for (std::size_t o = 0; o < t.size(); o++) len0 = std::max(len0, t[o] + 1);
+                const int most = ((len0 + II - 1) / II) * II;
+                std::vector<int> tn = t;
+                for (int round = 0; round < 3 * II; round++) {
+                    int bad = -1;
+                    std::vector<std::string> names = pool;
+                    if (giveSpans(L, tn, II, spans, names, std::set<std::string>(), labels, &bad)) { t = tn; break; }
+                    const bool tooLong = bad < -1;
+                    if (tooLong) bad = -2 - bad;
+                    if (bad < 0) break;
+                    std::size_t root = static_cast<std::size_t>(bad);
+                    if (L.nodes[root].mem)
+                        for (std::size_t s = 0; s < spans.size(); s++)
+                            if (spans[s].def == bad && !spans[s].readers.empty()) { root = static_cast<std::size_t>(spans[s].readers[0]); break; }
+                    std::vector<int> push2 = tn, t2;
+                    for (std::size_t o = 0; o < push2.size(); o++) if (L.nodes[o].mem && !L.nodes[o].store) push2[o] = 0;
+                    if (!tooLong || std::getenv("C90_C6XLONG")) push2[root] = tn[root] + 1;
+                    std::map<std::string, int> minQ2;
+                    const bool placedAgain = scheduleAt(L, II, t2, renameable, minQ2, push2);
+                    int len2 = 0;
+                    for (std::size_t o = 0; o < t2.size(); o++) len2 = std::max(len2, t2[o] + 1);
+                    if (tracing() > 2) std::fprintf(stderr, "    nudge %d:%s from %d, %s, %d of %d cycles\n", round, L.nodes[root].line.raw.c_str(), tn[root], placedAgain ? "placed" : "no place", len2, most);
+                    if (!placedAgain || t2 == tn) break;
+                    if (len2 > most) break;
+                    tn = t2; minQ = minQ2;
+                }
+            }
+            if (tracing() > 3 && L.cyclic) for (std::size_t o = 0; o < L.nodes.size(); o++) std::fprintf(stderr, "    at %3d (from %3d)%s\n", t[o], late0.empty() ? 0 : late0[o], L.nodes[o].line.raw.c_str());
+            // (c90 1.34) The turn begins in the interval its first line stands in: placed from the end backwards,
+            // the lines of a ten-cycle turn stood at cycles 14 to 23 of an interval of seven, and the loop was given
+            // four stages to run in and out of where it has two.
+            if (!t.empty() && !skipped("stage0")) {
+                int first = t[0];
+                for (std::size_t o = 0; o < t.size(); o++) first = std::min(first, t[o]);
+                const int whole = first > 0 ? (first / II) * II : 0;
+                for (std::size_t o = 0; o < t.size(); o++) t[o] -= whole;
+                if (tracing() > 2 && whole) std::fprintf(stderr, "    the turn begins at %d: %d cycles off every line\n", first, whole);
+            }
             // A held pointer one of whose accesses cannot spell its moved offset goes back to the renaming.
             const std::string unfit = moveHeld(L, t, II, false);
             if (!unfit.empty()) {
@@ -1916,6 +3398,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
             std::vector<int> tries;
             if (!L.stepped && !skipped("uneven")) for (int c : { 3, 5, 6 }) if (c >= uMin && c < up2) { tries.push_back(c); break; }
             tries.push_back(up2);
+            if (turns > 0 && tries.size() == 2 && turns - (S - 1) >= tries[1] && (turns - (S - 1)) % tries[1] < (turns - (S - 1)) % tries[0]) std::swap(tries[0], tries[1]);
             for (std::size_t ti = 0; ti < tries.size(); ti++) {
                 u = tries[ti];
                 for (std::size_t x = 0; x < units.size(); x++) { int q = qNeed[x]; while (u % q) q++; units[x].q = q; }
@@ -1953,15 +3436,22 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
                     }
                     if (unevenLo.empty()) { if (ti + 1 < tries.size()) continue; }
                 }
+                if (failed.empty() && L.cyclic) {
+                    std::set<std::string> held;
+                    held.insert(unevenLo); held.insert(unevenHi);
+                    if (!giveSpans(L, t, II, spans, free, held, labels)) { spanless = true; break; }
+                }
                 if (failed.empty()) { done = true; break; }
                 if (ti + 1 < tries.size()) continue;
             }
             if (done) break;
+            if (spanless && failed.empty()) { if (tracing() > 1) std::fprintf(stderr, "  II=%d: S=%d, a span longer than the interval or too few names - trying II+1\n", II, S); spanless = false; continue; }
             if (tracing() > 1) std::fprintf(stderr, "  II=%d: S=%d, no %d copies of %s - trying II+1\n", II, S, units[unitOf[failed[0]]].q, failed[0].c_str());
         }
         if (rehold) { attempt--; continue; }
         if (!any) { why = "no schedule under four fifths of the " + std::to_string(seq) + "-cycle iteration"; return false; }
         if (done) break;
+        if (L.cyclic && failed.empty()) { why = "no names for the turn's own values under four fifths of the " + std::to_string(seq) + "-cycle iteration"; return false; }
         for (std::size_t f = 0; f < failed.size(); f++) {
             const Unit &un = units[unitOf[failed[f]]];
             if (tracing() > 1) std::fprintf(stderr, "  II=%d: no %d copies of %s\n", II, un.q, failed[f].c_str());
@@ -1989,7 +3479,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
             if (d.mnem == "MVK" && d.pred.empty() && d.ops.size() == 2 && isNumber(d.ops[0])) { iv0 = std::atol(d.ops[0].c_str()); known = true; }
             break;
         }
-        const long K = L.boundK - iv0 + (L.plusOne ? 1 : 0);
+        const long K = L.boundK - iv0 + L.offCount();
         if (known && K > 0 && K < 64 && (K + S - 1) * II + 8 >= K * seq) { why = "a few turns, fewer cycles as written"; return false; }
     }
     // A stepped counter: the kernel's branch, at cycle u*II-6 of a round, reads the test iteration k_b made of the counter
@@ -2006,10 +3496,19 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     }
     if (tracing()) std::fprintf(stderr, "pipe %s: II=%d S=%d u=%d seq=%d ops=%zu%s%s\n", L.label.c_str(), II, S, u, seq, L.nodes.size(), L.stepped ? (L.wide ? " stepped wide" : " stepped") : "", L.ivFree ? " counter summed" : "");
     L.II = II;
+    if (!parked.empty() && !(turns - (S - 1) >= u && L.apart.empty() && !skipped("rounds"))) { why = "values parked, and a test before the kernel"; return false; }
+    for (std::size_t k = 0; k < parked.size(); k++) out.push_back(make("MV", parked[k].first, parked[k].second));
+    out.insert(out.end(), spanInit.begin(), spanInit.end());        // read where the loop is entered: before the guard moves the counter
     if (L.stepped) { if (!steppedGuard(L, out, moved, xt, xtb, free, m, g, why)) return false; }
     // The guard: X = (n - i [+1] - (S-1)) >> log2 u, the unrolled rounds; none, and the loop is left as written.
+    // (c90 1.34) Where the turns are known the rounds are a number: no subtraction, no division, no way round the kernel.
+    const long rounds = !L.stepped && turns > 0 && L.apart.empty() && turns - (S - 1) >= u && !skipped("rounds") ? (turns - (S - 1)) / u : 0;
     const bool crossBoth = !L.stepped && !L.boundConst && sideOf(L.bound) != sideOf(X) && sideOf(L.iv) != sideOf(X);
     if (L.stepped) { }
+    else if (rounds > 0) {
+        if (rounds <= 32767) out.push_back(make("MVK", std::to_string(rounds), X));
+        else { out.push_back(make("MVKL", std::to_string(rounds), X)); out.push_back(make("MVKH", std::to_string(rounds), X)); }
+    }
     else if (L.boundConst) {
         if (L.boundK >= -32768 && L.boundK <= 32767) out.push_back(make("MVK", std::to_string(L.boundK), X));
         else { out.push_back(make("MVKL", std::to_string(L.boundK), X)); out.push_back(make("MVKH", std::to_string(L.boundK), X)); }
@@ -2017,16 +3516,20 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     } else if (crossBoth) { out.push_back(make("MV", L.bound, X)); out.push_back(make("SUB", X, L.iv, X)); }
     else out.push_back(make("SUB", L.bound, L.iv, X));
     if (!L.stepped) {
-        if (L.plusOne) out.push_back(make("ADD", "1", X, X));
-        if (!L.apart.empty()) out.push_back(make("SUB", X, "1", apartM));       // the turns to run, less one: what a pointer's reach is counted over
-        if (S > 1) { if (S - 1 <= 31) out.push_back(make("SUB", X, std::to_string(S - 1), X)); else out.push_back(make("ADDK", std::to_string(1 - S), X)); }
-        if (u == pow2At(u)) {
+        if (rounds > 0) { }
+        else if (u == pow2At(u)) {
+            if (L.offCount() != 0) out.push_back(make("ADD", std::to_string(L.offCount()), X, X));
+            if (!L.apart.empty()) out.push_back(make("SUB", X, "1", apartM));       // the turns to run, less one: what a pointer's reach is counted over
+            if (S > 1) { if (S - 1 <= 31) out.push_back(make("SUB", X, std::to_string(S - 1), X)); else out.push_back(make("ADDK", std::to_string(1 - S), X)); }
             int log2u = 0;
             while ((1 << log2u) < u) log2u++;
             if (log2u) out.push_back(make("SHR", X, std::to_string(log2u), X));
             out.push_back(make("CMPGT", "1", X, L.P));
             out.push_back(rebuilt("B", std::vector<std::string>(1, L.label), L.P));
         } else {
+            if (L.offCount() != 0) out.push_back(make("ADD", std::to_string(L.offCount()), X, X));
+            if (!L.apart.empty()) out.push_back(make("SUB", X, "1", apartM));
+            if (S > 1) { if (S - 1 <= 31) out.push_back(make("SUB", X, std::to_string(S - 1), X)); else out.push_back(make("ADDK", std::to_string(1 - S), X)); }
             // Fewer turns than a round (a negative count too) and the loop is left as written; otherwise the rounds are
             // the turns times 2^32 * 2^s / u rounded up, the high word shifted by s: exact for every 32-bit count.
             out.push_back(make("CMPGT", std::to_string(u), X, L.P));
@@ -2104,31 +3607,46 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     // The last pipelined iteration is u*q'+S-2, so its names are fixed: copied back, then the test the loop's own way.
     for (std::size_t x = 0; x < units.size(); x++)
         if (units[x].q > 1 && units[x].exits && modq(S - 2, units[x].q) != 0) for (std::size_t h = 0; h < units[x].regs.size(); h++) out.push_back(make("MV", units[x].copies[h][static_cast<std::size_t>(modq(S - 2, units[x].q))], units[x].regs[h]));
+    for (std::size_t k = 0; k < parked.size(); k++) out.push_back(make("MV", parked[k].second, parked[k].first));
     if (L.stepped) { if (!steppedTest(L, out, L.bounds[0], L.wide ? L.bounds[1] : "", xt, xtb, why)) return false; }
+    else if (rounds > 0 && !(L.liveExit & bitOf(L.P)) && !skipped("left")) {
+        // (c90 1.34) the turns left to the loop as written are known too: some, and it is fallen into with no test -
+        // a test that fails is seven cycles, its branch's slots empty; none, and the loop as written is not there:
+        // what follows it follows the kernel
+        L.allTurns = !L.leaveOne && turns - (S - 1) - rounds * u == 0;
+        return true;
+    }
     else out.push_back(v[L.cmp]);
     out.push_back(rebuilt("B", std::vector<std::string>(1, L.exitName), L.negated ? L.P : "!" + L.P));
     return true;
 }
 
-// The loop pipelined, and every predicate still a register that can be one (cpp11 2.14, after c90's copy): a condition
-// made in the body and read under a turn or more later is carried in copies, and a copy's name comes from the pool,
-// which holds no A0-A2 or B0-B2 - `CMPGTSP A19, A5, A24` then `[A24] MV A19, A5`, which the assembler refuses. Such a
-// loop stays as written. Not met in cpp11's own cases (its schedules kept every condition within II of its reader);
-// the code that makes the copies is the same as c90's, which met it.
+
+// The loop pipelined, and every predicate still a register that can be one (c90 1.34): a condition made in the body
+// and read under a turn or more later is carried in copies, and a copy's name is taken from the pool, which holds
+// no A0-A2 or B0-B2 - `CMPGTSP A19, A5, A24` then `[A24] MV A19, A5`, which the assembler refuses. Such a loop
+// stays as written.
 bool pipelined(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::string &why) {
     if (!pipeline(v, L, out, why)) return false;
     for (std::size_t k = 0; k < out.size(); k++) {
-        const std::string pred = parse(out[k].raw).pred;         // as the text has it, which is what is assembled
-        if (pred.empty()) continue;
-        const std::string r = pred[0] == '!' ? pred.substr(1) : pred;
-        if (r == "A0" || r == "A1" || r == "A2" || r == "B0" || r == "B1" || r == "B2") continue;
+        // as the text has it, which is what is assembled, and as the line holds it
+        // (a line of the kernel is text with its `||` before it, which parse does not read)
+        const std::string &raw = out[k].raw, &held = out[k].pred;
+        std::size_t a = 0;
+        while (a < raw.size() && (raw[a] == '|' || raw[a] == ' ' || raw[a] == '\t')) a++;
+        const std::size_t close = a < raw.size() && raw[a] == '[' ? raw.find(']', a) : std::string::npos;
+        const std::string text = close == std::string::npos ? std::string() : raw.substr(a + 1, close - a - 1);
+        auto fine = [](const std::string &pred) {
+            const std::string r = !pred.empty() && pred[0] == '!' ? pred.substr(1) : pred;
+            return r.empty() || r == "A0" || r == "A1" || r == "A2" || r == "B0" || r == "B1" || r == "B2";
+        };
+        if (fine(text) && fine(held)) continue;
         why = "a condition carried in a register no instruction can stand under";
         out.clear();
         return false;
     }
     return true;
 }
-
 
 // ----- a loop that leaves on a byte it reads: eight turns over one aligned 8-byte block -----
 
@@ -2223,6 +3741,7 @@ bool trackPointer(const Window &W, const std::string &r, std::map<std::size_t, l
 }
 
 bool recogniseWindow(const std::vector<Line> &v, std::size_t back, const std::set<std::string> &labels, const std::set<std::string> &named, Window &W, std::string &why) {
+    Timed timed_("recogniseWindow");
     const Line &b = v[back];
     if (b.mnem != "B" || b.ops.empty() || labels.count(b.ops[0]) == 0) { why = "no branch back to a label"; return false; }
     W.label = b.ops[0]; W.backPred = b.pred; W.P = b.pred.empty() ? "" : b.pred[0] == '!' ? b.pred.substr(1) : b.pred; W.back = back;
@@ -2687,6 +4206,7 @@ bool emitClosed(Window &W, const std::set<std::string> &committed, std::vector<s
 }
 
 bool emitWindow(const std::vector<Line> &v, Window &W, std::vector<Line> &out, std::string &why) {
+    Timed timed_("emitWindow");
     (void)v;
     // What the window may not take: every register live at the head or an exit, and the fixed ones.
     const std::uint64_t fixed = W.liveHead | W.liveOut | bitOf("A15") | bitOf("B15") | bitOf("B14") | bitOf("B3");
@@ -2950,10 +4470,722 @@ bool emitWindow(const std::vector<Line> &v, Window &W, std::vector<Line> &out, s
     return true;
 }
 
+
+// ----- wide loads: several elements a turn (c90 1.34) -----
+//
+// A counted loop that takes one element a turn through pointers it steps - loads, arithmetic on what they loaded, a
+// store or a whole-number sum - is written again before itself with F elements a turn: a load of eight bytes brings
+// two words or four halves (LDDW; the halves multiplied by MPY and MPYH where they lie), a store of eight takes two
+// words (STDW), each element's arithmetic is the loop's own line once more, and a sum is kept in several registers
+// added together where the wide loop leaves off. The loop as written follows and runs the turns left - all of them
+// where an address is not a multiple of eight, which the lines before the wide loop test. The wide loop is then
+// pipelined like any other, its registers named by the schedule; it is written only where that gives fewer cycles
+// an element than the loop as written does pipelined.
+struct Widened { int F = 0; std::string label; };
+// How the wide loop is written (widenLoops tries the ways in turn): 1, a pointer stepped by its first access of the
+// turn (`*++P(by)`, the pointer set back by that before the loop) and by no line of its own; 2, two halves multiplied
+// by two in one MPY2, and of the shifts by a constant so many by a multiply (MPY32 by a power of two, the high word
+// of the product) that .S and .M have even shares - sixteen shifts were eight cycles of the two .S.
+int wideWay_ = 0;
+
+
+bool widenBy(const std::vector<Line> &v, const Loop &L, const Line &cmp, int F, std::vector<Line> &code, std::string &why) {
+    Timed timed_("widenBy");
+    code.clear();
+    if (L.stepped || L.negated || cmp.mnem != "CMPLT" || cmp.ops.size() != 3 || cmp.ops[0] != L.iv) { why = "not a count up to a bound"; return false; }
+    struct Item { int kind = 0; std::string ptr, reg; int size = 0; };          // 0 arithmetic, 1 load, 2 store, 3 sum, 4 the counter's step
+    std::vector<Item> items(L.body.size());
+    std::map<std::string, int> firstIsWrite, writesOf, readsOf;
+    std::set<std::string> pointers, halves, sums, leaves;       // leaves: a value of the turn the text after the loop may read
+    static const char *const more[] = { "MPYSP", "ADDSP", "SUBSP", "ABS" };
+    for (std::size_t o = 0; o < L.body.size(); o++) {
+        const Line &l = L.body[o];
+        if (!l.pred.empty() || l.ops.empty()) { why = "a line under a condition"; return false; }
+        std::vector<std::string> reads, writes;
+        readsAndWrites(l, reads, writes);
+        for (std::size_t r = 0; r < reads.size(); r++) { readsOf[reads[r]]++; if (!firstIsWrite.count(reads[r])) firstIsWrite[reads[r]] = 0; }
+        for (std::size_t w = 0; w < writes.size(); w++) { writesOf[writes[w]]++; if (!firstIsWrite.count(writes[w])) firstIsWrite[writes[w]] = 1; }
+        Item &it = items[o];
+        if (has(writes, L.iv)) { it.kind = 4; continue; }
+        if (has(reads, L.iv)) { why = "the counter is read in the turn"; return false; }
+        long by = 0;
+        const std::string stepped = steppedRegister(l, by);
+        if (isLoad(l.mnem) || isStore(l.mnem)) {
+            const bool st = isStore(l.mnem);
+            const int size = accessSize(l.mnem);
+            if (l.ops.size() != 2 || stepped.empty() || by != size || l.ops[st ? 1 : 0] != "*" + stepped + "++(" + std::to_string(size) + ")" || !sideOf(l.ops[st ? 0 : 1])) { why = "an access that is not through a pointer stepped by its size"; return false; }
+            if (l.mnem != "LDW" && l.mnem != "LDH" && l.mnem != "STW") { why = "an access of a size not taken wide"; return false; }
+            it.kind = st ? 2 : 1; it.ptr = stepped; it.reg = l.ops[st ? 0 : 1]; it.size = size;
+            if (pointers.count(stepped)) { why = "a pointer of two accesses"; return false; }
+            pointers.insert(stepped);
+            if (l.mnem == "LDH") halves.insert(it.reg);
+            continue;
+        }
+        bool known = pureLine(l);
+        for (std::size_t k = 0; k < sizeof more / sizeof more[0] && !known; k++) known = l.mnem == more[k];
+        if (!known || writes.size() != 1 || l.ops.back() != writes[0] || !stepped.empty()) { why = "a line that is not plain arithmetic: " + l.mnem; return false; }
+        it.reg = writes[0];
+        if (l.mnem == "ADD" && l.ops.size() == 3 && (l.ops[0] == it.reg) != (l.ops[1] == it.reg) && firstIsWrite[it.reg] == 0) { it.kind = 3; sums.insert(it.reg); }
+    }
+    if (pointers.empty()) { why = "no access"; return false; }
+    // every register: a pointer, a sum, the counter, a value of the turn's own, or one the loop never writes
+    for (std::map<std::string, int>::const_iterator w = writesOf.begin(); w != writesOf.end(); ++w) {
+        const std::string &r = w->first;
+        if (r == L.iv) continue;
+        if (pointers.count(r)) { if (w->second != 1 || readsOf[r] != 1) { why = "a pointer read or written beside its access"; return false; } continue; }
+        if (sums.count(r)) { if (w->second != 1 || readsOf[r] != 1) { why = "a sum read in the turn"; return false; } continue; }
+        if (firstIsWrite[r] != 1) { why = "a value kept from turn to turn: " + r; return false; }
+        if (L.liveExit & bitOf(r)) leaves.insert(r);
+        if (halves.count(r) && w->second != 1) { why = "a loaded half written again"; return false; }
+    }
+    if (writesOf.count(L.bound)) { why = "the bound is written"; return false; }
+    bool anyHalf = false, anyStore = false;
+    for (std::size_t o = 0; o < items.size(); o++) {
+        const Line &l = L.body[o];
+        if (items[o].kind == 1 && items[o].size == 2) anyHalf = true;
+        if (items[o].kind == 2) {
+            anyStore = true;
+            if (halves.count(items[o].reg) || writesOf[items[o].reg] != 1 || sums.count(items[o].reg) || !writesOf.count(items[o].reg)) { why = "a store of no single value of the turn"; return false; }
+            bool loaded = false;
+            for (std::size_t k = 0; k < items.size(); k++) if (items[k].kind == 1 && items[k].reg == items[o].reg) loaded = true;
+            if (!loaded) leaves.erase(items[o].reg);            // written under names of the wide loop's own, and copied where it ends
+        }
+        if (items[o].kind == 1 || items[o].kind == 2 || items[o].kind == 4) continue;
+        // a loaded half is read by a multiply of two of them alone
+        bool half = false, all = true;
+        for (std::size_t p = 0; p + 1 < l.ops.size(); p++) { if (halves.count(l.ops[p])) half = true; else all = false; }
+        if (half && (l.mnem != "MPY" || !all || l.ops.size() != 3)) { why = "a loaded half read by other than a multiply of two"; return false; }
+    }
+    for (std::set<std::string>::const_iterator it = leaves.begin(); it != leaves.end(); ++it)
+        if (halves.count(*it)) { why = "a loaded half read after the loop: " + *it; return false; }
+    const int natural = anyHalf ? 4 : 2;
+    if (F % natural) { why = "not a multiple of a wide load's elements"; return false; }
+    // a store and a load: of two objects the text tells apart, or one address moving - the load not behind the store
+    if (anyStore) {
+        const std::vector<Access> addr = addressForms(L.body, lead(L), L.iv, L.written);
+        for (std::size_t s = 0; s < items.size(); s++) {
+            if (items[s].kind != 2) continue;
+            for (std::size_t o = 0; o < items.size(); o++) {
+                if (o == s || (items[o].kind != 1 && items[o].kind != 2)) continue;
+                if (!addr[s].known || !addr[o].known) { why = "an address the text does not say"; return false; }
+                Form d = combine(addr[o].addr, addr[s].addr, -1);
+                long c = 0; int plus = 0, minus = 0; bool other = false;
+                for (Form::const_iterator it = d.begin(); it != d.end(); ++it) {
+                    if (it->second == 0) continue;
+                    if (it->first.empty()) c = it->second;
+                    else if (it->first[0] == '@' && it->second == 1) plus++;
+                    else if (it->first[0] == '@' && it->second == -1) minus++;
+                    else other = true;
+                }
+                if (other || plus != minus || plus > 1) { why = "a store and an access the text cannot tell apart"; return false; }
+                if (plus == 1) continue;                                    // two objects
+                if (items[o].kind == 2 || (c < 0 && c > -8L * F)) { why = "a store read again within the wide turn"; return false; }
+            }
+        }
+    }
+    // The names. The elements of one wide load are a group, and the groups go to side A and side B in turn with all
+    // that is theirs: the pairs they load, the values made of them, the sum they are added to, the pair they store -
+    // so that no line of a group reads across but for what the loop never writes (sixteen sums on side A of sixteen
+    // values from side B wanted the one cross path sixteen cycles of every turn).
+    std::vector<std::string> pool;
+    for (int side = 0; side < 2; side++)
+        for (int k = 3; k < 32; k++) {
+            if ((k >= 10 && k <= 15) || (side == 1 && k == 3)) continue;
+            const std::string r = std::string(side ? "B" : "A") + std::to_string(k);
+            if (!L.used.count(r) && !(L.liveExit & bitOf(r)) && r != L.P && r != L.iv && r != L.bound) pool.push_back(r);
+        }
+    const int groups = F / natural;
+    const bool preStep = (wideWay_ & 1) != 0;
+    bool mul2 = (wideWay_ & 2) != 0 && anyHalf;
+    auto sideOfGroup = [&](int g) { return groups > 1 && g % 2 ? 'B' : 'A'; };
+    auto mate = [](const std::string &lo) { return std::string(1, lo[0]) + std::to_string(std::atoi(lo.c_str() + 1) + 1); };
+    bool short_ = false;
+    auto single = [&](char side) { const std::string r = takeFree(pool, side, false); if (r.empty() || sideOf(r) != side) short_ = true; return r; };
+    auto pairAt = [&](char side) { const std::string r = takeFree(pool, side, true); if (r.empty() || sideOf(r) != side) short_ = true; return r; };
+    // (the counts first, on the side of the condition and the bound: no line of theirs reads across twice)
+    // The count of wide turns on the other side where the lines that read it have a form so and that side has
+    // the more registers left; the wide loop's counter in the register the tests before it used.
+    const std::string T0 = single(sideOf(L.P)), IW = T0;
+    const char across = sideOf(L.P) == 'A' ? 'B' : 'A';
+    int mine = 0, theirs = 0;
+    for (std::size_t k = 0; k < pool.size(); k++) (sideOf(pool[k]) == across ? theirs : mine)++;
+    bool farCount = !short_ && theirs > mine && !skipped("widefar");
+    std::string NW;
+    if (farCount) {
+        NW = single(across);
+        Line a = make("SHR", T0, "1", NW), b = make("CMPLT", "0", NW, L.P), c = make("CMPLT", IW, NW, L.P), d = make("SHL", NW, "1", T0);
+        if (short_ || !legalForm(a) || !legalForm(b) || !legalForm(c) || !legalForm(d)) { if (!short_) pool.push_back(NW); short_ = false; farCount = false; }
+    }
+    if (!farCount) NW = single(sideOf(L.P));
+    std::map<std::string, std::string> pairOf;                     // a load's line and side: its pair's low half
+    std::map<std::string, std::string> nameOf;                      // a value of the turn and side: its register there
+    std::map<std::string, std::vector<std::string> > storedAs;      // a stored value: its register in each element
+    std::map<std::string, std::vector<std::string> > sumsOn[2];     // a sum: its registers on each side
+    const char sides[2] = { 'A', 'B' };
+    // the pairs of the MPY2s: two for a group's four halves, on each side
+    std::map<std::string, std::string> twoOf;
+    std::set<std::string> multiplied;
+    for (std::size_t o = 0; o < items.size() && mul2; o++) {
+        if (items[o].kind != 0 || L.body[o].mnem != "MPY" || !halves.count(L.body[o].ops[0])) continue;
+        if (leaves.count(items[o].reg)) { mul2 = false; break; }
+        for (std::size_t k = 0; k < items.size(); k++) if (items[k].kind == 2 && items[k].reg == items[o].reg) mul2 = false;
+        if (!mul2) break;
+        multiplied.insert(items[o].reg);
+        for (int s = 0; s < (groups > 1 ? 2 : 1) && mul2; s++)
+            for (int h = 0; h < 2 && mul2; h++) {
+                const std::string r = takeFree(pool, "AB"[s], true);
+                if (r.empty() || sideOf(r) != "AB"[s]) mul2 = false; else twoOf[items[o].reg + "AB"[s] + std::to_string(h)] = r;
+            }
+    }
+    if (!mul2) multiplied.clear();
+    for (std::size_t o = 0; o < items.size(); o++)
+        if (items[o].kind == 1)
+            for (int s = 0; s < (groups > 1 ? 2 : 1); s++) pairOf[std::to_string(o) + sides[s]] = pairAt(sides[s]);
+    for (std::size_t o = 0; o < items.size(); o++) {
+        if (items[o].kind == 2) {
+            bool loaded = false;
+            for (std::size_t k = 0; k < items.size(); k++) if (items[k].kind == 1 && items[k].reg == items[o].reg) loaded = true;
+            if (loaded || storedAs.count(items[o].reg)) continue;
+            // (a pair for each two elements of a group, the same for every group of its side: the pairs a store
+            // reads keep their names, and a pair for each two elements of the turn left eight elements without)
+            std::map<std::string, std::string> pairs;
+            for (int e = 0; e < F; e += 2) {
+                const std::string key = std::string(1, sideOfGroup(e / natural)) + std::to_string((e % natural) / 2);
+                if (!pairs.count(key)) pairs[key] = pairAt(sideOfGroup(e / natural));
+                const std::string lo = pairs[key];
+                storedAs[items[o].reg].push_back(lo);
+                storedAs[items[o].reg].push_back(short_ ? lo : mate(lo));
+            }
+        }
+        if (items[o].kind == 3) {
+            // the sums: the loop's own and, for every four elements more (two, of four), another - half of them on each side
+            const int chain = F <= 4 ? 2 : 4, G = std::max(1, F / chain);
+            const int own = sideIndex(items[o].reg);
+            sumsOn[own][items[o].reg].push_back(items[o].reg);
+            for (int g = 1; g < G; g++) { const int s = groups > 1 && g % 2 ? 1 - own : own; sumsOn[s][items[o].reg].push_back(single(sides[s])); }
+        }
+    }
+    // The shifts a multiply does: where the shifts of a turn are more than its multiplies, half the difference.
+    std::size_t shiftAt = items.size();
+    std::set<int> byMultiply;                                       // the lanes whose shift is a multiply
+    std::map<std::string, std::string> shiftPair;                   // a side and an element of the group: the product's pair
+    std::string shiftBy[2];                                         // the power of two, on each side
+    long shiftPower = 0;
+    if (mul2 && !short_) {
+        int shifts = 0, multiplies = 0;                             // of a group: multiplies in halves of one
+        for (std::size_t o = 0; o < items.size(); o++) {
+            const Line &l = L.body[o];
+            if (items[o].kind != 0) continue;
+            if (startsWith(l.mnem, "MPY")) multiplies += multiplied.count(items[o].reg) ? natural / 2 : natural;
+            const long k = (l.mnem == "SHR" || l.mnem == "SHRU") && l.ops.size() == 3 && isNumber(l.ops[1]) ? std::atol(l.ops[1].c_str()) : 0;
+            if (k >= (l.mnem == "SHR" ? 2 : 1) && k <= 31 && !storedAs.count(items[o].reg) && !leaves.count(items[o].reg)) { shifts += natural; shiftAt = shifts == natural ? o : items.size(); shiftPower = 32 - k; }
+        }
+        int want = shiftAt == items.size() ? 0 : (shifts - multiplies) * groups / 2;
+        if (tracing() > 2) std::fprintf(stderr, "    wide by %d: %d shifts and %d half multiplies a group, %d shifts for a multiply, %zu registers left\n", F, shifts, multiplies, want, pool.size());
+        for (int j = natural - 1; j >= 0 && want > 0; j--)
+            for (int g = 0; g < groups && want > 0; g++, want--) {
+                const std::string key = std::string(1, sideOfGroup(g)) + std::to_string(j);
+                if (!shiftPair.count(key)) {
+                    const std::string r = takeFree(pool, sideOfGroup(g), true);
+                    if (r.empty() || sideOf(r) != sideOfGroup(g)) { want = 0; byMultiply.clear(); break; }
+                    shiftPair[key] = r;
+                }
+                byMultiply.insert(g * natural + j);
+            }
+        for (int s = 0; s < 2 && !byMultiply.empty(); s++) {
+            bool used = false;
+            for (std::set<int>::const_iterator b = byMultiply.begin(); b != byMultiply.end(); ++b) if (sideOfGroup(*b / natural) == sides[s]) used = true;
+            if (!used) continue;
+            shiftBy[s] = takeFree(pool, sides[s], false);
+            if (shiftBy[s].empty() || sideOf(shiftBy[s]) != sides[s]) byMultiply.clear();
+        }
+    }
+    auto allByMultiply = [&](char side, int j) {
+        for (int g = 0; g < groups; g++) if (sideOfGroup(g) == side && !byMultiply.count(g * natural + j)) return false;
+        return true;
+    };
+    for (std::size_t o = 0; o < items.size(); o++) {
+        if (items[o].kind != 0 || storedAs.count(items[o].reg) || multiplied.count(items[o].reg)) continue;
+        for (int s = 0; s < (groups > 1 ? 2 : 1); s++) {
+            const std::string key = items[o].reg + sides[s];
+            if (nameOf.count(key)) continue;
+            nameOf[key] = sideOf(items[o].reg) == sides[s] && !leaves.count(items[o].reg) ? items[o].reg : single(sides[s]);
+        }
+    }
+    // Where there are registers for it, each element of a group has its values under names of its own, and the
+    // group is written step by step - its loads, then every element's first line, every element's second - not
+    // element by element: what reads one load is then placed together, and the load's registers are free the sooner.
+    bool staged = !short_ && !skipped("widestep");
+    for (std::size_t o = 0; o < items.size() && staged; o++) {
+        if (items[o].kind != 0 || storedAs.count(items[o].reg) || multiplied.count(items[o].reg)) continue;
+        for (int s = 0; s < (groups > 1 ? 2 : 1) && staged; s++)
+            for (int j = 1; j < natural && staged; j++) {
+                const std::string key = items[o].reg + sides[s] + std::to_string(j);
+                if (nameOf.count(key) || (o == shiftAt && allByMultiply(sides[s], j))) continue;
+                const std::string r = takeFree(pool, sides[s], false);
+                if (r.empty() || sideOf(r) != sides[s] || pool.size() < 3) staged = false;
+                else nameOf[key] = r;
+            }
+    }
+    if (short_) { why = "too few registers for the wide loop"; return false; }
+    int f = 0;
+    while ((1 << f) < F) f++;
+    const std::string wl = L.label + "$w";
+    bool legal = true;
+    std::vector<std::vector<Line> > steps;
+    // Each access at its place off the pointer, and the pointer stepped once where the turn ends: stepped by every
+    // access, the accesses of a turn stood in a row, each after the one before it.
+    const bool offsets = !skipped("wideoff");
+    auto emit = [&](Line l) { if (l.instr && !legalForm(l)) { legal = false; if (tracing() > 2) std::fprintf(stderr, "    no form:%s\n", l.raw.c_str()); } code.push_back(l); };
+    // the wide turns there are, and every address a multiple of eight - else the loop as written runs them all
+    if (isNumber(L.bound)) { emit(make("MVK", L.bound, T0)); emit(make("SUB", T0, L.iv, T0)); }
+    else emit(make("SUB", L.bound, L.iv, T0));
+    emit(make("SHR", T0, std::to_string(f), NW));
+    {
+        bool first = true;
+        for (std::set<std::string>::const_iterator p = pointers.begin(); p != pointers.end(); ++p) {
+            if (first) { emit(make("AND", "7", *p, T0)); first = false; }
+            else { emit(make("OR", T0, *p, T0)); }
+        }
+        if (pointers.size() > 1) emit(make("AND", "7", T0, T0));
+    }
+    emit(make("CMPLT", "0", NW, L.P));
+    { std::vector<std::string> ops; ops.push_back("0"); ops.push_back(T0); ops.push_back(L.P); emit(rebuilt("CMPEQ", ops, L.P)); }
+    emit(rebuilt("B", std::vector<std::string>(1, wl + "$no"), "!" + L.P));
+    emit(make("MVK", "0", IW));
+    // (a step past ADD's constant: from a register, on any unit - ADDK has .S alone, which the shifts and the branch fill)
+    std::map<int, std::string> stepBy;
+    for (std::size_t o = 0; o < items.size() && offsets && !preStep; o++) {
+        const int by = F * items[o].size;
+        if ((items[o].kind != 1 && items[o].kind != 2) || by <= 15 || stepBy.count(by) || pool.empty()) continue;
+        std::string k = takeFree(pool, farCount ? across : sideOf(items[o].ptr), false);
+        if (k.empty()) continue;
+        { Line a = make("ADD", k, items[o].ptr, items[o].ptr); if (!legalForm(a)) continue; }
+        stepBy[by] = k;
+        emit(make("MVK", std::to_string(by), k));
+    }
+    // An odd pointer out - three arrays, two of them reached from one side - has a twin on the other side, and
+    // the groups of that side go through the twin: the accesses of a turn are then even on the two .D (a store
+    // and a load from side A beside one load from side B were eight accesses on .D1 to four on .D2).
+    std::size_t split = items.size();
+    std::string twin;
+    if (offsets && groups > 1 && !skipped("widetwin")) {
+        int on[2] = { 0, 0 };
+        for (std::size_t o = 0; o < items.size(); o++) if (items[o].kind == 1 || items[o].kind == 2) on[sideIndex(items[o].ptr)]++;
+        const int heavy = on[0] > on[1] ? 0 : 1;
+        if (on[heavy] > on[1 - heavy]) {
+            for (std::size_t o = 0; o < items.size(); o++) if (items[o].kind == 2 && sideIndex(items[o].ptr) == heavy) split = o;
+            for (std::size_t o = 0; o < items.size() && split == items.size(); o++) if (items[o].kind == 1 && sideIndex(items[o].ptr) == heavy) split = o;
+            if (split != items.size()) {
+                const std::string r = takeFree(pool, heavy ? 'A' : 'B', false);
+                if (r.empty() || sideIndex(r) == heavy) { if (!r.empty()) pool.push_back(r); split = items.size(); }
+                else { twin = r; emit(make("MV", items[split].ptr, twin)); }
+            }
+        }
+    }
+    auto through = [&](std::size_t o, char side) -> std::string { return o == split && sideOf(twin) == side ? twin : items[o].ptr; };
+    for (int s = 0; s < 2; s++)
+        if (!byMultiply.empty() && !shiftBy[s].empty()) {
+            const std::string k = std::to_string(static_cast<long>(1UL << shiftPower));
+            if (shiftPower < 15) emit(make("MVK", k, shiftBy[s]));
+            else { emit(make("MVKL", k, shiftBy[s])); emit(make("MVKH", k, shiftBy[s])); }
+        }
+    // (preStep) each pointer's first access of the turn steps it: the place of that access, and the step
+    const std::size_t stepsAt = code.size();
+    std::map<std::string, int> baseOf, stepOf;
+    auto place = [&](std::size_t o, char side, int off) -> std::string {
+        if (!offsets) return "*" + items[o].ptr + "++(8)";
+        const std::string q = through(o, side);
+        if (!preStep) return "*+" + q + "(" + std::to_string(off) + ")";
+        const std::map<std::string, int>::const_iterator b = baseOf.find(q);
+        if (b != baseOf.end()) return "*+" + q + "(" + std::to_string(off - b->second) + ")";
+        baseOf[q] = off; stepOf[q] = F * items[o].size;
+        return "*++" + q + "(" + std::to_string(F * items[o].size) + ")";
+    };
+    for (int s = 0; s < 2; s++)
+        for (std::map<std::string, std::vector<std::string> >::const_iterator x = sumsOn[s].begin(); x != sumsOn[s].end(); ++x)
+            for (std::size_t g = 0; g < x->second.size(); g++) if (x->second[g] != x->first) emit(make("MVK", "0", x->second[g]));
+    code.push_back(parse(wl + ":"));
+    std::map<std::string, std::string> evenOf, lastName;
+    std::map<std::string, int> added;
+    for (int lane = 0; lane < F; lane++) {
+        const char side = sideOfGroup(lane / natural);
+        std::map<std::string, std::string> cur;
+        std::map<std::string, int> halfOf;
+        const int j = lane % natural;
+        if (j == 0) steps.assign(items.size(), std::vector<Line>());
+        auto put = [&](const Line &l, std::size_t o) { if (staged) steps[o].push_back(l); else emit(l); };
+        auto now = [&](const std::string &r) { const std::map<std::string, std::string>::const_iterator c = cur.find(r); return c == cur.end() ? r : c->second; };
+        for (std::size_t o = 0; o < items.size(); o++) {
+            const Line &l = L.body[o];
+            const Item &it = items[o];
+            if (it.kind == 4) continue;
+            if (it.kind == 1) {
+                const std::string lo = pairOf[std::to_string(o) + side], hi = mate(lo);
+                const int per = it.size == 2 ? 4 : 2, at = lane % per;
+                if (at == 0) put(make("LDDW", place(o, side, 8 * (lane / per)), hi + ":" + lo), o);
+                cur[it.reg] = at < per / 2 ? lo : hi;
+                if (it.size == 2) halfOf[it.reg] = at % 2;
+                continue;
+            }
+            if (it.kind == 2) {
+                if (lane % 2 == 0) evenOf[it.reg + "@" + std::to_string(o)] = now(it.reg);
+                else put(make("STDW", now(it.reg) + ":" + evenOf[it.reg + "@" + std::to_string(o)], place(o, side, 8 * (lane / 2))), o);
+                continue;
+            }
+            std::vector<std::string> ops = l.ops;
+            std::string mnem = l.mnem;
+            if (it.kind == 3) {
+                int s = sideIndex(std::string(1, side) + "0");
+                if (!sumsOn[s].count(it.reg)) s = 1 - s;
+                const std::vector<std::string> &accs = sumsOn[s][it.reg];
+                const std::string acc = accs[static_cast<std::size_t>(added[it.reg + sides[s]]++) % accs.size()];
+                for (std::size_t p = 0; p < ops.size(); p++) ops[p] = ops[p] == it.reg ? acc : now(ops[p]);
+                put(rebuilt(mnem, ops, ""), o);
+                continue;
+            }
+            if (multiplied.count(it.reg)) {
+                // the two halves of a word by the two of the other: the low ones' product in the pair's low register
+                const std::string lo = twoOf[it.reg + side + std::to_string(j / 2)];
+                if (j % 2 == 0) put(make("MPY2", now(ops[0]), now(ops[1]), mate(lo) + ":" + lo), o);
+                cur[it.reg] = j % 2 ? mate(lo) : lo;
+                continue;
+            }
+            if (o == shiftAt && byMultiply.count(lane)) {
+                const std::string lo = shiftPair[std::string(1, side) + std::to_string(j)];
+                put(make(mnem == "SHR" ? "MPY32" : "MPY32U", now(ops[0]), shiftBy[sideIndex(std::string(1, side) + "0")], mate(lo) + ":" + lo), o);
+                cur[it.reg] = mate(lo);
+                continue;
+            }
+            if (halfOf.count(ops[0])) mnem = halfOf[ops[0]] ? "MPYH" : "MPY";
+            for (std::size_t p = 0; p + 1 < ops.size(); p++) ops[p] = now(ops[p]);
+            const std::string dest = storedAs.count(it.reg) ? storedAs[it.reg][static_cast<std::size_t>(lane)] : nameOf[it.reg + side + (staged && j ? std::to_string(j) : std::string())];
+            ops.back() = dest;
+            put(rebuilt(mnem, ops, ""), o);
+            cur[it.reg] = dest;
+        }
+        if (staged && j == natural - 1)
+            for (std::size_t o = 0; o < steps.size(); o++)
+                for (std::size_t k = 0; k < steps[o].size(); k++) emit(steps[o][k]);
+        if (lane == F - 1) for (std::set<std::string>::const_iterator it = leaves.begin(); it != leaves.end(); ++it) lastName[*it] = now(*it);
+    }
+    if (preStep) {
+        std::vector<Line> back;
+        for (std::map<std::string, int>::const_iterator b = baseOf.begin(); b != baseOf.end(); ++b) {
+            Line l = make("ADDK", std::to_string(b->second - stepOf[b->first]), b->first);
+            if (!legalForm(l)) legal = false;
+            back.push_back(l);
+        }
+        code.insert(code.begin() + static_cast<long>(stepsAt), back.begin(), back.end());
+    }
+    for (std::size_t o = 0; o < items.size() && offsets && !preStep; o++)
+        if (items[o].kind == 1 || items[o].kind == 2) {
+            const int by = F * items[o].size;
+            if (by <= 15) emit(make("ADD", std::to_string(by), items[o].ptr, items[o].ptr));
+            else if (stepBy.count(by)) emit(make("ADD", stepBy[by], items[o].ptr, items[o].ptr));
+            else emit(make("ADDK", std::to_string(by), items[o].ptr));
+            if (o == split) {
+                if (by <= 15) emit(make("ADD", std::to_string(by), twin, twin));
+                else if (stepBy.count(by)) emit(make("ADD", stepBy[by], twin, twin));
+                else emit(make("ADDK", std::to_string(by), twin));
+            }
+        }
+    emit(make("ADD", "1", IW, IW));
+    emit(make("CMPLT", IW, NW, L.P));
+    emit(rebuilt("B", std::vector<std::string>(1, wl), L.P));
+    code.push_back(parse(wl + "$x:"));
+    for (std::size_t o = 0; o < items.size() && preStep; o++)
+        if ((items[o].kind == 1 || items[o].kind == 2) && baseOf.count(items[o].ptr)) emit(make("ADDK", std::to_string(stepOf[items[o].ptr] - baseOf[items[o].ptr]), items[o].ptr));
+    for (int s = 0; s < 2; s++)
+        for (std::map<std::string, std::vector<std::string> >::const_iterator x = sumsOn[s].begin(); x != sumsOn[s].end(); ++x)
+            for (std::size_t g = 0; g < x->second.size(); g++) if (x->second[g] != x->first) emit(make("ADD", x->first, x->second[g], x->first));
+    for (std::map<std::string, std::vector<std::string> >::const_iterator s = storedAs.begin(); s != storedAs.end(); ++s)
+        if (L.liveExit & bitOf(s->first)) emit(make("MV", s->second.back(), s->first));
+    for (std::map<std::string, std::string>::const_iterator s = lastName.begin(); s != lastName.end(); ++s)
+        if (s->second != s->first) emit(make("MV", s->second, s->first));
+    emit(make("SHL", NW, std::to_string(f), T0));
+    emit(make("ADD", L.iv, T0, L.iv));
+    emit(rebuilt(cmp.mnem, cmp.ops, ""));
+    emit(rebuilt("B", std::vector<std::string>(1, L.exitName), "!" + L.P));
+    // the turns left over, in a copy of the loop as written: the loop itself is entered from above alone, and
+    // stays one the pipelining takes
+    code.push_back(parse(wl + "$r:"));
+    for (std::size_t k = L.head + 1; k < L.back; k++) {
+        if (!v[k].instr) { why = "a label in the loop"; code.clear(); return false; }
+        code.push_back(v[k]);
+    }
+    code.push_back(rebuilt("B", std::vector<std::string>(1, wl + "$r"), v[L.back].pred));
+    code.push_back(parse(wl + "$r$x:"));
+    code.push_back(rebuilt("B", std::vector<std::string>(1, L.exitName), ""));
+    code.push_back(parse(wl + "$no:"));
+    // What the block before the loop worked out, worked out again where the wide loop was passed by: the loop as
+    // written reads its addresses and its count from the lines straight before it, and the label above ends
+    // those. Only lines that give the same again - nothing they read is written by them or by the tests above.
+    {
+        std::set<std::string> live, written;
+        written.insert(T0); written.insert(NW); written.insert(L.P);
+        std::size_t from = L.pre.size();
+        for (std::size_t k = L.pre.size(); k-- > 0;) {
+            const Line &l = L.pre[k];
+            if (!l.pred.empty() || isStore(l.mnem) || volatileAccess(l) || !(isLoad(l.mnem) || pureLine(l) || l.mnem == "MVK" || l.mnem == "MVKL" || l.mnem == "MVKH")) break;
+            std::vector<std::string> r, w;
+            readsAndWrites(l, r, w);
+            for (std::size_t x = 0; x < w.size(); x++) { live.erase(w[x]); written.insert(w[x]); }
+            for (std::size_t x = 0; x < r.size(); x++) live.insert(r[x]);
+            bool same = true;
+            for (std::set<std::string>::const_iterator it = live.begin(); it != live.end() && same; ++it) same = !written.count(*it);
+            if (same) from = k;
+        }
+        for (std::size_t k = from; k < L.pre.size(); k++) code.push_back(L.pre[k]);
+    }
+    if (!legal) { why = "a line of the wide loop has no form"; code.clear(); return false; }
+    return true;
+}
+
+
+// ----- a wide loop in the loop buffer (c90 1.34; behind C90_C6XSPLOOP until it is the rule) -----
+//
+// C90_C6XSPLOOP in the environment: 1 (any value but 0) lets a wide loop into the loop buffer, 0 keeps it out; unsaid,
+// kSploopDefault decides (c90 1.36: off; c90 1.37: on, after the whole gate passed with it on). The command line's
+// --sploop and --no-sploop (c90 1.37) are heard after the environment.
+const bool kSploopDefault = true;
+bool sploopAsked() {
+    if (loopBufferSaid >= 0) return loopBufferSaid != 0;
+    const char *v = std::getenv("C90_C6XSPLOOP");
+    if (v == nullptr || v[0] == '\0') return kSploopDefault;
+    return !(v[0] == '0' && v[1] == '\0');
+}
+//
+// The C674x keeps a loop of up to fourteen cycles' interval in its loop buffer: SPLOOP ii, one turn written out
+// cycle by cycle, SPKERNEL. The buffer starts a turn every ii cycles, ILC times, with no branch and no counter among
+// the lines - the branch is one of two .S every interval, and sixteen shifts with it are nine cycles where sixteen
+// alone are eight. Before an interrupt the buffer runs the turns in flight out and begins again after it, so a
+// register may be written by the next turn's line while this turn's value is still to be read, as long as the
+// write lands after the read (antiDelay under drained_): a loaded pair is then held from where it lands, four
+// cycles less a load, which is what the names ran out on. A pointer is stepped once a turn by a line of the turn
+// and read by that turn's accesses before it lands; the sums go from turn to turn as they are. The turn count is
+// at least one (the tests before a wide loop see to it). False, and nothing written, where no interval to 14 holds
+// the lines or names them, or a turn is over 48 cycles.
+bool sploopWide(const std::vector<Line> &v, Loop L, std::vector<Line> &out, std::string &why, int *interval = nullptr) {
+    Timed timed_("sploopWide");
+    if (L.stepped || L.negated || !isWideLabel(L.label)) { why = "not a wide loop"; return false; }
+    const Line &cmp = v[L.cmp];
+    if (cmp.mnem != "CMPLT" || cmp.ops.size() != 3 || cmp.ops[0] != L.iv || !sideOf(cmp.ops[1])) { why = "not a count up to a register"; return false; }
+    const std::string turns = cmp.ops[1];
+    for (std::size_t o = 0; o < L.body.size();) {
+        std::vector<std::string> r, w;
+        readsAndWrites(L.body[o], r, w);
+        if (has(w, L.iv)) { L.body.erase(L.body.begin() + static_cast<long>(o)); continue; }
+        if (has(r, L.iv) || has(r, turns) || has(w, turns) || !L.body[o].pred.empty()) { why = "the counter read in the turn"; return false; }
+        o++;
+    }
+    L.held.clear();
+    L.cyclic = true;
+    recountBody(L);
+    std::vector<std::string> pool;
+    for (int side = 0; side < 2; side++)
+        for (int k = 3; k < 32; k++) {
+            if ((k >= 10 && k <= 15) || (side == 1 && k == 3)) continue;
+            const std::string r = std::string(side ? "B" : "A") + std::to_string(k);
+            if (!L.used.count(r) && !(L.liveExit & bitOf(r)) && r != L.P && r != turns) pool.push_back(r);
+        }
+    // ILC is written from side B
+    std::string count = turns;
+    {
+        count.clear();
+        for (std::size_t k = pool.size(); k-- > 0 && count.empty();) if (sideOf(pool[k]) == 'B') { count = pool[k]; pool.erase(pool.begin() + static_cast<long>(k)); }
+        if (count.empty() && sideOf(turns) == 'B') count = turns;
+        if (count.empty()) { why = "no register of side B for the count"; return false; }
+    }
+    std::vector<Span> spans;
+    if (!findSpans(L, std::set<std::string>(), L.cyc, spans)) { why = "no value of the turn's own to name by the schedule"; return false; }
+    const std::set<std::string> labels;
+    L.nodes.clear();
+    for (std::size_t o = 0; o < L.body.size(); o++) L.nodes.push_back(makeNode(L.body[o], labels));
+    struct Drained { Drained() { drained_ = !skipped("drained"); } ~Drained() { drained_ = false; } } drained;
+    buildEdges(L, std::set<std::string>());
+    for (std::size_t e = 0; e < L.spanEdges.size(); e++) L.spanEdges[e].delay = 1 - L.nodes[static_cast<std::size_t>(L.spanEdges[e].to)].lat;
+    if (tracing() > 3) {
+        for (std::size_t o = 0; o < L.nodes.size(); o++) std::fprintf(stderr, "  sp %zu:%s\n", o, L.nodes[o].line.raw.c_str());
+        for (std::size_t e = 0; e < L.edges.size(); e++) std::fprintf(stderr, "  sp edge %s %d->%d (%d,%d)\n", L.edges[e].why, L.edges[e].from, L.edges[e].to, L.edges[e].delay, L.edges[e].dist);
+        for (std::size_t e = 0; e < L.spanEdges.size(); e++) std::fprintf(stderr, "  sp edge span %d->%d (%d,%d)\n", L.spanEdges[e].from, L.spanEdges[e].to, L.spanEdges[e].delay, L.spanEdges[e].dist);
+    }
+    std::uint64_t loose = 0;
+    for (std::set<std::string>::const_iterator it = L.cyc.begin(); it != L.cyc.end(); ++it) loose |= bitOf(*it);
+    for (int II = std::max(1, static_cast<int>((L.nodes.size() + 7) / 8)); II <= 14; II++) {
+        std::vector<int> t;
+        if (!scheduleAgain(L, II, t, loose, true)) continue;
+        int first = 1 << 30, len = 0;
+        for (std::size_t o = 0; o < t.size(); o++) first = std::min(first, t[o]);
+        for (std::size_t o = 0; o < t.size(); o++) { t[o] -= first; len = std::max(len, t[o] + 1); }
+        if (len > 48) { if (tracing() > 1) std::fprintf(stderr, "  sploop II=%d: a turn of %d cycles\n", II, len); continue; }
+        Loop named = L;
+        std::vector<std::string> names = pool;
+        if (!giveSpans(named, t, II, spans, names, std::set<std::string>(), labels)) continue;
+        std::vector<std::vector<std::string> > cycles(static_cast<std::size_t>(len));
+        // (what follows the loop waits for the turns in flight: the cycles of a turn past its first interval)
+        const int after = std::max(0, len - II);
+        cycles[static_cast<std::size_t>(len - 1)].push_back("\tSPKERNEL\t" + std::to_string(after / II) + ", " + std::to_string(after % II));
+        // (the assembler has no NOP of several cycles straight before SPKERNEL's packet)
+        // Each line with its unit written: the assembler gives units a packet at a time, and the buffer runs the
+        // packets of one cycle of the interval together.
+        bool spelt = true;
+        std::vector<std::string> unitOf(named.nodes.size());
+        for (int slot = 0; slot < II && spelt; slot++) {
+            std::vector<std::size_t> members;
+            for (std::size_t o = 0; o < named.nodes.size(); o++) if (t[o] % II == slot) members.push_back(o);
+            std::vector<int> choice(members.size(), -1);
+            bool taken[2][4] = { { false, false, false, false }, { false, false, false, false } };
+            std::size_t k = 0;
+            // (depth first over the members, as fits() tried them: a choice is side * 4 + unit)
+            while (k < members.size()) {
+                const Node &x = named.nodes[members[k]];
+                if (choice[k] >= 0) taken[choice[k] / 4][choice[k] % 4] = false;
+                int c = choice[k] + 1;
+                for (; c < 8; c++) if ((x.side < 0 || x.side == c / 4) && (x.units & (1u << (c % 4))) && !taken[c / 4][c % 4]) break;
+                if (c >= 8) { choice[k] = -1; if (k == 0) { spelt = false; break; } k--; continue; }
+                choice[k] = c; taken[c / 4][c % 4] = true; k++;
+            }
+            for (std::size_t m = 0; m < members.size() && spelt; m++) {
+                const Node &x = named.nodes[members[m]];
+                std::string u = std::string(1, "LSDM"[choice[m] % 4]) + std::to_string(choice[m] / 4 + 1);
+                if (x.cross >= 0) u += "X";
+                if (x.mem) u += std::string("T") + std::to_string(x.tpath + 1);
+                unitOf[members[m]] = u;
+            }
+        }
+        if (!spelt) continue;
+        for (std::size_t o = 0; o < named.nodes.size(); o++) {
+            const Line &l = named.nodes[o].line;
+            std::string raw = l.raw;
+            const std::size_t at = raw.find(l.mnem);
+            if (at == std::string::npos) { spelt = false; break; }
+            raw.insert(at + l.mnem.size(), "	." + unitOf[o]);
+            cycles[static_cast<std::size_t>(t[o])].push_back(raw);
+        }
+        if (!spelt) continue;
+        // (the assembler has no NOP of several cycles straight before SPKERNEL's packet)
+        if (len >= 2 && cycles[static_cast<std::size_t>(len - 2)].empty()) cycles[static_cast<std::size_t>(len - 2)].push_back("\tNOP");
+        out.clear();
+        // SPLOOPD does not look at ILC for its first four cycles and runs one turn more than ILC says: the count
+        // less one, written straight before it. (Under four cycles' interval a turn's end comes before ILC is read.)
+        if (II >= 4 && count != turns && !skipped("sploopd")) {
+            out.push_back(verbatim("\tSUB\t" + turns + ", 1, " + count));
+            out.push_back(verbatim("\tMVC\t" + count + ", ILC"));
+            out.push_back(verbatim("\tSPLOOPD\t" + std::to_string(II)));
+        } else {
+            if (count != turns) out.push_back(verbatim("\tMV\t" + turns + ", " + count));
+            out.push_back(verbatim("\tMVC\t" + count + ", ILC"));
+            out.push_back(verbatim("\tNOP\t3"));
+            out.push_back(verbatim("\tSPLOOP\t" + std::to_string(II)));
+        }
+        emitCycles(out, cycles);
+        if (tracing()) std::fprintf(stderr, "pipe %s: SPLOOP II=%d, a turn of %d cycles, %zu lines\n", L.label.c_str(), II, len, named.nodes.size());
+        if (interval) *interval = II;
+        return true;
+    }
+    why = "no interval to 14 for the loop buffer";
+    return false;
+}
+
+// What is run on the way into the loop, for the address forms: the lines above the test and the block's.
+std::vector<Line> lead(const Loop &L) {
+    std::vector<Line> all = L.above;
+    all.insert(all.end(), L.pre.begin(), L.pre.end());
+    return all;
+}
+
+// Each loop that is cheaper wide: the widest of 4, 2 and 1 loads' worth an element-stream that pipelines to the fewest
+// cycles an element, where that is under three quarters of the loop's own.
+void widenLoops(std::vector<Line> &v) {
+    Timed timed_("widenLoops");
+    if (skipped("wide")) return;
+    std::set<std::string> done;
+    for (int round = 0; round < 32; round++) {
+        computeLiveness(v);
+        std::set<std::string> labels, named;
+        for (std::size_t i = 0; i < v.size(); i++) {
+            if (isLabel(v[i])) labels.insert(labelName(v[i]));
+            for (std::size_t o = 0; o < v[i].ops.size(); o++) named.insert(v[i].ops[o]);
+        }
+        bool changed = false;
+        for (std::size_t i = 0; i < v.size() && !changed; i++) {
+            if (!v[i].instr || v[i].mnem != "B" || v[i].pred.empty() || v[i].ops.empty() || !labels.count(v[i].ops[0])) continue;
+            const std::string name = v[i].ops[0];
+            if (done.count(name) || name.find("$w") != std::string::npos || labels.count(name + "$w")) continue;      // (not a wide loop, nor the copy after one)
+            done.insert(name);
+            Loop L;
+            std::string why;
+            if (!recognise(v, i, labels, named, L, why) || L.stepped) continue;
+            bool touches = false;
+            for (std::size_t k = L.head; k < i && !touches; k++) touches = volatileAccess(v[k]);
+            if (touches) continue;
+            const Line cmp = v[L.cmp];
+            // the loop's own interval, pipelined as it is
+            // (the compiler's own time: asked for when the loop has first been written wide - most loops cannot be,
+            // and the loop as it is was scheduled twice for a comparison never made)
+            int own = -1;
+            auto ownInterval = [&]() {
+                if (own >= 0) return;
+                Loop kept = L;
+                kept.ivKeep = true;
+                std::vector<Line> c;
+                std::string w;
+                if (pipelined(v, kept, c, w)) own = kept.II;
+                else own = std::max(6, static_cast<int>(L.body.size()));
+                Loop summed = L;
+                std::vector<Line> c1;
+                if (pipelined(v, summed, c1, w) && summed.ivFree) own = std::min(own, summed.II);
+            };
+            int bestF = 0, bestII = 0;
+            std::vector<Line> best;
+            const bool buffer = sploopAsked();
+            for (int F = 16; F >= 2; F /= 2) {
+                for (int way = buffer && !skipped("wideways") ? 3 : 0; way >= 0; way--) {
+                    std::vector<Line> code;
+                    wideWay_ = way;
+                    const bool written = widenBy(v, L, cmp, F, code, why);
+                    wideWay_ = 0;
+                    if (!written) { if (tracing() > 1) std::fprintf(stderr, "wide %s by %d: %s\n", name.c_str(), F, why.c_str()); continue; }
+                    ownInterval();
+                    std::vector<Line> v2(v.begin(), v.begin() + static_cast<long>(L.head));
+                    v2.insert(v2.end(), code.begin(), code.end());
+                    v2.insert(v2.end(), v.begin() + static_cast<long>(L.head), v.end());
+                    computeLiveness(v2);
+                    std::set<std::string> labels2, named2;
+                    std::size_t back = 0;
+                    for (std::size_t k = 0; k < v2.size(); k++) {
+                        if (isLabel(v2[k])) labels2.insert(labelName(v2[k]));
+                        for (std::size_t o = 0; o < v2[k].ops.size(); o++) named2.insert(v2[k].ops[o]);
+                        if (v2[k].instr && v2[k].mnem == "B" && !v2[k].ops.empty() && v2[k].ops[0] == name + "$w") back = k;
+                    }
+                    Loop W;
+                    std::string w2;
+                    std::vector<Line> c2;
+                    bool made = back && recognise(v2, back, labels2, named2, W, w2) && !W.stepped;
+                    int buffered = 0;
+                    if (made && sploopAsked() && sploopWide(v2, W, c2, w2, &buffered)) W.II = buffered;
+                    else if (made) { W.cyclic = true; mostII_ = std::max(1, 3 * own * F / 4); made = pipelined(v2, W, c2, w2); mostII_ = 0; }
+                    if (tracing() > 1) std::fprintf(stderr, "wide %s by %d (way %d): %s%s, the loop's own %d\n", name.c_str(), F, way, made ? ("II " + std::to_string(W.II)).c_str() : "not pipelined: ", made ? "" : w2.c_str(), own);
+                    if (!made) continue;
+                    if (!bestF || W.II * bestF < bestII * F) { bestF = F; bestII = W.II; best.swap(code); }
+                }
+            }
+            computeLiveness(v);
+            if (!bestF || 4 * bestII > 3 * own * bestF) continue;
+            if (tracing()) std::fprintf(stderr, "wide %s: %d elements a turn of %d cycles, %d a turn as written\n", name.c_str(), bestF, bestII, own);
+            v.insert(v.begin() + static_cast<long>(L.head), best.begin(), best.end());
+            changed = true;
+        }
+        if (!changed) break;
+    }
+}
+
 }   // namespace
 
 // Every candidate loop of the text, innermost first as the text is walked: rewritten in place where the pipelining pays.
 void pipelineLoops(std::vector<Line> &v) {
+    widenLoops(v);
     computeLiveness(v);
     if (tracing() > 5) for (std::size_t i = 0; i < v.size(); i++) std::fprintf(stderr, "| %s\n", v[i].raw.c_str());
     std::set<std::string> labels, named;
@@ -3020,20 +5252,36 @@ void pipelineLoops(std::vector<Line> &v) {
         std::vector<Line> code;
         Loop kept = L;
         kept.ivKeep = true;
-        bool made = pipelined(v, kept, code, why);
-        if (!L.stepped && (!made || kept.II > 1)) {
+        // a body over 64 lines only with its registers named by the schedule: every interval tried with the names the
+        // allocator gave is its length over again
+        const bool large = L.body.size() > 64 || isWideLabel(L.label);   // (a wide loop is written for that naming)
+        bool made = !large && pipelined(v, kept, code, why);
+        bool whole = made && kept.allTurns;
+        if (!made && isWideLabel(L.label) && sploopAsked() && sploopWide(v, L, code, why)) { made = true; whole = true; }
+        if (!made && !L.stepped && !skipped("spans")) {
+            Loop named = L;
+            named.cyclic = true;
+            why.clear();
+            std::vector<Line> code2;
+            std::string why2;
+            if (pipelined(v, named, code2, why2)) { code.swap(code2); made = true; whole = named.allTurns; }
+            else if (large) why = why2;
+        } else if (large && !made) why = "too large";
+        if (!L.stepped && !large && (!made || kept.II > 1)) {
             Loop summed = L;
             std::vector<Line> code2;
             std::string why2;
-            if (pipelined(v, summed, code2, why2) && summed.ivFree && (!made || summed.II < kept.II)) { code.swap(code2); made = true; }
+            if (pipelined(v, summed, code2, why2) && summed.ivFree && (!made || summed.II < kept.II)) { code.swap(code2); made = true; whole = summed.allTurns; }
         }
         if (!made) { if (tracing()) std::fprintf(stderr, "pipe %s: %s\n", L.label.c_str(), why.c_str()); continue; }
         for (std::size_t k = copied; k < L.head; k++) out.push_back(v[k]);
         for (std::size_t k = 0; k < code.size(); k++) out.push_back(code[k]);
-        copied = L.head;
+        copied = whole ? L.back + 1 : L.head;
     }
     for (std::size_t k = copied; k < v.size(); k++) out.push_back(v[k]);
     v.swap(out);
 }
 
 }   // namespace c6x
+
+void c6xLoopBuffer(bool on) { c6x::loopBufferSaid = on ? 1 : 0; }

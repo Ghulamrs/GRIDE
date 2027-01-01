@@ -47,6 +47,7 @@ public:
     bool emits() const override { return true; }
     const char *const *identityMacros() const override;
     std::unique_ptr<CodeGen> codegen(std::ostream &sink, Syntax) const override;
+    std::unique_ptr<ir::TargetInfo> irTarget(const ir::DataLayout &layout) const override;
     // -g writes cl6x's `.dwpsn` before each statement: the source position vm6747 and sim6747 stop on.
     bool emitsLineTable(Syntax) const override { return true; }
     // The C6747 runs one program and no threads, so this implementation of C++11 for it is freestanding.
@@ -90,6 +91,8 @@ public:
     bool terminateScopes() const override { return true; }
     void setOptimize(int level) override;
     void setOptimizeForSize(bool size) override;
+    static std::string symName(const std::string &sym);
+    void setIr(const ir::LoweredUnit *unit) override;
 
 private:
     std::ostringstream out_;    // the piece being emitted (one function at a time)
@@ -174,6 +177,12 @@ private:
     std::vector<std::string> spillUsed_;       // the registers the replay chose, saved with promoted_
     bool simpleOfParams(const Expr &e, const Function &fn) const;
     std::string earlyExit(const Function &fn);
+    bool usesSqrt_ = false;                     // the unit's own root is called and so is written
+    const ir::LoweredUnit *unit_ = nullptr;     // the unit's IR, which a function is written from where it holds it
+    bool emitLowered(const Function &fn);
+    void beginFunction(const Function &fn);
+    void endFunction(const Function &fn, bool needFrame);
+    int resultWords(const Function &fn) const;
     std::string chooseSpill(bool wide);
     void planSpills();
     bool spillPush(bool wide);
@@ -231,7 +240,6 @@ private:
 
     void unsupported(const char *what);
     void movImm(const char *reg, long long value);
-    static std::string symName(const std::string &sym);
     void movSym(const char *reg, const std::string &sym);
     void regAdd(const char *base, int off, const char *dst); // dst = base + off
     void call(const std::string &target);     // B3 = return address; B target

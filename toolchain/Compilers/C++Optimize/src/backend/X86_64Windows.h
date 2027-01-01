@@ -2,6 +2,8 @@
 
 #include "Backend.h"
 
+namespace ir { struct DataLayout; class TargetInfo; }
+
 class WindowsX86_64Target final : public Target {
 public:
     int sizeOf(Kind) const override;
@@ -28,6 +30,7 @@ public:
     bool emitsLineTable(Syntax syntax) const override;
     bool optimizesAroundVolatile() const override { return true; }
     std::unique_ptr<CodeGen> codegen(std::ostream &sink, Syntax syntax) const override;
+    std::unique_ptr<ir::TargetInfo> irTarget(const ir::DataLayout &layout) const override;
 private:
     WindowsX86_64Target target_;
 };

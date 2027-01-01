@@ -909,7 +909,7 @@ void Tms6747::emitExceptionTable(const Function &fn) {
     // goes on after a cleanup from the next one at the address that threw, which pieces split around an
     // inner region would not cover - unless a pad in it jumps to another, whose resume would run it twice.
     for (const CallSite &c : callSites()) {
-        const bool pure = c.types.empty() && !c.terminate && !c.handsOver;
+        const bool pure = c.types.empty() && !c.terminate && !c.handsOver && !c.exact;
         std::map<std::string, std::size_t>::const_iterator at = pure ? region.find(c.pad) : region.end();
         if (at != region.end()) { rows[at->second].end = c.end; continue; }
         if (pure) region[c.pad] = rows.size();
@@ -2573,6 +2573,55 @@ static std::string interruptEntry(const std::string &name, const std::string &bo
     return s;
 }
 
+// What stands in front of a function's code: its section and its names.
+void Tms6747::beginFunction(const Function &fn) {
+    // 2.10: a function #pragma CODE_SECTION names goes into its section, as TI's cl6x puts it, and its unwind entry into
+    // .c6xabi.exidx:<section> - asm6x ties that table to the code section its name ends with
+    section_ = fn.codeSection().empty() ? std::string(".text") : fn.codeSection();
+    out_ << sectionLine();
+    // an interrupt service routine: its entry at the name the program gave, the function itself after it
+    if (fn.interrupt() != 0) out_ << interruptEntry(symName(fn.interruptEntry()), symName(fn.symbol()), fn.isStatic(), fn.interrupt() == 2);
+    // An inline definition may appear in several translation units, so the
+    // linker keeps one rather than rejecting the rest: a weak definition,
+    // `.weak` in place of `.global` for TI's assembler.
+    if (fn.isInline())       out_ << "\t.weak\t" << symName(fn.symbol()) << "\n";
+    else if (!fn.isStatic()) out_ << "\t.global " << symName(fn.symbol()) << "\n";
+    out_ << symName(fn.symbol()) << ":\n";
+    // A second name for the same code (Function::alias): a label at the same
+    // address, not a copy of the body.
+    if (!fn.alias().empty()) {
+        if (fn.isInline())       out_ << "\t.weak\t" << symName(fn.alias()) << "\n";
+        else if (!fn.isStatic()) out_ << "\t.global " << symName(fn.alias()) << "\n";
+        out_ << symName(fn.alias()) << ":\n";
+    }
+}
+
+int Tms6747::resultWords(const Function &fn) const {
+    // What the return leaves live: nothing of A5:A4 for a void function, A4 for a scalar of a word, both otherwise.
+    const Type *rt = fn.returns();
+    return rt == nullptr ? 2 : rt->isVoid() ? 0 : (!rt->isStructOrUnion() && !rt->isArray() && !isWide(rt) && !inPair(rt) && !inPairWide(rt) && rt->size(target_) <= 4) ? 1 : 2;
+}
+
+// What follows it: its exception table and index entry; then the whole goes to the file's text.
+void Tms6747::endFunction(const Function &fn, bool needFrame) {
+    // TI's index entry for a function an exception can pass through - one that calls, so saves B3 - naming the table
+    // when there are handlers, holding the word itself when there are none. A function that calls nothing gets no
+    // entry, as cl6x gives none: the linker covers the run it sits in with one EXIDX_CANTUNWIND.
+    emitExceptionTable(fn);
+    char word[16];
+    std::snprintf(word, sizeof word, "0x%08x", unwindWord(needFrame));
+    const bool states = fn.isNoexcept() || !fn.exceptionSpec().empty();
+    bool calls = !callSites().empty() || states;
+    for (const std::string &r : savedRegs()) if (r == "B3") calls = true;
+    if (calls) { anyExidx_ = true; exidxSections_.insert(section_); }
+    if (calls)
+        out_ << "\t.sect\t\".c6xabi.exidx:" << section_ << "\"\n\t.align\t4\n\t.ulong\t$EXIDX_FUNC(" << symName(fn.symbol()) << ")\n\t.ulong\t"
+             << (callSites().empty() && !states ? std::string(word) : "$EXIDX_EXTAB(\"__c6xabi_extab$" + fn.symbol() + "\")") << "\n" << sectionLine();
+
+    file_ += out_.str();
+    out_.str(std::string());
+}
+
 void Tms6747::emitFunction(const Function &fn) {
     resetLabels();
     // **A function that reads or writes a volatile lvalue keeps its -O** (1.72): a volatile local stays in memory
@@ -2591,6 +2640,7 @@ void Tms6747::emitFunction(const Function &fn) {
         optimize_ = 0;
         opt::noteDecline("volatile-no-scheduler", fn.symbol());
     }
+    if (!fnVolatile_ && emitLowered(fn)) { optimize_ = fileLevel; return; }
     // The symbol, not the name: with C++ linkage that is the mangled name, and
     // two overloads share a name but must not share a label.
     functionName_ = fn.symbol();
@@ -2666,25 +2716,7 @@ void Tms6747::emitFunction(const Function &fn) {
     std::string params = out_.str();
     out_.str(std::string());
 
-    // 2.10: a function #pragma CODE_SECTION names goes into its section, as TI's cl6x puts it, and its unwind entry into
-    // .c6xabi.exidx:<section> - asm6x ties that table to the code section its name ends with
-    section_ = fn.codeSection().empty() ? std::string(".text") : fn.codeSection();
-    out_ << sectionLine();
-    // an interrupt service routine: its entry at the name the program gave, the function itself after it
-    if (fn.interrupt() != 0) out_ << interruptEntry(symName(fn.interruptEntry()), symName(fn.symbol()), fn.isStatic(), fn.interrupt() == 2);
-    // An inline definition may appear in several translation units, so the
-    // linker keeps one rather than rejecting the rest: a weak definition,
-    // `.weak` in place of `.global` for TI's assembler.
-    if (fn.isInline())       out_ << "\t.weak\t" << symName(fn.symbol()) << "\n";
-    else if (!fn.isStatic()) out_ << "\t.global " << symName(fn.symbol()) << "\n";
-    out_ << symName(fn.symbol()) << ":\n";
-    // A second name for the same code (Function::alias): a label at the same
-    // address, not a copy of the body.
-    if (!fn.alias().empty()) {
-        if (fn.isInline())       out_ << "\t.weak\t" << symName(fn.alias()) << "\n";
-        else if (!fn.isStatic()) out_ << "\t.global " << symName(fn.alias()) << "\n";
-        out_ << symName(fn.alias()) << ":\n";
-    }
+    beginFunction(fn);
 
     int frame = frame_;
     const std::string early = earlyExit(fn);
@@ -2735,9 +2767,7 @@ void Tms6747::emitFunction(const Function &fn) {
     // Scheduled with the body at -O1 and -O2, so a result in flight at its end lands under the return's delay slots.
     bool volatileLost = false;
     const bool withPrologue = optimize_ > 0 && !backendSkipped("pro");
-    // What the return leaves live: nothing of A5:A4 for a void function, A4 for a scalar of a word, both otherwise.
-    const Type *rt = fn.returns();
-    const int result = rt == nullptr ? 2 : rt->isVoid() ? 0 : (!rt->isStructOrUnion() && !rt->isArray() && !isWide(rt) && !inPair(rt) && !inPairWide(rt) && rt->size(target_) <= 4) ? 1 : 2;
+    const int result = resultWords(fn);
     const std::string scheduled = withPrologue ? c6xSchedule(early + pro.str() + params + body + epi.str(), optimize_, &volatileLost, result)
                                                : c6xSchedule(early + params + body + epi.str(), optimize_, &volatileLost, result);
     if (volatileLost && !volatileAsO0_) {
@@ -2752,23 +2782,156 @@ void Tms6747::emitFunction(const Function &fn) {
     }
     if (withPrologue) out_ << scheduled;
     else out_ << pro.str() << scheduled;
-    // TI's index entry for a function an exception can pass through - one that calls, so saves B3 - naming the table
-    // when there are handlers, holding the word itself when there are none. A function that calls nothing gets no
-    // entry, as cl6x gives none: the linker covers the run it sits in with one EXIDX_CANTUNWIND.
-    emitExceptionTable(fn);
-    char word[16];
-    std::snprintf(word, sizeof word, "0x%08x", unwindWord(needFrame));
-    const bool states = fn.isNoexcept() || !fn.exceptionSpec().empty();
-    bool calls = !callSites().empty() || states;
-    for (const std::string &r : savedRegs()) if (r == "B3") calls = true;
-    if (calls) { anyExidx_ = true; exidxSections_.insert(section_); }
-    if (calls)
-        out_ << "\t.sect\t\".c6xabi.exidx:" << section_ << "\"\n\t.align\t4\n\t.ulong\t$EXIDX_FUNC(" << symName(fn.symbol()) << ")\n\t.ulong\t"
-             << (callSites().empty() && !states ? std::string(word) : "$EXIDX_EXTAB(\"__c6xabi_extab$" + fn.symbol() + "\")") << "\n" << sectionLine();
-
-    file_ += out_.str();
-    out_.str(std::string());
+    endFunction(fn, needFrame);
     optimize_ = fileLevel;
+}
+
+// **sqrt in place.** The library's root is correctly rounded and takes some 390 cycles; a call of sqrt
+// - the library's: the unit defines none, one double in, a double out - goes to a routine of the unit's own instead,
+// written once after its functions, which answers the same double in 123:
+//
+//   - a zero, a negative, a denormal, an infinity or a NaN goes on to the library as it came (A5:A4 and B3 are
+//     not written before the answer is), so errno and every special answer stay the library's;
+//   - the exponent is halved and the mantissa taken as x in [1, 4); a table of 128 bytes, read by the exponent's
+//     low bit and the mantissa's top six, gives y = 1/sqrt(x) to one part in 180;
+//   - g = x*y and h = y/2 are stepped together three times - twice as g, h *= 1.5 - g*h, then g += g*(0.5 - g*h),
+//     the form that keeps g's last places - which leaves g within one unit of its last place of the root, and two
+//     at the very most;
+//   - the answer is settled in whole numbers. With m the 53 bits of g and X the radicand in m's units squared,
+//     r = X - m*m is exact in its low 64 bits (the high ones cancel: g is that near), and the nearest double to
+//     the root is m where -m < r <= m, m + 1 where m < r <= 3m + 2, m - 1 where -3m + 2 < r <= -m: a root is
+//     never half way between two doubles. Four sums of 64 bits say which - r - 1 - m and r - 1 + m by their
+//     signs, r - 1 - 3m and r - 1 + 3m that the step of one is enough - and where it is not, or g left [1, 2),
+//     the library answers after all: once in some thousands of calls.
+//
+// The text is scheduled by hand, a cycle a line, and no pass reads it: every register is the caller's to lose
+// (A0-A9, A16-A31, B0-B9, B16-B31), nothing is stored, and where a branch to the library is taken nothing issued
+// before it is still under way when it lands. No instruction here is new to c90's text (no RSQRDP, no SUBAH: the assembly
+// runners know the ones c90 writes, and the table makes every C6747 and every simulator step alike).
+// tests\cases\audit\c6x49h.c compares it with the library's over the cases above.
+static std::string sqrtRoutine() {
+    return R"asm(	.sect	".const"
+cxx1$sqrt$seed:
+	.byte	105, 102, 99, 97, 94, 91, 89, 87, 84, 82, 80, 77, 75, 73, 71, 69
+	.byte	67, 65, 63, 61, 59, 57, 55, 54, 52, 50, 48, 47, 45, 44, 42, 40
+	.byte	39, 37, 36, 34, 33, 31, 30, 29, 27, 26, 25, 23, 22, 21, 20, 18
+	.byte	17, 16, 15, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1
+	.byte	254, 250, 246, 243, 239, 235, 232, 228, 225, 222, 219, 215, 212, 209, 206, 203
+	.byte	201, 198, 195, 192, 190, 187, 184, 182, 179, 177, 175, 172, 170, 168, 165, 163
+	.byte	161, 159, 157, 155, 153, 151, 149, 147, 145, 143, 141, 139, 137, 135, 134, 132
+	.byte	130, 128, 127, 125, 123, 122, 120, 119, 117, 116, 114, 113, 111, 110, 108, 107
+	.text
+	.align	32
+cxx1$sqrt:
+	SHRU	A5, 20, B0
+||	EXTU	A5, 11, 25, A0
+||	ZERO	A6
+||	ZERO	B16
+	SUB	B0, 1, B1
+||	MVK	2046, B2
+||	MVKL	cxx1$sqrt$seed, A3
+	CMPLTU	B1, B2, B2
+||	MVKH	cxx1$sqrt$seed, A3
+||	ADDK	-1023, B0
+	[!B2]	B	.S1	sqrt
+||	LDBU	*+A3[A0], A1
+||	AND	1, B0, B1
+||	CLR	B0, 0, 0, B0
+	SHL	B0, 20, B4
+||	MVKL	1071644672, A7
+||	ZERO	A0
+||	MV	A4, A8
+	SUB	A5, B4, A9
+||	MVKH	1071644672, A7
+||	SHR	B0, 1, B0
+	MVKL	1070596096, B6
+||	MVKL	1073217536, A23
+||	ZERO	A22
+	MVKH	1070596096, B6
+||	MVKH	1073217536, A23
+	SHL	A1, 12, A1
+||	ADDK	1022, B0
+	OR	A7, A1, A1
+||	OR	B6, A1, B17
+||	SHL	B0, 20, B0
+	MPYDP	A9:A8, A1:A0, A17:A16
+||	SHL	A4, 20, A29
+	[B1]	SHL	A29, 1, A29
+	SUB	A29, 1, A29
+	NOP	1
+	MVK	1023, A3
+	NOP	5
+	MPYDP	A17:A16, B17:B16, A19:A18
+	NOP	9
+	SUBDP	A23:A22, A19:A18, A19:A18
+	NOP	6
+	MPYDP	A17:A16, A19:A18, A17:A16
+||	MPYDP	B17:B16, A19:A18, B17:B16
+	NOP	9
+	MPYDP	A17:A16, B17:B16, A19:A18
+	NOP	9
+	SUBDP	A23:A22, A19:A18, A19:A18
+	NOP	6
+	MPYDP	A17:A16, A19:A18, A17:A16
+||	MPYDP	B17:B16, A19:A18, B17:B16
+	NOP	9
+	MPYDP	A17:A16, B17:B16, A19:A18
+	NOP	9
+	SUBDP	A7:A6, A19:A18, A19:A18
+	NOP	6
+	MPYDP	A17:A16, A19:A18, A21:A20
+	NOP	9
+	ADDDP	A17:A16, A21:A20, A17:A16
+	NOP	6
+	MPY32U	A16, A16, A25:A24
+||	SUB	A17, A7, A26
+||	SHRU	A17, 20, A2
+||	ADD	1, A16, A19
+||	MV	A16, B16
+||	SHL	A16, 1, B17
+	MPY32	B17, A26, B27
+||	CMPEQ	A2, A3, A2
+||	NOT	A16, A18
+||	SUB	A16, 1, A20
+||	ADDU	B16, B16, B19:B18
+||	MV	A26, B21
+	[!A2]	B	.S1	sqrt
+||	CMPEQ	0, A19, A0
+||	ADD	A26, B0, A21
+||	ADDU	B16, B19:B18, B19:B18
+||	ADDAH	B21, B21, B20
+	CMPEQ	0, A16, A9
+||	ADD	B20, B19, B20
+||	NOT	B18, B22
+	CMPLTU	A24, A16, A1
+||	SUB	A29, A25, A30
+||	CMPGTU	B18, A24, B1
+||	SUB	B20, 1, B24
+	CMPGTU	A24, A18, A8
+||	SUB	A30, B27, A30
+||	ADD	A26, A1, A22
+||	CMPLTU	B22, A24, B2
+||	ADD	B24, B1, B23
+	SUB	A30, A26, A23
+||	ADD	A30, A22, A22
+||	SUB	B20, A30, B25
+||	ADD	B23, A30, B23
+||	SUB	2, B2, B26
+	CMPLT	A23, A8, A1
+||	SHRU	A22, 31, A2
+||	CMPLT	B25, B26, B1
+||	SHRU	B23, 31, B2
+	OR	B1, B2, B0
+||	[!A1]	MV	A19, A16
+||	[!A1]	ADD	A0, A21, A21
+	[B0]	B	.S1	sqrt
+||	[!B0]	B	.S2	B3
+||	[A2]	MV	A20, A16
+||	[A2]	SUB	A21, A9, A21
+	[!B0]	MV	A16, A4
+||	[!B0]	MV	A21, A5
+	NOP	4
+)asm";
 }
 
 void Tms6747::run(const Program &program) {
@@ -2811,6 +2974,7 @@ void Tms6747::run(const Program &program) {
         for (const std::string &s : exidxSections_)
             file_ += "\t.symdepend\t\"__c6xabi_unwind_cpp_pr3\", \".c6xabi.exidx:" + s + "\"\n";
     }
+    if (usesSqrt_) file_ += sqrtRoutine();
     if (needsPr2_) file_ += "\t.global\t__c6xabi_unwind_cpp_pr2\n";
     if (needsUnexpected_) file_ += "\t.global\t__cxa_call_unexpected\n";
     sink_ << tiExternals(tiSpelling(file_));

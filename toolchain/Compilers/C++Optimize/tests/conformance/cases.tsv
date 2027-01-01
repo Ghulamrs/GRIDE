@@ -117,7 +117,7 @@ r125	t13-opt	op07_float_strictness	pos	output	0
 r125	t13-opt	op08_bitfields_unions	pos	output	0	
 r125	t13-opt	op09_dead_code_and_unused	pos	output	0	
 r125	t13-opt	op10_64bit_arith	pos	output	0	
-r125	t13-opt	op11_recursion_tail	pos	output	-1073741571	
+r125	t13-opt	op11_recursion_tail	pos	output	0	
 r125	t13-opt	op12_string_building_perf	pos	output	0	
 r125	t17-second	ce01_constexpr_functionsb	pos	output	0	
 r125	t17-second	ce03_constant_expressionsb	pos	output	0	
@@ -2185,3 +2185,10 @@ m219	speed	sp04_a_switch_over_sets_and_many_cases	pos	output	0	cpp11 2.19: a swi
 m219	speed	sp05_array_offsets_in_one_address	pos	output	0	cpp11 2.19: the constants of subscripts, members and pointer sums in one displacement; the expected output is g++'s and clang's
 m219	speed	sp06_values_kept_across_branches_and_calls	pos	output	0	cpp11 2.19: values known across branches, calls, throws and stores through pointers; the expected output is g++'s and clang's
 m219	speed	sp07_strings_and_vectors_that_grow	pos	output	0	cpp11 2.19: push_back and a range insert round every growth; the expected output is g++'s and clang's
+m219	speed	sp08_globals_no_pointer_reaches	pos	output	0	a file's own scalars across stores through pointers; the expected output is g++'s
+m219	speed	sp09_globals_kept_in_a_loop	pos	output	0	a global kept in a register while a loop runs; the expected output is g++'s
+m219	speed	sp10_divisions_by_constants	pos	output	0	divisions and remainders by constants, against a variable; the expected output is g++'s
+m219	speed	sp11_calls_of_itself	pos	output	0	functions taken into themselves, and copies both ways out of a test make; the expected output is g++'s
+m219	speed	sp12_rotates_and_many_values	pos	output	0	rotations, and more values alive than registers; the expected output is g++'s
+m219	speed	sp13_small_objects_thrown_past	pos	output	0	small objects by value, through calls that throw; the expected output is g++'s
+m219	speed	sp15_parameters_nothing_reads	pos	output	0	parameters nothing reads, an address past an object, objects within objects; the expected output is g++'s

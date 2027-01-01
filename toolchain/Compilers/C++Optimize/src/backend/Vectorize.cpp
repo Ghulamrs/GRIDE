@@ -135,6 +135,8 @@ private:
     std::vector<const Expr *> cells_;        // memory read once, before the loop
     int temps_ = 0, arms_ = 0, inside_ = 0;
     bool emit_ = false;
+    bool orders_ = false;       // a least, a most or an abs is taken, which SSE4.1 has instructions for
+    bool sse41_ = false;        // those are being written
     int shift_ = 0;
 
     std::string xmm(int k) const { return "%xmm" + std::to_string(k); }
@@ -164,6 +166,7 @@ private:
     bool pair(const char *op, const Binary &b, int d, const Env *env);
     bool call(const Call &c, int d, const Env *env);
     bool pick(const Expr &cond, const Expr &a, const Expr &b, int d, const Env *env);
+    int order(const Expr &cond, const Expr &a, const Expr &b, const Expr *&x, const Expr *&y) const;
     static bool chooses(const Expr &e);
     bool times(const Binary &b, int d, const Env *env);
     bool counted(const For &n);
@@ -426,8 +429,11 @@ bool LoopVectorizer::call(const Call &c, int d, const Env *env) {
         const bool isAbs = lane_ == Word && c.symbol() == "abs" && c.type()->isSigned(target_), isFabs = lane_ == Double && c.symbol() == "fabs";
         if ((!isAbs && !isFabs) || !expr(*c.args()[0], d, env)) return false;
         temps_ = std::max(temps_, d + 2);
+        orders_ = orders_ || isAbs;
         if (!emit_) return true;
-        if (isAbs) {
+        if (isAbs && sse41_) {
+            ins("pabsd", reg(x), reg(x));
+        } else if (isAbs) {
             ins("movdqa", reg(x), reg(x1));
             ins("psrad", imm(31), reg(x1));
             ins("pxor", reg(x1), reg(x));
@@ -462,10 +468,50 @@ bool LoopVectorizer::chooses(const Expr &e) {
     return dynamic_cast<const Conditional *>(&x) != nullptr || (u != nullptr && X86_64Linux::chosenLvalues(*u, c, a, b));
 }
 
+// c ? a : b as the greater (1) or the lesser (-1) of x and y, signed; 0 where it is neither. A choice between bounds,
+// `v < lo ? lo : v > hi ? hi : v`, is the greater of lo and the lesser of v and hi.
+int LoopVectorizer::order(const Expr &cond, const Expr &a, const Expr &b, const Expr *&x, const Expr *&y) const {
+    const Binary *c = dynamic_cast<const Binary *>(&bare(cond));
+    if (c == nullptr || !whole(c->lhs().type(), 4) || !whole(c->rhs().type(), 4)) return 0;
+    if (!c->lhs().type()->isSigned(target_) || !c->rhs().type()->isSigned(target_)) return 0;
+    const Expr *first = &c->lhs(), *second = &c->rhs();
+    if (c->op() == BinOp::Lt || c->op() == BinOp::Le) std::swap(first, second);
+    else if (c->op() != BinOp::Gt && c->op() != BinOp::Ge) return 0;
+    x = first;
+    y = second;
+    const Expr &yes = bare(a), &no = bare(b);
+    if (same(yes, bare(*first)) && same(no, bare(*second))) return 1;
+    if (same(yes, bare(*second)) && same(no, bare(*first))) return -1;
+    const Conditional *inner = dynamic_cast<const Conditional *>(&no);
+    const Expr *p = nullptr, *q = nullptr;
+    long long bound = 0, other = 0;
+    if (inner == nullptr) return 0;
+    const int way = order(inner->cond(), inner->thenArm(), inner->elseArm(), p, q);
+    if (way == 0) return 0;
+    const Expr *v = constant(bare(*p), other) ? q : constant(bare(*q), other) ? p : nullptr;
+    if (v == nullptr || !constant(yes, bound)) return 0;
+    y = &no;
+    x = &yes;
+    if (way == -1 && same(yes, bare(*first)) && same(bare(*v), bare(*second)) && bound <= other) return 1;
+    if (way == 1 && same(yes, bare(*second)) && same(bare(*v), bare(*first)) && bound >= other) return -1;
+    return 0;
+}
+
 // c ? a : b as (a & m) | (b & ~m), m the comparison in every bit of its lane.
 bool LoopVectorizer::pick(const Expr &cond, const Expr &a, const Expr &b, int d, const Env *env) {
     const Binary *c = dynamic_cast<const Binary *>(&bare(cond));
     if (c == nullptr || !whole(c->lhs().type(), 4) || !whole(c->rhs().type(), 4)) return false;
+    const Expr *p = nullptr, *q = nullptr;
+    const int way = order(cond, a, b, p, q);
+    orders_ = orders_ || way != 0;
+    if (way != 0 && sse41_) {
+        if (dynamic_cast<const Num *>(&bare(*p)) != nullptr) std::swap(p, q);
+        if (!expr(*p, d, env)) return false;
+        const int h = env == nullptr || dynamic_cast<const Num *>(q) != nullptr ? hold(*q) : -1;
+        if (h < 0 && !expr(*q, d + 1, env)) return false;
+        ins(way > 0 ? "pmaxsd" : "pminsd", reg(h >= 0 ? fixed_[h].reg : xmm(d + 1)), reg(xmm(d)));
+        return true;
+    }
     const Expr *first = &c->lhs(), *second = &c->rhs(), *yes = &a, *no = &b;
     switch (c->op()) {
     case BinOp::Gt: case BinOp::Eq: break;
@@ -668,6 +714,15 @@ void LoopVectorizer::turn(int shift) {
 void LoopVectorizer::write() {
     emit_ = true;
     const int id = g_.nextLabel();
+    const bool two = ms_ && orders_;
+    if (two) {
+        const std::string known = g_.label("vecisa", id);
+        g_.asksIsa_ = true;
+        ins("cmpl", imm(0), rip(".L.isa"));
+        g_.a_->ins("jne", lbl(known));
+        g_.a_->ins("call", lbl("__cxx1_isa"));
+        g_.a_->defLabel(known);
+    }
     const std::string skip = g_.label("vecskip", id), loop = g_.label("vec", id), rest = g_.label("vecrest", id);
     g_.optimizer_->jumpOnly(skip);
     g_.optimizer_->jumpOnly(rest);
@@ -748,12 +803,27 @@ void LoopVectorizer::write() {
     ins("mov", reg("%rdx"), reg("%rax"));
     ins("and", imm(-2 * lanes_), reg("%rax"));
     ins("mov", imm(0), reg("%rcx"));
-    g_.a_->defLabel(loop);
-    turn(0);
-    turn(lanes_);
-    ins("add", imm(2 * lanes_), reg("%rcx"));
-    ins("cmp", reg("%rax"), reg("%rcx"));
-    g_.a_->ins("jb", lbl(loop));
+    const std::string done = g_.label("vecdone", id);
+    for (int pass = two ? 0 : 1; pass < 2; pass++) {
+        const std::string head = pass == 0 ? g_.label("vec41", id) : loop, plain = g_.label("vecplain", id);
+        if (pass == 0) {
+            ins("cmpl", imm(2), rip(".L.isa"));
+            g_.a_->ins("jne", lbl(plain));
+        }
+        sse41_ = pass == 0;
+        g_.a_->defLabel(head);
+        turn(0);
+        turn(lanes_);
+        ins("add", imm(2 * lanes_), reg("%rcx"));
+        ins("cmp", reg("%rax"), reg("%rcx"));
+        g_.a_->ins("jb", lbl(head));
+        sse41_ = false;
+        if (pass == 0) {
+            g_.a_->ins("jmp", lbl(done));
+            g_.a_->defLabel(plain);
+        }
+    }
+    if (two) g_.a_->defLabel(done);
     ins("sub", reg("%rcx"), reg("%rdx"));
     ins("cmp", imm(lanes_), reg("%rdx"));
     g_.a_->ins("jb", lbl(rest));
@@ -779,6 +849,8 @@ void LoopVectorizer::write() {
     g_.a_->defLabel(skip);
     g_.tempDepth_ = temps;
 }
+
+bool X86_64Linux::vectorizes(const For &n) { return LoopVectorizer(*this).plan(n); }
 
 void X86_64Linux::loopAhead(const For &n) {
     if (!tempsInSlots() || optimizer_->costs().loopLine() == 0 || volatileHere_) return;
