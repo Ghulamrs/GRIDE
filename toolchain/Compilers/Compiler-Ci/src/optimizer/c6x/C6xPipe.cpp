@@ -80,14 +80,18 @@ struct Access { bool known = false; Form addr; };
 // function's entry). Two such bases are then two objects, as they are when the pair stands in the loop's preheader.
 // The epilogue's reload of a register the function must hand back - `LDW *-A15(k), R` with the return after it and no
 // read of R between - is no value the function's code sees, and is not counted.
+// So with a number (one `MVK k, R`) and an object of the frame (`MVK k, R` then `SUB A15, R, R`).
 thread_local std::map<std::string, std::string> functionSymbols;
+thread_local std::map<std::string, Form> functionForms;
 void findFunctionSymbols(const std::vector<Line> &v, const std::set<std::string> &labels) {
     functionSymbols.clear();
-    std::map<std::string, int> writes, low, high;
+    functionForms.clear();
+    std::map<std::string, int> writes, low, high, number, object;
+    std::map<std::string, long> value;
     std::map<std::string, std::string> sym;
     for (std::size_t i = 0; i < v.size(); i++) {
         const Line &l = v[i];
-        if (l.verbatim) { functionSymbols.clear(); return; }
+        if (l.verbatim) return;
         if (!l.instr) continue;
         std::vector<std::string> r, w;
         readsAndWrites(l, r, w);
@@ -108,6 +112,10 @@ void findFunctionSymbols(const std::vector<Line> &v, const std::set<std::string>
                 if (n >= 10 && n <= 15) continue;           // what a call hands back as it got it
                 writes[std::string(side ? "B" : "A") + std::to_string(n)] += 3;
             }
+        if (l.mnem == "MVK" && l.pred.empty() && l.ops.size() == 2 && isNumber(l.ops[0]) && sideOf(l.ops[1])) {
+            number[l.ops[1]]++;
+            value[l.ops[1]] = std::atol(l.ops[0].c_str());
+        } else if (l.mnem == "SUB" && l.pred.empty() && l.ops.size() == 3 && l.ops[0] == "A15" && l.ops[1] == l.ops[2] && number[l.ops[2]] == 1) object[l.ops[2]]++;
         if ((l.mnem == "MVKL" || l.mnem == "MVKH") && l.pred.empty() && l.ops.size() == 2 && !isNumber(l.ops[0]) && sideOf(l.ops[1])) {
             const std::string &R = l.ops[1];
             if (sym.count(R) && sym[R] != l.ops[0]) writes[R] += 3;
@@ -117,10 +125,16 @@ void findFunctionSymbols(const std::vector<Line> &v, const std::set<std::string>
     }
     for (std::map<std::string, std::string>::const_iterator it = sym.begin(); it != sym.end(); ++it)
         if (writes[it->first] == 2 && low[it->first] == 1 && high[it->first] == 1) functionSymbols[it->first] = it->second;
+    for (std::map<std::string, long>::const_iterator it = value.begin(); it != value.end(); ++it) {
+        if (writes[it->first] == 1) functionForms[it->first] = formOf("", it->second);
+        else if (writes[it->first] == 2 && number[it->first] == 1 && object[it->first] == 1) functionForms[it->first] = combine(formOf("A15"), formOf("", it->second), -1);
+    }
 }
 // What a register neither the loop nor its preheader writes is called: its symbol, or itself.
 Form unwrittenForm(const std::string &r, const char *kind) {
     if (r == "A15") return formOf("A15");
+    const std::map<std::string, Form>::const_iterator known = functionForms.find(r);
+    if (known != functionForms.end()) return known->second;
     const std::map<std::string, std::string>::const_iterator it = functionSymbols.find(r);
     return it != functionSymbols.end() ? formOf("@" + it->second) : formOf(kind + r);
 }
@@ -226,7 +240,7 @@ std::vector<Access> addressForms(const std::vector<Line> &body, const std::vecto
         }
         if (known) { stride[R] += c; stepWrites[R]++; }
     }
-    const Form turns = combine(formOf("iv"), formOf("reg:" + iv), -1);
+    const Form turns = combine(formOf("iv"), before.count(iv) && !before[iv].empty() ? before[iv] : formOf("reg:" + iv), -1);
     std::vector<Access> out(body.size());
     for (std::size_t o = 0; o < body.size(); o++) {
         const Line &l = body[o];
@@ -339,6 +353,10 @@ struct Loop {
     std::size_t head = 0, back = 0;
     std::string label, exitName, P, C, iv, bound;
     bool negated = false, boundConst = false, plusOne = false;
+    // The turn ends in instructions done only where another turn follows (the copies for it): every turn the kernel
+    // runs is followed by one, so there they are done outright, and the last turn is the loop's as written.
+    bool leaveOne = false;
+    long offCount() const { return (plusOne ? 1 : 0) - (leaveOne ? 1 : 0); }
     bool allTurns = false;                  // the kernel runs every turn, known before the loop: the loop as written goes
     long boundK = 0;
     std::size_t cmp = 0;
@@ -681,8 +699,14 @@ bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std:
     L.liveExit = v[back + 1].liveIn;
     if (L.liveExit & bitOf(L.P)) { why = "the predicate lives past the loop"; return false; }
     int ivWrites = 0, boundWrites = 0, pWrites = 0;
+    const std::string onward = L.negated ? "!" + L.P : L.P;
+    auto asDone = [&](std::size_t at) -> Line {
+        const Line &l = v[at];
+        return at > L.cmp && l.pred == onward && !skipped("leaveone") ? rebuilt(l.mnem, l.ops) : l;
+    };
     for (std::size_t k = 0; k < L.bodyAt.size(); k++) {
-        const Line &l = v[L.bodyAt[k]];
+        const Line l = asDone(L.bodyAt[k]);
+        if (l.pred != v[L.bodyAt[k]].pred) L.leaveOne = true;
         std::vector<std::string> reads, writes;
         readsAndWrites(l, reads, writes);
         if (has(reads, L.P) && pWrites == 0) { why = "the predicate's test is read in the loop"; return false; }
@@ -726,7 +750,7 @@ bool recognise(const std::vector<Line> &v, std::size_t back, const std::set<std:
                 if (sideIndex(kCond[k]) == other && !L.used.count(kCond[k]) && !(L.liveExit & bitOf(kCond[k])) && kCond[k] != L.P) { L.C = kCond[k]; break; }
     }
     for (std::size_t k = 0; k < L.bodyAt.size(); k++) {
-        const Line &l = v[L.bodyAt[k]];
+        const Line l = asDone(L.bodyAt[k]);
         if (L.bodyAt[k] != L.cmp && !(l.mnem == "MV" && l.ops.size() == 2 && l.ops[0] == l.ops[1])) L.body.push_back(l);
     }
     return true;
@@ -927,6 +951,12 @@ int criticalPath(const Loop &L) {
         // the next turn starts six cycles after it, which the overlapped kernel never pays.
         const std::uint64_t gate = bitOf(L.stepped ? L.P : L.iv);
         if (L.nodes[o].writes & gate) len = std::max(len, t[o] + L.nodes[o].lat + (L.stepped ? 0 : 1) + 6);
+    }
+    // Nor is it shorter than its instructions on the fuller side take of that side's .L, .S and .D, and its branch.
+    if (!skipped("seqwork")) {
+        int work[2] = { 0, 0 };
+        for (std::size_t o = 0; o < L.nodes.size(); o++) if (L.nodes[o].units != UM && L.nodes[o].side >= 0) work[L.nodes[o].side]++;
+        if (L.nodes.size() > 24) len = std::max(len, (std::max(work[0], work[1]) + 2) / 3 + 6);
     }
     if (L.ivFree) len = std::max(len, 8);       // the step left out: as it stood at the turn's first cycle
     return std::max(len, 6);
@@ -2141,6 +2171,85 @@ std::string respelt(const std::string &op, const std::map<std::string, std::stri
 // writes it or live past the loop, one written under a predicate or read as one, an address a load steps, the
 // destination of MVKH or ADDK, the counter's and the test's, and what `kept` holds. A pair is one span where one line
 // writes it whole, and is read as a pair only from such a span: a pair made a half at a time keeps its names.
+// **A register that carries a value into the turn and then holds others of the turn's own** (the allocator put a running
+// sum where the value it starts from was) lets no turn begin before the last of them is read. Each of them but the one
+// carried on is given a name of its side that holds nothing meanwhile: one the turn writes before it reads, or a free one.
+void splitCarried(Loop &L, std::vector<std::string> &pool) {
+    const std::size_t n = L.body.size();
+    std::vector<std::vector<std::string> > reads(n), writes(n);
+    std::set<std::string> written, carried, unfit;
+    std::vector<std::string> order;
+    auto scan = [&]() {
+        written.clear(); carried.clear(); unfit.clear(); order.clear();
+        for (std::size_t o = 0; o < n; o++) {
+            const Line &l = L.body[o];
+            reads[o].clear(); writes[o].clear();
+            readsAndWrites(l, reads[o], writes[o]);
+            for (std::size_t r = 0; r < reads[o].size(); r++) if (!written.count(reads[o][r]) && carried.insert(reads[o][r]).second) order.push_back(reads[o][r]);
+            for (std::size_t w = 0; w < writes[o].size(); w++) written.insert(writes[o][w]);
+            const bool keeps = !l.pred.empty() || l.mnem == "MVKH" || l.mnem == "ADDK";
+            if (keeps) unfit.insert(writes[o].begin(), writes[o].end());
+            for (std::size_t k = 0; k < l.ops.size(); k++) {
+                const std::string &op = l.ops[k];
+                if (op.find(':') == std::string::npos && op.find("++") == std::string::npos && op.find("--") == std::string::npos) continue;
+                std::vector<std::string> regs;
+                registersIn(op, regs);
+                unfit.insert(regs.begin(), regs.end());
+            }
+        }
+    };
+    scan();
+    auto barred = [&](const std::string &r) {
+        return !sideOf(r) || unfit.count(r) || r == L.iv || r == L.bound || r == L.C || r == L.P || L.pinned(r) || L.held.count(r) || r == "A15" || r == "B15" || r == "B3" || r == "B14";
+    };
+    // ... and one that holds, last of the turn's values, what the loop leaves in it
+    std::vector<std::string> asked = order;
+    for (std::set<std::string>::const_iterator w = written.begin(); w != written.end(); ++w) if (!carried.count(*w) && (L.liveExit & bitOf(*w))) asked.push_back(*w);
+    for (std::size_t a = 0; a < asked.size(); a++) {
+        const std::string r = asked[a];
+        if (barred(r)) continue;
+        std::vector<std::size_t> at;
+        for (std::size_t o = 0; o < n; o++) if (has(writes[o], r)) at.push_back(o);
+        for (std::size_t k = 0; k + 1 < at.size(); k++) {
+            std::size_t last = at[k];
+            for (std::size_t o = at[k] + 1; o <= at[k + 1]; o++) if (has(reads[o], r)) last = o;
+            if (last == at[k]) continue;
+            std::vector<std::string> names;
+            for (std::set<std::string>::const_iterator w = written.begin(); w != written.end(); ++w) if (!carried.count(*w) && !(L.liveExit & bitOf(*w))) names.push_back(*w);
+            names.insert(names.end(), pool.begin(), pool.end());
+            for (std::size_t c = 0; c < 6; c++) if (!carried.count(kCond[c]) && !written.count(kCond[c]) && !(L.liveExit & bitOf(kCond[c]))) names.push_back(kCond[c]);
+            std::string to;
+            for (std::size_t c = 0; c < names.size() && to.empty(); c++) {
+                const std::string &x = names[c];
+                if (barred(x) || sideOf(x) != sideOf(r)) continue;
+                bool free = true;
+                for (std::size_t o = at[k] + 1; o < last && free; o++) if (has(reads[o], x) || has(writes[o], x)) free = false;
+                if (has(reads[last], x)) free = false;
+                if (free && !has(writes[last], x))
+                    for (std::size_t o = last + 1; o < n; o++) { if (has(reads[o], x)) { free = false; break; } if (has(writes[o], x)) break; }
+                if (free) to = x;
+            }
+            if (to.empty()) continue;
+            for (std::size_t o = at[k]; o <= last; o++) {
+                Line &l = L.body[o];
+                std::vector<std::string> ops = l.ops;
+                const bool hasDest = !ops.empty() && !isStore(l.mnem) && ops.back()[0] != '*';
+                for (std::size_t q = 0; q < ops.size(); q++) {
+                    const bool dest = hasDest && q + 1 == ops.size();
+                    if (dest == (o == at[k])) ops[q] = renamed(ops[q], r, to);
+                }
+                l = rebuilt(l.mnem, ops, l.pred);
+            }
+            const std::vector<std::string>::iterator p = std::find(pool.begin(), pool.end(), to);
+            if (p != pool.end()) pool.erase(p);
+            scan();
+        }
+    }
+    L.used.clear(); L.written.clear();
+    for (std::size_t o = 0; o < n; o++) { L.used.insert(reads[o].begin(), reads[o].end()); L.used.insert(writes[o].begin(), writes[o].end()); L.written.insert(writes[o].begin(), writes[o].end()); }
+    L.used.insert(L.P);
+}
+
 bool findSpans(const Loop &L, const std::set<std::string> &kept, std::set<std::string> &cyc, std::vector<Span> &spans) {
     Timed timed_("findSpans");
     const std::size_t n = L.body.size();
@@ -2874,6 +2983,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     foldBodyCopies(L);
     std::vector<Line> spanInit;
     std::set<std::string> spanKept;
+    if (L.cyclic && !skipped("splitcarried")) splitCarried(L, pool);
     if (L.cyclic) {
         spanKept.insert(X); spanKept.insert(xt); spanKept.insert(xtb);
         for (std::size_t w = 0; w < moved.size(); w++) spanKept.insert(moved[w]);
@@ -3046,7 +3156,12 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     // two cost what the rounds of thirteen did; in rounds of 8 they are 8 + 8 * 127.
     long turns = -1;
     if (!L.stepped && !skipped("turns")) {
+        auto everywhere = [&](const std::string &reg, long &k) {      // one number in the whole function
+            const std::map<std::string, Form>::const_iterator f = functionForms.find(reg);
+            return f != functionForms.end() && isConstForm(f->second, k);
+        };
         auto numberIn = [&](std::string reg, long &k) {
+            if (everywhere(reg, k)) return true;
             for (std::size_t o = L.head; o-- > 0;) {
                 const Line &d = v[o];
                 if (isLabel(d) || d.verbatim || (d.instr && isBranch(d.mnem) && (d.pred.empty() || d.mnem == "CALLP"))) return false;
@@ -3056,7 +3171,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
                 if (std::find(w.begin(), w.end(), reg) == w.end()) continue;
                 if (!d.pred.empty() || d.ops.size() != 2) return false;
                 if (d.mnem == "MVK" && isNumber(d.ops[0])) { k = std::atol(d.ops[0].c_str()); return true; }
-                if (d.mnem == "MV" && sideOf(d.ops[0])) { reg = d.ops[0]; continue; }
+                if (d.mnem == "MV" && sideOf(d.ops[0])) { reg = d.ops[0]; if (everywhere(reg, k)) return true; continue; }
                 return false;
             }
             return false;
@@ -3064,7 +3179,33 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
         long from = 0, to = L.boundK;
         int named = 0;                                      // the loop is come into from the text before it alone
         for (std::size_t o = 0; o < v.size(); o++) if (v[o].instr) for (std::size_t q = 0; q < v[o].ops.size(); q++) if (v[o].ops[q] == L.label) named++;
-        if (named == 1 && numberIn(L.iv, from) && (L.boundConst || (sideOf(L.bound) && !L.written.count(L.bound) && numberIn(L.bound, to)))) turns = to - from + (L.plusOne ? 1 : 0);
+        if (named == 1 && numberIn(L.iv, from) && (L.boundConst || (sideOf(L.bound) && !L.written.count(L.bound) && numberIn(L.bound, to)))) turns = to - from + L.offCount();
+    }
+    // **What lives past the loop and is not read in it waits on the side with room**: a body with more values at once than
+    // its side has names is given those of values it only passes by, each held in a free register of the other side for the
+    // kernel. Only where the turns are known: the kernel is then come into with no test that goes round it.
+    std::vector<std::pair<std::string, std::string> > parked;
+    if (L.cyclic && turns >= 24 && !skipped("park")) {
+        std::size_t room[2] = { 0, 0 };
+        for (std::size_t k = 0; k < pool.size(); k++) room[sideIndex(pool[k])]++;
+        for (int side = 0; side < 2; side++) {
+            for (int k = 3; k < 32 && room[side] < 9 && room[1 - side] > 10; k++) {
+                if ((k >= 10 && k <= 15) || (side == 1 && k == 3)) continue;
+                const std::string r = std::string(side ? "B" : "A") + std::to_string(k);
+                if (L.used.count(r) || !(L.liveExit & bitOf(r)) || r == L.C || r == L.P || r == L.iv || r == L.bound || r == X || L.pinned(r) || std::find(pool.begin(), pool.end(), r) != pool.end()) continue;
+                bool named = false;
+                for (std::size_t i = 0; i < spanInit.size(); i++) if (spanInit[i].raw.find(r) != std::string::npos) named = true;
+                if (named) continue;
+                std::size_t at = pool.size();
+                while (at > 0 && sideIndex(pool[at - 1]) == side) at--;
+                if (at == 0) break;
+                parked.push_back(std::make_pair(r, pool[at - 1]));
+                pool.erase(pool.begin() + static_cast<long>(at - 1));
+                pool.push_back(r);
+                L.liveExit &= ~bitOf(r);
+                room[side]++; room[1 - side]--;
+            }
+        }
     }
     for (int attempt = 0; attempt < 8; attempt++) {
         const bool testing = L.tested;
@@ -3117,6 +3258,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
                 if (L.nodes[o].mem) { if (L.nodes[o].side >= 0) dOf[L.nodes[o].side]++; if (L.nodes[o].tpath >= 0) tOf[L.nodes[o].tpath]++; }
             from = std::max(from, std::max(std::max(dOf[0], dOf[1]), std::max(tOf[0], tOf[1])));
         }
+        if (tracing() > 1) std::fprintf(stderr, "  intervals from %d, a turn of %d cycles as written\n", from, seq);
         for (II = from; II <= 64 && 5 * II <= 4 * seq && (mostII_ == 0 || II <= mostII_); II++) {
             bool ok = false;
             std::vector<int> push(L.nodes.size(), 0), was;
@@ -3139,7 +3281,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
                 }
                 return l;
             };
-            if (!skipped("recurrence") && !recurrencesFit(L, II)) { if (std::getenv("CPP11_C6XTIME")) partTimes.ms["an interval under the recurrences"].second++; continue; }
+            if (!skipped("recurrence") && !recurrencesFit(L, II)) { if (tracing() > 1) std::fprintf(stderr, "  II=%d: a value carried round takes longer\n", II); if (std::getenv("CPP11_C6XTIME")) partTimes.ms["an interval under the recurrences"].second++; continue; }
             if (!late0.empty()) push = latest(late0, early0);
             int askedTimes = 0;
             // (the compiler's own time: sixteen tries of an interval where the schedule names the registers, not 64 -
@@ -3337,7 +3479,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
             if (d.mnem == "MVK" && d.pred.empty() && d.ops.size() == 2 && isNumber(d.ops[0])) { iv0 = std::atol(d.ops[0].c_str()); known = true; }
             break;
         }
-        const long K = L.boundK - iv0 + (L.plusOne ? 1 : 0);
+        const long K = L.boundK - iv0 + L.offCount();
         if (known && K > 0 && K < 64 && (K + S - 1) * II + 8 >= K * seq) { why = "a few turns, fewer cycles as written"; return false; }
     }
     // A stepped counter: the kernel's branch, at cycle u*II-6 of a round, reads the test iteration k_b made of the counter
@@ -3354,6 +3496,8 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     }
     if (tracing()) std::fprintf(stderr, "pipe %s: II=%d S=%d u=%d seq=%d ops=%zu%s%s\n", L.label.c_str(), II, S, u, seq, L.nodes.size(), L.stepped ? (L.wide ? " stepped wide" : " stepped") : "", L.ivFree ? " counter summed" : "");
     L.II = II;
+    if (!parked.empty() && !(turns - (S - 1) >= u && L.apart.empty() && !skipped("rounds"))) { why = "values parked, and a test before the kernel"; return false; }
+    for (std::size_t k = 0; k < parked.size(); k++) out.push_back(make("MV", parked[k].first, parked[k].second));
     out.insert(out.end(), spanInit.begin(), spanInit.end());        // read where the loop is entered: before the guard moves the counter
     if (L.stepped) { if (!steppedGuard(L, out, moved, xt, xtb, free, m, g, why)) return false; }
     // The guard: X = (n - i [+1] - (S-1)) >> log2 u, the unrolled rounds; none, and the loop is left as written.
@@ -3374,7 +3518,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     if (!L.stepped) {
         if (rounds > 0) { }
         else if (u == pow2At(u)) {
-            if (L.plusOne) out.push_back(make("ADD", "1", X, X));
+            if (L.offCount() != 0) out.push_back(make("ADD", std::to_string(L.offCount()), X, X));
             if (!L.apart.empty()) out.push_back(make("SUB", X, "1", apartM));       // the turns to run, less one: what a pointer's reach is counted over
             if (S > 1) { if (S - 1 <= 31) out.push_back(make("SUB", X, std::to_string(S - 1), X)); else out.push_back(make("ADDK", std::to_string(1 - S), X)); }
             int log2u = 0;
@@ -3383,7 +3527,7 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
             out.push_back(make("CMPGT", "1", X, L.P));
             out.push_back(rebuilt("B", std::vector<std::string>(1, L.label), L.P));
         } else {
-            if (L.plusOne) out.push_back(make("ADD", "1", X, X));
+            if (L.offCount() != 0) out.push_back(make("ADD", std::to_string(L.offCount()), X, X));
             if (!L.apart.empty()) out.push_back(make("SUB", X, "1", apartM));
             if (S > 1) { if (S - 1 <= 31) out.push_back(make("SUB", X, std::to_string(S - 1), X)); else out.push_back(make("ADDK", std::to_string(1 - S), X)); }
             // Fewer turns than a round (a negative count too) and the loop is left as written; otherwise the rounds are
@@ -3463,12 +3607,13 @@ bool pipeline(const std::vector<Line> &v, Loop &L, std::vector<Line> &out, std::
     // The last pipelined iteration is u*q'+S-2, so its names are fixed: copied back, then the test the loop's own way.
     for (std::size_t x = 0; x < units.size(); x++)
         if (units[x].q > 1 && units[x].exits && modq(S - 2, units[x].q) != 0) for (std::size_t h = 0; h < units[x].regs.size(); h++) out.push_back(make("MV", units[x].copies[h][static_cast<std::size_t>(modq(S - 2, units[x].q))], units[x].regs[h]));
+    for (std::size_t k = 0; k < parked.size(); k++) out.push_back(make("MV", parked[k].second, parked[k].first));
     if (L.stepped) { if (!steppedTest(L, out, L.bounds[0], L.wide ? L.bounds[1] : "", xt, xtb, why)) return false; }
     else if (rounds > 0 && !(L.liveExit & bitOf(L.P)) && !skipped("left")) {
         // (c90 1.34) the turns left to the loop as written are known too: some, and it is fallen into with no test -
         // a test that fails is seven cycles, its branch's slots empty; none, and the loop as written is not there:
         // what follows it follows the kernel
-        L.allTurns = turns - (S - 1) - rounds * u == 0;
+        L.allTurns = !L.leaveOne && turns - (S - 1) - rounds * u == 0;
         return true;
     }
     else out.push_back(v[L.cmp]);

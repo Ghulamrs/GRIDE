@@ -70,7 +70,7 @@ const char *opName(Op op) {
         "load", "store", "ptradd",
         "call",
         "phi", "copy",
-        "abs", "smin", "smax", "umin", "umax", "fabs", "sqrt", "memcpy", "memset",
+        "abs", "smin", "smax", "umin", "umax", "mulhis", "mulhiu", "fabs", "sqrt", "memcpy", "memset",
         "splat", "extract", "insert",
         "ret", "br", "condbr", "switch", "unreachable",
     };

@@ -2,7 +2,7 @@
 // graph (a callee is finished before its callers look at it), each direct call to a function of the unit the IR has
 // put in place when its cost is under the threshold: the callee's instructions, less 2 for each constant argument
 // and less the call's own 3; the only call of a static function up to 200; else -O1 12, -O2 50. Never a call within
-// a cycle of the call graph (recursion), never past 30 % growth of the unit, never a call whose arguments are not of
+// a cycle of the call graph (inlineItself, a pass of its own, takes a small function's calls of itself), never past 30 % growth of the unit, never a call whose arguments are not of
 // the parameters' types (an unprototyped call). The scheme is GCC's early inliner and LLVM's CGSCC inliner; the
 // numbers are c90's (section 3.3).
 
@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <unordered_map>
 
 namespace ir {
@@ -215,13 +216,29 @@ Graph callGraph(Module &m) {
     return g;
 }
 
+// A copy of f outside the unit, to be put in place of f's own calls of itself while f changes.
+std::unique_ptr<Function> copyOf(Function &f) {
+    std::unique_ptr<Function> c(new Function(f.module(), f.name(), f.returnType()));
+    for (Arg *a : f.args()) c->addArg(a->type());
+    Block *b = c->newBlock();
+    b->sealed = true;
+    Inst *call = c->newInst(Op::Call, f.returnType());
+    call->sym = f.name();
+    for (Arg *a : c->args()) call->addOp(a);
+    b->append(call);
+    Inst *ret = c->newInst(Op::Ret, voidTy());
+    if (!f.returnType().isVoid()) ret->addOp(call);
+    b->append(ret);
+    return inlineOne(*c, call, f) ? std::move(c) : nullptr;
+}
+
 } // namespace
 
 bool inlineCalls(Module &m, PassContext &cx) {
     Graph g = callGraph(m);
     std::size_t unit = 0;
     for (std::unique_ptr<Function> &f : m.functions) unit += bodyCost(*f);
-    const std::size_t budget = unit + unit * 3 / 10 + 32;
+    const std::size_t budget = unit + unit * (cx.level >= 2 ? 6 : 3) / 10 + 32;
     std::unordered_map<Function *, std::size_t> cost;
     bool any = false;
     const std::size_t small = cx.level >= 2 ? 50 : 12;
@@ -246,13 +263,15 @@ bool inlineCalls(Module &m, PassContext &cx) {
                 const bool once = callee->isStatic && g.calls[callee->name()] == 1;
                 const std::size_t limit = once ? 200 : small;
                 if (c > limit) continue;
-                if (!once && unit + c > budget) continue;
+                // a body no larger than what calling it takes makes nothing grow
+                if (!once && c > 8 && unit + c > budget) continue;
                 if (!inlineOne(*caller, call, *callee)) continue;
                 unit += c;
                 g.calls[callee->name()]--;
                 changed = more = true;
             }
             if (!more) break;
+            splitObjects(*caller, cx);
             simplify(*caller, cx);
             simplifyCfg(*caller, cx);
         }
@@ -261,6 +280,35 @@ bool inlineCalls(Module &m, PassContext &cx) {
             any = true;
         }
     }
+    return any;
+}
+
+// **A small function that calls itself takes its own body in place of the calls**, level after level while it stays
+// small: most of the calls are then never made. The scheme is GCC's recursive inlining.
+bool inlineItself(Function &f, PassContext &cx) {
+    for (Slot *s : f.slots()) if (s->hasUses()) return false;
+    const std::size_t most = 300;
+    if (f.isVariadic || f.entry() == nullptr || bodyCost(f) > 40) return false;
+    auto own = [&f]() {
+        std::vector<Inst *> calls;
+        for (Block *b : f.blockList())
+            for (Inst *i = b->first(); i != nullptr; i = i->next())
+                if (i->op() == Op::Call && i->sym == f.name()) calls.push_back(i);
+        return calls;
+    };
+    if (own().empty()) return false;
+    std::unique_ptr<Function> once = copyOf(f);
+    if (once == nullptr) return false;
+    const std::size_t each = bodyCost(*once);
+    bool any = false;
+    for (int level = 0; level < 12; level++) {
+        const std::vector<Inst *> calls = own();
+        if (calls.empty() || bodyCost(f) + calls.size() * each > most) break;
+        for (Inst *call : calls) any |= inlineOne(f, call, *once);
+        simplify(f, cx);
+        simplifyCfg(f, cx);
+    }
+    if (any) f.reorderBlocks(reversePostOrder(f));
     return any;
 }
 

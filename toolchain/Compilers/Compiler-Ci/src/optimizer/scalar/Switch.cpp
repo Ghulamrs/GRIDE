@@ -167,7 +167,7 @@ void Lower::tree(Block *at, const Case *lo, const Case *hi, Block *def) {
 void Lower::run(std::vector<Case> &cases, Block *def) {
     // the phis' values on the edges from the switch's block, by target
     std::vector<Block *> targets = sw_->targets();
-    std::sort(targets.begin(), targets.end());
+    std::sort(targets.begin(), targets.end(), InOrder());
     targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
     std::vector<std::vector<std::pair<Inst *, Value *> > > values(targets.size());
     for (std::size_t k = 0; k < targets.size(); k++) {
@@ -189,7 +189,7 @@ void Lower::run(std::vector<Case> &cases, Block *def) {
     }
     // the new edges into the old targets: the predecessor and each phi's value
     for (const std::pair<Block *, Block *> &e : edges_) {
-        const std::vector<Block *>::iterator it = std::lower_bound(targets.begin(), targets.end(), e.second);
+        const std::vector<Block *>::iterator it = std::lower_bound(targets.begin(), targets.end(), e.second, InOrder());
         if (it == targets.end() || *it != e.second) continue;      // a block made here: its predecessor is set
         const std::size_t k = static_cast<std::size_t>(it - targets.begin());
         e.second->addPred(e.first);

@@ -7,6 +7,10 @@
 
 #include "Passes.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <map>
+
 namespace ir {
 
 namespace {
@@ -112,41 +116,53 @@ bool speculatable(const Inst *i) {
     return i->op() != Op::Call;
 }
 
-// m has two predecessors reached from d's condbr, through at most one small arm each: m's phis become selects in d.
-bool phiToSelect(Function &f, Block *m, PassContext &cx) {
-    if (m->numPreds() != 2) return false;
-    std::vector<Inst *> phis = m->phis();
-    if (phis.empty()) return false;
-    Block *p0 = m->preds()[0], *p1 = m->preds()[1];
-    if (p0 == p1) return false;
-    // each way in: straight from d, or through an arm a with d its only predecessor and m its only successor
-    auto armOf = [&](Block *p) -> Block * {
-        Inst *t = p->terminator();
-        if (t->op() == Op::Br && p->numPreds() == 1 && p != f.entry()) return p;
-        return nullptr;
-    };
-    Block *a0 = armOf(p0), *a1 = armOf(p1);
-    Block *d0 = a0 != nullptr ? a0->preds()[0] : p0;
-    Block *d1 = a1 != nullptr ? a1->preds()[0] : p1;
-    Block *d = nullptr;
-    if (d0 == d1) d = d0;
-    else if (a0 != nullptr && d0 == p1) { d = p1; a1 = nullptr; }
-    else if (a1 != nullptr && d1 == p0) { d = p0; a0 = nullptr; }
-    if (d == nullptr || d == m) return false;
+// The way d's branch takes to a join m: straight to it, or through an arm that ends in a jump to m. An arm with
+// instructions is d's alone; an empty one may serve other predecessors too.
+struct Way {
+    Block *arm = nullptr;
+    Block *join = nullptr;
+};
+
+Way wayThrough(Function &f, Block *d, Block *t) {
+    Way w;
+    Inst *end = t->terminator();
+    if (end == nullptr || end->op() != Op::Br || t == f.entry() || t == d || end->target(0) == t) return w;
+    if (t->numPreds() != 1 && t->first() != t->last()) return w;
+    w.arm = t;
+    w.join = end->target(0);
+    return w;
+}
+
+// d's condbr reaches one block m both ways, through at most one small arm each: m's phis take selects made in d.
+// Whether an object's member i loads is of an object d, or the one way to it, reads as well.
+bool besideOne(const Inst *i, const Block *d) {
+    if (i->op() != Op::Load || !(i->op(0)->isArg() || i->op(0)->isInst())) return false;
+    for (int up = 0; up < 4 && d != nullptr; up++) {
+        for (const Inst *k = d->first(); k != nullptr; k = k->next())
+            if (k->op() == Op::Load && k->op(0) == i->op(0) && k->imm - i->imm < 64 && i->imm - k->imm < 64) return true;
+        d = d->numPreds() == 1 ? d->preds()[0] : nullptr;
+    }
+    return false;
+}
+
+bool phiToSelect(Function &f, Block *d, PassContext &cx) {
     Inst *dt = d->terminator();
-    if (dt->op() != Op::CondBr || dt->target(0) == dt->target(1)) return false;
-    Block *in0 = a0 != nullptr ? a0 : m, *in1 = a1 != nullptr ? a1 : m;
-    // which way is the true one
-    bool zeroIsTrue;
-    if (dt->target(0) == in0 && dt->target(1) == in1) zeroIsTrue = true;
-    else if (dt->target(0) == in1 && dt->target(1) == in0) zeroIsTrue = false;
-    else return false;
-    if (in0 == in1) return false;
+    if (dt == nullptr || dt->op() != Op::CondBr || dt->target(0) == dt->target(1)) return false;
+    Way way[2] = { wayThrough(f, d, dt->target(0)), wayThrough(f, d, dt->target(1)) };
+    Block *m = nullptr;
+    if (way[0].arm != nullptr && way[0].join == way[1].join) m = way[0].join;
+    else if (way[0].arm != nullptr && way[0].join == dt->target(1)) { m = dt->target(1); way[1] = Way(); }
+    else if (way[1].arm != nullptr && way[1].join == dt->target(0)) { m = dt->target(0); way[0] = Way(); }
+    if (m == nullptr || m == d) return false;
+    const std::vector<Inst *> phis = m->phis();
+    if (phis.empty()) return false;
+    // a join of more ways takes the values of two of them as one: worth it for one value, not for a loop's whole state
+    if (m->numPreds() > 2 && phis.size() > 1) return false;
     int count = 0;
-    for (Block *a : { a0, a1 }) {
-        if (a == nullptr) continue;
-        for (Inst *i = a->first(); i != a->last(); i = i->next()) {
-            if (!speculatable(i)) return false;
+    for (const Way &w : way) {
+        if (w.arm == nullptr) continue;
+        for (Inst *i = w.arm->first(); i != w.arm->last(); i = i->next()) {
+            if (!speculatable(i) && !(cx.target.loadsAhead() && besideOne(i, d))) return false;
             count++;
         }
     }
@@ -154,51 +170,46 @@ bool phiToSelect(Function &f, Block *m, PassContext &cx) {
         if (!cx.target.cheapSelect(phi->type()) || phi->type().isVector()) return false;
     if (count > cx.target.ifConvertLimit()) return false;
     // the arms' instructions move to d, before its branch
-    for (Block *a : { a0, a1 }) {
-        if (a == nullptr) continue;
-        while (a->first() != a->last()) {
-            Inst *i = a->first();
-            a->unlink(i);
+    for (const Way &w : way) {
+        if (w.arm == nullptr) continue;
+        while (w.arm->first() != w.arm->last()) {
+            Inst *i = w.arm->first();
+            w.arm->unlink(i);
             d->insertBefore(i, dt);
         }
     }
-    const unsigned it = zeroIsTrue ? 0u : 1u;
+    std::vector<Value *> picked;
     for (Inst *phi : phis) {
-        Value *vt = phi->op(it), *vf = phi->op(1 - it);
-        Value *r = vt;
-        if (vt != vf) {
+        Value *v[2];
+        for (int k = 0; k < 2; k++) v[k] = phi->op(static_cast<unsigned>(m->predIndex(way[k].arm != nullptr ? way[k].arm : d)));
+        Value *r = v[0];
+        if (v[0] != v[1]) {
             Inst *s = f.newInst(Op::Select, phi->type());
             s->addOp(dt->op(0));
-            s->addOp(vt);
-            s->addOp(vf);
+            s->addOp(v[0]);
+            s->addOp(v[1]);
             d->insertBefore(s, dt);
             r = s;
         }
-        phi->replaceAllUsesWith(r);
-        f.erase(phi);
+        picked.push_back(r);
     }
-    // d jumps to m; the arms are left with no predecessor
-    while (m->numPreds() > 0) m->removePred(m->numPreds() - 1);
-    for (Block *a : { a0, a1 })
-        if (a != nullptr) {
-            Inst *at = a->terminator();
-            at->removeTarget(0);
-        }
+    // d jumps to m; an arm no one else reaches goes
     for (unsigned k = dt->numTargets(); k-- > 0;) {
         Block *to = dt->target(k);
         dt->removeTarget(k);
-        const int pi = to->predIndex(d);
-        if (pi >= 0) to->removePred(static_cast<unsigned>(pi));
+        to->removePred(static_cast<unsigned>(to->predIndex(d)));
+    }
+    for (const Way &w : way) {
+        if (w.arm == nullptr || w.arm->numPreds() > 0) continue;
+        w.arm->terminator()->removeTarget(0);
+        m->removePred(static_cast<unsigned>(m->predIndex(w.arm)));
+        f.eraseBlock(w.arm);
     }
     Inst *br = f.newInst(Op::Br, voidTy());
     br->addTarget(m);
     replaceTerminator(d, br);
     m->addPred(d);
-    for (Block *a : { a0, a1 })
-        if (a != nullptr) {
-            while (a->numPreds() > 0) a->removePred(0);
-            f.eraseBlock(a);
-        }
+    for (std::size_t k = 0; k < phis.size(); k++) phis[k]->addOp(picked[k]);
     return true;
 }
 
@@ -302,7 +313,7 @@ bool simplifyCfg(Function &f, PassContext &cx) {
         changed |= removeUnreachable(f);
         if (!cx.linearOnly)
             for (Block *b : f.blockList())
-                if (b->numPreds() == 2 && phiToSelect(f, b, cx)) changed = true;
+                if (b->parent() != nullptr && phiToSelect(f, b, cx)) changed = true;
         changed |= removeUnreachable(f);
         for (Block *b : f.blockList())
             if (b->parent() != nullptr && selectsOfKnownConditions(f, b)) changed = true;
@@ -313,12 +324,181 @@ bool simplifyCfg(Function &f, PassContext &cx) {
     return any;
 }
 
+namespace {
+
+// What the branches on the one way down to p's end into b say of v: the signed range it lies in there.
+struct Range64 {
+    std::int64_t lo = INT64_MIN, hi = INT64_MAX;
+    bool notZero = false;
+};
+
+void narrow(Range64 &r, Pred pred, std::int64_t c) {
+    switch (pred) {
+    case Pred::Eq: r.lo = std::max(r.lo, c); r.hi = std::min(r.hi, c); break;
+    case Pred::Ne: if (c == 0) r.notZero = true; break;
+    case Pred::Slt: if (c != INT64_MIN) r.hi = std::min(r.hi, c - 1); break;
+    case Pred::Sle: r.hi = std::min(r.hi, c); break;
+    case Pred::Sgt: if (c != INT64_MAX) r.lo = std::max(r.lo, c + 1); break;
+    case Pred::Sge: r.lo = std::max(r.lo, c); break;
+    default: break;
+    }
+}
+
+Range64 rangeOnEdge(const Value *v, Block *p, Block *to) {
+    Range64 r;
+    for (int depth = 0; depth < 8; depth++) {
+        Inst *t = p->terminator();
+        if (t != nullptr && t->op() == Op::CondBr && t->target(0) != t->target(1)) {
+            Inst *cmp = asInst(t->op(0), Op::ICmp);
+            if (cmp != nullptr && cmp->op(0) == v && cmp->op(1)->isConstInt())
+                narrow(r, t->target(0) == to ? cmp->pred() : invertPred(cmp->pred()), asInt(cmp->op(1))->value());
+        }
+        const Inst *made = v->isInst() ? static_cast<const Inst *>(v) : nullptr;
+        if ((made != nullptr && made->parent() == p) || p->numPreds() != 1 || p->preds()[0] == p) break;
+        to = p;
+        p = p->preds()[0];
+    }
+    return r;
+}
+
+// v pred c over the range: 1 true, 0 false, -1 not decided.
+int decided(const Range64 &r, Pred pred, std::int64_t c) {
+    if (r.lo > r.hi) return -1;
+    switch (pred) {
+    case Pred::Eq: return c < r.lo || c > r.hi || (c == 0 && r.notZero) ? 0 : r.lo == r.hi ? 1 : -1;
+    case Pred::Ne: return c < r.lo || c > r.hi || (c == 0 && r.notZero) ? 1 : r.lo == r.hi ? 0 : -1;
+    case Pred::Slt: return r.hi < c ? 1 : r.lo >= c ? 0 : -1;
+    case Pred::Sle: return r.hi <= c ? 1 : r.lo > c ? 0 : -1;
+    case Pred::Sgt: return r.lo > c ? 1 : r.hi <= c ? 0 : -1;
+    case Pred::Sge: return r.lo >= c ? 1 : r.hi < c ? 0 : -1;
+    default: return -1;
+    }
+}
+
+// **p, a predecessor of b, made to jump past b to b's successor s**: b's phis then have two definitions, b's own and
+// what p brings, and every use of them past b is given the one that reaches it - phis made where both do.
+class Threaded {
+public:
+    Threaded(Function &f, Block *b, Block *p) : f_(f), b_(b), p_(p) {
+        const unsigned k = static_cast<unsigned>(b->predIndex(p));
+        for (Inst *phi : b->phis()) brings_[phi] = phi->op(k);
+    }
+    void go(unsigned edge, Block *s) {
+        s_ = s;
+        const unsigned fromB = static_cast<unsigned>(s->predIndex(b_));
+        redirectEdge(p_, edge, s, [&](Inst *q) { return f_.undef(q->type()); });
+        const unsigned fromP = static_cast<unsigned>(s->predIndex(p_));
+        std::vector<std::pair<Inst *, Use> > uses;
+        for (const std::pair<Inst *const, Value *> &v : brings_)
+            for (const Use &u : v.first->uses()) uses.push_back(std::make_pair(v.first, u));
+        for (Inst *q : s->phis()) {
+            Inst *v = asInst(q->op(fromB));
+            q->setOp(fromP, v != nullptr && brings_.count(v) ? atEnd(v) : q->op(fromB));
+        }
+        for (const std::pair<Inst *, Use> &u : uses) {
+            Inst *user = u.second.user;
+            Block *at = user->isPhi() ? user->parent()->preds()[u.second.index] : user->parent();
+            if (at != b_) user->setOp(u.second.index, atEntry(u.first, at));
+        }
+        for (bool again = true; again;) {
+            again = false;
+            for (Inst *&phi : made_) {
+                if (phi == nullptr) continue;
+                Value *one = nullptr;
+                bool same = true;
+                for (Value *v : phi->ops())
+                    if (v != phi) { same = same && (one == nullptr || one == v); one = v; }
+                if (!same || one == nullptr) continue;
+                phi->replaceAllUsesWith(one);
+                f_.erase(phi);
+                phi = nullptr;
+                again = true;
+            }
+        }
+    }
+
+private:
+    Function &f_;
+    Block *b_, *p_, *s_ = nullptr;
+    std::map<Inst *, Value *, InOrder> brings_;
+    std::map<std::pair<Inst *, Block *>, Value *, InOrder> entry_;
+    std::vector<Inst *> made_;
+
+    // v as p leaves it: what it brings, itself read as p sees it when that is a phi of b
+    Value *atEnd(Inst *v) {
+        Value *n = brings_[v];
+        Inst *i = asInst(n);
+        return i != nullptr && brings_.count(i) ? atEntry(i, p_) : n;
+    }
+    Value *atEntry(Inst *v, Block *at) {
+        if (at == b_) return v;
+        const std::pair<Inst *, Block *> key(v, at);
+        std::map<std::pair<Inst *, Block *>, Value *, InOrder>::iterator known = entry_.find(key);
+        if (known != entry_.end()) return known->second;
+        auto out = [&](Block *q) -> Value * { return q == b_ ? v : q == p_ && at == s_ ? atEnd(v) : atEntry(v, q); };
+        if (at->numPreds() == 0) return f_.undef(v->type());
+        if (at->numPreds() == 1) {
+            Value *const one = out(at->preds()[0]);      // first: it looks the table through
+            entry_[key] = one;
+            return one;
+        }
+        Inst *phi = f_.newInst(Op::Phi, v->type());
+        at->insertBefore(phi, at->first());
+        made_.push_back(phi);
+        entry_[key] = phi;
+        const std::vector<Block *> preds(at->preds().begin(), at->preds().end());
+        for (Block *q : preds) phi->addOp(out(q));
+        return phi;
+    }
+};
+
+// **A block of phis and a jump** - the one latch loop passes gave a loop with several - whose phis only the next
+// block's phis read: each way into it goes to the next block itself, one set of moves on it instead of two.
+bool skipJoin(Function &f, Block *b) {
+    Inst *t = b->terminator();
+    if (t == nullptr || t->op() != Op::Br || b == f.entry() || b->numPreds() < 2 || b->first() == t || b->firstNonPhi() != t) return false;
+    Block *s = t->target(0);
+    if (s == b || s == f.entry()) return false;
+    for (Block *p : b->preds())
+        if (p == b || s->predIndex(p) >= 0 || p->terminator()->op() == Op::Switch) return false;
+    for (Inst *phi : b->phis())
+        for (const Use &u : phi->uses())
+            if (!u.user->isPhi() || u.user->parent() != s || s->preds()[u.index] != b) return false;
+    const std::vector<Block *> preds(b->preds().begin(), b->preds().end());
+    for (Block *p : preds) {
+        const unsigned mine = static_cast<unsigned>(b->predIndex(p)), from = static_cast<unsigned>(s->predIndex(b));
+        std::vector<Value *> brings;
+        for (Inst *q : s->phis()) {
+            Inst *v = asInst(q->op(from));
+            brings.push_back(v != nullptr && v->isPhi() && v->parent() == b ? v->op(mine) : q->op(from));
+        }
+        Inst *pt = p->terminator();
+        for (unsigned e = 0; e < pt->numTargets(); e++)
+            if (pt->target(e) == b) {
+                std::size_t n = 0;
+                redirectEdge(p, e, s, [&](Inst *) { return brings[n++]; });
+                break;
+            }
+    }
+    return true;
+}
+
+} // namespace
+
 // **Jump threading** (-O2): a block b that only decides - phis, at most one compare of a phi with a constant, and a
-// condbr on it - and whose values are used nowhere else: a predecessor whose phi operand is a constant knows the way
-// b takes, and jumps there itself. The scheme is GCC's thread-jumps and LLVM's JumpThreading, much reduced.
+// condbr on it: a predecessor for which the phi's operand is a constant, or a value the branches before it have
+// already told enough about, knows the way b takes, and jumps there itself. The scheme is GCC's thread-jumps and
+// LLVM's JumpThreading, much reduced.
 bool jumpThreading(Function &f, PassContext &cx) {
-    bool any = false;
-    const int pb = f.module()->ptrBits();
+    int left = 24;
+    // what the passes before left unused, or a second reader of a compare the branches have decided, would stand in
+    // the way of "b holds nothing else"
+    bool any = dce(f, cx);
+    any |= simplifyCfg(f, cx);
+    if (!cx.target.unrollForPipeliner())
+        for (Block *b : f.blockList())
+            if (skipJoin(f, b)) any = true;
+    if (any) removeUnreachable(f);
     for (Block *b : f.blockList()) {
         if (b->parent() == nullptr || b == f.entry() || b->numPreds() < 2) continue;
         Inst *t = b->terminator();
@@ -330,42 +510,44 @@ bool jumpThreading(Function &f, PassContext &cx) {
                  asInst(cmp->op(0)) != nullptr && asInst(cmp->op(0))->isPhi() && asInst(cmp->op(0))->parent() == b)
             phi = asInst(cmp->op(0));
         else continue;
-        // b holds nothing else, and its values are used in b alone
-        bool alone = true;
+        // b holds nothing else, and its compare is its branch's alone
+        bool alone = cmp == nullptr || cmp->uses().size() == 1;
+        std::size_t phis = 0;
         for (Inst *i = b->first(); i != nullptr && alone; i = i->next()) {
-            if (i != t && i != cmp && !i->isPhi()) alone = false;
-            for (const Use &u : i->uses())
-                if (u.user->parent() != b || u.user->isPhi()) alone = false;
+            if (i->isPhi()) phis++;
+            else if (i != t && i != cmp) alone = false;
         }
-        if (!alone) continue;
-        std::vector<Block *> preds = b->preds();
+        if (!alone || phis > 6) continue;
+        const std::vector<Block *> preds(b->preds().begin(), b->preds().end());
         for (Block *p : preds) {
             const int k = b->predIndex(p);
-            if (k < 0) continue;
-            ConstInt *c = asInt(phi->op(static_cast<unsigned>(k)));
-            if (c == nullptr) continue;
-            Value *r = c;
-            if (cmp != nullptr) {
-                std::vector<Value *> ops;
-                ops.push_back(c);
-                ops.push_back(cmp->op(1));
-                r = foldConstant(f, Op::ICmp, i1(), cmp->pred(), ops);
-                if (r == nullptr) continue;
+            if (k < 0 || p == b || b->numPreds() < 2) continue;
+            Value *v = phi->op(static_cast<unsigned>(k));
+            int way = -1;
+            if (ConstInt *c = asInt(v)) {
+                if (cmp == nullptr) way = c->value() != 0 ? 1 : 0;
+                else {
+                    std::vector<Value *> ops;
+                    ops.push_back(c);
+                    ops.push_back(cmp->op(1));
+                    if (Value *r = foldConstant(f, Op::ICmp, i1(), cmp->pred(), ops)) way = static_cast<ConstInt *>(r)->value() != 0 ? 1 : 0;
+                }
+            } else if (cmp != nullptr) {
+                way = decided(rangeOnEdge(v, p, b), cmp->pred(), asInt(cmp->op(1))->value());
             }
-            Block *to = t->target(static_cast<ConstInt *>(r)->value() != 0 ? 0 : 1);
+            if (way < 0) continue;
+            Block *to = t->target(way != 0 ? 0 : 1);
             if (to->predIndex(p) >= 0 || to == b) continue;      // p reaches it already: its phis could disagree
             Inst *pt = p->terminator();
-            if (pt->op() == Op::Switch) continue;
-            const int bi = to->predIndex(b);
+            if (pt->op() == Op::Switch || left-- <= 0) continue;
             for (unsigned e = 0; e < pt->numTargets(); e++)
                 if (pt->target(e) == b) {
-                    redirectEdge(p, e, to, [&](Inst *q) { return q->op(static_cast<unsigned>(bi)); });
+                    Threaded(f, b, p).go(e, to);
                     any = true;
                     break;
                 }
         }
     }
-    (void)pb;
     if (any) {
         removeUnreachable(f);
         simplifyCfg(f, cx);

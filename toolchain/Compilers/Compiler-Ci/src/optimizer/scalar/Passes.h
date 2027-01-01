@@ -34,6 +34,7 @@ inline Value *foldConstant(Function &f, Op op, Type t, Pred pred, const SmallVec
 int eraseDead(Function &f, Inst *i);
 
 // ---- the passes (section 3.2: -O1; 3.3: what -O2 adds) -----------------------------------------------------------
+bool splitObjects(Function &f, PassContext &cx);    // local objects apart, each part a value (Objects.cpp)
 bool simplify(Function &f, PassContext &cx);        // 2: folding and canonical forms (Simplify.cpp)
 bool sccp(Function &f, PassContext &cx);            // 2: sparse conditional constants (Sccp.cpp)
 bool simplifyCfg(Function &f, PassContext &cx);     // 3, 10: the CFG cleaned, phis to selects (Cfg.cpp)
@@ -43,6 +44,7 @@ bool gvn(Function &f, PassContext &cx);             // -O2: loads forwarded acro
 bool lowerSwitches(Function &f, PassContext &cx);   // 10: compare trees, bit tests, dense clusters (Switch.cpp)
 bool dce(Function &f, PassContext &cx);             // 10: aggressive dead code (Dce.cpp)
 bool tailRecursion(Function &f, PassContext &cx);   // -O2: self tail calls to loops, with an accumulator (TailRec.cpp)
+bool inlineItself(Function &f, PassContext &cx);    // -O2: a small function's calls of itself, a few levels (Inline.cpp)
 bool jumpThreading(Function &f, PassContext &cx);   // -O2: branches on known values threaded (Cfg.cpp)
 
 } // namespace ir

@@ -415,6 +415,7 @@ void MasmSpelling::defLabel(const std::string &l) {
 }
 
 void MasmSpelling::alignCode(int bytes) {
+    if (bytes > 16) bytes = 16;
     if (seg_ == Code) o_ += "ALIGN " + std::to_string(bytes) + "\n";
 }
 
@@ -487,6 +488,7 @@ void MasmSpelling::functionEnd(const std::string &name) {
     if (debug_) { o_ += mangle(CoffSpelling::codeEnd(name)); o_ += ":\n"; }
     o_ += "$LNend$" + m + ":\n";
     o_ += m + " ENDP\n\n";
+    if (bare_) { bare_ = false; return; }
 
     std::string &u = unwind_;
     u += ".pdata SEGMENT READONLY ALIGN(4) 'DATA'\n";

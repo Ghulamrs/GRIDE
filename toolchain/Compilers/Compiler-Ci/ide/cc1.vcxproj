@@ -102,6 +102,7 @@
     <ClCompile Include="..\src\optimizer\scalar\Cfg.cpp" />
     <ClCompile Include="..\src\optimizer\scalar\Cse.cpp" />
     <ClCompile Include="..\src\optimizer\scalar\Dce.cpp" />
+    <ClCompile Include="..\src\optimizer\scalar\Objects.cpp" />
     <ClCompile Include="..\src\optimizer\scalar\Inline.cpp" />
     <ClCompile Include="..\src\optimizer\scalar\Sccp.cpp" />
     <ClCompile Include="..\src\optimizer\scalar\Simplify.cpp" />
@@ -109,11 +110,13 @@
     <ClCompile Include="..\src\optimizer\scalar\TailRec.cpp" />
     <ClCompile Include="..\src\optimizer\analysis\Alias.cpp" />
     <ClCompile Include="..\src\optimizer\analysis\Dom.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Carry.cpp" />
     <ClCompile Include="..\src\optimizer\loop\Jam.cpp" />
     <ClCompile Include="..\src\optimizer\loop\Unroll.cpp" />
     <ClCompile Include="..\src\optimizer\loop\IndVars.cpp" />
     <ClCompile Include="..\src\optimizer\loop\Scev.cpp" />
     <ClCompile Include="..\src\optimizer\loop\Licm.cpp" />
+    <ClCompile Include="..\src\optimizer\loop\Promote.cpp" />
     <ClCompile Include="..\src\optimizer\loop\Rotate.cpp" />
     <ClCompile Include="..\src\optimizer\loop\Loops.cpp" />
   </ItemGroup>

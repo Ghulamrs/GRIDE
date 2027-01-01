@@ -2,7 +2,7 @@
 
 namespace ir {
 
-AliasInfo::AliasInfo(const Function &f) : ptrBits_(f.module() != nullptr ? f.module()->ptrBits() : 64) {
+AliasInfo::AliasInfo(const Function &f) : ptrBits_(f.module() != nullptr ? f.module()->ptrBits() : 64), module_(f.module()) {
     private_.assign(f.slots().size(), 0);
     // a slot is private when its address, through any ptradds of it, is only the address operand of a load, a store,
     // memcpy or memset
@@ -46,7 +46,9 @@ MemRef AliasInfo::locate(const Value *address, std::int64_t displacement, std::i
 }
 
 MemRef AliasInfo::access(const Inst *i) const {
-    return locate(i->op(0), i->imm, i->memType.bytes(ptrBits_));
+    MemRef r = locate(i->op(0), i->imm, i->memType.bytes(ptrBits_));
+    r.type = i->memType;
+    return r;
 }
 
 bool AliasInfo::isPrivate(const Value *root) const {
@@ -55,12 +57,22 @@ bool AliasInfo::isPrivate(const Value *root) const {
     return k >= 0 && static_cast<std::size_t>(k) < private_.size() && private_[static_cast<std::size_t>(k)] != 0;
 }
 
+bool AliasInfo::apart(const MemRef &pointed, const MemRef &object) {
+    const Inst *i = pointed.root->isInst() ? static_cast<const Inst *>(pointed.root) : nullptr;
+    if (!pointed.root->isArg() && (i == nullptr || i->op() != Op::Load)) return false;
+    return pointed.type.isScalar() && object.type.isScalar() && pointed.size > 1 && object.size > 1 && pointed.type != object.type;
+}
+
 bool AliasInfo::mayAlias(const MemRef &a, const MemRef &b) const {
     if (a.root != b.root) {
         const bool ia = a.root->isGlobal() || a.root->isSlot(), ib = b.root->isGlobal() || b.root->isSlot();
         if (ia && ib) return false;                       // two objects
         if (isPrivate(a.root) || isPrivate(b.root)) return false;
-        return true;                                      // a pointer that may point anywhere
+        if (module_ != nullptr && (module_->isEnclosed(a.root) || module_->isEnclosed(b.root))) return false;
+        // a pointer that may point anywhere - but not one read from memory or handed over that writes an object of the
+        // frame as a type it is not read as: the language allows that of characters alone
+        if ((a.root->isSlot() && apart(b, a)) || (b.root->isSlot() && apart(a, b))) return false;
+        return true;
     }
     if (!a.knownOffset || !b.knownOffset || a.size < 0 || b.size < 0) return true;
     return a.offset < b.offset + b.size && b.offset < a.offset + a.size;

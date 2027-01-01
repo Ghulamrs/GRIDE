@@ -57,6 +57,7 @@ int delaySlots(const std::string &m) {
     // (1.34) ... and those of the high halves, which the wide loops write (MPYH, MPYHL, MPYLH and their unsigned
     // forms; not MPYHI and MPYHIR, which are four): counted as three, a name given from where its value lands was
     // written over two cycles before its reader
+    if (m == "ROTL") return 1;
     if ((startsWith(m, "MPYH") && !startsWith(m, "MPYHI")) || startsWith(m, "MPYLH")) return 1;
     if (startsWith(m, "MPY")) return 3;
     if (endsWith(m, "DP")) return 9;
@@ -500,6 +501,47 @@ bool deadAfter(const std::vector<Line> &v, std::size_t i, const std::string &reg
     return heldDeadAnswer(v, i, reg, deadAfterAsComputed(v, i, reg));
 }
 
+// `SHRU X, n, S; SHL X, 32-n, T; OR S, T, D`, S and T read by nothing else, is `ROTL X, 32-n, D`.
+void foldRotates(std::vector<Line> &v) {
+    for (std::size_t i = 0; i < v.size(); i++) {
+        const Line &o = v[i];
+        if (!o.instr || o.mnem != "OR" || !o.pred.empty() || o.ops.size() != 3 || !sideOf(o.ops[0]) || !sideOf(o.ops[1]) || o.ops[0] == o.ops[1]) continue;
+        std::size_t at[2] = { i, i };
+        bool ok = true;
+        for (std::size_t k = i; ok && (at[0] == i || at[1] == i);) {
+            if (k == 0 || i - k > 24 || !v[k - 1].instr || isBranch(v[k - 1].mnem)) { ok = false; break; }
+            k--;
+            std::vector<std::string> r, w;
+            readsAndWrites(v[k], r, w);
+            for (int s = 0; s < 2; s++) {
+                if (at[s] != i) continue;
+                if (has(w, o.ops[static_cast<std::size_t>(s)])) at[s] = k;
+                else if (has(r, o.ops[static_cast<std::size_t>(s)])) ok = false;
+            }
+        }
+        if (!ok) continue;
+        const Line &a = v[at[0]], &b = v[at[1]];
+        const Line &left = a.mnem == "SHL" ? a : b, &right = a.mnem == "SHL" ? b : a;
+        if (left.mnem != "SHL" || right.mnem != "SHRU" || !left.pred.empty() || !right.pred.empty() || left.ops.size() != 3 || right.ops.size() != 3) continue;
+        if (left.ops[0] != right.ops[0] || !isNumber(left.ops[1]) || !isNumber(right.ops[1])) continue;
+        const long n = std::atol(left.ops[1].c_str());
+        if (n <= 0 || n >= 32 || n + std::atol(right.ops[1].c_str()) != 32) continue;
+        const std::string X = left.ops[0], D = o.ops[2];
+        for (std::size_t k = std::min(at[0], at[1]); k < i && ok; k++) {
+            std::vector<std::string> r, w;
+            readsAndWrites(v[k], r, w);
+            if (has(w, X)) ok = false;
+        }
+        for (std::size_t s = 0; s < 2 && ok; s++) if (o.ops[s] != D && !deadAfter(v, i, o.ops[s])) ok = false;
+        if (!ok) continue;
+        const std::size_t first = std::min(at[0], at[1]), second = std::max(at[0], at[1]);
+        v[i] = make("ROTL", X, std::to_string(n), D);
+        v.erase(v.begin() + static_cast<std::ptrdiff_t>(second));
+        v.erase(v.begin() + static_cast<std::ptrdiff_t>(first));
+        i -= 2;
+    }
+}
+
 // MVKL then MVKH of a constant that fits sixteen signed bits is one MVK. One pass, the lines kept slid down over the
 // MVKHs dropped: erasing each from the middle moved every line after it, once for each - quadratic on a long block.
 void foldMvk(std::vector<Line> &v) {
@@ -598,7 +640,7 @@ std::string renamed(const std::string &op, const std::string &from, const std::s
 bool mayCross(const std::string &m, std::size_t o) {
     if (m == "ADD" || m == "AND" || m == "OR" || m == "XOR" || m == "SUB" || startsWith(m, "CMP")) return true;
     if (m == "MV" || m == "NEG" || m == "ABS" || m == "NOT" || m == "SPDP" || m == "INTSP" || m == "INTDP" || m == "SPTRUNC") return true;
-    if (m == "SHL" || m == "SHR" || m == "SHRU") return o == 0;
+    if (m == "SHL" || m == "SHR" || m == "SHRU" || m == "ROTL") return o == 0;
     if (startsWith(m, "MPY") || m == "ADDSP" || m == "SUBSP" || m == "ADDDP" || m == "SUBDP") return o == 1;
     return false;
 }
@@ -3010,7 +3052,7 @@ unsigned unitsFor(const Line &l) {
     const std::string &m = l.mnem;
     if (isBranch(m) || m == "ADDK") return US;
     if (isLoad(m) || isStore(m)) return UD;
-    if (m == "MPY32" || m == "MPY32U" || m == "MPYSP" || m == "MPYDP" || startsWith(m, "MPY")) return UM;
+    if (m == "ROTL" || m == "MPY32" || m == "MPY32U" || m == "MPYSP" || m == "MPYDP" || startsWith(m, "MPY")) return UM;
     bool pair = false;
     for (std::size_t o = 0; o < l.ops.size(); o++) if (l.ops[o].find(':') != std::string::npos) pair = true;
     long k = 0; int at = -1;
@@ -4419,6 +4461,7 @@ std::string c6xSchedule(const std::string &text, int level, bool *volatileLost, 
     computeLiveness(lines);
     { Lap l("a: foldFrame"); foldFrame(lines); }
     { Lap l("a: foldPushPop"); foldPushPop(lines); }
+    if (!skipped("rotates")) foldRotates(lines);
     trace("after foldPushPop");
     lap("a folds");
     if (!skipped("thread")) threadPredicates(lines);

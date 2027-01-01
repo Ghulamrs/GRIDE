@@ -5,6 +5,9 @@
 
 #include "Lowering.h"
 
+#include "../analysis/Dom.h"
+#include "../loop/Loops.h"
+
 namespace ir {
 
 namespace {
@@ -69,10 +72,41 @@ void sinkCompares(Block *b) {
     }
 }
 
+// **A critical edge that only brings a constant to its block's one phi needs no block of its own**: the constant is
+// put in place before the branch (`x = 1; if (n == 3) goto join;`), and the way that does not take it overwrites it.
+// Not on a way out of a loop, where every turn would pay for the last.
+class EdgeConstants {
+public:
+    explicit EdgeConstants(Function &f) : f_(f) {}
+    bool take(Block *p, Block *b, unsigned k) {
+        Inst *phi = b->first();
+        if (phi->next() == nullptr || phi->next()->isPhi() || !phi->op(k)->isConstInt()) return false;
+        Inst *t = p->terminator();
+        if (t->op() != Op::CondBr) return false;
+        if (!loops_) {
+            dom_.reset(new DomTree(f_));
+            loops_.reset(new LoopInfo(f_, *dom_));
+        }
+        if (loops_->loopOf(p) != loops_->loopOf(b)) return false;
+        Inst *test = t->op(0)->isInst() ? static_cast<Inst *>(t->op(0)) : nullptr;
+        Inst *c = f_.newInst(Op::Copy, phi->type());
+        c->addOp(phi->op(k));
+        p->insertBefore(c, test != nullptr && test->next() == t && !test->isPhi() ? test : t);
+        phi->setOp(k, c);
+        return true;
+    }
+
+private:
+    Function &f_;
+    std::unique_ptr<DomTree> dom_;
+    std::unique_ptr<LoopInfo> loops_;
+};
+
 } // namespace
 
 bool toConventionalSsa(Function &f) {
     bool changed = false;
+    EdgeConstants constants(f);
     for (std::size_t k = 0; k < f.numBlocks(); k++) sinkPhiOperands(f.block(k));
     for (Block *b : f.blockList()) {
         if (b->first() == nullptr || !b->first()->isPhi()) continue;
@@ -82,6 +116,7 @@ bool toConventionalSsa(Function &f) {
                 Block *p = b->preds()[k];
                 Inst *t = p->terminator();
                 if (t->numTargets() < 2) continue;
+                if (constants.take(p, b, k)) { changed = true; continue; }
                 for (unsigned e = 0; e < t->numTargets(); e++)
                     if (t->target(e) == b && b->preds()[k] == p) {
                         splitEdge(p, e);
@@ -98,7 +133,7 @@ bool toConventionalSsa(Function &f) {
                 // computed straight into the group's place
                 Inst *src = phi->op(k)->isInst() ? static_cast<Inst *>(phi->op(k)) : nullptr;
                 if (src != nullptr && !src->isPhi() && src->parent() == p && src->uses().size() == 1 &&
-                    p->terminator()->numTargets() == 1)
+                    (p->terminator()->numTargets() == 1 || src->op() == Op::Copy))
                     continue;
                 Inst *c = f.newInst(Op::Copy, phi->type());
                 c->addOp(phi->op(k));

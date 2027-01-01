@@ -61,15 +61,20 @@ Pipeline::Pipeline(const PipelineOptions &options, const TargetInfo &target) : o
         for (const Registered &r : here) list_.push_back(Entry{ r.name, r.minLevel, r.fn, nullptr, false });
     };
     // section 3.2: the -O1 list in order (1, the build, comes before); 3.3: what -O2 adds
+    fn("objects", 1, splitObjects, true);
     fn("simplify", 1, simplify, true);                   // 2
     fn("sccp", 1, sccp, true);
     fn("cfg", 1, simplifyCfg, true);                     // 3
     mod("inline", 1, inlineCalls);                       // 4 (-O2: the larger threshold)
+    fn("objects", 1, splitObjects, true);
     fn("tailrec", 2, tailRecursion, true);
+    fn("recurse", 2, inlineItself, false);
     // (2-3 again on a caller that took a call: the inliner runs them on it itself)
     fn("cse", 1, earlyCse, true);                        // 5
     stage(Stage::Scalar);                                // what other threads add to the scalar passes
+    fn("gvn", 2, gvn, true);                             // loads known at joins, before a loop carries its own round
     stage(Stage::Loop);                                  // 6-8
+    fn("objects", 2, splitObjects, true);                // what an unrolled loop reads at known places
     fn("gvn", 2, gvn, true);
     fn("jumps", 2, jumpThreading, true);
     stage(Stage::Vector);                                // 9

@@ -139,6 +139,7 @@ public:
     void defLabel(const std::string &l) override;
     void functionBegin(const std::string &name, bool exported) override;
     void functionEnd(const std::string &name) override;
+    void noPrologue() override;
     void fileEntry(int n, const std::string &name) override;
     void location(int file, int line, int column) override;
     void blockLabel(const std::string &l) override;
@@ -227,6 +228,7 @@ private:
     bool foldCompareBranch();
     bool dropDeadDefs();
     bool dropRepeats();
+    bool forwardFrame();
     bool moveSourceReads();
     bool propagateCopies();
     bool dropHalfExtensions();

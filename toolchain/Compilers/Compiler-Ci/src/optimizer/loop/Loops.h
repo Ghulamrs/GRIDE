@@ -142,6 +142,8 @@ public:
     explicit MemInfo(const Function &f);
     // a slot no pointer outside the function can reach
     bool privateSlot(const Value *root) const;
+    // one no pointer at all reaches: such a slot, or a global whose address nothing takes
+    bool unreached(const Value *root) const { return privateSlot(root) || (module_ != nullptr && module_->isEnclosed(root)); }
     // the bytes of access a (a load, a store) and the instruction w (a store, a call, memcpy, memset) may meet
     bool mayClobber(const Inst *w, const Inst *a) const;
     // the accesses a and b may meet (each a load or a store)
@@ -150,6 +152,7 @@ public:
 private:
     std::unordered_map<const Value *, bool> private_;
     int ptrBits_;
+    const Module *module_ = nullptr;
 };
 
 // The size in bytes a load or store touches.

@@ -24,6 +24,8 @@ public:
     void calleeSaves(const std::vector<std::string> &regs) override { saves_ = regs; }
     void alignCode(int bytes) override;
     void functionEnd(const std::string &name) override;
+    void noPrologue() override { bare_ = true; }
+    bool bare_ = false;
 
     void globl(const std::string &name) override;
     void textSection() override;

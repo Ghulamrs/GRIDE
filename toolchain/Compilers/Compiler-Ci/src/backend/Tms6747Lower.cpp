@@ -40,8 +40,16 @@ const char *const kAllocatable[] = { "A4", "A5", "A6", "A7", "A8", "A9", "A3", "
 const char *const kArgRegs[] = { "A4", "B4", "A6", "B6", "A8", "B8" };
 const std::size_t kMaxArgs = sizeof kArgRegs / sizeof kArgRegs[0];
 
-bool callLike(ir::Op op) {
-    switch (op) {
+// A copy of a few words written where it stands: through B4, B5 and B16-B23, which hold no value.
+bool copiedInPlace(const ir::Inst &i) {
+    if (i.op() != ir::Op::MemCpy || !i.op(2)->isConstInt() || i.imm < 4) return false;
+    const std::int64_t size = static_cast<const ir::ConstInt *>(i.op(2))->value();
+    return size > 0 && size <= 48 && size % 4 == 0;
+}
+
+bool callLike(const ir::Inst &i) {
+    if (copiedInPlace(i)) return false;
+    switch (i.op()) {
     case ir::Op::Call: case ir::Op::SDiv: case ir::Op::UDiv: case ir::Op::SRem: case ir::Op::URem: case ir::Op::MemCpy: case ir::Op::MemSet:
     case ir::Op::FDiv:
         return true;
@@ -77,13 +85,13 @@ public:
     bool needsPair(ir::Type t) const override { return t.kind == ir::Ty::I64 || t.kind == ir::Ty::F64; }
     // a division and a block copy are calls here, as a call is
     void clobbers(const ir::Inst &i, std::vector<int> &regs) const override {
-        if (!callLike(i.op())) return;
+        if (!callLike(i)) return;
         for (std::size_t k = 0; k < regs_.size(); k++) if (!regs_[k].calleeSaved) regs.push_back(static_cast<int>(k));
     }
     int cost(const ir::Inst &i) const override {
         switch (i.op()) {
         case ir::Op::Load:                    return 5;
-        case ir::Op::Mul:                     return 4;
+        case ir::Op::Mul: case ir::Op::MulHiS: case ir::Op::MulHiU: return 4;
         case ir::Op::FAdd: case ir::Op::FSub: return i.type().kind == ir::Ty::F64 ? 7 : 4;
         case ir::Op::FMul:                    return i.type().kind == ir::Ty::F64 ? 10 : 4;
         case ir::Op::SDiv: case ir::Op::UDiv: case ir::Op::SRem: case ir::Op::URem: return 40;
@@ -91,6 +99,10 @@ public:
         default:                              return ir::TargetInfo::cost(i);
         }
     }
+    bool divideByMultiply(ir::Type t) const override { return t == ir::i32(); }
+    bool multipliesHigh() const override { return true; }
+    bool loadsAhead() const override { return true; }
+    int ifConvertLimit() const override { return 7; }        // a branch is six cycles of eight instructions
     // every instruction takes a predicate: a select is two moves
     bool cheapSelect(ir::Type t) const override { return !t.isVector(); }
     bool hasInstruction(ir::Op op, ir::Type t) const override {
@@ -137,9 +149,9 @@ std::unique_ptr<ir::TargetInfo> Tms6747Backend::irTarget(const ir::DataLayout &l
 class C6747Lower {
 public:
     C6747Lower(const ir::LoweredFunction &lf, const ir::TargetInfo &target, const std::string &prefix, const std::string &returnLabel,
-               int frameBytes, int saveBytes, bool rootInPlace)
+               int frameBytes, int saveBytes, bool rootInPlace, const ::Target &ast)
         : f_(*lf.function), a_(lf.allocation), regs_(target.registers()), prefix_(prefix), returnLabel_(returnLabel),
-          frame_(frameBytes), save_(saveBytes), rootInPlace_(rootInPlace) {}
+          frame_(frameBytes), save_(saveBytes), rootInPlace_(rootInPlace), ast_(ast) {}
 
     std::string text;
     bool hasCall = false;
@@ -152,6 +164,7 @@ public:
         dom_.reset(new ir::DomTree(f_));
         findLoops();
         layOut();
+        house();
         keep();
         foldIndexes();
         rekeep();
@@ -173,7 +186,7 @@ public:
         blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [&](const ir::Block *b) { return through_.count(b) != 0; }), blocks.end());
         // tests one after another that go the same way are one branch: a taken branch is six cycles, a compare one
         if (std::getenv("C90_C6XCHAIN") == nullptr) {
-            std::set<const ir::Block *> absorbed;
+            std::set<const ir::Block *, ir::InOrder> absorbed;
             for (const ir::Block *b : blocks) {
                 if (absorbed.count(b)) continue;
                 const ir::Inst *t = b->terminator();
@@ -208,7 +221,7 @@ public:
         // a branch round a few instructions, or to one of two short arms that meet again, is no branch: each arm is
         // written under the condition
         if (std::getenv("C90_C6XARMS") == nullptr) {
-            std::set<const ir::Block *> absorbed;
+            std::set<const ir::Block *, ir::InOrder> absorbed;
             for (const ir::Block *b : blocks) {
                 if (absorbed.count(b)) continue;
                 const ir::Inst *t = b->terminator();
@@ -216,7 +229,7 @@ public:
                 const std::map<const ir::Block *, Chain>::const_iterator ch = chain_.find(b);
                 if (ch == chain_.end() && to(t, 0) == to(t, 1)) continue;
                 const ir::Block *raw[2] = { ch != chain_.end() ? ch->second.target : t->target(0), ch != chain_.end() ? ch->second.otherRaw : t->target(1) };
-                std::set<const ir::Block *> own;
+                std::set<const ir::Block *, ir::InOrder> own;
                 own.insert(b);
                 if (ch != chain_.end()) for (const std::pair<const ir::Block *, unsigned> &x : ch->second.tests) own.insert(x.first);
                 Arms a;
@@ -237,13 +250,13 @@ public:
         // a side of a branch that is a few register instructions and the return is taken under the condition, in
         // place: the scheduler's way out before the frame wants the function's first test so
         if (std::getenv("C90_C6XTAIL") == nullptr) {
-            std::set<const ir::Block *> gone;
+            std::set<const ir::Block *, ir::InOrder> gone;
             for (const ir::Block *b : blocks) {
                 const ir::Inst *t = b->terminator();
                 if (t == nullptr || t->op() != ir::Op::CondBr || to(t, 0) == to(t, 1) || chain_.count(b) || arms_.count(b)) continue;
                 // not out of a loop the pipeliner may take: the way out's instructions would stand in its body
                 bool plain = false;
-                for (const std::pair<const ir::Block *const, std::set<const ir::Block *> > &l : loops_) if (l.second.count(b) && !calling_.count(l.first)) plain = true;
+                for (const std::pair<const ir::Block *const, std::set<const ir::Block *, ir::InOrder> > &l : loops_) if (l.second.count(b) && !calling_.count(l.first)) plain = true;
                 if (plain) continue;
                 for (int s = 0; s < 2; s++) {
                     const ir::Block *out = to(t, static_cast<unsigned>(s));
@@ -258,14 +271,14 @@ public:
         // a side that is a few moves and a branch back (a loop's turn with the copies of its phis) is taken under the
         // condition: one branch a turn, not a branch to a branch
         if (std::getenv("C90_C6XLATCH") == nullptr) {
-            std::set<const ir::Block *> gone;
+            std::set<const ir::Block *, ir::InOrder> gone;
             for (std::size_t at = 0; at < blocks.size(); at++) {
                 const ir::Block *b = blocks[at];
                 const ir::Inst *t = b->terminator();
                 if (t == nullptr || t->op() != ir::Op::CondBr || t->target(0) == t->target(1) || chain_.count(b) || arms_.count(b) || tail_.count(b)) continue;
                 for (int s = 0; s < 2; s++) {
                     const ir::Block *l = t->target(static_cast<unsigned>(s));
-                    if (l == blocks[0] || l == b || through_.count(l) || gone.count(l) || l->numPreds() != 1 || !movesOnly(l)) continue;
+                    if (l == blocks[0] || l == b || through_.count(l) || gone.count(l) || l->numPreds() != 1 || !movesOnly(l, to(l->terminator(), 0) == b ? 12 : 4)) continue;
                     const ir::Block *d = to(l->terminator(), 0);
                     const std::size_t dAt = static_cast<std::size_t>(std::find(blocks.begin(), blocks.end(), d) - blocks.begin());
                     if (dAt > at || d == l || gone.count(d)) continue;
@@ -278,7 +291,7 @@ public:
         }
         // a block has a label where a branch names it: one that is only fallen into has none, so a loop's body is
         // one stretch of text for the scheduler's loop passes
-        std::set<const ir::Block *> named;
+        std::set<const ir::Block *, ir::InOrder> named;
         for (std::size_t b = 0; b < blocks.size(); b++) {
             const ir::Inst *t = blocks[b]->terminator();
             const ir::Block *next = b + 1 < blocks.size() ? blocks[b + 1] : nullptr;
@@ -485,14 +498,16 @@ private:
     std::string prefix_, returnLabel_;
     int frame_, save_;
     bool rootInPlace_;
+    const ::Target &ast_;
     bool ok_ = true;
     int labels_ = 0;
+    std::map<int, std::string> home_;                 // a spill slot kept in a register of the B side
     std::map<const ir::Value *, int> slotAt_;        // a frame object: bytes below A15 where it starts
     int spillBase_ = 0;                              // spill slot k starts spillBase_ + 8 * (k + 1) bytes below A15
     std::map<const ir::Inst *, const char *> loadAs_;   // a narrow load: the mnemonic its readers ask for
     std::unique_ptr<ir::DomTree> dom_;
-    std::map<const ir::Block *, std::set<const ir::Block *> > loops_;   // by head: the blocks of its loops
-    std::set<const ir::Block *> calling_;            // the heads of loops that call
+    std::map<const ir::Block *, std::set<const ir::Block *, ir::InOrder>, ir::InOrder> loops_;   // by head: the blocks of its loops
+    std::set<const ir::Block *, ir::InOrder> calling_;            // the heads of loops that call
     bool calls_ = false;
     bool pairs_ = false;                             // a double somewhere: A31:A30 is a scratch pair
     struct Indexed { const ir::Value *base, *index; int size = 0; };
@@ -542,7 +557,7 @@ private:
         const ir::Type t = i.type();
         switch (i.op()) {
         case ir::Op::Add: case ir::Op::Sub: case ir::Op::Mul: case ir::Op::Shl: case ir::Op::LShr: case ir::Op::AShr:
-        case ir::Op::SDiv: case ir::Op::UDiv: case ir::Op::SRem: case ir::Op::URem:
+        case ir::Op::SDiv: case ir::Op::UDiv: case ir::Op::SRem: case ir::Op::URem: case ir::Op::MulHiS: case ir::Op::MulHiU:
         case ir::Op::Abs: case ir::Op::SMin: case ir::Op::SMax: case ir::Op::UMin: case ir::Op::UMax:
             return t == ir::i32() && operandsAre(i, wordLike);
         case ir::Op::And: case ir::Op::Or: case ir::Op::Xor:
@@ -567,7 +582,7 @@ private:
         case ir::Op::Trunc:
             return (narrow(t) || bit(t)) && wordLike(i.op(0)->type());
         case ir::Op::ZExt: case ir::Op::SExt:
-            return t == ir::i32() && (narrow(i.op(0)->type()) || bit(i.op(0)->type()));
+            return (t == ir::i32() && (narrow(i.op(0)->type()) || bit(i.op(0)->type()))) || (narrow(t) && bit(i.op(0)->type()));
         case ir::Op::PtrToInt: case ir::Op::IntToPtr:
             return wordLike(t) && wordLike(i.op(0)->type());
         case ir::Op::Load:
@@ -603,6 +618,7 @@ private:
     void layOut() {
         int below = frame_;
         for (const ir::Slot *s : f_.slots()) {
+            if (!s->hasUses()) continue;
             if (s->astOffset != 0) { slotAt_[s] = save_ + s->astOffset; continue; }
             below += (s->size() + 7) / 8 * 8;
             slotAt_[s] = save_ + below;
@@ -682,14 +698,14 @@ private:
         return b;
     }
     // A block of a few moves between registers that goes one way.
-    bool movesOnly(const ir::Block *b) const {
+    bool movesOnly(const ir::Block *b, int most = 4) const {
         const ir::Inst *t = b->terminator();
         if (t == nullptr || t->op() != ir::Op::Br || makeAt_.count(b)) return false;
         const At here(*this, b);
         int count = 0;
         for (const ir::Inst *i = b->first(); i != t; i = i->next()) {
             if (silent(*i)) continue;
-            if (i->op() != ir::Op::Copy || !allocated(i) || wide(i->type()) || ++count > 4) return false;
+            if (i->op() != ir::Op::Copy || !allocated(i) || wide(i->type()) || ++count > most) return false;
             if (!(inRegister(i->op(0)) || i->op(0)->isConstInt())) return false;
         }
         return true;
@@ -720,7 +736,7 @@ private:
         }
         return count > 0;
     }
-    Arm armOf(const ir::Block *raw, const std::set<const ir::Block *> &own, const ir::Block *first, const ir::Block *&dest) const {
+    Arm armOf(const ir::Block *raw, const std::set<const ir::Block *, ir::InOrder> &own, const ir::Block *first, const ir::Block *&dest) const {
         Arm r;
         dest = past(raw);
         if (through_.count(raw) || raw == first || chain_.count(raw) || arms_.count(raw)) return r;
@@ -793,7 +809,11 @@ private:
 
     // ---- what a loop reads and no instruction makes: kept in a register of its own ----
     // any: a constant no instruction takes as a number of its own (what a store writes) - a small one too
-    static std::string keyOf(const ir::Value *v, bool any) {
+    std::string keyOf(const ir::Value *v, bool any) const {
+        if (v->isSlot()) {
+            const std::map<const ir::Value *, int>::const_iterator at = slotAt_.find(v);
+            return at != slotAt_.end() && at->second > 31 ? "s" + std::to_string(at->second) : std::string();
+        }
         if (v->isGlobal()) return "g" + static_cast<const ir::Global *>(v)->name();
         if (v->isConstFP() && flt(v->type())) return "k" + std::to_string(static_cast<long>(static_cast<std::int32_t>(bits32(v))));
         if (v->isConstFP() && wide(v->type())) return "d" + std::to_string(bits64(v));
@@ -806,7 +826,7 @@ private:
     const std::string *keptIn(const ir::Value *v) const { return keptAt(v, at_); }
     // in the block: what the whole function keeps, or the loop the block is in
     const std::string *keptAt(const ir::Value *v, const ir::Block *b) const {
-        if ((kept_.empty() && local_.empty()) || !(v->isGlobal() || v->isConst())) return nullptr;
+        if ((kept_.empty() && local_.empty()) || !(v->isGlobal() || v->isConst() || v->isSlot())) return nullptr;
         const std::string key = keyOf(v, true);
         const std::map<std::string, std::string>::const_iterator it = kept_.find(key);
         if (it != kept_.end()) return &it->second;
@@ -826,10 +846,10 @@ private:
     void findLoops() {
         for (std::size_t b = 0; b < f_.numBlocks(); b++) {
             const ir::Block *from = f_.block(b);
-            for (const ir::Inst *i = from->first(); i != nullptr; i = i->next()) if (callLike(i->op())) calls_ = true;
+            for (const ir::Inst *i = from->first(); i != nullptr; i = i->next()) if (callLike(*i)) calls_ = true;
             for (const ir::Block *head : from->succs()) {
                 if (!dom_->dominates(head, from)) continue;
-                std::set<const ir::Block *> &body = loops_[head];
+                std::set<const ir::Block *, ir::InOrder> &body = loops_[head];
                 body.insert(head);
                 std::vector<const ir::Block *> work(1, from);
                 while (!work.empty()) {
@@ -840,19 +860,55 @@ private:
                 }
             }
         }
-        for (const std::pair<const ir::Block *const, std::set<const ir::Block *> > &l : loops_)
+        for (const std::pair<const ir::Block *const, std::set<const ir::Block *, ir::InOrder> > &l : loops_)
             for (const ir::Block *b : l.second)
-                for (const ir::Inst *i = b->first(); i != nullptr; i = i->next()) if (callLike(i->op())) calling_.insert(l.first);
+                for (const ir::Inst *i = b->first(); i != nullptr; i = i->next()) if (callLike(*i)) calling_.insert(l.first);
+    }
+    // **A value the allocator had no register for stays on the B side where one is free** - in B10 to B12 across calls, in
+    // B24 to B31 where there are none - and is not stored and loaded: a move is a cycle, a load five.
+    void house() {
+        if (std::getenv("C90_C6XHOUSE") != nullptr) return;
+        std::map<int, long> weight;
+        std::set<int> two;
+        auto count = [&](const ir::Value *v, long w) {
+            if (!(v->isInst() || v->isArg()) || inRegister(v) || !hasPlace(v)) return;
+            const int slot = a_.spill[static_cast<std::size_t>(v->id())];
+            if (wide(v->type())) two.insert(slot); else weight[slot] += w;
+        };
+        for (const ir::Arg *x : f_.args()) count(x, 1);
+        for (std::size_t b = 0; b < f_.numBlocks(); b++) {
+            const ir::Block *at = f_.block(b);
+            long w = 1;
+            for (const std::pair<const ir::Block *const, std::set<const ir::Block *, ir::InOrder> > &l : loops_) if (l.second.count(at) && w < 1000) w *= 10;
+            for (const ir::Inst *i = at->first(); i != nullptr; i = i->next()) {
+                if (!i->type().isVoid()) count(i, w);
+                for (const ir::Value *v : i->ops()) count(v, w);
+            }
+        }
+        std::vector<std::pair<long, int> > order;
+        for (const std::pair<const int, long> &x : weight) if (!two.count(x.first) && x.second >= 3) order.push_back(std::make_pair(-x.second, x.first));
+        std::sort(order.begin(), order.end());
+        static const char *const kAcross[] = { "B10", "B11", "B12" };
+        static const char *const kWithin[] = { "B24", "B25", "B26", "B27", "B28", "B29", "B30", "B31" };
+        const std::size_t n = calls_ ? 3 : 8;
+        for (std::size_t k = 0; k < order.size() && k < n; k++) {
+            home_[order[k].second] = calls_ ? kAcross[k] : kWithin[k];
+            if (calls_) saved.insert(kAcross[k]);
+        }
+    }
+    const std::string *homeOf(const ir::Value *v) const {
+        const std::map<int, std::string>::const_iterator it = home_.find(a_.spill[static_cast<std::size_t>(v->id())]);
+        return it == home_.end() ? nullptr : &it->second;
     }
     void keep() {
         if (std::getenv("C90_C6XKEEP") != nullptr) return;
-        const std::map<const ir::Block *, std::set<const ir::Block *> > &loops = loops_;
+        const std::map<const ir::Block *, std::set<const ir::Block *, ir::InOrder>, ir::InOrder> &loops = loops_;
         const bool calls = calls_;
         if (loops.empty()) return;
         std::map<std::string, long> weight;
         std::map<std::string, const ir::Value *> one;
         std::vector<std::string> order;
-        const std::set<const ir::Block *> *within = nullptr;
+        const std::set<const ir::Block *, ir::InOrder> *within = nullptr;
         auto weigh = [&]() {
           weight.clear();
           order.clear();
@@ -860,13 +916,15 @@ private:
             const ir::Block *at = f_.block(b);
             if (within != nullptr && !within->count(at)) continue;
             long w = 1;
-            for (const std::pair<const ir::Block *const, std::set<const ir::Block *> > &l : loops) if (l.second.count(at) && w < 1000) w *= 10;
+            for (const std::pair<const ir::Block *const, std::set<const ir::Block *, ir::InOrder> > &l : loops) if (l.second.count(at) && w < 1000) w *= 10;
             if (w == 1) continue;
             for (const ir::Inst *i = at->first(); i != nullptr; i = i->next()) {
                 const bool shift = i->op() == ir::Op::Shl || i->op() == ir::Op::LShr || i->op() == ir::Op::AShr;
                 for (unsigned k = 0; k < i->numOps(); k++) {
                     if ((shift || i->op() == ir::Op::Sub) && k == 1) continue;       // a count, or what is added negated
                     if (i->op() == ir::Op::Call && k < i->firstArg()) continue;
+                    if (i->op(k)->isSlot() && k == 0 && (i->op() == ir::Op::Load || i->op() == ir::Op::Store) && slotAt_.count(i->op(k)) &&
+                        reaches(slotAt_[i->op(k)] - static_cast<int>(i->imm), i->memType.bytes(32))) continue;
                     const std::string key = keyOf(i->op(k), i->op() == ir::Op::Store && k == 1);
                     if (key.empty()) continue;
                     if (!weight.count(key)) { order.push_back(key); one[key] = i->op(k); }
@@ -892,14 +950,14 @@ private:
         const std::size_t callers = spare.size();
         for (std::size_t k = 0; k < regs_.size(); k++) if (regs_[k].calleeSaved && !taken.count(regs_[k].name)) spare.push_back(regs_[k].name);
         // and the B side's, which no value is in: what is kept there is read across (B13 is the return address's)
-        if (calls && std::getenv("C90_C6XKEEPB") == nullptr) { spare.push_back("B10"); spare.push_back("B11"); spare.push_back("B12"); }
+        if (calls && std::getenv("C90_C6XKEEPB") == nullptr) for (const char *r : { "B10", "B11", "B12" }) if (!saved.count(r)) spare.push_back(r);
         std::set<std::string> callees(spare.begin() + static_cast<long>(callers), spare.end());
         for (std::size_t k = 0, n = 0; k < order.size() && !spare.empty() && n < 8; k++) {
             const bool two = order[k][0] == 'd';
             std::size_t at = spare.size();
             for (std::size_t s = 0; s < spare.size() && at == spare.size(); s++) {
                 // a save and a restore for it: an address is two instructions each time it is made, a number one
-                if (callees.count(spare[s]) && weight[order[k]] < (order[k][0] == 'g' ? 10 : two ? 40 : 20)) break;
+                if (callees.count(spare[s]) && weight[order[k]] < (order[k][0] == 'g' || order[k][0] == 's' ? 10 : two ? 40 : 20)) break;
                 if (!two) { at = s; break; }
                 if (spare[s][0] == 'A' && std::atoi(spare[s].c_str() + 1) % 2 == 0 && std::find(spare.begin(), spare.end(), high(spare[s])) != spare.end()) at = s;
             }
@@ -919,10 +977,10 @@ private:
         if (!pairs_) open.push_back("A30");
         for (std::size_t k = regs_.size(); k-- > 0;) if (!regs_[k].calleeSaved && !taken.count(regs_[k].name) && regs_[k].name != "A4") open.push_back(regs_[k].name);
         if (open.empty()) return;
-        for (const std::pair<const ir::Block *const, std::set<const ir::Block *> > &l : loops) {
+        for (const std::pair<const ir::Block *const, std::set<const ir::Block *, ir::InOrder> > &l : loops) {
             if (calling_.count(l.first)) continue;
             bool inner = false;
-            for (const std::pair<const ir::Block *const, std::set<const ir::Block *> > &o : loops)
+            for (const std::pair<const ir::Block *const, std::set<const ir::Block *, ir::InOrder> > &o : loops)
                 if (o.first != l.first && !calling_.count(o.first) && o.second.count(l.first)) inner = true;
             if (inner) continue;
             std::vector<const ir::Block *> before;
@@ -971,7 +1029,7 @@ private:
         for (const ir::Inst *x = from; x != to; x = x->next()) {
             if (x == nullptr) return false;                              // `to` is not after `from`
             if (x == skip) continue;
-            if ((callLike(x->op()) && !(kept(r1) && kept(r2))) || writes(x, r1) || writes(x, r2)) return false;
+            if ((callLike(*x) && !(kept(r1) && kept(r2))) || writes(x, r1) || writes(x, r2)) return false;
         }
         return true;
     }
@@ -983,8 +1041,8 @@ private:
         if (fb == tb) return clearRun(from->next(), to, r1, r2, skip);
         if (!dom_->dominates(fb, tb)) return false;
         const bool held = kept(r1) && kept(r2);
-        for (const ir::Inst *x = from->next(); x != nullptr; x = x->next()) if (x != skip && ((callLike(x->op()) && !held) || writes(x, r1) || writes(x, r2))) return false;
-        std::set<const ir::Block *> ahead, behind;
+        for (const ir::Inst *x = from->next(); x != nullptr; x = x->next()) if (x != skip && ((callLike(*x) && !held) || writes(x, r1) || writes(x, r2))) return false;
+        std::set<const ir::Block *, ir::InOrder> ahead, behind;
         std::vector<const ir::Block *> work;
         for (const ir::Block *s : fb->succs()) work.push_back(s);
         while (!work.empty()) {
@@ -1002,7 +1060,7 @@ private:
         }
         for (const ir::Block *x : behind) {
             if (!ahead.count(x) || x == tb) continue;
-            for (const ir::Inst *y = x->first(); y != nullptr; y = y->next()) if (y != skip && ((callLike(y->op()) && !held) || writes(y, r1) || writes(y, r2))) return false;
+            for (const ir::Inst *y = x->first(); y != nullptr; y = y->next()) if (y != skip && ((callLike(*y) && !held) || writes(y, r1) || writes(y, r2))) return false;
         }
         // the access's own block: all of it where a way comes round to it again
         return clearRun(tb->first(), behind.count(tb) ? nullptr : to, r1, r2, skip);
@@ -1197,6 +1255,7 @@ private:
     }
     // v, which has no place, made in d.
     void make(const ir::Value *v, const std::string &d) {
+        if (v->isSlot()) { frameAddress(slotAt_[v], d); return; }
         if (v->isGlobal()) {
             const std::string s = Tms6747::symName(static_cast<const ir::Global *>(v)->name());
             line("MVKL\t" + s + ", " + d);
@@ -1415,8 +1474,9 @@ private:
         else { line("MVKL\t" + std::to_string(k) + ", " + d); line("MVKH\t" + std::to_string(k) + ", " + d); }
     }
     // A frame word `off` bytes below A15 as an operand; through `scratch` where the short form does not reach.
+    static bool reaches(int off, int size) { return size > 0 && off % size == 0 && off / size <= 31 && off > 0; }
     std::string frameOperand(int off, int size, const std::string &scratch) {
-        if (off % size == 0 && off / size <= 31 && off > 0) return "*-A15(" + std::to_string(off) + ")";
+        if (reaches(off, size)) return "*-A15(" + std::to_string(off) + ")";
         frameAddress(off, scratch);
         return "*" + scratch;
     }
@@ -1469,6 +1529,7 @@ private:
             return;
         case ir::Value::Kind::Inst: case ir::Value::Kind::Arg:
             if (hasPlace(v)) {
+                if (const std::string *h = homeOf(v)) { move(*h, d); return; }
                 line("LDW\t" + frameOperand(spillOff(v), 4, d) + ", " + d);
                 line("NOP\t4");
                 return;
@@ -1485,6 +1546,7 @@ private:
     void finish(const ir::Inst &i, const std::string &from) {
         if (inRegister(&i)) { move(from, regName(&i)); return; }
         if (!hasPlace(&i)) return;                           // a result nothing reads
+        if (const std::string *h = homeOf(&i)) { move(from, *h); return; }
         line("STW\t" + from + ", " + frameOperand(spillOff(&i), 4, from == "A0" ? "A2" : "A0"));
     }
     bool smallConst(const ir::Value *v, std::int64_t lo, std::int64_t hi, std::int64_t &k) const {
@@ -1537,6 +1599,7 @@ private:
             const char *abi = kArgRegs[x->index()];
             if (inRegister(x)) { Move m; m.value = x; m.from = abi; m.to = regName(x); moves.push_back(m); }
             else if (hasPlace(x) && wide(x->type())) line("STDW\t" + both(abi) + ", " + frameOperand(spillOff(x), 8, "A0"));
+            else if (hasPlace(x) && homeOf(x) != nullptr) move(abi, *homeOf(x));
             else if (hasPlace(x)) line(std::string("STW\t") + abi + ", " + frameOperand(spillOff(x), 4, "A0"));
         }
         moveAll(moves);
@@ -1545,6 +1608,34 @@ private:
     static bool signedOrder(ir::Pred p) { return p == ir::Pred::Slt || p == ir::Pred::Sle || p == ir::Pred::Sgt || p == ir::Pred::Sge; }
     // A byte or a half as the number a compare reads: where its load did not already extend it so, extended into
     // `scratch`; a constant as that number.
+    // Whether the register of a byte or a half holds the whole number already, extended the way asked: a callee and a
+    // caller extend what they hand over, a truth is 0 or 1, and a move keeps what it moves.
+    bool wholeNumber(const ir::Value *v, bool sign, int depth = 0) const {
+        if (v->isConstInt()) {
+            const std::int64_t k = static_cast<const ir::ConstInt *>(v)->value();
+            return depth > 0 && (sign || k >= 0);           // written as the signed number it is
+        }
+        if (!v->isInst() || depth > 4) return false;
+        const ir::Inst *x = static_cast<const ir::Inst *>(v);
+        switch (x->op()) {
+        case ir::Op::Trunc: {
+            if (!x->op(0)->isInst()) return false;
+            const ir::Inst *c = static_cast<const ir::Inst *>(x->op(0));
+            if (c->op() != ir::Op::Call || c->astCall == nullptr || c->astCall->type() == nullptr || !c->astCall->type()->isInteger()) return false;
+            return c->astCall->type()->size(ast_) == x->type().bytes(32) && c->astCall->type()->isSigned(ast_) == sign;
+        }
+        case ir::Op::ZExt:
+            return bit(x->op(0)->type());
+        case ir::Op::Copy:
+            return wholeNumber(x->op(0), sign, depth + 1);
+        case ir::Op::Phi: case ir::Op::Select:
+            for (unsigned k = x->op() == ir::Op::Select ? 1 : 0; k < x->numOps(); k++)
+                if (x->op(k) != x && !wholeNumber(x->op(k), sign, depth + 1)) return false;
+            return x->numOps() > 0;
+        default:
+            return false;
+        }
+    }
     std::string asNumber(const ir::Value *v, bool sign, const std::string &scratch) {
         const bool byte = v->type().kind == ir::Ty::I8;
         if (v->isConstInt()) {
@@ -1556,6 +1647,7 @@ private:
         const ir::Inst *ld = v->isInst() ? static_cast<const ir::Inst *>(v) : nullptr;
         const std::map<const ir::Inst *, const char *>::const_iterator as = ld != nullptr ? loadAs_.find(ld) : loadAs_.end();
         if (as != loadAs_.end() && (std::string(as->second).back() == 'U') == !sign) return use(v, scratch);
+        if (wholeNumber(v, sign)) return use(v, scratch);
         const std::string s = use(v, scratch);
         line(std::string(sign ? "EXT\t" : "EXTU\t") + s + (byte ? ", 24, 24, " : ", 16, 16, ") + scratch);
         return scratch;
@@ -1623,7 +1715,7 @@ private:
     }
     // The operand for [base + disp] of `size` bytes; the address through A0 where no short form reaches.
     std::string memory(const ir::Value *base, std::int64_t disp, int size) {
-        if (base->isSlot()) return frameOperand(slotAt_[base] - static_cast<int>(disp), size, "A0");
+        if (base->isSlot() && (keptIn(base) == nullptr || reaches(slotAt_[base] - static_cast<int>(disp), size))) return frameOperand(slotAt_[base] - static_cast<int>(disp), size, "A0");
         const std::string b = use(base, "A0");
         if (disp == 0) return "*" + b;
         if (disp % size == 0 && disp / size >= -31 && disp / size <= 31)
@@ -1672,6 +1764,33 @@ private:
         else if (!i.type().isVoid()) finish(i, "A4");
     }
 
+    bool copyInPlace(const ir::Inst &i) {
+        if (!copiedInPlace(i)) return false;
+        const long size = static_cast<long>(static_cast<const ir::ConstInt *>(i.op(2))->value());
+        std::vector<Move> moves;
+        Move from, to;
+        from.value = i.op(1); from.to = "B5"; if (inRegister(from.value)) from.from = regName(from.value);
+        to.value = i.op(0); to.to = "B4"; if (inRegister(to.value)) to.from = regName(to.value);
+        moves.push_back(from);
+        moves.push_back(to);
+        moveAll(moves);
+        if (i.imm >= 8 && size % 8 == 0) {
+            auto pair = [](long w, long at) { const long r = 16 + (w - at) / 4; return "B" + std::to_string(r + 1) + ":B" + std::to_string(r); };
+            for (long at = 0; at < size; at += 32) {
+                const long end = std::min(size, at + 32);
+                for (long w = at; w < end; w += 8) line("LDDW\t*+B5(" + std::to_string(w) + "), " + pair(w, at) + "\n\tNOP\t4");
+                for (long w = at; w < end; w += 8) line("STDW\t" + pair(w, at) + ", *+B4(" + std::to_string(w) + ")");
+            }
+            return true;
+        }
+        for (long at = 0; at < size; at += 32) {
+            const long end = std::min(size, at + 32);
+            for (long w = at; w < end; w += 4) line("LDW\t*+B5(" + std::to_string(w) + "), B" + std::to_string(16 + (w - at) / 4) + "\n\tNOP\t4");
+            for (long w = at; w < end; w += 4) line("STW\tB" + std::to_string(16 + (w - at) / 4) + ", *+B4(" + std::to_string(w) + ")");
+        }
+        return true;
+    }
+
     // ---- one instruction ----
     void emit(const ir::Inst &i, const ir::Block *next) {
         const At here(*this, i.parent());
@@ -1708,6 +1827,7 @@ private:
                 if (i.op() == ir::Op::ZExt) into(s, d);
                 else line("NEG\t" + use(s, "A0") + ", " + d);
             } else if (ld != nullptr && loadAs_.count(ld)) into(s, d);       // the load extended it
+            else if (wholeNumber(s, i.op() == ir::Op::SExt)) into(s, d);
             else {
                 const char *by = s->type().kind == ir::Ty::I8 ? "24, 24, " : "16, 16, ";
                 line(std::string(i.op() == ir::Op::ZExt ? "EXTU\t" : "EXT\t") + use(s, "A0") + ", " + by + d);
@@ -1758,11 +1878,20 @@ private:
             finish(i, d);
             return;
         }
+        case ir::Op::MulHiS: case ir::Op::MulHiU: {
+            const std::string d = target(i);
+            const std::string x = use(i.op(0), "A0"), y = use(i.op(1), "A2");
+            line(std::string(i.op() == ir::Op::MulHiS ? "MPY32SU\t" : "MPY32U\t") + x + ", " + y + ", A1:A0");
+            line("NOP\t3");
+            move("A1", d);
+            finish(i, d);
+            return;
+        }
         case ir::Op::SDiv: helper(i, "__c6xabi_divi", 2); return;
         case ir::Op::UDiv: helper(i, "__c6xabi_divu", 2); return;
         case ir::Op::SRem: helper(i, "__c6xabi_remi", 2); return;
         case ir::Op::URem: helper(i, "__c6xabi_remu", 2); return;
-        case ir::Op::MemCpy: helper(i, "memcpy", 3); return;
+        case ir::Op::MemCpy: if (!copyInPlace(i)) helper(i, "memcpy", 3); return;
         case ir::Op::MemSet: helper(i, "memset", 3); return;
         case ir::Op::Abs: {
             const std::string d = target(i);
@@ -1993,7 +2122,7 @@ private:
         if (u->op() != ir::Op::CondBr || u->parent() != i.parent()) return false;
         for (const ir::Inst *k = i.next(); k != u; k = k->next()) {
             if (k == nullptr) return false;
-            if (callLike(k->op()) || k->op() == ir::Op::Call || wide(k->type())) return false;
+            if (callLike(*k) || k->op() == ir::Op::Call || k->op() == ir::Op::MulHiS || k->op() == ir::Op::MulHiU || wide(k->type())) return false;
             for (unsigned o = 0; o < k->numOps(); o++) if (wide(k->op(o)->type())) return false;
         }
         return true;
@@ -2020,7 +2149,7 @@ bool Tms6747::lowerFunction(const Function &fn, int saveBytes) {
     if (lf == nullptr || lf->function == nullptr || unit_->target == nullptr || std::string(unit_->target->name()) != "tms6747") return false;
     for (const ir::PhysReg &r : unit_->target->registers()) if (r.name.empty() || r.name[0] != 'A') return false;   // not this file's description
     C6747Lower lower(*lf, *unit_->target, labelPrefix_, returnLabel_, (fn.frameSize() + 7) / 8 * 8, saveBytes,
-                     defined_.count("sqrt") == 0 && std::getenv("C90_C6XSQRT") == nullptr);
+                     defined_.count("sqrt") == 0 && std::getenv("C90_C6XSQRT") == nullptr, target_);
     if (!lower.run()) return false;
     if (lower.usedSqrt) usesSqrt_ = true;
     out_ << lower.text;

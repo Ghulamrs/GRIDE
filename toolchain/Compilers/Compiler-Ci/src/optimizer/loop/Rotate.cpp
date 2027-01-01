@@ -9,7 +9,7 @@
 // the header, and a latch that only jumps back. The guard folds when the first test is constant (a counted loop from
 // a constant), so such a loop loses the test before its first turn.
 
-#include "Loops.h"
+#include "Scev.h"
 
 #include "../Pipeline.h"
 #include "../analysis/Dom.h"
@@ -156,8 +156,52 @@ bool rotateLoops(Function &f, PassContext &cx) {
     return any;
 }
 
+// **What a counted loop leaves in its counters is known before it runs**: after `for (i = 0; i < 16; i++)` i is 16, so
+// the next loop's first turn, and whether it has one, are known too. (LLVM's indvars rewrites exit values so.)
+bool finalValues(Function &f, PassContext &cx) {
+    bool any = false;
+    for (int round = 0; round < 4; round++) {
+        if (simplify(f, cx)) any = true;
+        if (simplifyCfg(f, cx)) any = true;
+        if (formLoops(f)) any = true;
+        bool again = false;
+        DomTree dom(f);
+        LoopInfo li(f, dom);
+        for (Loop *l : li.postOrder()) {
+            if (l->preheader() == nullptr || l->latchExit() == nullptr) continue;
+            ExitTest test;
+            std::int64_t turns = -1;
+            if (findExitTest(*l, &test)) {
+                Value *n = tripCountValue(f, li, *l, test, nullptr);
+                if (n != nullptr && n->isConstInt()) turns = static_cast<ConstInt *>(n)->value();
+            }
+            if (turns < 1) turns = constantTripCount(f, *l, 64);
+            if (turns < 1) continue;
+            for (const InductionVar &iv : inductionVars(*l)) {
+                const Type t = iv.phi->type();
+                if (!iv.constStep || !t.isInt() || t.isVector() || !iv.init->isConstInt()) continue;
+                const std::uint64_t from = static_cast<std::uint64_t>(static_cast<ConstInt *>(iv.init)->value());
+                const std::uint64_t by = static_cast<std::uint64_t>(iv.stepValue);
+                Inst *const made[2] = { iv.phi, iv.next };
+                for (unsigned k = 0; k < 2; k++) {
+                    std::vector<Use> outside;
+                    for (const Use &u : made[k]->uses()) if (!l->contains(u.user->parent())) outside.push_back(u);
+                    if (outside.empty()) continue;
+                    Value *last = f.constInt(t, static_cast<std::int64_t>(from + (static_cast<std::uint64_t>(turns) - 1 + k) * by));
+                    for (const Use &u : outside) u.user->setOp(u.index, last);
+                    again = true;
+                }
+            }
+        }
+        if (!again) break;
+        any = true;
+    }
+    return any;
+}
+
 RegisterPass regLoops("loops", Stage::Loop, 1, loopForm, 10);
 RegisterPass regRotate("rotate", Stage::Loop, 1, rotateLoops, 20);
+RegisterPass regFinals("finals", Stage::Loop, 1, finalValues, 25);
 
 } // namespace
 

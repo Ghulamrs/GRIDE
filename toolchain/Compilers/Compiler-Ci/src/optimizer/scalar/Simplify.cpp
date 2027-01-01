@@ -339,6 +339,22 @@ Value *Simplifier::divideByConstant(Inst *i, Value *a, std::int64_t c) {
         if (err <= (std::uint64_t(1) << room)) break;
     }
     if (p > (sgn ? 63 : 64)) return nullptr;
+    if (cx_.target.multipliesHigh()) {
+        const bool more = m >= (std::uint64_t(1) << 32);          // a reciprocal of 33 bits
+        Value *hi = mk2(i, sgn ? Op::MulHiS : Op::MulHiU, t, a, f_.constInt(t, static_cast<std::int64_t>(m & 0xffffffffull)));
+        const int by = p - 32;
+        Value *q;
+        if (more) {
+            // n may carry out of hi + n: half their difference, then hi
+            q = mk2(i, Op::Add, t, mk2(i, Op::LShr, t, mk2(i, Op::Sub, t, a, hi), f_.constInt(t, 1)), hi);
+            if (by > 1) q = mk2(i, Op::LShr, t, q, f_.constInt(t, by - 1));
+        } else {
+            q = by > 0 ? mk2(i, sgn ? Op::AShr : Op::LShr, t, hi, f_.constInt(t, by)) : hi;
+        }
+        if (sgn) q = mk2(i, Op::Sub, t, q, mk2(i, Op::AShr, t, a, f_.constInt(t, 31)));
+        if (!rem) return q;
+        return mk2(i, Op::Sub, t, a, mk2(i, Op::Mul, t, q, f_.constInt(t, c32)));
+    }
     const Type w = i64();
     Value *n = mk1(i, sgn ? Op::SExt : Op::ZExt, w, a);
     const Op shr = sgn ? Op::AShr : Op::LShr;
@@ -551,6 +567,14 @@ Value *Simplifier::visit(Inst *i) {
                     push(in);
                 }
             }
+        // a character of a literal
+        if (op == Op::Load && i->op(0)->isGlobal() && i->memType == i8() && i->imm >= 0) {
+            const std::unordered_map<std::string, const std::string *> &texts = f_.module()->texts;
+            const std::unordered_map<std::string, const std::string *>::const_iterator t = texts.find(static_cast<Global *>(i->op(0))->name());
+            const std::size_t at = static_cast<std::size_t>(i->imm);
+            if (t != texts.end() && at <= t->second->size())
+                return f_.constInt(i8(), at < t->second->size() ? static_cast<signed char>((*t->second)[at]) : 0);
+        }
         return nullptr;
     case Op::Call: {
         if (i->sym.empty() || i->numOps() != 1 || i->type().isVoid() || i->op(0)->type() != i->type()) return nullptr;

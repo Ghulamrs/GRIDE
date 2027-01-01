@@ -44,6 +44,7 @@
     <ClCompile Include="..\src\optimizer\scalar\TailRec.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\scalar\Inline.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\scalar\Dce.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\scalar\Objects.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\scalar\Cse.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\scalar\Cfg.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\scalar\Simplify.cpp"><Filter>Source Files\optimizer\scalar</Filter></ClCompile>
@@ -56,11 +57,13 @@
     <ClCompile Include="..\src\optimizer\Interp.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\Build.cpp"><Filter>Source Files\optimizer</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\loop\Loops.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Promote.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\loop\Rotate.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\loop\Licm.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\loop\Scev.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\loop\IndVars.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\loop\Unroll.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
+    <ClCompile Include="..\src\optimizer\loop\Carry.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
     <ClCompile Include="..\src\optimizer\loop\Jam.cpp"><Filter>Source Files\optimizer\loop</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>

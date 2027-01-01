@@ -70,6 +70,10 @@ bool Verifier::types(const Inst *i) {
         if (!count(i, 1)) return false;
         if (!t.isInt()) return fault(i, "of " + typeName(t));
         return sameType(i, 0, t);
+    case Op::MulHiS: case Op::MulHiU:
+        if (!count(i, 2)) return false;
+        if (t != i32()) return fault(i, "of " + typeName(t));
+        return sameType(i, 0, t);
     case Op::SMin: case Op::SMax: case Op::UMin: case Op::UMax:
         if (!count(i, 2)) return false;
         if (!t.isInt()) return fault(i, "of " + typeName(t));

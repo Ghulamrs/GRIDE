@@ -28,6 +28,11 @@ Type irTypeOf(const ::Type *t, const ::Target &target) {
     return voidTy();
 }
 
+// The type a byte or a half travels as between functions: the C6000's caller, and its callee, extend it to a word.
+Type carried(Type t, const ::Target &target) {
+    return target.sizeOf(Kind::Pointer) != 8 && t.isInt() && !t.isVector() && t.bits(32) < 32 ? i32() : t;
+}
+
 bool isAggregate(const ::Type *t) { return t != nullptr && (t->isStructOrUnion() || t->isArray()); }
 
 bool returnsTwice(const std::string &name) {
@@ -51,6 +56,8 @@ struct LocalFacts {
 class Scan final : public ::Visitor {
 public:
     Scan(const ::Target &t) : target_(t) {}
+    std::set<std::string> opened;               // the globals whose address is taken
+    bool unseen = false;                        // a part of the body the walk does not go into
     std::map<int, LocalFacts> locals;
     const char *decline = nullptr;
 
@@ -67,7 +74,11 @@ public:
     }
     void visit(const Unary &n) override {
         checkType(n.type());
-        if (n.op() == '&') address(n.operand()); else n.operand().accept(*this);
+        if (n.op() == '&') {
+            const Var *v = dynamic_cast<const Var *>(&n.operand());
+            if (v != nullptr && !v->isLocal()) opened.insert(v->name());
+            address(n.operand());
+        } else n.operand().accept(*this);
     }
     void visit(const Binary &n) override {
         // a long chain of one operator down its left side, as `a + a + ... + a`, walked without recursion
@@ -130,7 +141,7 @@ public:
     void visit(const Label &n) override { n.body().accept(*this); }
     void visit(const Break &) override {}
     void visit(const Continue &) override {}
-    void visit(const AsmStmt &) override { refuse("asm"); }
+    void visit(const AsmStmt &) override { unseen = true; refuse("asm"); }
 
     void param(const Param &p) {
         LocalFacts &l = locals[p.offset];
@@ -759,16 +770,17 @@ void Builder::visit(const Call &n) {
         if (a->type() != nullptr && a->type()->isStructOrUnion()) { fail("a struct passed by value"); return; }
         Value *v = rvalue(*a);
         if (v == nullptr) { fail("a void argument"); return; }
-        args.push_back(v);
+        args.push_back(toType(v, carried(v->type(), target_), isSigned(a->type())));
     }
     const ::Type *rt = n.type();
     if (rt != nullptr && rt->isStructOrUnion()) { fail("a struct returned by value"); return; }
-    Inst *c = emit(Op::Call, irType(rt));
+    const Type back = irType(rt);
+    Inst *c = emit(Op::Call, carried(back, target_));
     c->sym = sym;
     c->astCall = &n;
     if (callee != nullptr) c->addOp(callee);
     for (Value *a : args) c->addOp(a);
-    result_ = c->type().isVoid() ? nullptr : c;
+    result_ = c->type().isVoid() ? nullptr : toType(c, back, false);
 }
 
 void Builder::visit(const MemberAccess &n) {
@@ -811,6 +823,7 @@ void Builder::visit(const Return &n) {
         Value *v = rvalue(n.value());
         const Type want = f_->returnType();
         if (v == nullptr && !want.isVoid()) { fail("a void value returned"); return; }
+        if (v != nullptr && !want.isVoid() && want != v->type() && want == carried(v->type(), target_)) v = toType(v, want, isSigned(fn_.returns()));
         r = emit(Op::Ret, voidTy());
         if (v != nullptr && !want.isVoid()) {
             if (v->type() != want) { fail("a return of another type"); return; }
@@ -963,7 +976,7 @@ void Builder::visit(const Continue &) {
 
 // ---- the function ------------------------------------------------------------------------------------------------
 std::unique_ptr<Function> Builder::build(std::string *why) {
-    const Type ret = irType(fn_.returns());
+    const Type ret = carried(irType(fn_.returns()), target_);
     std::unique_ptr<Function> holder(new Function(&m_, fn_.name(), ret));
     f_ = holder.get();
     f_->isStatic = fn_.isStatic();
@@ -972,7 +985,9 @@ std::unique_ptr<Function> Builder::build(std::string *why) {
     cur_ = newBlock();
     cur_->sealed = true;
     for (const Param &p : fn_.params()) {
-        Arg *a = f_->addArg(irType(p.type));
+        const Type own = irType(p.type);
+        Value *a = f_->addArg(carried(own, target_));
+        if (a->type() != own) a = toType(a, own, false);
         std::map<int, LocalFacts>::const_iterator l = scan_.locals.find(p.offset);
         if (l != scan_.locals.end() && !l->second.addressed) writeVar(p.offset, cur_, a);
         else store(a, slotAt(p.offset, l != scan_.locals.end() ? l->second.name : std::string()));
@@ -1029,9 +1044,27 @@ DataLayout layoutFor(const ::Target &target) {
     return dl;
 }
 
+// The unit's own scalars whose address no function takes and no object holds.
+std::set<std::string> enclosedScalars(const ::Program &program, const ::Target &target) {
+    std::set<std::string> own;
+    for (const ::Global &g : program.globals)
+        if (g.isStatic && g.type != nullptr && g.type->isScalar()) own.insert(g.name);
+    if (own.empty()) return own;
+    for (const ::Function &fn : program.functions) {
+        Scan scan(target);
+        fn.body().accept(scan);
+        if (scan.unseen) return std::set<std::string>();
+        for (const std::string &s : scan.opened) own.erase(s);
+    }
+    for (const ::Global &g : program.globals) for (const GlobalPiece &x : g.init) own.erase(x.symbol);
+    return own;
+}
+
 std::unique_ptr<Module> buildModule(const ::Program &program, const ::Target &target, const BuildOptions &options) {
     std::unique_ptr<Module> m(new Module(layoutFor(target)));
     m->program = &program;
+    for (const StringLit &s : program.strings) if (s.width == 1) m->texts[s.label] = &s.bytes;
+    m->enclosed = enclosedScalars(program, target);
     for (const ::Function &fn : program.functions) {
         const char *why = declineReason(fn, target, options.debug);
         Scan scan(target);

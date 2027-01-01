@@ -33,7 +33,7 @@ bool tailRecursion(Function &f, PassContext &cx) {
     (void)cx;
     if (f.isVariadic || f.entry() == nullptr) return false;
     // a frame object could be pointed at from the frame the call would have made: left alone
-    if (!f.slots().empty()) return false;
+    for (Slot *s : f.slots()) if (s->hasUses()) return false;
     // a return of a phi (ret %p, %p = phi [...]): each predecessor that jumps there returns its own value, so that a
     // call in it is in tail position
     bool selfCall = false;

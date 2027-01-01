@@ -2574,8 +2574,10 @@ void X86_64Linux::defineLabel(const std::string &l) { a_->defLabel(l); }
 // keep the code small, and the same quicksort ran at half speed again at -O1 (1.16 times cl /O1's time to 2.2) once
 // small_calls before it was written shorter in 1.34: its two scanning loops had come to share one 32-byte block - by
 // chance, as any change to the code before a loop can move it. Not under -g, so that -g changes no instruction.
+// (At -O2 at a multiple of 32, and the function too: a chain of compares ran at 1100 or at 650 on the same
+// instructions, by whether it lay across the end of a 32-byte block. MASM's segment is aligned to 16, and no more.)
 void X86_64Linux::alignLoop() {
-    if (optLevel_ >= 1 && optimizing() && lineSource() == nullptr) a_->alignCode(16);
+    if (optLevel_ >= 1 && optimizing() && lineSource() == nullptr) a_->alignCode(optLevel_ >= 2 ? 32 : 16);
 }
 void X86_64Linux::jump(const std::string &l) { a_->ins("jmp", lbl(l)); }
 void X86_64Linux::branchIfZero(const std::string &l) {

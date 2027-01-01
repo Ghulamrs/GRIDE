@@ -365,6 +365,7 @@ int accessBytes(const Inst *i, int ptrBits) {
 }
 
 MemInfo::MemInfo(const Function &f) : ptrBits_(f.module() != nullptr ? f.module()->ptrBits() : 64) {
+    module_ = f.module();
     // a slot is private when each use of its address (through ptradds) is the address of a load, a store, or
     // memcpy/memset
     for (Slot *s : f.slots()) {
@@ -405,7 +406,7 @@ bool overlap(const Address &a, std::int64_t na, const Address &b, std::int64_t n
 bool rootsMayMeet(const MemInfo &mi, const Value *a, const Value *b) {
     if (a == b) return true;
     if (identified(a) && identified(b)) return false;        // two objects
-    if (mi.privateSlot(a) || mi.privateSlot(b)) return false; // no other pointer reaches a private slot
+    if (mi.unreached(a) || mi.unreached(b)) return false; // no other pointer reaches a private slot
     return true;
 }
 
@@ -443,8 +444,7 @@ namespace {
 
 // 0: no hook; otherwise the unrolling factor it asks (C90_IR_LOOP_SHAPE=tms6747 2, tms6747:4 4)
 int shapeHook() {
-    static int known = -1;
-    if (known < 0) {
+    static const int known = []() {
         std::string s;
 #ifdef _MSC_VER
         char *v = nullptr;
@@ -453,8 +453,8 @@ int shapeHook() {
 #else
         if (const char *v = std::getenv("C90_IR_LOOP_SHAPE")) s = v;
 #endif
-        known = s == "tms6747" ? 2 : s == "tms6747:4" ? 4 : 0;
-    }
+        return s == "tms6747" ? 2 : s == "tms6747:4" ? 4 : 0;
+    }();
     return known;
 }
 

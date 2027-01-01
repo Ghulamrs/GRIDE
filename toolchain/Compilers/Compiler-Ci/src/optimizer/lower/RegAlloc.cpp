@@ -91,7 +91,7 @@ struct Interval {
     bool pair = false;
     std::uint64_t forbidden = 0;    // registers it may not have (clobbered while it is live)
     int reg = -1;
-    double weight = 0;              // uses and definitions, each 10^(loop depth, at most 3): the lightest is spilled
+    double weight = 0;              // uses and definitions, each 10^(loop depth, at most 8): the lightest is spilled
     SmallVec<int, 2> hints;         // groups whose register it would like: a copy's source's, a copy's target's
     int preferred = -1;             // the generator's wish (TargetInfo::preferredRegister) for a result
     int start() const { return ranges.front().from; }
@@ -337,8 +337,9 @@ Allocation allocate(Function &f, const TargetInfo &t, const std::vector<std::pai
         }
     }
     auto scale = [&](std::size_t blockPos) {
-        const int d = std::min(depth[blockPos], 3);
-        return d == 0 ? 1.0 : d == 1 ? 10.0 : d == 2 ? 100.0 : 1000.0;
+        double w = 1.0;
+        for (int d = std::min(depth[blockPos], 8); d > 0; d--) w *= 10.0;
+        return w;
     };
     for (std::size_t k = 0; k < f.numBlocks(); k++)
         for (Inst *i = f.block(k)->first(); i != nullptr; i = i->next()) {
@@ -393,7 +394,7 @@ Allocation allocate(Function &f, const TargetInfo &t, const std::vector<std::pai
     // holding it overlaps; when none is left, the lightest of those in the way and itself is spilled
     std::vector<std::size_t> order(iv.size());
     std::iota(order.begin(), order.end(), std::size_t(0));
-    std::sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) { return iv[x].start() < iv[y].start(); });
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) { return iv[x].start() < iv[y].start(); });
     std::vector<std::vector<std::size_t> > holders(regs.size());     // the intervals given each register, not ended
     auto fits = [&](const Interval &g, int r) {
         const PhysReg &pr = regs[static_cast<std::size_t>(r)];

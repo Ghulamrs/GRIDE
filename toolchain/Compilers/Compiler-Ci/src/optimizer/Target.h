@@ -76,6 +76,11 @@ public:
     // and shifts, Granlund and Montgomery's method). Default: 32-bit divisions on a machine of 64-bit registers,
     // where the multiply is one instruction and a divide tens of cycles.
     virtual bool divideByMultiply(Type t) const { return t == i32() && layout.ptrBits == 64; }
+    // ... and by the operation that gives the product's high word alone
+    virtual bool multipliesHigh() const { return false; }
+    // a load beside one that is made anyway - another member of the object read - may be made where the program does not:
+    // the machine keeps no memory from it
+    virtual bool loadsAhead() const { return false; }
     // The widest switch range (in bits of a mask, 32 or 64; 0 none) that Switch.cpp may test with one shift and
     // mask per destination: `1 << (x - low)` against the cases of each. Default: the register's width.
     virtual int bitTestBits() const { return layout.ptrBits >= 64 ? 64 : 32; }

@@ -15,6 +15,7 @@
 #include "../Type.h"
 #include "../optimizer/Ir.h"
 #include "../optimizer/analysis/Dom.h"
+#include "../optimizer/loop/Loops.h"
 #include "../optimizer/Pipeline.h"
 #include "../optimizer/Target.h"
 #include "../optimizer/lower/Lowering.h"
@@ -70,14 +71,12 @@ bool memInline(const ir::Inst &i) {
 
 // **The description the allocator works from.** Its order is its preference: the registers a call does not keep
 // first (nothing to save in the prologue), then the ones it does. r10 and r11 are the lowering's own scratch registers
-// (an operand reloaded from its spill slot, a constant of 64 bits, a cycle of moves broken), xmm15 the floating one;
-// r15 is left out so that the registers pushed are always an even count (one of them is pushed for nothing where the
-// count would be odd), as the walker's prologue and Microsoft's unwind data want.
+// (an operand reloaded from its spill slot, a constant of 64 bits, a cycle of moves broken), xmm15 the floating one.
 class X86TargetInfo final : public ir::TargetInfo {
 public:
     X86TargetInfo(const ir::DataLayout &dl, bool windows) : TargetInfo(dl), windows_(windows) {
-        static const int kWin[] = { RAX, RCX, RDX, R8, R9, RBX, RSI, RDI, R12, R13, R14, R10, R11, R15, RSP, RBP };
-        static const int kSysV[] = { RAX, RCX, RDX, RSI, RDI, R8, R9, RBX, R12, R13, R14, R10, R11, R15, RSP, RBP };
+        static const int kWin[] = { RAX, RCX, RDX, R8, R9, RBX, RSI, RDI, R12, R13, R14, R15, R10, R11, RSP, RBP };
+        static const int kSysV[] = { RAX, RCX, RDX, RSI, RDI, R8, R9, RBX, R12, R13, R14, R15, R10, R11, RSP, RBP };
         const int *order = windows ? kWin : kSysV;
         for (int k = 0; k < 16; k++) {
             const int h = order[k];
@@ -85,7 +84,7 @@ public:
             r.name = kGpr64[h] + 1;
             r.cls = ir::RegClass::Int;
             r.calleeSaved = h == RBX || h == RBP || h == RSP || h >= R12 || (windows && (h == RSI || h == RDI));
-            r.allocatable = !(h == R10 || h == R11 || h == R15 || h == RSP || h == RBP);
+            r.allocatable = !(h == R10 || h == R11 || h == RSP || h == RBP);
             regs_.push_back(r);
             hw_.push_back(h);
         }
@@ -200,25 +199,31 @@ bool x86Prepare(ir::Function &f, ir::PassContext &cx) {
         if (ir::Inst *o = ir::asInst(old)) if (!o->hasUses()) ir::eraseDead(f, o);
         changed = true;
     }
-    // a loop: a block reached again from one laid out after it
-    bool loops = false;
-    std::map<const ir::Block *, std::size_t> at;
-    std::vector<ir::Block *> blocks = f.blockList();
-    for (std::size_t k = 0; k < blocks.size(); k++) at[blocks[k]] = k;
-    for (std::size_t k = 0; k < blocks.size() && !loops; k++)
-        for (ir::Block *p : blocks[k]->preds()) if (at.count(p) && at[p] >= k) loops = true;
-    if (loops) {
-        std::map<ir::Value *, ir::Inst *> held;
-        ir::Block *entry = f.entry();
+    const ir::DomTree dom(f);
+    const ir::LoopInfo loops(f, dom);
+    if (!loops.empty()) {
+        const ir::Inst *enter = f.entry()->terminator();
+        const ir::Block *code = enter != nullptr && enter->numTargets() > 1 && enter->numOps() == 0 ? enter->target(0) : f.entry();
+        std::vector<std::pair<ir::Value *, std::vector<ir::Inst *> > > held;
         for (ir::Inst *p : adds) {
-            if (p->parent() == nullptr || !p->op(0)->isGlobal() || p->op(1)->isConstInt()) continue;
-            ir::Inst *&c = held[p->op(0)];
-            if (c == nullptr) {
-                c = f.newInst(ir::Op::Copy, ir::ptrTy());
-                c->addOp(p->op(0));
-                entry->insertBefore(c, entry->firstNonPhi());
-            }
-            p->setOp(0, c);
+            if (p->parent() == nullptr || !p->op(0)->isGlobal() || p->op(1)->isConstInt() || !dom.dominates(code, p->parent())) continue;
+            std::size_t k = 0;
+            while (k < held.size() && held[k].first != p->op(0)) k++;
+            if (k == held.size()) held.push_back(std::make_pair(p->op(0), std::vector<ir::Inst *>()));
+            held[k].second.push_back(p);
+        }
+        for (const std::pair<ir::Value *, std::vector<ir::Inst *> > &h : held) {
+            // where every use is reached through, outside any loop
+            ir::Block *b = h.second[0]->parent();
+            for (ir::Inst *p : h.second) b = dom.common(b, p->parent());
+            while (loops.loopOf(b) != nullptr && dom.idom(b) != nullptr) b = dom.idom(b);
+            ir::Inst *before = b->terminator();
+            for (ir::Inst *i = b->first(); i != nullptr && before == b->terminator(); i = i->next())
+                if (std::find(h.second.begin(), h.second.end(), i) != h.second.end()) before = i;
+            ir::Inst *c = f.newInst(ir::Op::Copy, ir::ptrTy());
+            c->addOp(h.first);
+            b->insertBefore(c, before);
+            for (ir::Inst *p : h.second) p->setOp(0, c);
             changed = true;
         }
     }
@@ -499,8 +504,10 @@ private:
         return b;
     }
     int outgoing() const;
+    bool leaf() const;
     void rotate();
     void placeLatches();
+    void copyOnce();
     bool fallsInto(const ir::Block *p, const ir::Block *b) const {
         const ir::Inst *t = p->terminator();
         if (t == nullptr || t->op() == ir::Op::Unreachable) return true;
@@ -897,6 +904,13 @@ void X86Lower::binary(ir::Inst *i) {
             put(i, d, w);
             return;
         }
+    }
+    if (op == ir::Op::Mul && isIntConst(b) && (intValue(b) == 3 || intValue(b) == 5 || intValue(b) == 9)) {
+        const int r = regOf(a) >= 0 ? regOf(a) : d;
+        if (regOf(a) < 0) iload(d, a, w);
+        a_->ins("lea", mem(keep(std::string(kGpr64[r]) + "," + kGpr64[r] + "," + std::to_string(intValue(b) - 1))), reg(gpr(d, w)));
+        put(i, d, w);
+        return;
     }
     if (regOf(b) == d && regOf(a) != d) {
         if (comm) std::swap(a, b);
@@ -1314,7 +1328,8 @@ void X86Lower::ptradd(ir::Inst *p) {
         base = "%r10";
     }
     if (dc.index == nullptr) {
-        if (disp == 0) { if (base != kGpr64[d]) a_->ins("mov", reg(keep(base)), reg(kGpr64[d])); }
+        // (rbp + 0 is the end of the frame's top object, and on Windows no copy of rbp: the spelling adds the frame)
+        if (disp == 0 && !dc.base->isSlot()) { if (base != kGpr64[d]) a_->ins("mov", reg(keep(base)), reg(kGpr64[d])); }
         else a_->ins("lea", mem(disp, keep(base)), reg(kGpr64[d]));
         put(p, d, 8);
         return;
@@ -1323,6 +1338,16 @@ void X86Lower::ptradd(ir::Inst *p) {
     if (ri < 0) { iload(R11, dc.index, 8); ri = R11; }
     a_->ins("lea", mem(disp, keep(base + "," + kGpr64[ri] + "," + std::to_string(dc.scale))), reg(kGpr64[d]));
     put(p, d, 8);
+}
+
+// Whether the function calls nothing: with nothing in memory either, it needs no frame.
+bool X86Lower::leaf() const {
+    for (ir::Block *b : order_)
+        for (ir::Inst *i = b->first(); i != nullptr; i = i->next())
+            if (i->op() == ir::Op::Call || ((i->op() == ir::Op::MemCpy || i->op() == ir::Op::MemSet) && !memInline(*i))) return false;
+    int ints = 0, sses = 0;
+    for (const ir::Arg *x : f_.args()) (x->type().isFloat() ? sses : ints)++;
+    return win_ ? f_.args().size() <= 4 : ints <= 6 && sses <= 8;
 }
 
 int X86Lower::outgoing() const {
@@ -1422,8 +1447,9 @@ void X86Lower::callWith(const std::string &sym, ir::Value *callee, const std::ve
     for (std::size_t k = 0; k < args.size(); k++)
         if (at[k].also >= 0) a_->ins("movq", reg(xmm(at[k].reg)), reg(kGpr64[at[k].also]));
     // System V: al counts the vector registers given, for a variadic callee - and for any, as a function called
-    // undeclared may be one (printf with no <stdio.h>), as the walker does
-    if (!win_) a_->ins("mov", imm(sses), reg("%eax"));
+    // undeclared may be one (printf with no <stdio.h>), as the walker does; not a function of the unit that is none
+    const ir::Function *own = callee == nullptr ? f_.module()->find(sym) : nullptr;
+    if (!win_ && (own == nullptr || own->isVariadic)) a_->ins("mov", imm(sses), reg("%eax"));
     if (callee != nullptr) a_->ins("call", ind("%r10"));
     else a_->ins("call", lbl(keep(sym)));
     if (result != nullptr && hasPlace(result) && !result->type().isVoid()) {
@@ -1648,7 +1674,39 @@ void X86Lower::placeLatches() {
 }
 
 // ---- the function --------------------------------------------------------------------------------------------------
+// **What both ways out of a branch copy first is copied once, before its compare**: a block of copies alone on either
+// way is then nothing, and its jump goes.
+void X86Lower::copyOnce() {
+    for (ir::Block *b : f_.blockList()) {
+        ir::Inst *t = b->terminator();
+        if (t == nullptr || t->op() != ir::Op::CondBr) continue;
+        ir::Block *s[2] = { t->target(0), t->target(1) };
+        if (s[0] == s[1] || s[0]->numPreds() != 1 || s[1]->numPreds() != 1) continue;
+        ir::Inst *test = t->op(0)->isInst() ? static_cast<ir::Inst *>(t->op(0)) : nullptr;
+        const bool beside = test != nullptr && test->next() == t && (test->op() == ir::Op::ICmp || test->op() == ir::Op::FCmp);
+        for (;;) {
+            ir::Inst *c[2];
+            for (int k = 0; k < 2; k++) {
+                c[k] = s[k]->first();
+                while (c[k] != nullptr && c[k]->op() == ir::Op::Copy && (!hasPlace(c[k]) || (regOf(c[k]) >= 0 && regOf(c[k]) == regOf(c[k]->op(0))))) c[k] = c[k]->next();
+            }
+            if (c[0] == nullptr || c[1] == nullptr || c[0]->op() != ir::Op::Copy || c[1]->op() != ir::Op::Copy) break;
+            const int to = regOf(c[0]);
+            if (to < 0 || to != regOf(c[1]) || c[0]->type() != c[1]->type()) break;
+            ir::Value *const x = c[0]->op(0), *const y = c[1]->op(0);
+            if (x != y && (regOf(x) < 0 || regOf(x) != regOf(y))) break;
+            bool read = !(beside && test->useCount() == 1) && regOf(t->op(0)) == to;
+            if (beside) for (unsigned k = 0; k < test->numOps(); k++) read = read || regOf(test->op(k)) == to;
+            if (read) break;
+            s[0]->unlink(c[0]);
+            b->insertBefore(c[0], beside ? test : t);
+            c[1]->setOp(0, c[0]);
+        }
+    }
+}
+
 void X86Lower::emit() {
+    copyOnce();
     order_ = f_.blockList();
     rotate();
     {
@@ -1660,7 +1718,7 @@ void X86Lower::emit() {
     for (std::size_t k = 0; k < order_.size(); k++) pos_[order_[k]] = k;
     ret_ = ".L.return." + f_.name();
 
-    // the registers saved: the general ones an even count (r15, never handed out, or another fills it), then XMM
+    // the registers saved: the general ones, then XMM, which lie on 16: an even count of the first where there are any
     std::vector<std::string> saved, savedXmm;
     for (int r : al_.calleeSaved) {
         const int h = ti_.hw(r);
@@ -1669,24 +1727,25 @@ void X86Lower::emit() {
     }
     std::sort(savedXmm.begin(), savedXmm.end(), [](const std::string &x, const std::string &y) {
         return std::atoi(x.c_str() + 4) < std::atoi(y.c_str() + 4); });
-    if (saved.size() % 2 != 0) saved.push_back("%r15");
+    if (saved.size() % 2 != 0 && !savedXmm.empty()) saved.push_back("%r15");
     const long long base = 8 * static_cast<long long>(saved.size()) + 16 * static_cast<long long>(savedXmm.size());
     long long at = base;
     for (ir::Slot *s : f_.slots()) {
+        if (!s->hasUses()) continue;
         const int align = std::max(1, std::min(16, s->align()));
         at = (at + s->size() + align - 1) / align * align;
         slotAt_[s] = at;
     }
     spillBase_ = at;
     at += 8 * al_.spillSlots;
-    const long long locals = (at - base + 15) / 16 * 16;
+    const long long locals = (at + 15) / 16 * 16 - base;
     const int frame = static_cast<int>(locals) + outgoing();
 
     plan();
 
     if (g_.optLevel_ >= 1 && g_.lineSource() == nullptr) {
         a_->textSection();
-        a_->alignCode(16);
+        a_->alignCode(g_.optLevel_ >= 2 ? 32 : 16);
     }
     a_->functionBegin(f_.name(), !fn_.isStatic());
     unsigned kept = 0;
@@ -1702,7 +1761,9 @@ void X86Lower::emit() {
         all.insert(all.end(), savedXmm.begin(), savedXmm.end());
         a_->calleeSaves(all);
     }
-    a_->prologue(frame);
+    const bool frameless = base == 0 && frame == 0 && leaf();
+    if (frameless) a_->noPrologue();
+    else a_->prologue(frame);
 
     // the parameters from where the ABI puts them to where the allocation keeps them
     {
@@ -1725,7 +1786,7 @@ void X86Lower::emit() {
                 else if (!fl && ints < 6) r = kSysVInt[ints++];
                 else s = 16 + 8 * static_cast<long long>(stack++);
             }
-            if (!hasPlace(x)) continue;
+            if (!hasPlace(x) || !x->hasUses()) continue;      // one nothing reads may share its register with one that is read
             if (r >= 0 && regOf(x) >= 0) moves.push_back(std::make_pair(regOf(x), r));
             else if (r >= 0) toSpill.push_back(std::make_pair(x, r));
             else fromStack.push_back(std::make_pair(x, s));
@@ -1788,13 +1849,20 @@ void X86Lower::emit() {
     const long long xmmAt = -base;
     for (std::size_t k = 0; k < savedXmm.size(); k++)
         a_->ins("movaps", mem(xmmAt + 16 * static_cast<long long>(k), "%rbp"), reg(keep(savedXmm[k])));
-    if (!saved.empty()) {
+    const bool byRsp = !win_ && g_.optLevel_ >= 2;
+    const int down = frame + 16 * static_cast<int>(savedXmm.size());
+    if (frameless) {
+    } else if (byRsp) {
+        // (rsp by the frame's size, which nothing here changes: taken from rbp, each return waits for the last one's load)
+        if (down > 0) a_->ins("add", imm(down), reg("%rsp"));
+        for (std::size_t k = saved.size(); k-- > 0;) a_->ins("pop", reg(keep(saved[k])));
+    } else if (!saved.empty()) {
         a_->ins("lea", mem(-8 * static_cast<long long>(saved.size()), "%rbp"), reg("%rsp"));
         for (std::size_t k = saved.size(); k-- > 0;) a_->ins("pop", reg(keep(saved[k])));
     } else {
         a_->ins("mov", reg("%rbp"), reg("%rsp"));
     }
-    a_->ins("pop", reg("%rbp"));
+    if (!frameless) a_->ins("pop", reg("%rbp"));
     a_->ins("ret");
     a_->functionEnd(f_.name());
     g_.finishChunk();

@@ -264,6 +264,7 @@ private:
     static bool sameAddress(const Inst *a, const Inst *l) {
         return a->op(0) == l->op(0) && a->imm == l->imm && a->memType == l->memType;
     }
+    Value *joined(Inst *l);
     Value *search(Inst *l) {
         const MemRef r = aa_.access(l);
         Block *b = l->parent();
@@ -283,6 +284,38 @@ private:
     }
 };
 
+// What each way into l's block leaves at l's address, when every one of them has just stored or read it: a phi of
+// those values, made at the head of the block. Nothing before l in its own block may write there.
+Value *LoadForward::joined(Inst *l) {
+    Block *b = l->parent();
+    if (b->numPreds() < 2 || b->numPreds() > 4 || b == f_.entry()) return nullptr;
+    const Inst *address = asInst(l->op(0));
+    if (address != nullptr && address->parent() == b) return nullptr;
+    const MemRef r = aa_.access(l);
+    for (Inst *i = l->prev(); i != nullptr; i = i->prev())
+        if (i->writesMemory() && aa_.mayWrite(i, r)) return nullptr;
+    SmallVec<Value *, 4> from;
+    for (Block *p : b->preds()) {
+        Value *v = nullptr;
+        for (int depth = 0; v == nullptr && depth < 4; depth++) {
+            if (p == b) return nullptr;
+            for (Inst *i = p->last(); i != nullptr && v == nullptr; i = i->prev()) {
+                if (i->op() == Op::Load && sameAddress(i, l) && i->type() == l->type()) v = i;
+                else if (i->op() == Op::Store && sameAddress(i, l) && i->op(1)->type() == l->type()) v = i->op(1);
+                else if (i->writesMemory() && aa_.mayWrite(i, r)) return nullptr;
+            }
+            if (v == nullptr && p->numPreds() != 1) return nullptr;
+            if (v == nullptr) p = p->preds()[0];
+        }
+        if (v == nullptr) return nullptr;
+        from.push_back(v);
+    }
+    Inst *phi = f_.newInst(Op::Phi, l->type());
+    b->insertBefore(phi, b->first());
+    for (Value *v : from) phi->addOp(v);
+    return phi;
+}
+
 bool LoadForward::run() {
     bool changed = false;
     for (Block *b : dom_.rpo())
@@ -290,6 +323,7 @@ bool LoadForward::run() {
             Inst *next = i->next();
             if (i->op() == Op::Load) {
                 Value *v = search(i);
+                if (v == nullptr) v = joined(i);
                 if (v != nullptr && v != i) {
                     i->replaceAllUsesWith(v);
                     f_.erase(i);

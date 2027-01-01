@@ -181,7 +181,7 @@ Val Machine::call(const Function &f, const std::vector<Val> &args) {
             const int bits = bitsOf(t);
             Val &o = r[i->id()];
             const Op op = i->op();
-            if ((op >= Op::Add && op <= Op::Xor) || (op >= Op::SMin && op <= Op::UMax)) {
+            if ((op >= Op::Add && op <= Op::Xor) || (op >= Op::SMin && op <= Op::MulHiU)) {
                 const std::int64_t a = get(i->op(0)).i, c = get(i->op(1)).i;
                 const U64 ua = uval(a, bits), uc = uval(c, bits);
                 const int sh = static_cast<int>(uc & (bits > 32 ? 63u : 31u));    // the count as x86 masks it
@@ -204,6 +204,8 @@ Val Machine::call(const Function &f, const std::vector<Val> &args) {
                 case Op::SMax: x = a > c ? a : c; break;
                 case Op::UMin: x = ua < uc ? a : c; break;
                 case Op::UMax: x = ua > uc ? a : c; break;
+                case Op::MulHiS: x = (a * static_cast<std::int64_t>(uc)) >> 32; break;
+                case Op::MulHiU: x = static_cast<std::int64_t>((ua * uc) >> 32); break;
                 default: break;
                 }
                 o.i = normalize(x, bits);

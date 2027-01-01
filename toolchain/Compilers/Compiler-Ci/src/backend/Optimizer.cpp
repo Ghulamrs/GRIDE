@@ -835,6 +835,7 @@ void Optimizer::optimize() {
         if (moveSourceReads())   { changed = true; compact(); analyse(); }
         if (dropDeadDefs())      { changed = true; compact(); analyse(); }
         if (dropRepeats())       { changed = true; compact(); analyse(); }
+        if (forwardFrame())      { changed = true; compact(); analyse(); }
         if (propagateCopies()){ changed = true; compact(); analyse(); }
         if (dropHalfExtensions()) { changed = true; compact(); analyse(); }
         if (foldLoads())          { changed = true; compact(); }
@@ -1554,6 +1555,49 @@ bool Optimizer::renameThroughPair() {
 // register that follow it, none of them reading or writing memory or reading the flags. It is remembered until
 // something writes its register or one it read; a call, and anything this table does not know, ends all of them.
 // The repeat goes only where the flags it would have left are not read.
+// **A frame word read back while the register it was stored from still holds it** is a move of that register: a value
+// spilled at a loop's head and used there waited five cycles for its own store.
+bool Optimizer::forwardFrame() {
+    struct Held { long long at; int width, reg; std::string name; };
+    std::vector<Held> held;
+    bool changed = false;
+    auto frame = [](const IrOp &o) { return o.kind == Op::Mem && o.text == "%rbp" && o.hasDisp; };
+    for (IrIns &x : run_) {
+        if (x.dead) continue;
+        const IrSem s = x.sem;
+        const bool move = x.operands == 2 && s.cls == IrSem::Move && x.m == "mov";
+        int w = 0;
+        if (move && frame(x.a) && x.b.kind == Op::Reg && regLookup(x.b.text, w) >= 0 && (w == 4 || w == 8)) {
+            for (const Held &k : held)
+                if (k.at == x.a.disp && k.width == w) {
+                    x.a = IrOp();
+                    x.a.kind = Op::Reg;
+                    x.a.text = k.name;
+                    x.semValid = false;
+                    changed = true;
+                    break;
+                }
+        }
+        if (s.cls == IrSem::Unknown || s.cls == IrSem::Call || s.cls == IrSem::Rep || s.cls == IrSem::Leave || s.cls == IrSem::X87) { held.clear(); continue; }
+        if (s.cls == IrSem::Div) { held.clear(); continue; }
+        if (s.memWrite) {
+            const IrOp *to = x.operands == 2 ? &x.b : &x.a;
+            if (!frame(*to)) held.clear();
+            else {
+                int size = 16;
+                if (move && x.a.kind == Op::Reg && regLookup(x.a.text, w) >= 0) size = w;
+                for (std::size_t k = held.size(); k-- > 0;)
+                    if (held[k].at < to->disp + size && to->disp < held[k].at + held[k].width) held.erase(held.begin() + static_cast<std::ptrdiff_t>(k));
+                const int r = move && x.a.kind == Op::Reg ? regLookup(x.a.text, w) : -1;
+                if (r >= 0 && r < kGprCount && (w == 4 || w == 8)) held.push_back(Held{ to->disp, w, r, x.a.text });
+            }
+        }
+        const unsigned written = s.def | s.part;
+        for (std::size_t k = held.size(); k-- > 0;)
+            if (bit(held[k].reg) & written) held.erase(held.begin() + static_cast<std::ptrdiff_t>(k));
+    }
+    return changed;
+}
 bool Optimizer::dropRepeats() {
     struct Seen { int reg; unsigned inputs; std::size_t at, len; };
     std::vector<Seen> seen;
@@ -1868,6 +1912,7 @@ void Optimizer::functionBegin(const std::string &name, bool exported) {
     interrupt(); under_->functionBegin(name, exported);
 }
 void Optimizer::prologue(int frameSize) { interrupt(); under_->prologue(frameSize); }
+void Optimizer::noPrologue() { interrupt(); under_->noPrologue(); }
 void Optimizer::functionEnd(const std::string &name) { interrupt(); under_->functionEnd(name); }
 void Optimizer::fileEntry(int n, const std::string &name) { interrupt(); under_->fileEntry(n, name); }
 void Optimizer::location(int file, int line, int column) {

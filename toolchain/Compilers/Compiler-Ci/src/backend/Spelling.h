@@ -125,6 +125,8 @@ public:
     // 1.30: the next instruction at a multiple of `bytes` (a power of two), the gap filled with no-operations
     virtual void alignCode(int) {}
     virtual void functionEnd(const std::string &name) = 0;
+    // In the prologue's place for a function that moves the stack pointer nowhere.
+    virtual void noPrologue() {}
 
     virtual void fileEntry(int, const std::string &) {}
     virtual void location(int, int, int) {}
@@ -197,6 +199,7 @@ public:
 
     void functionBegin(const std::string &name, bool exported) override;
     void prologue(int frameSize) override;
+    void noPrologue() override;
     void functionEnd(const std::string &name) override;
     void fileEntry(int n, const std::string &name) override;
     void location(int file, int line, int column) override;

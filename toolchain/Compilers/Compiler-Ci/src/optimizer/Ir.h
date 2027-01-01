@@ -21,6 +21,7 @@
 #include <iosfwd>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -90,7 +91,9 @@ enum class Op : std::uint8_t {
     // SSA: phi (one operand per predecessor of its block, in order); copy (a move, as out of SSA writes them)
     Phi, Copy,
     // intrinsics
-    Abs, SMin, SMax, UMin, UMax, FAbs, Sqrt,
+    Abs, SMin, SMax, UMin, UMax,
+    MulHiS, MulHiU,   // the high word of a 32-bit product: the first operand signed (MulHiS) or not, the second not
+    FAbs, Sqrt,
     MemCpy,       // dst, src, byte count (a constant where known); Inst::imm the alignment both share
     MemSet,       // dst, byte (i8), byte count; Inst::imm the alignment
     // vectors: splat (scalar to every lane), extract (vector, lane index const), insert (vector, scalar, lane const)
@@ -332,6 +335,20 @@ private:
 };
 
 // ---- functions and the unit --------------------------------------------------------------------------------------
+// **The order of a table that is walked: as its keys were made.** By address, the code written would change with where
+// the compiler was loaded.
+struct InOrder {
+    bool operator()(const Slot *a, const Slot *b) const { return a->index() < b->index(); }
+    bool operator()(const Inst *a, const Inst *b) const { return a->id() < b->id(); }
+    bool operator()(const Block *a, const Block *b) const { return a->id() < b->id(); }
+    template <class A, class B> bool operator()(const std::pair<A *, B> &a, const std::pair<A *, B> &b) const {
+        return a.first != b.first ? (*this)(a.first, b.first) : a.second < b.second;
+    }
+    template <class A> bool operator()(const std::pair<A *, Block *> &a, const std::pair<A *, Block *> &b) const {
+        return a.first != b.first ? (*this)(a.first, b.first) : (*this)(a.second, b.second);
+    }
+};
+
 class Module;
 
 class Function {
@@ -437,6 +454,11 @@ public:
     Function *add(std::unique_ptr<Function> f);
     // Functions of the unit the IR declined, and why (Declines.h): kept on the walker's path.
     std::map<std::string, std::string> declined;
+    // The program's string literals of one byte a character, by label: what a load from one gives is known.
+    std::unordered_map<std::string, const std::string *> texts;
+    // The unit's own scalars whose address nothing takes: no pointer reaches one.
+    std::set<std::string> enclosed;
+    bool isEnclosed(const Value *v) const { return !enclosed.empty() && v->isGlobal() && enclosed.count(static_cast<const Global *>(v)->name()) != 0; }
     int ptrBits() const { return layout.ptrBits; }
     Type intPtrType() const { return intOfBits(layout.ptrBits); }
 

@@ -24,6 +24,7 @@ struct MemRef {
     std::int64_t offset = 0;
     bool knownOffset = true;
     std::int64_t size = -1;          // bytes touched; -1 unknown (a memcpy of a run-time length)
+    Type type;                       // a load's or a store's; void for bytes of no one type
 };
 
 class AliasInfo {
@@ -42,7 +43,9 @@ public:
     bool mayWrite(const Inst *w, const MemRef &r) const;
 
 private:
+    static bool apart(const MemRef &pointed, const MemRef &object);
     int ptrBits_;
+    const Module *module_;
     std::vector<char> private_;      // by slot index
 };
 

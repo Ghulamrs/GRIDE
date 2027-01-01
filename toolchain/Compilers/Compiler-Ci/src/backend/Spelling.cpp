@@ -201,6 +201,10 @@ void CoffSpelling::prologue(int frameSize) {
 }
 
 // The end label is the spelling's own: one the walker defines can wait in the optimizer past the last function.
+void CoffSpelling::noPrologue() {
+    o_ += "  .seh_endprologue\n";
+    defLabel(prologEnd(function_));
+}
 void CoffSpelling::functionEnd(const std::string &name) {
     defLabel(codeEnd(name));
     o_ += "  .seh_endproc\n";
