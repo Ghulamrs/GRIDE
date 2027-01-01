@@ -151,18 +151,10 @@ public:
     // [map.access]: a new element's key copied or moved in and its mapped value value-initialised in place, so
     // V needs no copy of its own.
     V &operator[](const K &k) {
-        __tree_link *n = tree_.findLink(k);
-        bool made;
-        if (n == tree_.end().link())
-            n = tree_.emplaceUnique(&made, std::piecewise_construct, std::forward_as_tuple(k), std::tuple<>());
-        return tree_.nodeValue(n).second;
+        return tree_.nodeValue(tree_.keyed(k, std::piecewise_construct, std::forward_as_tuple(k), std::tuple<>())).second;
     }
     V &operator[](K &&k) {
-        __tree_link *n = tree_.findLink(k);
-        bool made;
-        if (n == tree_.end().link())
-            n = tree_.emplaceUnique(&made, std::piecewise_construct, std::forward_as_tuple(std::move(k)), std::tuple<>());
-        return tree_.nodeValue(n).second;
+        return tree_.nodeValue(tree_.keyed(k, std::piecewise_construct, std::forward_as_tuple(std::move(k)), std::tuple<>())).second;
     }
     // [map.access]: the checked form, which never inserts; out_of_range with cl's message.
     V &at(const K &k) {

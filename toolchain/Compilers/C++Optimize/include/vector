@@ -124,7 +124,7 @@ public:
     // `vector<int> v(3, 5)` and `vector<T *> v(3, 0)` reach (n, v) above, as the standard has it.
     template <class It, class = typename std::enable_if<!std::is_integral<It>::value>::type>
     vector(It first, It last, const Alloc &a = Alloc()) : items_(0), size_(0), cap_(0), alloc_(a) {
-        for (; first != last; ++first) push_back(*first);
+        addRange(first, last);
     }
 
     ~vector() { clear(); release(); }
@@ -218,7 +218,7 @@ public:
     template <class It, class = typename std::enable_if<!std::is_integral<It>::value>::type>
     void assign(It first, It last) {
         clear();
-        for (; first != last; ++first) push_back(*first);
+        addRange(first, last);
     }
     void assign(std::initializer_list<T> list) {
         clear();
@@ -336,6 +336,10 @@ public:
         size_ += n;
         return items_ + where;
     }
+    // The iterators of a vector that is not const, which the template below would take for any other range.
+    iterator insert(const_iterator at, iterator first, iterator last) {
+        return insert(at, (const_iterator)first, (const_iterator)last);
+    }
     // Any other range - a map's or a set's - is copied out first and inserted as the pointer range above
     // (1.10, 2026-10-20). Two pointers of this vector's own type take the form above, a non-template
     // being the better match.
@@ -362,6 +366,12 @@ public:
     }
 
 private:
+    // A range put at the end, one element after another; a run of T's own, whose length is known, in one step.
+    template <class It> void addRange(It first, It last) {
+        for (; first != last; ++first) push_back(*first);
+    }
+    void addRange(const T *first, const T *last) { insert(end(), first, last); }
+    void addRange(T *first, T *last) { insert(end(), (const T *)first, (const T *)last); }
     void clearAll(true_type) noexcept { size_ = 0; }
     void clearAll(false_type) noexcept { while (size_ != 0) { size_--; traits_::destroy(alloc_, items_ + size_); } }
     // Called on an empty vector: the elements of `o`, copied in order.

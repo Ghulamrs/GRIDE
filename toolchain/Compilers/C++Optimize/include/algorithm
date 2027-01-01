@@ -682,7 +682,7 @@ void __sort_heap(It from, It to, Less less) {
 // with the pivot at the low end, so both parts are non-empty and the recursion always shrinks).
 // Returns where the second part starts.
 template <class It, class Less>
-It __sort_split(It from, It to, Less &less) {
+It __sort_split(It from, It to, Less less) {
     It mid = from + (long)(to - from) / 2;
     It last = to - 1;
     if (less(*mid, *from)) std::__sort_swap(mid, from);
@@ -719,15 +719,21 @@ void __sort_intro(It from, It to, long depth, Less less) {
 }
 
 template <class It, class Less>
-void __sort_insertion(It from, It to, Less &less) {
+void __sort_insertion(It from, It to, Less less) {
     if (from == to) return;
-    for (It i = from + 1; i != to; ++i)
-        for (It j = i; j != from; ) {
-            It prev = j - 1;
-            if (!less(*j, *prev)) break;
-            std::__sort_swap(prev, j);
-            j = prev;
-        }
+    for (It i = from + 1; i != to; ++i) {
+        It prev = i - 1;
+        if (!less(*i, *prev)) continue;
+        auto held = std::move(*i);
+        It at = i;
+        do {
+            *at = std::move(*prev);
+            at = prev;
+            if (at == from) break;
+            --prev;
+        } while (less(held, *prev));
+        *at = std::move(held);
+    }
 }
 
 template <class It, class Less>

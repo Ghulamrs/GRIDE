@@ -288,6 +288,13 @@ public:
         *inserted = true;
         return hang(made, parent, goLeft);
     }
+    // [map.access] operator[]: the element of key k, made from the arguments where there is none; the tree is walked once.
+    template <class... A> __tree_link *keyed(const key_type &k, A &&... a) {
+        __tree_link *parent;
+        bool goLeft;
+        if (__tree_link *had = place(k, true, &parent, &goLeft)) return had;
+        return hang(makeNode(std::forward<A>(a)...), parent, goLeft);
+    }
     template <class... A> __tree_link *emplaceEqual(A &&... a) {
         __tree_link *made = makeNode(std::forward<A>(a)...);
         __tree_link *parent;
@@ -355,13 +362,14 @@ private:
     __tree_link *place(const key_type &k, bool unique, __tree_link **parent, bool *goLeft) {
         __tree_link *p = &head_;
         __tree_link *n = head_.left;
+        __tree_link *notAfter = 0;      // the last whose key k does not come before: k's own, if it is here
         bool left = true;
         while (n != 0) {
             p = n;
-            if (comp_(k, KeyOf::get(nodeValue(n)))) { left = true; n = n->left; }
-            else if (unique && !comp_(KeyOf::get(nodeValue(n)), k)) return n;
-            else { left = false; n = n->right; }
+            left = comp_(k, KeyOf::get(nodeValue(n)));
+            if (left) n = n->left; else { notAfter = n; n = n->right; }
         }
+        if (unique && notAfter != 0 && !comp_(KeyOf::get(nodeValue(notAfter)), k)) return notAfter;
         *parent = p;
         *goLeft = left;
         return 0;
@@ -407,18 +415,21 @@ private:
         update(y);
         return y;
     }
-    // From n up to the root: heights brought up to date, and any node two out of balance rotated.
+    // From n up: heights brought up to date, and any node two out of balance rotated - as far as a subtree's height
+    // comes out as it was, above which nothing has changed.
     void rebalance(__tree_link *n) {
         while (n != &head_) {
-            update(n);
-            const int bf = height(n->left) - height(n->right);
-            if (bf > 1) {
+            const int was = n->height, l = height(n->left), r = height(n->right);
+            if (l > r + 1) {
                 if (height(n->left->left) < height(n->left->right)) rotateLeft(n->left);
                 n = rotateRight(n);
-            } else if (bf < -1) {
+            } else if (r > l + 1) {
                 if (height(n->right->right) < height(n->right->left)) rotateRight(n->right);
                 n = rotateLeft(n);
+            } else {
+                n->height = (l > r ? l : r) + 1;
             }
+            if (n->height == was) return;
             n = n->parent;
         }
     }
