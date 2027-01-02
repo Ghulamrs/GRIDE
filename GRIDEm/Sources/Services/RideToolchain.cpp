@@ -35,6 +35,7 @@ namespace GRIDEm { namespace Services {
         case RideTool::C90:      return "cCompiler";
         case RideTool::Cpp11:    return "cppCompiler";
         case RideTool::Shalimar: return "shalimarCompiler";
+        case RideTool::Sx:       return "sxCompiler";
         case RideTool::Cl:       return "hostCompiler";
         case RideTool::HostCxx:  return "hostCxx";
         default:                 return std::string();
@@ -46,6 +47,7 @@ namespace GRIDEm { namespace Services {
         if (role == "cCompiler") return RideTool::C90;
         if (role == "cppCompiler") return RideTool::Cpp11;
         if (role == "shalimarCompiler") return RideTool::Shalimar;
+        if (role == "sxCompiler") return RideTool::Sx;
         if (role == "hostCompiler") return RideTool::Cl;
         if (role == "hostCxx") return RideTool::HostCxx;
         return RideTool::Auto;
@@ -93,7 +95,7 @@ namespace GRIDEm { namespace Services {
     std::vector<RideTool> RideToolchain::Compilers()
     {
         std::vector<RideTool> r;
-        const RideTool all[] = { RideTool::C90, RideTool::Cpp11, RideTool::Shalimar, RideTool::Cl };
+        const RideTool all[] = { RideTool::C90, RideTool::Cpp11, RideTool::Shalimar, RideTool::Sx, RideTool::Cl };
         for (RideTool t : all) if (Definition(t)) r.push_back(t);
         return r;
     }
@@ -188,7 +190,7 @@ namespace GRIDEm { namespace Services {
     {
         ToolDefinitionPtr takes = Defs()->CompilerOf(LanguageWord(lang));
         std::string picks = takes ? ", and it picks " + takes->Name : std::string();
-        if (lang == Language::Shalimar && t != RideTool::Shalimar)
+        if (lang == Language::Shalimar && !IsShalimar(t))
             return Name(t) + " does not compile Shalimar - choose the automatic compiler" + picks;
         if (lang == Language::Other)
             return "nothing to compile: no extension names a language - .c, .cpp or .shl (.shm) picks the compiler";
@@ -778,7 +780,7 @@ namespace GRIDEm { namespace Services {
             chain = StringUtil::Replace(chain, "$(Simulator)", ToolName(td, "simulator"));
             chain = StringUtil::Replace(chain, "$(Emulator)", ToolName(td, "emulator"));
             std::string shmrt;
-            if (t == RideTool::Shalimar)
+            if (IsShalimar(t))
             {
                 LibraryDefinitionPtr lib = Defs()->LibraryByKind(td->Arch, "shalimarRuntime");
                 if (lib) shmrt = StringUtil::ReplaceChar(lib->AssemblyDirectoryFor(false), '\\', '/');

@@ -509,7 +509,7 @@ namespace GRIDEm { namespace Settings {
 
     std::vector<std::string> ToolchainDefinitions::Roles()
     {
-        const char* r[] = { "cCompiler", "cppCompiler", "shalimarCompiler", "hostCompiler", "hostCxx", "assembler", "linker",
+        const char* r[] = { "cCompiler", "cppCompiler", "shalimarCompiler", "sxCompiler", "hostCompiler", "hostCxx", "assembler", "linker",
                             "debugAssembler", "debugLinker", "nativeAssembler", "nativeLinker", "simulator", "emulator", "ownDebugger", "debugger",
                             "converter" };
         return std::vector<std::string>(r, r + sizeof r / sizeof r[0]);

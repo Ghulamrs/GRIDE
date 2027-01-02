@@ -251,8 +251,10 @@ namespace GRIDEm { namespace Settings {
         {
             Extensions.push_back(".shl");
             Extensions.push_back(".shm");          // RIDE's older programs
+            static const char* const sxty[] = { "matrix", "rotrix", "quat", "qrotrix" };
             AddAll(Keywords, c90kw, nkw);
             AddAll(Types, c90ty, nty);
+            AddAll(Types, sxty, sizeof sxty / sizeof *sxty);
             break;
         }
         case Language::Assembly:

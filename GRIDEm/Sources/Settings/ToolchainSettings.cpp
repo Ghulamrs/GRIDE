@@ -35,12 +35,15 @@ namespace GRIDEm { namespace Settings {
         }
     }
 
+    static std::string ExeOf(const ToolDefinitionPtr& d) { return d ? d->Exe : std::string(); }
+
     std::string ToolchainSettings::CompilerFor(RideTool t) const
     {
         switch (t)
         {
         case RideTool::Cpp11:    return CompilerCpp11;
         case RideTool::Shalimar: return CompilerShalimar;
+        case RideTool::Sx:       return ExeOf(Services::RideToolchain::Definition(t));
         case RideTool::Cl:
         case RideTool::HostCxx:  return CompilerCl;
         default:                 return CompilerC90;
@@ -105,7 +108,6 @@ namespace GRIDEm { namespace Settings {
         return td ? defs->Tool(td->ToolIdFor(role)) : nullptr;
     }
 
-    static std::string ExeOf(const ToolDefinitionPtr& d) { return d ? d->Exe : std::string(); }
 
     // "<macro of the tool>" followed by the operation's arguments; nothing when the tool or the operation is not defined
     static std::string Template(const std::string& macro, const ToolDefinitionPtr& d, const std::string& operation)

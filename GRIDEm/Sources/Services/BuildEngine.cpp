@@ -842,7 +842,7 @@ namespace GRIDEm { namespace Services {
             Language lang = settings->DetectLanguage(src, p->Lang);
             if (lang == Language::Assembly) continue;
             RideTool tool = RideToolchain::Resolve(RideToolchain::FromWord(p->ToolchainFor(FolderOf(p, src))), lang);
-            if (tool == RideTool::Cpp11 || tool == RideTool::Shalimar || tool == RideTool::HostCxx) return true;
+            if (tool == RideTool::Cpp11 || IsShalimar(tool) || tool == RideTool::HostCxx) return true;
         }
         return false;
     }
@@ -1155,7 +1155,7 @@ namespace GRIDEm { namespace Services {
                     {
                         if (!StringUtil::IsNullOrWhiteSpace(tc->CompileCmdCl)) templ = tc->CompileCmdCl;
                     }
-                    else if (tool == RideTool::Shalimar && !StringUtil::IsNullOrWhiteSpace(tc->CompileCmdShalimar))
+                    else if (IsShalimar(tool) && !StringUtil::IsNullOrWhiteSpace(tc->CompileCmdShalimar))
                         templ = tc->CompileCmdShalimar;
                     // the line names the program that runs and the file it writes: a template naming $(ObjFile)
                     // has the compiler write the object itself, else the assembly
@@ -1551,7 +1551,7 @@ namespace GRIDEm { namespace Services {
         std::string ld = codeView || StringUtil::IsNullOrWhiteSpace(tc->Linker) ? std::string() : tc->ResolveFor("linker", tc->Linker);
         for (const ToolDefinitionPtr& d : ToolchainDefinitions::Current()->Tools)
         {
-            if (d->Role != "cCompiler" && d->Role != "cppCompiler" && d->Role != "shalimarCompiler") continue;
+            if (d->Role != "cCompiler" && d->Role != "cppCompiler" && d->Role != "shalimarCompiler" && d->Role != "sxCompiler") continue;
             for (Settings::StringMap::const_iterator kv = d->Environment.begin(); kv != d->Environment.end(); ++kv)
             {
                 if (StringUtil::EndsWith(kv->first, "_AS")) o.Environment.push_back(kv->first + "=" + as);

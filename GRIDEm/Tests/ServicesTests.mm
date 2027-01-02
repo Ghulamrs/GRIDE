@@ -295,6 +295,9 @@ static BuildMessagePtr Parse(const std::string& line)
     XCTAssertFalse(RideToolchain::CanCompile(RideTool::C90, Language::Cpp11));
     XCTAssertTrue(RideToolchain::Refusal(RideTool::C90, Language::Cpp11).find("cpp11") != std::string::npos);
     GRAssertEq(RideToolchain::Word(RideTool::Shalimar), "shalimar");
+    GRAssertEq(RideToolchain::Word(RideToolchain::FromWord("sx")), "sx");
+    XCTAssertTrue(RideToolchain::CanCompile(RideTool::Sx, Language::Shalimar));
+    XCTAssertFalse(RideToolchain::CanCompile(RideTool::Sx, Language::C90));
     GRAssertEq(RideToolchain::Arch(Target::C6747), "tms6747");
     XCTAssertTrue(RideToolchain::IsEmulated(Target::C6747));
 }

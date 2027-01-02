@@ -912,8 +912,9 @@ namespace GRIDEm { namespace Services {
         std::string arch = RideToolchain::Arch(t);
         ToolchainDefinitionsPtr defs = ToolchainDefinitions::Current();
         TargetDefinitionPtr td = defs->TargetOf(t);
-        RideTool tool = shalimar ? RideTool::Shalimar : RideToolchain::Resolve(RideToolchain::FromWord(p->Toolchain), p->Lang);
-        ToolDefinitionPtr shc = shalimar ? defs->ToolFor(t, "shalimarCompiler") : ToolDefinitionPtr();
+        RideTool tool = RideToolchain::Resolve(RideToolchain::FromWord(p->Toolchain), p->Lang);
+        if (shalimar && !IsShalimar(tool)) tool = RideTool::Shalimar;
+        ToolDefinitionPtr shc = shalimar ? RideToolchain::Definition(tool) : ToolDefinitionPtr();
         SessionDefinitionPtr own = shc ? shc->Session : SessionDefinitionPtr();
         l->WorkDir = p->ProjectDir();
         l->Program = program;

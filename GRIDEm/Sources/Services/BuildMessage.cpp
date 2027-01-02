@@ -173,7 +173,7 @@ namespace GRIDEm { namespace Services {
     static const MessagePattern& BannerPattern()
     {
         static const MessagePatternPtr p = Make(
-            "^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled )", true);
+            "^(c90|cpp11|shalimar|sx|shc|cc1|cxx1): (compilation completed successfully|also compiled )", true);
         return *p;
     }
 

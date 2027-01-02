@@ -132,6 +132,22 @@ using namespace GRIDEm::Model;
     GRAssertEq(GRRead(pro), before);
 }
 
+// a project that names sx keeps it through a load and a save: sx is a compiler of its own, not shalimar
+- (void)testProjectKeepsSx
+{
+    std::string dir = GRTempDir();
+    std::string pro = dir + "/Frames.pro";
+    GRWrite(pro, "{\n  \"name\": \"Frames\",\n  \"toolchain\": \"sx\",\n"
+                 "  \"groups\": {\n    \"Sources\": [\n      \"frames.shl\"\n    ]\n  }\n}\n");
+    GrideProjectPtr p = GrideProject::Load(pro);
+    GRAssertEq(p->Toolchain, "sx");
+    p->ProgramArgs.push_back("-v");
+    p->IsDirty = true;
+    p->Save();
+    XCTAssertTrue(GRRead(pro).find("\"toolchain\": \"sx\"") != std::string::npos);
+    GRAssertEq(GrideProject::Load(pro)->Toolchain, "sx");
+}
+
 // a RIDE .pro changed in GRIDEm is written back in RIDE's own form: what changed is changed, what
 // GRIDEm does not know (build.target, arch, open ...) stays where RIDE put it, and RIDE reads it
 // (regression: the project opened locked, and Save would have written GRIDE's form over it)

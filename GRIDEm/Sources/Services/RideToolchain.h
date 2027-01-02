@@ -23,7 +23,10 @@ namespace GRIDEm { namespace Services {
 
     // RIDE's ToolchainKind: auto, cc1 (the C compiler), msvc (the host's compiler), shc (the Shalimar
     // compiler), cxx (the host's C++ elsewhere than Windows), cxx1 (the C++ compiler)
-    enum class RideTool { Auto, C90, Cl, Shalimar, HostCxx, Cpp11 };
+    enum class RideTool { Auto, C90, Cl, Shalimar, HostCxx, Cpp11, Sx };
+
+    // either compiler of a Shalimar program: shalimar, or sx, the one with the matrix types
+    inline bool IsShalimar(RideTool t) { return t == RideTool::Shalimar || t == RideTool::Sx; }
 
     class RideToolchain
     {

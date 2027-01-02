@@ -41,6 +41,7 @@ using namespace GRIDEm;
             [self tool:tc name:@"C90 compiler (c90)" value:tc->CompilerC90];
             [self tool:tc name:@"C++11 compiler (cpp11)" value:tc->CompilerCpp11];
             [self tool:tc name:@"Shalimar compiler" value:tc->CompilerShalimar];
+            [self tool:tc name:@"Shalimar compiler with matrices" value:tc->CompilerFor(Services::RideTool::Sx)];
             if (!tc->Assembler.empty()) [self tool:tc name:@"Assembler" value:tc->Assembler];
             if (!tc->Linker.empty()) [self tool:tc name:@"Linker" value:tc->Linker];
             if (!tc->DebugAssembler.empty()) [self tool:tc name:@"Debug assembler (clang)" value:tc->DebugAssembler];
