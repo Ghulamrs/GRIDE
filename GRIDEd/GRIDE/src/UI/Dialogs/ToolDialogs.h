@@ -144,6 +144,7 @@ namespace Gride { namespace UI {
                 AddTool(list, g, tc, "C90 compiler (c90)", tc->CompilerC90, found, missing);
                 AddTool(list, g, tc, "C++11 compiler (cpp11)", tc->CompilerCpp11, found, missing);
                 AddTool(list, g, tc, "Shalimar compiler", tc->CompilerShalimar, found, missing);
+                AddTool(list, g, tc, "Shalimar compiler with matrices", tc->CompilerFor(Gride::Services::CompilerKind::Sx), found, missing);
                 if (!String::IsNullOrEmpty(tc->Assembler)) AddTool(list, g, tc, "Assembler", tc->Assembler, found, missing);
                 if (!String::IsNullOrEmpty(tc->Linker)) AddTool(list, g, tc, "Linker", tc->Linker, found, missing);
                 if (!String::IsNullOrEmpty(tc->DebugAssembler)) AddTool(list, g, tc, "Debug assembler (clang)", tc->DebugAssembler, found, missing);

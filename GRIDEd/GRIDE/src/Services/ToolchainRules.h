@@ -20,7 +20,8 @@ namespace Gride { namespace Services {
 
     // White's ToolchainKind: auto, cc1 (the C compiler), msvc (the host's compiler), shc (the Shalimar
     // compiler), cxx (the host's C++ elsewhere than Windows), cxx1 (the C++ compiler)
-    public enum class CompilerKind { Auto, C90, Cl, Shalimar, HostCxx, Cpp11 };
+    // and sx (the Shalimar compiler with the matrix types)
+    public enum class CompilerKind { Auto, C90, Cl, Shalimar, HostCxx, Cpp11, Sx };
 
     public ref class ToolchainRules abstract sealed
     {
@@ -33,6 +34,7 @@ namespace Gride { namespace Services {
             case CompilerKind::C90:      return "cCompiler";
             case CompilerKind::Cpp11:    return "cppCompiler";
             case CompilerKind::Shalimar: return "shalimarCompiler";
+            case CompilerKind::Sx:       return "sxCompiler";
             case CompilerKind::Cl:       return "hostCompiler";
             case CompilerKind::HostCxx:  return "hostCxx";
             default:                 return String::Empty;
@@ -44,10 +46,14 @@ namespace Gride { namespace Services {
             if (role == "cCompiler") return CompilerKind::C90;
             if (role == "cppCompiler") return CompilerKind::Cpp11;
             if (role == "shalimarCompiler") return CompilerKind::Shalimar;
+            if (role == "sxCompiler") return CompilerKind::Sx;
             if (role == "hostCompiler") return CompilerKind::Cl;
             if (role == "hostCxx") return CompilerKind::HostCxx;
             return CompilerKind::Auto;
         }
+
+        // either compiler of a Shalimar program
+        static bool IsShalimar(CompilerKind t) { return t == CompilerKind::Shalimar || t == CompilerKind::Sx; }
 
         static ToolDefinition^ Definition(CompilerKind t)
         {
@@ -96,7 +102,7 @@ namespace Gride { namespace Services {
         static array<CompilerKind>^ Compilers()
         {
             List<CompilerKind>^ r = gcnew List<CompilerKind>();
-            for each (CompilerKind t in gcnew array<CompilerKind>{ CompilerKind::C90, CompilerKind::Cpp11, CompilerKind::Shalimar, CompilerKind::Cl })
+            for each (CompilerKind t in gcnew array<CompilerKind>{ CompilerKind::C90, CompilerKind::Cpp11, CompilerKind::Shalimar, CompilerKind::Sx, CompilerKind::Cl })
                 if (Definition(t) != nullptr) r->Add(t);
             return r->ToArray();
         }
@@ -198,7 +204,7 @@ namespace Gride { namespace Services {
         {
             ToolDefinition^ takes = Defs()->CompilerOf(LanguageWord(lang));
             String^ picks = takes == nullptr ? String::Empty : ", and it picks " + takes->Name;
-            if (lang == Language::Shalimar && t != CompilerKind::Shalimar)
+            if (lang == Language::Shalimar && !IsShalimar(t))
                 return Name(t) + " does not compile Shalimar - choose the automatic compiler" + picks;
             if (lang == Language::Other)
                 return "nothing to compile: no extension names a language - .c, .cpp or .shl picks the compiler";
@@ -785,7 +791,7 @@ namespace Gride { namespace Services {
                              ->Replace("$(Assembler)", ToolName(td, "assembler"))->Replace("$(Linker)", ToolName(td, "linker"))
                              ->Replace("$(Simulator)", ToolName(td, "simulator"))->Replace("$(Emulator)", ToolName(td, "emulator"));
                 String^ shmrt = String::Empty;
-                if (t == CompilerKind::Shalimar)
+                if (IsShalimar(t))
                 {
                     LibraryDefinition^ lib = Defs()->LibraryByKind(td->Arch, "shalimarRuntime");
                     if (lib != nullptr) shmrt = lib->AssemblyDirectoryFor(false)->Replace(L'\\', L'/');

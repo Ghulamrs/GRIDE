@@ -294,7 +294,7 @@ namespace Gride { namespace Settings {
                 // the language's own words (the design document's section 20); more in Tools > Options > Languages > Shalimar
                 Extensions->Add(".shl");
                 Keywords->AddRange(gcnew array<String^>{ "if", "else", "while", "for", "to", "step", "fun", "return", "break", "continue", "uses", "include" });
-                Types->AddRange(gcnew array<String^>{ "int", "real", "char" });
+                Types->AddRange(gcnew array<String^>{ "int", "real", "char", "matrix", "rotrix", "quat", "qrotrix" });
                 break;
             }
             case Language::Assembly:

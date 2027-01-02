@@ -1029,8 +1029,9 @@ namespace Gride { namespace Services {
             String^ arch = ToolchainRules::Arch(t);
             ToolchainDefinitions^ defs = ToolchainDefinitions::Current;
             TargetDefinition^ td = defs->TargetOf(t);
-            CompilerKind tool = shalimar ? CompilerKind::Shalimar : ToolchainRules::Resolve(ToolchainRules::FromWord(p->Toolchain), p->Lang);
-            ToolDefinition^ shc = shalimar ? defs->ToolFor(t, "shalimarCompiler") : nullptr;
+            CompilerKind tool = ToolchainRules::Resolve(ToolchainRules::FromWord(p->Toolchain), p->Lang);
+            if (shalimar && !ToolchainRules::IsShalimar(tool)) tool = CompilerKind::Shalimar;
+            ToolDefinition^ shc = shalimar ? ToolchainRules::Definition(tool) : nullptr;
             SessionDefinition^ own = shc == nullptr ? nullptr : shc->Session;
             l->WorkDir = p->ProjectDir;
             l->Program = program;
@@ -1039,7 +1040,7 @@ namespace Gride { namespace Services {
             for each (KeyValuePair<String^, String^> kv in p->FolderToolchains)
             {
                 CompilerKind part = ToolchainRules::Resolve(ToolchainRules::FromWord(kv.Value), p->Lang);
-                if (part != CompilerKind::Shalimar) continue;
+                if (!ToolchainRules::IsShalimar(part)) continue;
                 if (!ToolchainRules::EmitsDebugInfo(part, t)) l->Blind->Add(kv.Key + " (" + ToolchainRules::Name(part) + ")");
             }
             if (!cfg->IsDebug)

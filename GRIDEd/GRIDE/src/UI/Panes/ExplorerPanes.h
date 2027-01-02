@@ -268,7 +268,7 @@ namespace Gride { namespace UI {
                         String^ folderText = f->Name;
                         String^ own;
                         if (p->FolderToolchains->TryGetValue(f->Name, own) && !String::IsNullOrWhiteSpace(own) &&
-                            Gride::Services::ToolchainRules::FromWord(own) == Gride::Services::CompilerKind::Shalimar)
+                            Gride::Services::ToolchainRules::IsShalimar(Gride::Services::ToolchainRules::FromWord(own)))
                             folderText = f->Name + "  (" + Gride::Services::ToolchainRules::Name(Gride::Services::ToolchainRules::FromWord(own)) + ")";
                         TreeNode^ fn = MakeNode(folderText, "folder", gcnew NodeInfo(NodeKind::Folder, p, nullptr, f->Name));
                         pn->Nodes->Add(fn);

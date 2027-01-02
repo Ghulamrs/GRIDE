@@ -96,6 +96,7 @@ namespace Gride { namespace Settings {
             {
             case CompilerKind::Cpp11:    return CompilerCpp11;
             case CompilerKind::Shalimar: return CompilerShalimar;
+            case CompilerKind::Sx:       return ExeOf(ToolchainRules::Definition(t));
             case CompilerKind::Cl:
             case CompilerKind::HostCxx:  return CompilerCl;
             default:                 return CompilerC90;

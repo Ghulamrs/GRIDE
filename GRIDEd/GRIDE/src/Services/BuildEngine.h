@@ -309,7 +309,7 @@ namespace Gride { namespace Services {
                 if (!p->IsBuilt(f) || p->IsExcludedIn(f, cfg->Config)) continue;
                 if (!IsHeader(f) && SourceLanguage(p, f) == Language::Shalimar) return gcnew List<String^>();
                 bool lib = PathUtil::HasExtension(f, ".lib") || (cfg->TargetKind != Target::Windows && PathUtil::HasExtension(f, ".a"));
-                if (!lib || !File::Exists(f) || ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(f))) == CompilerKind::Shalimar) continue;
+                if (!lib || !File::Exists(f) || ToolchainRules::IsShalimar(ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(f))))) continue;
                 if (!r->Contains(f)) r->Add(f);
             }
             return r;
@@ -2380,7 +2380,7 @@ namespace Gride { namespace Services {
                 String^ compiler = tc->ResolveFor(ToolchainRules::RoleOf(tool), tc->CompilerFor(tool));
                 String^ templ = tc->CompileCmd;
                 if (tool == CompilerKind::Cl || tool == CompilerKind::HostCxx) { if (!String::IsNullOrWhiteSpace(tc->CompileCmdCl)) templ = tc->CompileCmdCl; }
-                else if (tool == CompilerKind::Shalimar && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) templ = tc->CompileCmdShalimar;
+                else if (ToolchainRules::IsShalimar(tool) && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) templ = tc->CompileCmdShalimar;
                 writesObject = templ != nullptr && templ->Contains("$(ObjFile)");
                 ToolDefinition^ ran = ProgramDefinition(tool, compiler);
                 tools->Add(ran != nullptr ? ran->Name : Path::GetFileNameWithoutExtension(compiler));
@@ -2540,7 +2540,7 @@ namespace Gride { namespace Services {
                 CompilerKind srcTool = CompilerOf(p, src, srcLang);
                 String^ srcTempl = tc->CompileCmd;
                 if (srcTool == CompilerKind::Cl || srcTool == CompilerKind::HostCxx) { if (!String::IsNullOrWhiteSpace(tc->CompileCmdCl)) srcTempl = tc->CompileCmdCl; }
-                else if (srcTool == CompilerKind::Shalimar && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) srcTempl = tc->CompileCmdShalimar;
+                else if (ToolchainRules::IsShalimar(srcTool) && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) srcTempl = tc->CompileCmdShalimar;
                 if (srcTempl != nullptr && !srcTempl->Contains("$(ObjFile)") && ToolchainRules::OwnCodeView(srcTool, t, debug)) ownCodeView = true;
             }
 
@@ -2670,7 +2670,7 @@ namespace Gride { namespace Services {
                         mx->Set("Compiler", compiler);
                         String^ templ = tc->CompileCmd;
                         if (tool == CompilerKind::Cl || tool == CompilerKind::HostCxx) { if (!String::IsNullOrWhiteSpace(tc->CompileCmdCl)) templ = tc->CompileCmdCl; }
-                        else if (tool == CompilerKind::Shalimar && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) templ = tc->CompileCmdShalimar;
+                        else if (ToolchainRules::IsShalimar(tool) && !String::IsNullOrWhiteSpace(tc->CompileCmdShalimar)) templ = tc->CompileCmdShalimar;
                         // the line names the program that runs and the file it writes: a template naming $(ObjFile)
                         // has the compiler write the object itself (cl, or cl.exe named in the C++ slot), else the assembly
                         bool writesObject = templ->Contains("$(ObjFile)");
@@ -3132,7 +3132,7 @@ namespace Gride { namespace Services {
             String^ ld = codeView || String::IsNullOrWhiteSpace(tc->Linker) ? String::Empty : tc->ResolveFor("linker", tc->Linker);
             for each (ToolDefinition^ d in ToolchainDefinitions::Current->Tools)
             {
-                if (d->Role != "cCompiler" && d->Role != "cppCompiler" && d->Role != "shalimarCompiler") continue;
+                if (d->Role != "cCompiler" && d->Role != "cppCompiler" && d->Role != "shalimarCompiler" && d->Role != "sxCompiler") continue;
                 for each (KeyValuePair<String^, String^> kv in d->Environment)
                 {
                     if (kv.Key->EndsWith("_AS")) o->Environment->Add(kv.Key + "=" + as);
@@ -3205,7 +3205,7 @@ namespace Gride { namespace Services {
         CompilerKind NamedCompiler(GrideProject^ p, String^ src)
         {
             CompilerKind named = ToolchainRules::FromWord(p->ToolchainFor(p->FolderOfFile(src)));
-            if (named != CompilerKind::Auto && named != CompilerKind::Shalimar && !p->IsCcs3) named = ToolchainRules::FromWord(p->Toolchain);
+            if (named != CompilerKind::Auto && !ToolchainRules::IsShalimar(named) && !p->IsCcs3) named = ToolchainRules::FromWord(p->Toolchain);
             if (named != CompilerKind::Auto) return named;
             CompilerKind s = ToolchainRules::FromWord(settings->Env->DefaultCompiler);
             ToolDefinition^ d = s == CompilerKind::Auto ? nullptr : ToolchainRules::Definition(s);
