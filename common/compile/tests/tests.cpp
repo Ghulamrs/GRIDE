@@ -1438,7 +1438,7 @@ void testBuiltIn() {
     const Json tc = Json::parse(builtIn("toolchain.json"), error);
     check(error.empty() && tc.get("tools").size() > 10, "built in: toolchain.json is in the program and reads - " + error);
     const Json rules = Json::parse(builtIn("compatibility.json"), error);
-    check(error.empty() && rules.get("interfaces").size() == 10, "built in: compatibility.json is in the program and reads - " + error);
+    check(error.empty() && rules.get("interfaces").size() == 11, "built in: compatibility.json is in the program and reads - " + error);
     check(builtIn("nothing.json").empty(), "built in: a name the program does not hold is nothing");
     check(builtInDefinitions("toolchain.json") == builtIn("toolchain.json") && builtInDefinitions("compatibility.json").find("\"interfaces\"") != std::string::npos,
           "built in: a caller with its own reader is given the same bytes");
@@ -1450,7 +1450,7 @@ void testBuiltIn() {
     size_t named = 0;
     for (size_t i = 0; i < rules.get("tools").size(); ++i) named += real.tool(rules.get("tools").keyAt(i)) ? 1 : 0;
     for (size_t i = 0; i < rules.get("libraries").size(); ++i) named += real.library(rules.get("libraries").keyAt(i)) ? 1 : 0;
-    check(named == rules.get("tools").size() + rules.get("libraries").size() && named == 12, "the rules name parts toolchain.json has");
+    check(named == rules.get("tools").size() + rules.get("libraries").size() && named == 16, "the rules name parts toolchain.json has");
     const ToolDef *c90 = real.tool("c90"), *cpp11 = real.tool("cpp11"), *masm = real.tool("masm"), *lnk = real.tool("lnk6x");
     // 1.28: c90 has one, the switches compile.dll gives it - -Zp from 1.40 on
     check(c90 && c90->has.size() == 1 && c90->has[0].id == "compile-switches" && c90->has[0].at("1.39") == 1 && c90->has[0].at("1.40") == 2,
@@ -1463,7 +1463,7 @@ void testBuiltIn() {
     check(real.library("rts6x")->has.size() == 1 && real.library("rts6x")->has[0].at("1.13") == 4 && real.library("grt")->has[0].at("1.3") == 2, "the rules: the two libraries' levels");
     // shalimar's bridges to C and C++ are checked by cpp11, and one before 2.14 lets unsafe calls through
     const ToolDef *shalimar = real.tool("shalimar");
-    check(shalimar && shalimar->needs.size() == 3 && shalimar->needs[2].id == "shalimar-bridge" && shalimar->needs[2].at("1.4") == 0 && shalimar->needs[2].at("2.0") == 1 &&
+    check(shalimar && shalimar->needs.size() == 4 && shalimar->needs[2].id == "shalimar-bridge" && shalimar->needs[2].at("1.4") == 0 && shalimar->needs[2].at("2.0") == 1 &&
           cpp11 && cpp11->has.size() == 2 && cpp11->has[0].at("2.13") == 0 && cpp11->has[0].at("2.14") == 1, "the rules: shalimar 2.0 needs the cpp11 of 2.14 for its bridges");
     check(cpp11 && cpp11->has.size() == 2 && cpp11->has[1].id == "compile-switches" && cpp11->has[1].at("2.17") == 1 && cpp11->has[1].at("2.18") == 2,
           "the rules: cpp11 takes compile 1.28's -Zp from 2.18 on");
@@ -3227,7 +3227,7 @@ void testStructAlignment() {
         const Json &tools = tc.get("tools");
         check(tools.get("c90").get("structAlignmentFlag").text() == "-Zp$(Value)" && tools.get("cpp11").get("structAlignmentFlag").text() == "-Zp$(Value)",
               "struct alignment: toolchain.json tells c90 and cpp11 by -Zp$(Value)");
-        const char *untold[] = { "shalimar", "cl", "masm", "link", "asm6x", "lnk6x", "ar6x" };
+        const char *untold[] = { "shalimar", "sx", "cl", "masm", "link", "asm6x", "lnk6x", "ar6x" };
         for (size_t i = 0; i < sizeof untold / sizeof *untold; ++i)
             check(!tools.get(untold[i]).has("structAlignmentFlag"), std::string("struct alignment: toolchain.json tells ") + untold[i] + " nothing");
         check(tc.get("targets").get("tms6747").get("structAlignment").get("least").integer() == 8 &&
@@ -3245,6 +3245,46 @@ void testStructAlignment() {
     }
 }
 
+}
+
+// **1.29: sx beside shalimar** - a project or a group that names sx is compiled by it, every other by shalimar, and both
+// link the one shmrt, which sx asks more of.
+void testSx() {
+    const char *runtimes[][2] = { { "tms6747", "C:\\gride\\lib\\tms6747\\shmrt6x.lib" }, { "x86_64-windows", "C:\\gride\\lib\\x86_64-windows\\shmrt.lib" } };
+    for (int t = 0; t < 2; ++t) {
+        const std::string target = runtimes[t][0], runtime = runtimes[t][1], at = "sx, " + target + ": ";
+        Bench b;
+        realTools(b);
+        b.fs.put("C:\\gride\\shalimar.exe"); b.fs.put("C:\\gride\\sx.exe");
+        b.fs.put(runtime, std::string("\0shmrt 2.1 - the Shalimar run-time library\0", 44));
+        b.fs.answers[Fake::key("C:\\gride\\shalimar.exe")] = "shalimar 2.0 - the Shalimar language compiler";
+        b.fs.answers[Fake::key("C:\\gride\\sx.exe")] = "sx 2.1 - the Shalimar language compiler";
+        b.fs.put("C:\\p\\prog.shl"); b.fs.put("C:\\p\\helper.c");
+        const std::string groups = "\"groups\":{\"Sources\":[\"prog.shl\",\"helper.c\"]}}";
+        const char *words[][2] = { { "", "shalimar" }, { "\"toolchain\":\"auto\",", "shalimar" }, { "\"toolchain\":\"shalimar\",", "shalimar" }, { "\"toolchain\":\"sx\",", "sx" } };
+        std::string links[4];
+        for (int i = 0; i < 4; ++i) {
+            const Plan p = b.plan("{\"name\":\"s\"," + std::string(words[i][0]) + groups, "Release", target);
+            const std::string chosen = words[i][1], other = chosen == "sx" ? "shalimar" : "sx", mine = compilesOf(p, chosen);
+            check(p.runnable() && mine.find("prog.shl") != std::string::npos && compilesOf(p, other).empty(), at + "a project saying {" + words[i][0] + "} is " + chosen + "'s - " + problemsOf(p));
+            check(mine.find("--target=" + target) != std::string::npos && compilesOf(p, "c90").find("helper.c") != std::string::npos, at + "told its target, and the C goes to c90 - " + mine);
+            check(join(p.notes, " | ").find("do not go together") == std::string::npos, at + "goes with shmrt 2.1 - " + join(p.notes, " | "));
+            const Step *link = stepOf(p, "link");
+            links[i] = link ? join(link->argv, " ") : std::string();
+            check(links[i].find("shmrt") != std::string::npos && links[i] == links[0], at + "the same link, with the one runtime - " + links[i]);
+        }
+        const Plan group = b.plan("{\"name\":\"s\",\"groups\":{\"Sources\":{\"toolchain\":\"sx\",\"files\":[\"prog.shl\"]}}}", "Release", target);
+        check(group.runnable() && compilesOf(group, "sx").find("prog.shl") != std::string::npos, at + "a group may name it - " + problemsOf(group));
+        // the runtime of an earlier installation: shalimar goes with it, sx does not
+        b.fs.put(runtime, std::string("\0shmrt 2.0 - the Shalimar run-time library\0", 44));
+        const std::string old = join(b.plan("{\"name\":\"s\"," + groups, "Release", target).notes, " | "),
+                          sx = join(b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target).notes, " | ");
+        check(old.find("do not go together") == std::string::npos, at + "shalimar 2.0 goes with shmrt 2.0 - " + old);
+        check(sx.find("sx 2.1 and shmrt 2.0 do not go together") != std::string::npos, at + "sx 2.1 does not - " + sx);
+        b.fs.remove("C:\\gride\\sx.exe");
+        const Plan none = b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target);
+        check(!none.runnable() && problemsOf(none).find("sx") != std::string::npos && compilesOf(none, "shalimar").empty(), at + "a project naming it where it is not installed is stopped - " + problemsOf(none));
+    }
 }
 
 int main(int argc, char **argv) {
@@ -3297,6 +3337,7 @@ int main(int argc, char **argv) {
     testCcsEditsFile();
     testStamps();
     testStructAlignment();
+    testSx();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

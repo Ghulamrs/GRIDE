@@ -48,6 +48,10 @@
       "what": "the C++ shalimar writes for a program's calls to C and C++, which cpp11 compiles and so checks",
       "levels": { "1": "an unnamed enum is no int, a std::vector beside three parameters or more, a function named as a template of the standard library" }
     },
+    "shalimar-runtime": {
+      "what": "what a Shalimar program asks of shmrt",
+      "levels": { "1": "as first released", "2": "the matrix, rotrix and quat types of sx" }
+    },
     "compile-switches": {
       "what": "the switches compile.dll gives c90 and cpp11 for a project's settings, beside the Compiler Options",
       "levels": { "1": "as first released", "2": "-Zp<n>, a project's structAlignment other than 8 (compile 1.28)" }
@@ -82,7 +86,16 @@
       "needs": {
         "c6x-asm": { "1.0": 1 },
         "win-asm": { "1.0": 1 },
-        "shalimar-bridge": { "2.0": 1 }
+        "shalimar-bridge": { "2.0": 1 },
+        "shalimar-runtime": { "1.0": 1 }
+      }
+    },
+    "sx": {
+      "needs": {
+        "c6x-asm": { "2.1": 1 },
+        "win-asm": { "2.1": 1 },
+        "shalimar-bridge": { "2.1": 1 },
+        "shalimar-runtime": { "2.1": 2 }
       }
     },
     "masm": {
@@ -141,6 +154,21 @@
     "grt": {
       "has": {
         "win-runtime": { "1.0": 1, "1.2": 2 }
+      }
+    },
+    "shmrt6x": {
+      "has": {
+        "shalimar-runtime": { "1.0": 1, "2.1": 2 }
+      }
+    },
+    "shmrtWindows": {
+      "has": {
+        "shalimar-runtime": { "1.0": 1, "2.1": 2 }
+      }
+    },
+    "shmrtWindowsGrt": {
+      "has": {
+        "shalimar-runtime": { "1.0": 1, "2.1": 2 }
       }
     }
   }

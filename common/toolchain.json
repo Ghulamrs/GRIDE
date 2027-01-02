@@ -419,6 +419,73 @@
         }
       }
     },
+    "sx": {
+      "name": "sx",
+      "description": "The Shalimar compiler with the matrix, rotrix and quat types; a project names it",
+      "role": "shalimarCompiler",
+      "languages": ["Shalimar"],
+      "targets": ["x86_64-windows", "x86_64-linux", "arm64-darwin", "tms6747"],
+      "exe": "sx.exe",
+      "aliases": ["sx"],
+      "words": ["sx"],
+      "lookup": { "env": "SX", "installDir": "bin", "path": true, "vcvars": false },
+      "contract": 1,
+      "writes": "assembly",
+      "version": { "args": "--version", "tested": "2.1" },
+      "outputEncoding": "utf-8",
+      "diagnostics": "gnu",
+      "environment": {
+        "SHM_DEBUG": "1 starts the debugging session protocol (#file / #ready / #stop / #exit on stderr)"
+      },
+      "session": {
+        "dialect": "shalimar",
+        "environment": { "SHM_DEBUG": "1" },
+        "protocol": { "file": "#file", "ready": "#ready", "stop": "#stop", "at": "#at", "exit": "#exit" },
+        "afterReady": "where",
+        "commands": {
+          "where": "w", "break": "b $(Unit) $(Line)", "clearBreakpoint": "d $(Unit) $(Line)",
+          "run": "c", "continue": "c", "stepOver": "n", "stepInto": "s", "stepOut": "o", "quit": "q"
+        }
+      },
+      "archFlag": "--target=$(Arch)",
+      "includeFlag": "",
+      "defineFlag": "",
+      "installIncludeDirs": [],
+      "languageFlags": {},
+      "configFlags": { "Debug": "--debug -g", "Release": "" },
+      "configFlagsByTarget": { "tms6747": { "Debug": "-g", "Release": "" } },
+      "options": ["shc.opt", "shc.debugrt", "shc.g", "general.nologo"],
+      "asmSyntaxFlags": { "codeview": "", "assemblerNamed": "", "ownCodeView": "-masm=masm" },
+      "operations": {
+        "compileToAssembly": {
+          "description": "Shalimar to assembly",
+          "args": "-S $(Sources) -o \"$(AsmFile)\" $(ArchFlag) $(ConfigFlags) $(AsmSyntaxFlag) $(IncludeFlags) $(DefineFlags) $(CompileFlags)",
+          "output": "$(AsmFile)",
+          "shown": "-S $(Source) $(ArchFlag) $(ConfigFlags)",
+          "arguments": {
+            "-S": "stop after the assembly",
+            "-o": "the assembly file to write",
+            "--target=": "the target: x86_64-windows, x86_64-linux, arm64-darwin or tms6747",
+            "--debug": "the debugging runtime (Debug on a host target; tms6747 takes it from the configuration's shmrt6xd.lib)",
+            "-g": "line table and debug information (Debug)",
+            "-nologo": "no banner line"
+          }
+        },
+        "listBridges": {
+          "description": "the bridges of the C and C++ functions a program calls: each is written by compileToAssembly beside its assembly, as <name>.bridge<N>",
+          "args": "--bridge $(ArchFlag) $(Sources)",
+          "output": "",
+          "arguments": { "--bridge": "print each bridge after a line // ---- <function>, and stop" }
+        },
+        "compileAndLink": {
+          "description": "Shalimar to a host program with its runtime",
+          "args": "\"$(Source)\" -o \"$(Program)\" $(ConfigFlags) $(LibFlags)",
+          "output": "$(Program)",
+          "shown": "$(Source) -o gride-run $(ConfigFlags)",
+          "arguments": { "-o": "the program to write", "--with=": "a C or C++ source, an object or a library linked with the program" }
+        }
+      }
+    },
     "cl": {
       "name": "cl",
       "description": "Microsoft's C/C++ compiler, the machine's own",
@@ -1157,6 +1224,7 @@
       "directory": "lib\\tms6747",
       "directoryEnv": "RTS6X",
       "marker": "shmrt6x.lib",
+      "version": { "name": "shmrt", "file": "shmrt6x.lib" },
       "files": { "Debug": "shmrt6xd.lib", "Release": "shmrt6x.lib" },
       "aliases": ["shmrt6x.lib", "shmrt6xd.lib"],
       "assemblyDirectories": { "Debug": "lib\\tms6747\\shmrt-debug", "Release": "lib\\tms6747\\shmrt" },
@@ -1172,6 +1240,7 @@
       "directory": "lib\\x86_64-windows\\msvc",
       "directoryEnv": "",
       "marker": "shmrt.lib",
+      "version": { "name": "shmrt", "file": "shmrt.lib" },
       "files": { "Debug": "shmrtd.lib", "Release": "shmrt.lib" },
       "aliases": ["shmrt-x86_64-windows.lib", "shmrt-x86_64-windows-debug.lib"],
       "when": "shalimar"
@@ -1185,6 +1254,7 @@
       "directory": "lib\\x86_64-windows",
       "directoryEnv": "",
       "marker": "shmrt.lib",
+      "version": { "name": "shmrt", "file": "shmrt.lib" },
       "files": { "Debug": "shmrtd.lib", "Release": "shmrt.lib" },
       "aliases": ["shmrt-x86_64-windows-grt.lib", "shmrt-x86_64-windows-grt-debug.lib"],
       "when": "shalimar"

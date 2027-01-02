@@ -204,8 +204,11 @@
 // not supported for the C6747: its loads are aligned only". A compiler older than the first to take -Zp - c90 1.40,
 // cpp11 2.18, compatibility.json's "compile-switches" - is said once. gride-plan -patterns writes no "structAlignment" of
 // 8. toolchain.json's cl "projectSettings" maps a Visual Studio project's StructMemberAlignment to /Zp<n>.
-#define GRIDE_COMPILE_MINOR 28
-#define GRIDE_COMPILE_NUMBER "1.28"
+// 1.29 (2027-01-02): sx, the Shalimar compiler with the matrix types, beside shalimar. A project or a group that names
+// "sx" is compiled by it; shalimar stays the compiler of every other. Both link the one runtime, shmrt, whose version is
+// read from its library now and held to what the two ask of it (compatibility.json's "shalimar-runtime").
+#define GRIDE_COMPILE_MINOR 29
+#define GRIDE_COMPILE_NUMBER "1.29"
 #define GRIDE_COMPILE_VERSION "compile " GRIDE_COMPILE_NUMBER " - plans GRIDE's build commands"
 
 // the resource compiler reads the numbers above for the files' version resources (compile.rc, gride-plan.rc), and
