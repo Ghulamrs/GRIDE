@@ -102,6 +102,7 @@ namespace Gride
         literal String^ CompilerC90        = "compiler.c90";
         literal String^ CompilerCpp11      = "compiler.cpp11";
         literal String^ CompilerShalimar   = "compiler.shalimar";
+        literal String^ CompilerSx         = "compiler.sx";       // Shalimar with the matrix types, where a project names it
         literal String^ CompilerCl         = "compiler.cl";       // Microsoft's cl, the machine's own (R12: a Visual Studio project names it)
         literal String^ WinAssembler       = "win.masm";
         literal String^ WinLinker          = "win.link";
@@ -134,6 +135,7 @@ namespace Gride
                 gcnew ToolBinding(CompilerC90, "Compiler", false, TargetKind::Windows, "cCompiler", "compileToAssembly"),
                 gcnew ToolBinding(CompilerCpp11, "Compiler", false, TargetKind::Windows, "cppCompiler", "compileToAssembly"),
                 gcnew ToolBinding(CompilerShalimar, "Compiler", false, TargetKind::Windows, "shalimarCompiler", "compileToAssembly"),
+                gcnew ToolBinding(CompilerSx, "Compiler", false, TargetKind::Windows, "sxCompiler", "compileToAssembly"),
                 gcnew ToolBinding(CompilerCl, "Compiler", false, TargetKind::Windows, "hostCompiler", "compileToAssembly"),
                 gcnew ToolBinding(WinAssembler, "Windows", true, TargetKind::Windows, "assembler", "assemble"),
                 gcnew ToolBinding(WinLinker, "Windows", true, TargetKind::Windows, "linker", "link"),
@@ -170,6 +172,7 @@ namespace Gride
             if (String::Equals(role, "cCompiler")) return CompilerC90;
             if (String::Equals(role, "cppCompiler")) return CompilerCpp11;
             if (String::Equals(role, "shalimarCompiler")) return CompilerShalimar;
+            if (String::Equals(role, "sxCompiler")) return CompilerSx;
             if (String::Equals(role, "hostCompiler")) return CompilerCl;
             return nullptr;
         }
@@ -178,7 +181,9 @@ namespace Gride
             ToolBinding^ b = BindingOf(toolId);
             return b != nullptr && CompilerOfRole(b->Role) != nullptr ? b->Role : nullptr;
         }
-        static array<String^>^ CompilerIds() { return gcnew array<String^>{ CompilerC90, CompilerCpp11, CompilerShalimar, CompilerCl }; }
+        static array<String^>^ CompilerIds() { return gcnew array<String^>{ CompilerC90, CompilerCpp11, CompilerShalimar, CompilerSx, CompilerCl }; }
+        // either compiler of a Shalimar program
+        static bool IsShalimar(String^ toolId) { return String::Equals(toolId, CompilerShalimar) || String::Equals(toolId, CompilerSx); }
 
         // the file's target entry for a kind (by its ideTarget), or nullptr when the file lacks it
         static TargetEntry^ TargetEntryOf(TargetKind k)
@@ -267,7 +272,7 @@ namespace Gride
         static String^ Refusal(String^ namedTool, String^ fileTool)
         {
             String^ picks = String::Concat(", and it picks ", WordOfTool(fileTool));
-            if (String::Equals(fileTool, ToolIds::CompilerShalimar))
+            if (ToolIds::IsShalimar(fileTool))
                 return String::Concat(WordOfTool(namedTool), " does not compile Shalimar - choose the automatic compiler", picks);
             return String::Concat(WordOfTool(namedTool), " compiles ", LanguageOfTool(namedTool), ", not ", LanguageOfTool(fileTool),
                                   " - choose the automatic compiler", picks);
@@ -1328,7 +1333,7 @@ namespace Gride
             List<String^>^ k = gcnew List<String^>();
             k->AddRange(gcnew array<String^>{
                 "if", "else", "while", "for", "to", "step", "fun", "return", "break", "continue", "uses", "include",
-                "int", "real", "char" });
+                "int", "real", "char", "matrix", "rotrix", "quat", "qrotrix" });
             return k;
         }
 

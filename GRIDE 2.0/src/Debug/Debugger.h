@@ -1289,7 +1289,7 @@ namespace Gride
             ToolchainFile^ defs = ToolchainFile::Current;
             ToolEntry^ compiler = CompilerOf(p, shalimar);
             String^ compilerName = compiler == nullptr ? Str("the compiler") : compiler->Name;
-            ToolEntry^ shc = shalimar ? defs->ToolForArch(arch, "shalimarCompiler") : nullptr;
+            ToolEntry^ shc = shalimar ? compiler : nullptr;
             ToolSession^ own = shc == nullptr ? nullptr : shc->Session;
             l->WorkDir = p->ProjectDir;
             l->Program = program;
@@ -1488,7 +1488,8 @@ namespace Gride
         // the compiler whose line table the debugger reads: shalimar for a Shalimar program, else the project's word, else the language's
         static ToolEntry^ CompilerOf(GrideProject^ p, bool shalimar)
         {
-            String^ id = shalimar ? Str(ToolIds::CompilerShalimar) : ToolWords::ToolOfWord(p->Toolchain);
+            String^ id = ToolWords::ToolOfWord(p->Toolchain);
+            if (shalimar && !ToolIds::IsShalimar(id)) id = ToolIds::CompilerShalimar;
             if (id == nullptr)
                 id = p->LanguageValue == LanguageKind::Cpp11 ? Str(ToolIds::CompilerCpp11) : p->LanguageValue == LanguageKind::Shalimar ? Str(ToolIds::CompilerShalimar) : Str(ToolIds::CompilerC90);
             return ToolIds::EntryOf(id);

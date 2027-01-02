@@ -786,7 +786,7 @@ namespace Gride
 
         static array<String^>^ Roles()
         {
-            return gcnew array<String^>{ "cCompiler", "cppCompiler", "shalimarCompiler", "hostCompiler", "hostCxx", "assembler", "linker",
+            return gcnew array<String^>{ "cCompiler", "cppCompiler", "shalimarCompiler", "sxCompiler", "hostCompiler", "hostCxx", "assembler", "linker",
                                          "debugAssembler", "debugLinker", "nativeAssembler", "nativeLinker", "simulator", "emulator", "ownDebugger", "debugger", "fallbackDebugger", "converter" };
         }
 

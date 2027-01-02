@@ -74,7 +74,7 @@ namespace Gride
             };
             shalimar = gcnew Regex(R"RX(^Error: line (?<line>\d+):\s*(?<msg>.*)$)RX", RegexOptions::CultureInvariant);
             // shalimar compiling a program's other files names each one ("shalimar: also compiled linalg.shl"): output too
-            banner = gcnew Regex(R"RX(^(c90|cpp11|shalimar|shc|cc1|cxx1): (compilation completed successfully|also compiled |.+ - 0 errors\b))RX", o);
+            banner = gcnew Regex(R"RX(^(c90|cpp11|shalimar|sx|shc|cc1|cxx1): (compilation completed successfully|also compiled |.+ - 0 errors\b))RX", o);
         }
 
         // a compiler announcing itself, naming the other files it compiled, or saying it is done: output, never a message
@@ -1669,7 +1669,7 @@ namespace Gride
             if (config->ConfigFlagsByRole != nullptr && config->ConfigFlagsByRole->TryGetValue(e->Role, own)) return own;
             bool debug = IsDebugConfig(config->Name);
             // a compiler writing its own CodeView keeps -g with no clang to carry it
-            bool clangCompiler = (e->Role == "cCompiler" || e->Role == "cppCompiler" || e->Role == "shalimarCompiler") && !OwnCodeView(tool);
+            bool clangCompiler = (e->Role == "cCompiler" || e->Role == "cppCompiler" || e->Role == "shalimarCompiler" || e->Role == "sxCompiler") && !OwnCodeView(tool);
             // the Compiler Options: a compiler listing options takes the project's (the defaults where it set none)
             if (CompilerOptionRules::Governs(e))
             {
@@ -1939,7 +1939,7 @@ namespace Gride
               ->AppendLine(PathUtil::JoinList(names->ExpandAll(config->Defines)))->AppendLine(PathUtil::JoinList(names->ExpandAll(project->IncludePaths)))
               ->AppendLine(native ? "the vendor's assembler" : "the project's assembler")
               ->AppendLine(IsDebugConfig(config->Name) && target->CodeView && !NeedsClang() ? "the compilers' own CodeView" : String::Empty);
-            array<String^>^ ids = gcnew array<String^>{ ToolIds::CompilerC90, ToolIds::CompilerCpp11, ToolIds::CompilerShalimar,
+            array<String^>^ ids = gcnew array<String^>{ ToolIds::CompilerC90, ToolIds::CompilerCpp11, ToolIds::CompilerShalimar, ToolIds::CompilerSx,
                                                         target->AssemblerId, target->DebugAssemblerId, target->NativeAssemblerId };
             for each (String^ id in ids)
             {
@@ -2006,7 +2006,7 @@ namespace Gride
                 if (!project->IsBuilt(rel) || config->Excludes(full)) continue;
                 if (settings->IsShalimarExtension(ext)) return gcnew List<String^>();
                 bool lib = ext == ".lib" || (ext == ".a" && target->Kind != TargetKind::Windows);
-                if (!lib || !File::Exists(full) || String::Equals(ToolWords::ToolOfWord(project->ToolchainFor(full)), ToolIds::CompilerShalimar)) continue;
+                if (!lib || !File::Exists(full) || ToolIds::IsShalimar(ToolWords::ToolOfWord(project->ToolchainFor(full)))) continue;
                 if (!r->Contains(full)) r->Add(full);
             }
             return r;
@@ -2258,7 +2258,7 @@ namespace Gride
                     return nullptr;
                 }
                 compilers[src] = compilerId;
-                if (String::Equals(compilerId, ToolIds::CompilerShalimar)) shalimarFiles++;
+                if (ToolIds::IsShalimar(compilerId)) shalimarFiles++;
             }
             List<Unit^>^ units = gcnew List<Unit^>();
             Unit^ program = nullptr;
@@ -2268,7 +2268,7 @@ namespace Gride
                 String^ compilerId = compilers[src];
                 Unit^ u = gcnew Unit();
                 u->CompilerId = compilerId;
-                if (shalimarFiles > 1 && String::Equals(compilerId, ToolIds::CompilerShalimar))
+                if (shalimarFiles > 1 && ToolIds::IsShalimar(compilerId))
                 {
                     if (program != nullptr) { program->Sources->Add(src); continue; }
                     program = u;
@@ -2306,7 +2306,7 @@ namespace Gride
             for each (KeyValuePair<String^, String^> kv in stems)
             {
                 String^ c;
-                if (!compilers->TryGetValue(kv.Key, c) || !String::Equals(c, ToolIds::CompilerShalimar)) used->Add(kv.Value);
+                if (!compilers->TryGetValue(kv.Key, c) || !ToolIds::IsShalimar(c)) used->Add(kv.Value);
             }
             return MakeStem(Path::GetFileNameWithoutExtension(exePath), used);
         }
@@ -2715,7 +2715,7 @@ namespace Gride
             for each (Unit^ u in InParts(units))
             {
                 if (token.IsCancellationRequested) return false;
-                if (String::Equals(u->CompilerId, ToolIds::CompilerShalimar)) shalimarProgram = true;
+                if (ToolIds::IsShalimar(u->CompilerId)) shalimarProgram = true;
                 steps->Add(PlanUnit(u, forceAll, newestHeader, stopAtAssembly));
             }
             if (!RunSteps(steps)) return false;
@@ -2758,7 +2758,7 @@ namespace Gride
             // A Shalimar program that calls C or C++ has a bridge for each function, written beside its assembly: the
             // block's plan assembles and links them with the C and C++, and this planner has no step for them
             for each (Unit^ u in units)
-                if (String::Equals(u->CompilerId, ToolIds::CompilerShalimar) && NamesBridges(u->AsmFile))
+                if (ToolIds::IsShalimar(u->CompilerId) && NamesBridges(u->AsmFile))
                 {
                     AddMessage("error", String::Concat(Path::GetFileName(u->Sources[0]), " calls C or C++ functions (uses <...> = name(...)): such a program is built ",
                                                        "from a project, by compile.dll's plan - Grey's own planner, which builds this, does not link them"), u->Sources[0], 0);

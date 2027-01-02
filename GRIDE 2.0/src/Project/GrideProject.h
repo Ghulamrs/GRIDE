@@ -377,7 +377,7 @@ namespace Gride
             // compiler keeps it, and a CCS 3.x project is compiled as CCS compiled it.
             if (i >= 0 && GroupOf != nullptr && GroupToolchains != nullptr && GroupOf->TryGetValue(SourceFiles[i], g) &&
                 GroupToolchains->TryGetValue(g, w) && !String::IsNullOrWhiteSpace(w) && String::Compare(w->Trim(), "auto", true) != 0 &&
-                (IsCcs3 || String::Equals(ToolWords::ToolOfWord(w), ToolIds::CompilerShalimar))) return w;
+                (IsCcs3 || ToolIds::IsShalimar(ToolWords::ToolOfWord(w)))) return w;
             return Toolchain;
         }
 

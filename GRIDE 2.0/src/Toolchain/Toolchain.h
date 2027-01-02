@@ -128,6 +128,7 @@ namespace Gride
             String^ named = ToolWords::ToolOfWord(toolchainWord);
             if (named == nullptr) return own;
             if (String::Equals(named, own)) return own;
+            if (ToolIds::IsShalimar(named) && ToolIds::IsShalimar(own)) return named;
             // a compiler taking more than one language (cl: C and C++) takes the file when it takes its language
             ToolEntry^ ne = ToolIds::EntryOf(named);
             String^ lang = ToolWords::LanguageOfTool(own);

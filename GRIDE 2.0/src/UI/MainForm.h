@@ -1439,7 +1439,7 @@ namespace Gride
             else if (loneFile != nullptr)
             {
                 String^ c = TargetInfo::CompilerFor(Path::GetExtension(loneFile), settings);
-                lang = String::Equals(c, ToolIds::CompilerCpp11) ? LanguageKind::Cpp11 : String::Equals(c, ToolIds::CompilerShalimar) ? LanguageKind::Shalimar : LanguageKind::C90;
+                lang = String::Equals(c, ToolIds::CompilerCpp11) ? LanguageKind::Cpp11 : ToolIds::IsShalimar(c) ? LanguageKind::Shalimar : LanguageKind::C90;
             }
             String^ own = lang == LanguageKind::Cpp11 ? Str(ToolIds::CompilerCpp11) : lang == LanguageKind::Shalimar ? Str(ToolIds::CompilerShalimar) : Str(ToolIds::CompilerC90);
             // the settings' word where its compiler takes the project and builds for the target (the block's choose); cpp11
@@ -1528,7 +1528,7 @@ namespace Gride
             for each (KeyValuePair<String^, String^> kv in project->GroupToolchains)
             {
                 String^ own = ToolWords::Canonical(kv.Value);
-                if (!project->IsCcs3 && !String::Equals(ToolWords::ToolOfWord(kv.Value), ToolIds::CompilerShalimar)) continue;
+                if (!project->IsCcs3 && !ToolIds::IsShalimar(ToolWords::ToolOfWord(kv.Value))) continue;
                 if (!String::Equals(own, ToolWords::Auto) && !String::Equals(own, ToolWords::Canonical(word)))
                     r->Add(String::Format("{0} keeps {1} (the .pro's groups)", kv.Key, own));
             }
@@ -3427,7 +3427,7 @@ namespace Gride
             }
             String^ compiler = TargetInfo::CompilerFor(Path::GetExtension(ed->FilePath), settings);
             LanguageKind lang = String::Equals(compiler, ToolIds::CompilerCpp11) ? LanguageKind::Cpp11
-                              : String::Equals(compiler, ToolIds::CompilerShalimar) ? LanguageKind::Shalimar : LanguageKind::C90;
+                              : ToolIds::IsShalimar(compiler) ? LanguageKind::Shalimar : LanguageKind::C90;
             GrideProject^ p = GrideProject::Create(Path::GetFileNameWithoutExtension(ed->FilePath), Path::GetDirectoryName(ed->FilePath),
                                                    lang, TargetKind::Windows, settings);
             p->AddNamedFile(ed->FilePath);
@@ -4397,6 +4397,7 @@ namespace Gride
         {
             array<String^>^ bound = gcnew array<String^>{
                 "c90.exe", ToolIds::CompilerC90, "cpp11.exe", ToolIds::CompilerCpp11, "shalimar.exe", ToolIds::CompilerShalimar,
+                "sx.exe", ToolIds::CompilerSx,
                 "c2s.exe", ToolIds::ConvertCToShalimar, "masm.exe", ToolIds::WinAssembler, "link.exe", ToolIds::WinLinker,
                 "gride-dbg.exe", ToolIds::WinOwnDebugger, "asm6x.exe", ToolIds::TmsAssembler, "lnk6x.exe", ToolIds::TmsLinker,
                 "sim6747.exe", ToolIds::TmsSim, "vm6747.exe", ToolIds::TmsSimulator };

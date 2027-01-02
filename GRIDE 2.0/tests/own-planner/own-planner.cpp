@@ -415,6 +415,19 @@ static void Packing(String^ examples)
     check(c->Contains("c90.exe\"") && Occurrences(c, " -Zp4") == 1, "a Visual Studio project built by c90: -Zp4 from its StructMemberAlignment");
 }
 
+// a project that names sx: Grey holds it as a compiler of its own, writes the word back, and takes it for Shalimar alone
+static void Sx()
+{
+    Console::WriteLine("== sx, the Shalimar compiler with the matrix types");
+    String^ why;
+    check(String::Equals(ToolWords::ToolOfWord("sx"), ToolIds::CompilerSx) && String::Equals(ToolWords::Canonical("sx"), "sx")
+          && String::Equals(ToolWords::WordOfTool(ToolIds::CompilerSx), "sx"), "the word sx is its own compiler's, and is written back as sx");
+    check(Run::Settings->GetTool(ToolIds::CompilerSx) != nullptr, "the settings have the tool");
+    check(String::Equals(TargetInfo::CompilerFor(".shl", Run::Settings, "sx", why), ToolIds::CompilerSx), "a project naming sx compiles .shl with it");
+    check(String::Equals(TargetInfo::CompilerFor(".shl", Run::Settings, "auto", why), ToolIds::CompilerShalimar), "any other stays on shalimar");
+    check(TargetInfo::CompilerFor(".c", Run::Settings, "sx", why) == nullptr && why->Length > 0, "sx refuses a C file - " + why);
+}
+
 int main(array<String^>^ args)
 {
     String^ examples = args->Length > 0 ? Path::GetFullPath(args[0]) : nullptr;
@@ -431,6 +444,7 @@ int main(array<String^>^ args)
     Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", "1");
     try
     {
+        Sx();
         WindowsSide(examples);
         BlockSide(examples);
         Environment::SetEnvironmentVariable("GRIDE_OLD_PLANNER", "1");
