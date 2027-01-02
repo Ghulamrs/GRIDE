@@ -780,7 +780,7 @@ DebuggerKind dbg_for(ToolchainKind kind, const std::string& arch) {
     return dbg_here();
 }
 
-bool dbg_stopsItself(ToolchainKind kind) { return kind == ToolShc; }
+bool dbg_stopsItself(ToolchainKind kind) { return isShalimar(kind); }
 
 DebugPlan dbg_planFor(const Toolchain& tool, const std::vector<Part>& parts,
                       const std::string& arch) {
@@ -805,7 +805,7 @@ DebugPlan dbg_planFor(const Toolchain& tool, const std::vector<Part>& parts,
     // the program is driven as a c90 or cpp11 one is; the session remains for the other two targets.
     plan.stopsItself = dbg_stopsItself(toolchainOf(tool, parts[0])) && plan.engine == DebuggerNone;
     if (plan.stopsItself) {
-        plan.kind = ToolShc;
+        plan.kind = toolchainOf(tool, parts[0]);
 
         plan.blind.clear();
     }

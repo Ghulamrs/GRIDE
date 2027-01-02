@@ -1314,6 +1314,7 @@ private:
     ToolStripMenuItem^ toolCc1Item_;
     ToolStripMenuItem^ toolClItem_;
     ToolStripMenuItem^ toolShcItem_;
+    ToolStripMenuItem^ toolSxItem_;
     ToolStripMenuItem^ toolCxx1Item_;
     ToolStripMenuItem^ langAutoItem_;
     ToolStripMenuItem^ langCItem_;
@@ -1836,6 +1837,10 @@ private:
             gcnew String(gride_toolchain_name(GRIDE_TOOL_SHC)), nullptr, gcnew EventHandler(this, &MainForm::OnToolShc));
         toolShcItem_->ShortcutKeyDisplayString = "Ctrl+K";
         tools->DropDownItems->Add(toolShcItem_);
+        toolSxItem_ = gcnew ToolStripMenuItem(
+            gcnew String(gride_toolchain_name(GRIDE_TOOL_SX)), nullptr, gcnew EventHandler(this, &MainForm::OnToolSx));
+        toolSxItem_->ShortcutKeyDisplayString = "Ctrl+K";
+        tools->DropDownItems->Add(toolSxItem_);
         toolClItem_ = gcnew ToolStripMenuItem(
             "MSVC (cl)", nullptr, gcnew EventHandler(this, &MainForm::OnToolCl));
         toolClItem_->ShortcutKeyDisplayString = "Ctrl+K";
@@ -4046,7 +4051,7 @@ private:
             // The extension picks the compiler; a name without one gets the
             // chosen compiler's, and C when the choice is automatic.
             if (System::IO::Path::GetFileName(only)->IndexOf('.') < 0)
-                only += toolKind_ == GRIDE_TOOL_SHC ? ".shl"
+                only += toolKind_ == GRIDE_TOOL_SHC || toolKind_ == GRIDE_TOOL_SX ? ".shl"
                       : toolKind_ == GRIDE_TOOL_CC1 || toolKind_ == GRIDE_TOOL_AUTO ? ".c"
                                                                                         : ".cpp";
             String^ target = System::IO::Path::Combine(programs, only);
@@ -4346,7 +4351,7 @@ private:
     void OnCompilerOptions(Object^, EventArgs^) {
         if (busy_) { what_->Text = StillWorking(); return; }
         int kind = gride_resolve(toolKind_, LanguageNow());
-        int tab = kind == GRIDE_TOOL_CC1 ? 1 : kind == GRIDE_TOOL_CXX1 ? 2 : kind == GRIDE_TOOL_SHC ? 3 : 0;
+        int tab = kind == GRIDE_TOOL_CC1 ? 1 : kind == GRIDE_TOOL_CXX1 ? 2 : kind == GRIDE_TOOL_SHC || kind == GRIDE_TOOL_SX ? 3 : 0;
         msclr::auto_handle<OptionsDialog> box(gcnew OptionsDialog(project_, config_, arch_, tab));
         bool inProject = project_ != nullptr && gride_project_loaded(project_) != 0;
         bool ccs = inProject && gride_project_is_ccs(project_) != 0;
@@ -7491,6 +7496,7 @@ private:
         toolCxx1Item_->Checked = toolKind_ == GRIDE_TOOL_CXX1;
         toolClItem_->Checked = toolKind_ == GRIDE_TOOL_MSVC;
         toolShcItem_->Checked = toolKind_ == GRIDE_TOOL_SHC;
+        toolSxItem_->Checked = toolKind_ == GRIDE_TOOL_SX;
         if (langAutoItem_ != nullptr) {
             Sheet^ sheet = Current();
             int chosen = sheet == nullptr ? -1 : sheet->language;
@@ -7515,7 +7521,8 @@ private:
         if (toolKind_ == GRIDE_TOOL_AUTO) OnToolCc1(nullptr, nullptr);
         else if (toolKind_ == GRIDE_TOOL_CC1) OnToolCxx1(nullptr, nullptr);
         else if (toolKind_ == GRIDE_TOOL_CXX1) OnToolShc(nullptr, nullptr);
-        else if (toolKind_ == GRIDE_TOOL_SHC) OnToolCl(nullptr, nullptr);
+        else if (toolKind_ == GRIDE_TOOL_SHC) OnToolSx(nullptr, nullptr);
+        else if (toolKind_ == GRIDE_TOOL_SX) OnToolCl(nullptr, nullptr);
         else OnToolAuto(nullptr, nullptr);
     }
 
@@ -7568,7 +7575,7 @@ private:
         if (targetItems_ != nullptr)
             for each (ToolStripMenuItem^ one in targetItems_) one->Enabled = free;
         for each (ToolStripMenuItem^ one in gcnew array<ToolStripMenuItem^>{
-                 toolAutoItem_, toolCc1Item_, toolCxx1Item_, toolShcItem_, toolClItem_})
+                 toolAutoItem_, toolCc1Item_, toolCxx1Item_, toolShcItem_, toolSxItem_, toolClItem_})
             if (one != nullptr) one->Enabled = free;
     }
     void OnTarget(Object^ sender, EventArgs^) {
@@ -7601,6 +7608,7 @@ private:
     void OnToolCl(Object^, EventArgs^) { ChooseTool(GRIDE_TOOL_MSVC, "compiler: cl"); }
     void OnToolCxx1(Object^, EventArgs^) { ChooseTool(GRIDE_TOOL_CXX1, "compiler: cpp11"); }
     void OnToolShc(Object^, EventArgs^) { ChooseTool(GRIDE_TOOL_SHC, "compiler: shalimar"); }
+    void OnToolSx(Object^, EventArgs^) { ChooseTool(GRIDE_TOOL_SX, "compiler: sx"); }
 
     void ChooseLanguage(int language, String^ said) {
         Sheet^ sheet = Current();

@@ -16,8 +16,12 @@ enum ToolchainKind {
     ToolShc,
     ToolCxx,
     ToolCxx1,
+    ToolSx,
     ToolCount
 };
+
+// shalimar, or sx, the one with the matrix types: what a Shalimar program needs of its build is the same for both
+inline bool isShalimar(ToolchainKind kind) { return kind == ToolShc || kind == ToolSx; }
 
 enum Configuration {
     ConfigDebug = 0,
@@ -97,6 +101,7 @@ struct Toolchain {
     std::string cc1;
     std::string cl;
     std::string shc;
+    std::string sx;
     std::string cxx;
     std::string cxx1;
 
@@ -136,7 +141,7 @@ struct Toolchain {
     std::string structAlignmentProblem;
 
     Toolchain()
-        : kind(ToolAuto), cc1("c90.exe"), cl("cl"), shc("shalimar.exe"),
+        : kind(ToolAuto), cc1("c90.exe"), cl("cl"), shc("shalimar.exe"), sx("sx.exe"),
           cxx(hostCxxName()), cxx1("cpp11.exe") {}
 };
 

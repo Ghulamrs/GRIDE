@@ -58,6 +58,7 @@ static_assert(GRIDE_TOOL_MSVC == static_cast<int>(editor::ToolMsvc), "toolchain 
 static_assert(GRIDE_TOOL_SHC == static_cast<int>(editor::ToolShc), "toolchain numbering has drifted");
 static_assert(GRIDE_TOOL_CXX == static_cast<int>(editor::ToolCxx), "toolchain numbering has drifted");
 static_assert(GRIDE_TOOL_CXX1 == static_cast<int>(editor::ToolCxx1), "toolchain numbering has drifted");
+static_assert(GRIDE_TOOL_SX == static_cast<int>(editor::ToolSx), "toolchain numbering has drifted");
 static_assert(GRIDE_CONFIG_RELEASE == static_cast<int>(editor::ConfigRelease), "config numbering has drifted");
 
 char* give(const std::string& text) {
@@ -309,7 +310,7 @@ editor::path::Names namesFor(GRIDEProject* project, const char* arch, int config
 void ownFiles(const editor::Project& p, const std::string& arch, editor::Toolchain& tool) {
     const bool emulated = editor::isEmulated(arch), windows = arch == "x86_64-windows";
     std::vector<std::string> libs;
-    bool shalimar = p.toolchain() == editor::ToolShc;
+    bool shalimar = editor::isShalimar(p.toolchain());
     const std::vector<editor::Group>& groups = p.groups();
     for (size_t t = 0; t < p.target().groups.size(); ++t)
         for (size_t g = 0; g < groups.size(); ++g) {
@@ -321,7 +322,7 @@ void ownFiles(const editor::Project& p, const std::string& arch, editor::Toolcha
                 if (editor::sourceLanguageFor(file) == editor::LangShalimar) shalimar = true;
                 if (!editor::path::exists(file)) continue;
                 if (ends(".asm") || ends(".s")) tool.ownAssembly.push_back(file);
-                else if (ends(".lib") || (ends(".a") && !windows)) { if (groups[g].toolchain != editor::ToolShc) libs.push_back(file); }
+                else if (ends(".lib") || (ends(".a") && !windows)) { if (!editor::isShalimar(groups[g].toolchain)) libs.push_back(file); }
                 else if (ends(".cmd") && emulated && tool.tiLink.cmdFiles.empty()) {
                     std::string text;
                     if (std::FILE* in = editor::path::open(file, "rb")) {
@@ -471,9 +472,12 @@ editor::Toolchain toolFrom(GRIDEProject* project, const char* cc1, const char* c
     if (cl && *cl) tool.cl = cl;
     if (shc && *shc) tool.shc = shc;
     if (cxx1 && *cxx1) tool.cxx1 = cxx1;
+    const char* sx = std::getenv("SX");
+    if (sx && *sx) tool.sx = sx;
     tool.cc1 = resolved(tool.cc1);
     tool.cl = resolved(tool.cl);
     tool.shc = resolved(tool.shc);
+    tool.sx = resolved(tool.sx);
     tool.cxx1 = resolved(tool.cxx1);
     tool.cxx = resolved(tool.cxx);
     tool.include = editor::settings::includeDir();
@@ -2957,7 +2961,8 @@ const char* gride_options_preview(GRIDEProject* project, int config, int tab, co
     const char* const names[] = { "cpp11", "c90", "cpp11", "shalimar" };
     std::string a = arch ? arch : "";
     int t = tab >= 0 && tab < 4 ? tab : 0;
-    std::string line = std::string(names[t]) + (kinds[t] == editor::ToolShc ? " --target=" : " -arch ") + a;
+    const bool sx = t == 3 && project && project->project.toolchain() == editor::ToolSx;
+    std::string line = std::string(sx ? "sx" : names[t]) + (kinds[t] == editor::ToolShc ? " --target=" : " -arch ") + a;
     line += editor::options::flags(draftOf(project), kinds[t], configOf(config), a);
     scratch() = line + " <sources>";
     return scratch().c_str();

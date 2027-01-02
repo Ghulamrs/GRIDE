@@ -50,7 +50,7 @@ std::string withExtension(const Project& project, const std::string& relative,
     if (leaf.find('.') != std::string::npos) return relative;
 
     if (chosen == ToolCc1) return relative + ".c";
-    if (chosen == ToolShc) return relative + ".shl";
+    if (isShalimar(chosen)) return relative + ".shl";
     if (chosen == ToolCxx1 || chosen == ToolCxx || chosen == ToolMsvc) return relative + ".cpp";
 
     int counts[LangCount] = {0};

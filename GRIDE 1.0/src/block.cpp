@@ -310,7 +310,7 @@ Built buildOnce(const Asked& asked, bool nativeTools, LineSink sink, void* conte
 
     const bool emulated = isEmulated(asked.arch);
     for (size_t i = 0; i < plan.steps.size(); ++i)
-        if (plan.steps[i].tool == "shalimar") result.shalimar = true;
+        if (plan.steps[i].tool == "shalimar" || plan.steps[i].tool == "sx") result.shalimar = true;
 
     if (!ok && failure.step >= 0) {
         const bc::Step& step = plan.steps[static_cast<size_t>(failure.step)];

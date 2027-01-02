@@ -1366,7 +1366,7 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
         // One compiler to a project (compile 1.24, the user's decision of 2026-12-29): a group's word for C or C++ gives
         // way to the project's choice; a group naming the Shalimar compiler keeps its files, and a CCS project is compiled
         // as CCS compiled it
-        const ToolchainKind own = group.toolchain == ToolShc || ccs_ ? group.toolchain : ToolAuto;
+        const ToolchainKind own = isShalimar(group.toolchain) || ccs_ ? group.toolchain : ToolAuto;
 
         std::vector<std::string> byLanguage[LangCount];
         bool sawShalimar = false, sawOther = false;
@@ -1472,7 +1472,7 @@ bool Project::targetParts(std::vector<Part>& parts, std::string& why,
         std::stable_partition(parts.begin(), parts.end(), [](const Part& part) { return part.lang == LangShalimar; });
         // the project names shalimar: the C and the C++ its program calls go to their own compilers, as compile.dll plans them
         for (size_t i = 0; i < parts.size(); ++i)
-            if (toolchain_ == ToolShc && parts[i].toolchain == ToolAuto && (parts[i].lang == LangC || parts[i].lang == LangCpp))
+            if (isShalimar(toolchain_) && parts[i].toolchain == ToolAuto && (parts[i].lang == LangC || parts[i].lang == LangCpp))
                 parts[i].toolchain = parts[i].lang == LangCpp ? ToolCxx1 : ToolCc1;
     } else if (shalimar && parts.size() > 1) {
         why = "Shalimar makes a whole program, so it cannot be part of one";

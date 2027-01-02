@@ -52,7 +52,7 @@ const char* const kShalimarKeywords[] = {
     "break", "continue", "uses", 0};
 
 const char* const kShalimarTypes[] = {
-    "int", "real", "char", 0};
+    "int", "real", "char", "matrix", "rotrix", "quat", "qrotrix", 0};
 
 const char* const kShalimarBuiltins[] = {
     "abs", "sqrt", "log", "exp", "hypot", "sin", "cos", "tan", "asin", "acos",

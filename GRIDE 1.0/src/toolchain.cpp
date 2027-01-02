@@ -265,6 +265,7 @@ ToolchainKind toolchainFrom(const std::string& word) {
     if (word == product::kCompilerC) return ToolCc1;
     if (word == "msvc" || word == "cl") return ToolMsvc;
     if (word == product::kCompilerShalimar) return ToolShc;
+    if (word == product::kCompilerSx) return ToolSx;
     if (word == product::kCompilerCpp) return ToolCxx1;
 
     if (word == "c++" || word == "cxx" || word == "g++" || word == "clang++")
@@ -276,6 +277,7 @@ const char* toolchainWord(ToolchainKind kind) {
     if (kind == ToolCc1) return product::kCompilerC;
     if (kind == ToolMsvc) return "msvc";
     if (kind == ToolShc) return product::kCompilerShalimar;
+    if (kind == ToolSx) return product::kCompilerSx;
     if (kind == ToolCxx1) return product::kCompilerCpp;
 
     if (kind == ToolCxx) return "c++";
@@ -287,6 +289,7 @@ const char* toolchainName(ToolchainKind kind) {
         case ToolMsvc: return "cl";
         case ToolCc1:  return product::kCompilerC;
         case ToolShc:  return product::kCompilerShalimar;
+        case ToolSx:   return product::kCompilerSx;
         case ToolCxx:  return "c++";
         case ToolCxx1: return product::kCompilerCpp;
         default:       return "auto";
@@ -302,17 +305,18 @@ std::string toolchainShown(const Toolchain& tool, ToolchainKind kind) {
 const char* programOf(const Toolchain& tool, ToolchainKind kind) {
     if (kind == ToolMsvc) return tool.cl.c_str();
     if (kind == ToolShc) return tool.shc.c_str();
+    if (kind == ToolSx) return tool.sx.c_str();
     if (kind == ToolCxx) return tool.cxx.c_str();
     if (kind == ToolCxx1) return tool.cxx1.c_str();
     return tool.cc1.c_str();
 }
 
 bool usesArch(ToolchainKind kind) {
-    return kind == ToolCc1 || kind == ToolShc || kind == ToolCxx1;
+    return kind == ToolCc1 || isShalimar(kind) || kind == ToolCxx1;
 }
 
 std::string includeFlags(const Toolchain& tool, ToolchainKind kind) {
-    if (kind == ToolShc) return std::string();
+    if (isShalimar(kind)) return std::string();
     const char* flag = (kind == ToolMsvc) ? " /I" : " -I";
 
     std::string flags;
@@ -332,7 +336,7 @@ std::string libraryArguments(const Toolchain& tool) {
 
 // The target as each compiler spells it: `-arch x` to cc1 and cxx1, `--target=x` to shc.
 std::string archFlag(ToolchainKind kind, const std::string& arch) {
-    return kind == ToolShc ? " --target=" + arch : " -arch " + arch;
+    return isShalimar(kind) ? " --target=" + arch : " -arch " + arch;
 }
 
 bool isEmulated(const std::string& arch) { return arch == "tms6747"; }
@@ -493,7 +497,7 @@ bool emitsDebugInfo(ToolchainKind kind, const std::string& arch) {
     // since GRIDEx3, as c90's and cpp11's, for GRIDE's masm and link - and cl6x's .dwpsn for the C6000 as
     // cpp11 writes it - which vm6747 --debug stops on, and sim6747 --run --debug through the .debug_line
     // asm6x and lnk6x make of it.
-    if (kind == ToolShc)
+    if (isShalimar(kind))
         return arch == "x86_64-linux" || arch == "arm64-darwin" || arch == "x86_64-windows" ||
                isEmulated(arch);
 
@@ -506,13 +510,13 @@ bool emitsDebugInfo(ToolchainKind kind, const std::string& arch) {
 
 static bool wantsCodeView(ToolchainKind kind, const std::string& arch, Configuration config) {
     return config == ConfigDebug && arch == "x86_64-windows" &&
-           (kind == ToolCc1 || kind == ToolCxx1 || kind == ToolShc) && emitsDebugInfo(kind, arch);
+           (kind == ToolCc1 || kind == ToolCxx1 || isShalimar(kind)) && emitsDebugInfo(kind, arch);
 }
 
 // The compilers that write their CodeView in the MASM spelling themselves - the .FILE and .LINE GRIDE's masm
 // makes a line table of: c90, shalimar, and cpp11 from 1.29 (GRIDEx3). One that does not takes clang's road.
 static bool writesOwnCodeView(ToolchainKind kind) {
-    return kind == ToolCc1 || kind == ToolCxx1 || kind == ToolShc;
+    return kind == ToolCc1 || kind == ToolCxx1 || isShalimar(kind);
 }
 
 bool ownCodeView(ToolchainKind kind, const std::string& arch, Configuration config) {
@@ -573,7 +577,7 @@ std::string configFlags(const Toolchain& tool, ToolchainKind kind, Configuration
     // **c90, cpp11 and shalimar take what Compiler Options set** (options.h), whose defaults are
     // the flags this function wrote before the dialog: -O2 -DNDEBUG=1 or -g -D_DEBUG=1, and --debug
     // for shalimar off the emulator, where the runtime beside it is the release one.
-    if (kind == ToolShc || kind == ToolCc1 || kind == ToolCxx1) {
+    if (isShalimar(kind) || kind == ToolCc1 || kind == ToolCxx1) {
         std::string flags = options::flags(options::active(), kind, config, arch, &tool.names);
         // -g is CodeView here, which a compiler without its own carries only through clang: not without clang
         if (wantsClang(kind, arch, config) && !clangAvailable()) {
@@ -626,14 +630,14 @@ std::vector<std::string> debugNote(ToolchainKind kind, const std::string& arch) 
         said.push_back("objects - in the MASM spelling, which GRIDE's masm carries and GRIDE's link");
         said.push_back("/DEBUG makes a .pdb of; gride-dbg, or cdb, reads it. What is below is the");
         said.push_back("assembly the build produced, read back out of itself.");
-    } else if (kind == ToolShc && isEmulated(arch)) {
+    } else if (isShalimar(kind) && isEmulated(arch)) {
         said.push_back("shalimar writes cl6x's .dwpsn before each statement for " + arch + " since D5");
         said.push_back("(2026-10-13) - the source position and nothing else, no types and no");
         said.push_back("variables, which is what the C6747 path carries - and vm6747 --debug stops");
         said.push_back("on them (F8), as does sim6747 --run --debug on the image, through the");
         said.push_back(".debug_line asm6x and lnk6x make of them. This is what the build produced,");
         said.push_back("read back out of its own assembly.");
-    } else if (kind == ToolShc && emitsDebugInfo(kind, arch)) {
+    } else if (isShalimar(kind) && emitsDebugInfo(kind, arch)) {
         said.push_back("shalimar writes DWARF for " + arch + " since D1 (2026-10-13) - the line");
         said.push_back("table, each function's frame, its parameters, locals and the globals by");
         said.push_back("name and type (D2), and the blocks a name hides inside (D3) - so lldb or");
@@ -647,7 +651,7 @@ std::vector<std::string> debugNote(ToolchainKind kind, const std::string& arch) 
         said.push_back("editor is not that debugger: it builds to assembly and stops, so");
         said.push_back("nothing has been assembled, linked or run. What the build did leave");
         said.push_back("behind is the assembly, and this is what is in it.");
-    } else if (kind == ToolShc) {
+    } else if (isShalimar(kind)) {
         said.push_back("shalimar writes no debug information for " + arch + " yet. Here a");
         said.push_back("Shalimar program carries its own position instead -");
         said.push_back("shm_line before every statement, in every build - which is what names");
@@ -679,8 +683,8 @@ std::vector<std::string> debugNote(ToolchainKind kind, const std::string& arch) 
 }
 
 bool canCompile(ToolchainKind kind, Language lang) {
-    if (lang == LangShalimar) return kind == ToolShc;
-    if (kind == ToolShc) return false;
+    if (lang == LangShalimar) return isShalimar(kind);
+    if (isShalimar(kind)) return false;
     if (lang == LangCpp) return kind == ToolMsvc || kind == ToolCxx || kind == ToolCxx1;
     // cpp11 takes C as C++, told so by -xc++ (asCppFlag): the compiler the user selects wins (compile 1.21, the user's
     // decision of 2026-12-23) - "cpp11 compiles C++, not C" refused it
@@ -689,10 +693,10 @@ bool canCompile(ToolchainKind kind, Language lang) {
 }
 
 std::string refusal(ToolchainKind kind, Language lang) {
-    if (lang == LangShalimar && kind != ToolShc)
+    if (lang == LangShalimar && !isShalimar(kind))
         return std::string(toolchainName(kind)) +
                " does not compile Shalimar - Ctrl-K for automatic, and it picks shalimar";
-    if (kind == ToolShc && lang != LangShalimar)
+    if (isShalimar(kind) && lang != LangShalimar)
         return std::string("shalimar compiles Shalimar, not ") + languageName(lang) +
                " - Ctrl-K for automatic";
     if (lang == LangCpp && kind == ToolCc1)
@@ -723,7 +727,7 @@ bool runsHere(ToolchainKind kind, const std::string& arch) {
 
     if (kind == ToolMsvc || kind == ToolCxx) return true;
     // The C6000 runs anywhere the emulator is, for the three docked compilers.
-    if (isEmulated(arch)) return kind == ToolCc1 || kind == ToolCxx1 || kind == ToolShc;
+    if (isEmulated(arch)) return kind == ToolCc1 || kind == ToolCxx1 || isShalimar(kind);
     return arch == hostArch();
 }
 
@@ -832,7 +836,7 @@ Recipe targetRecipe(const Toolchain& tool, ToolchainKind kind,
         return recipe;
     }
 
-    if (kind == ToolShc && !isEmulated(arch)) {
+    if (isShalimar(kind) && !isEmulated(arch)) {
 
         // The project's and the installation's libraries, which shalimar links by --with= in the
         // order given - the ones its `uses` declarations need - where c90 and cpp11 leave them to the link.
@@ -851,7 +855,7 @@ Recipe targetRecipe(const Toolchain& tool, ToolchainKind kind,
         path::removeTree(dir);
         path::makeDirectories(dir);
         recipe.assemblyPath = dir;
-        if (kind == ToolShc) {
+        if (isShalimar(kind)) {
             // A Shalimar program is one compilation: the file with main() and the files it calls
             // into, which shc compiles as one - a library file alone has no main() and is refused.
             // One command, one .s, named after the program without Windows's .exe, as the .vm directory is.
@@ -956,7 +960,7 @@ Recipe objectRecipe(const Toolchain& tool, ToolchainKind kind,
         return recipe;
     }
 
-    if (kind == ToolShc && arch == "x86_64-windows") {
+    if (isShalimar(kind) && arch == "x86_64-windows") {
         // One compilation and one object: the file with main() and the files it calls into, which shalimar
         // compiles as one, the object named so that it lands among the others.
         objects.push_back(objectFor(objectDir, sources[0], ".obj"));
@@ -1157,7 +1161,7 @@ std::string shownProgramCommand(const Toolchain& tool, ToolchainKind kind,
     if (isEmulated(arch) && usesArch(kind))
         return program + " -S" + archFlag(kind, arch) + " " + source + " -o " + productNamed("run") + ".s" +
                configFlags(tool, kind, config, arch) + includeFlags(tool, kind) +
-               (emulate ? " && vm6747 " + productNamed("run") + ".s" + (kind == ToolShc ? " lib/tms6747/shmrt" : "")
+               (emulate ? " && vm6747 " + productNamed("run") + ".s" + (isShalimar(kind) ? " lib/tms6747/shmrt" : "")
                         : " && asm6x && lnk6x -o " + productNamed("run") + ".out && sim6747 --run " +
                               productNamed("run") + ".out");
     if (kind == ToolMsvc)
@@ -1191,7 +1195,7 @@ Recipe assemblyRecipe(const Toolchain& tool, ToolchainKind kind,
         return recipe;
     }
 
-    if (kind == ToolShc) {
+    if (isShalimar(kind)) {
         recipe.assemblyPath = stem + (arch == "x86_64-windows" ? ".asm" : ".s");
         recipe.command = quote(program) + " -S " + quote(source) + " -o " +
                          quote(recipe.assemblyPath) + " --target=" + arch;
@@ -1216,7 +1220,7 @@ std::string shownCommand(const Toolchain& tool, ToolchainKind kind,
         return program + " /c /diagnostics:column /FAs" +
                ((lang == LangCpp) ? " /TP /EHsc /std:c++14" : " /TC") +
                configFlags(tool, kind, config, arch) + includeFlags(tool, kind) + " " + source;
-    if (kind == ToolShc)
+    if (isShalimar(kind))
         return program + " -S " + source + " --target=" + arch;
     return program + " -S " + source + " -arch " + arch +
            configFlags(tool, kind, config, arch) + assemblerFlag(kind, arch, config) + includeFlags(tool, kind);
@@ -1286,7 +1290,7 @@ std::string assemblerFlag(ToolchainKind kind, const std::string& arch, Configura
     // **A Debug build's CodeView goes through clang's assembler** for a compiler with none of its own,
     // whatever assembler is named: masm carries no GNU spelling (M10, GRIDE docs/M10-ANALYSIS.md).
     // shalimar has no -masm: its -g alone chooses the GNU spelling and clang on this target (D4).
-    if (debugsWithCodeView(kind, arch, config) && kind != ToolShc) return " -masm=gnu";
+    if (debugsWithCodeView(kind, arch, config) && !isShalimar(kind)) return " -masm=gnu";
     if (kind == ToolCxx1 && arch == "x86_64-windows" && !settings::assembler().empty())
         return " -masm=masm";
     return std::string();

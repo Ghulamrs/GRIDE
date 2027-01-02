@@ -18,7 +18,7 @@ enum { GRIDE_LANG_PLAIN = 0, GRIDE_LANG_C, GRIDE_LANG_CPP, GRIDE_LANG_SHALIMAR,
 
 enum { GRIDE_DIALECT_C = 0, GRIDE_DIALECT_SHALIMAR };
 enum { GRIDE_TOOL_AUTO = 0, GRIDE_TOOL_CC1, GRIDE_TOOL_MSVC, GRIDE_TOOL_SHC, GRIDE_TOOL_CXX,
-       GRIDE_TOOL_CXX1 };
+       GRIDE_TOOL_CXX1, GRIDE_TOOL_SX };
 enum { GRIDE_CONFIG_DEBUG = 0, GRIDE_CONFIG_RELEASE };
 
 void gride_watch_for_faults(const char* logPath);
@@ -307,7 +307,7 @@ const char* gride_outcome_path(GRIDEProject* project);
    own parser; 1 when there is one. *file and *message hold until the next call. Any one thread. */
 int gride_parse_diagnostic(const char* text, const char* source, int* line, int* column,
                           const char** file, const char** message);
-/* The three compilers' names as people type them; their programs are these with .exe. */
+/* The names of c90, cpp11 and shalimar as people type them; their programs are these with .exe. */
 enum { GRIDE_COMPILER_C = 0, GRIDE_COMPILER_CPP, GRIDE_COMPILER_SHALIMAR };
 const char* gride_compiler_name(int which);
 

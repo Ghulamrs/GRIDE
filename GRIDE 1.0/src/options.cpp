@@ -163,12 +163,12 @@ static std::string quoted(const std::string& s) {
 std::string flags(const Store& store, ToolchainKind kind, Configuration config, const std::string& arch,
                   const path::Names* names) {
     std::string why, out;
-    const char* tool = kind == ToolCc1 ? "c" : kind == ToolCxx1 ? "cxx" : kind == ToolShc ? "shc" : 0;
+    const char* tool = kind == ToolCc1 ? "c" : kind == ToolCxx1 ? "cxx" : isShalimar(kind) ? "shc" : 0;
     if (!tool) return out;
     const std::string t(tool);
     std::string opt = store.value(config, t + ".opt");
     if (!opt.empty() && opt != "-O0") out += " " + opt;
-    if (kind == ToolShc) {
+    if (isShalimar(kind)) {
         if (store.value(config, "shc.debugrt") == "1" && available("shc.debugrt", arch, why)) out += " --debug";
         if (store.value(config, "shc.g") == "1" && available("shc.g", arch, why)) out += " -g";
         if (store.value(config, "general.nologo") == "1") out += " -nologo";

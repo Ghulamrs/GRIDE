@@ -1205,7 +1205,7 @@ Built buildProgramWith(const Toolchain& tool, ToolchainKind kind, const std::str
     Recipe recipe = programRecipe(tool, kind, sourcePath, lang, arch, config);
     result.program = recipe.assemblyPath;
     result.leftovers = recipe.leftovers;
-    result.shalimar = kind == ToolShc;
+    result.shalimar = isShalimar(kind);
     if (refusedUnwritableHere(result.program, console)) return result;
 
     // The program where the recipe would have put it, linked here (linkedHere): its PDB beside it goes with it.
@@ -1614,7 +1614,7 @@ Built buildTargetWith(const Toolchain& tool, ToolchainKind kind,
     }
     if (refusedUnwritableHere(program, console)) return result;
     // linked here; and for the C6747 each source to its .s and a TI object, a line a file - linkParts' items
-    if (linkedHere(kind, arch) || (isEmulated(arch) && kind != ToolShc))
+    if (linkedHere(kind, arch) || (isEmulated(arch) && !isShalimar(kind)))
         return linkParts(tool, onePart(kind, lang, sources, std::string()), arch, config, program, console);
 
     if (!prepareFor(kind, config, arch)) {
@@ -1629,7 +1629,7 @@ Built buildTargetWith(const Toolchain& tool, ToolchainKind kind,
     // line by the file it writes.
     Recipe recipe = targetRecipe(tool, kind, sources, lang, arch, config, program);
     result.program = recipe.assemblyPath;
-    result.shalimar = kind == ToolShc;
+    result.shalimar = isShalimar(kind);
     result.leftovers = recipe.leftovers;
     const bool emulated = isEmulated(arch);
     std::vector<Item> items(1, oneStep(path::filename(emulated ? sources[0] : program), toolchainShown(tool, kind), recipe.command));
@@ -1698,7 +1698,7 @@ Built buildPartsWith(const Toolchain& tool, const std::vector<Part>& parts,
     if (parts.size() == 1) {
         ToolchainKind only = toolchainOf(tool, parts[0]);
         // a .pro's own assembly is assembled for the link here on Windows (compile 1.21)
-        if ((tool.libraries.empty() || isEmulated(arch) || only == ToolShc) && (tool.ownAssembly.empty() || isEmulated(arch)) && !linkedHere(only, arch))
+        if ((tool.libraries.empty() || isEmulated(arch) || isShalimar(only)) && (tool.ownAssembly.empty() || isEmulated(arch)) && !linkedHere(only, arch))
             return buildTargetWith(tool, only, parts[0].sources, parts[0].lang, arch, config, program, console);
     }
     return linkParts(tool, parts, arch, config, program, console);
@@ -1731,7 +1731,7 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
         }
         if (parts[i].lang == LangCpp) withCpp = true;
         if (kind == ToolMsvc) clObjects = true;
-        if (kind == ToolShc) shalimar = true;
+        if (isShalimar(kind)) shalimar = true;
         if (debugsWithCodeView(kind, arch, config)) clangCodeView = true;
     }
     const bool microsoftDebug = clObjects || clangCodeView;
@@ -1761,7 +1761,7 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
         // a Debug build's cl writes the one PDB objectRecipe names for every source
         const bool alone = kind == ToolMsvc && config == ConfigDebug;
         const std::vector<std::string>& sources = parts[i].sources;
-        if (emulated || kind == ToolShc) {
+        if (emulated || isShalimar(kind)) {
             // the C6747's recipe is one command a source already, each writing its .s (named apart where two
             // sources share a name); a Shalimar program for Windows is one compilation
             std::vector<std::string> theirs;
@@ -1838,7 +1838,7 @@ Built linkParts(const Toolchain& tool, const std::vector<Part>& parts, const std
         result.program = objects;
         result.ok = true;
         for (size_t i = 0; i < parts.size(); ++i)
-            if (toolchainOf(tool, parts[i]) == ToolShc) result.shalimar = true;
+            if (isShalimar(toolchainOf(tool, parts[i]))) result.shalimar = true;
         makeTiProgram(result, tool, program, config, console, assembled);
         return result;
     }
@@ -2080,7 +2080,7 @@ Ran runProgram(const Toolchain& tool, ToolchainKind kind, const std::string& sou
 
     if (result.built) {
         result.ran = true;
-        result.status = runCaptured(launchCommand(made.program, kind == ToolShc),
+        result.status = runCaptured(launchCommand(made.program, isShalimar(kind)),
                                     result.output, sink, context);
     }
 
