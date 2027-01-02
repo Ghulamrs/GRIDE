@@ -50,7 +50,7 @@
     },
     "shalimar-runtime": {
       "what": "what a Shalimar program asks of shmrt",
-      "levels": { "1": "as first released", "2": "the matrix, rotrix and quat types of sx" }
+      "levels": { "1": "as first released", "2": "the matrix, rotrix and quat types of sx", "3": "a matrix and a quat of an array's numbers" }
     },
     "compile-switches": {
       "what": "the switches compile.dll gives c90 and cpp11 for a project's settings, beside the Compiler Options",
@@ -158,17 +158,17 @@
     },
     "shmrt6x": {
       "has": {
-        "shalimar-runtime": { "1.0": 1, "2.1": 2 }
+        "shalimar-runtime": { "1.0": 1, "2.1": 2, "2.2": 3 }
       }
     },
     "shmrtWindows": {
       "has": {
-        "shalimar-runtime": { "1.0": 1, "2.1": 2 }
+        "shalimar-runtime": { "1.0": 1, "2.1": 2, "2.2": 3 }
       }
     },
     "shmrtWindowsGrt": {
       "has": {
-        "shalimar-runtime": { "1.0": 1, "2.1": 2 }
+        "shalimar-runtime": { "1.0": 1, "2.1": 2, "2.2": 3 }
       }
     }
   }

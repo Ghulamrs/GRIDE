@@ -260,6 +260,9 @@ double *shm_matrix_row_at(double *matrix, int32_t rows, int32_t columns, int32_t
 void shm_matrix_copy(double *result, const double *of, int32_t count);
 void shm_matrix_clear(double *result, int32_t count);
 int32_t shm_matrix_dim(int32_t rows, int32_t columns, int32_t axis);
+void shm_array_to_matrix(double *result, const ShmArray *of, int32_t rows, int32_t columns);
+void shm_array_to_vector(double *result, const ShmArray *of, int32_t rows, int32_t columns);
+void shm_array_to_quat(double *result, const ShmArray *of);
 void shm_vector_resize(double *result, const double *of, int32_t from, int32_t to);
 void shm_quat_identity(double *result);
 void shm_quat_vector(double *result, const double *of);

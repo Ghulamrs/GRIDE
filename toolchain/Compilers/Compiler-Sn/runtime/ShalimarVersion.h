@@ -12,7 +12,8 @@
 #define SHALIMAR_VERSION "2.0"
 
 /* The runtime is shared by shalimar (Compiler-Sn) and sx (Compiler-Sx), so it has a number of its own.
-   2.1 (2027-01-02): the matrix, rotrix and quat types of sx; everything 2.0 had is as it was. */
-#define SHMRT_VERSION "2.1"
+   2.1 (2027-01-02): the matrix, rotrix and quat types of sx; everything 2.0 had is as it was.
+   2.2 (2027-01-02): a matrix and a quat of an array's numbers, for sx 2.2; everything 2.1 had is as it was. */
+#define SHMRT_VERSION "2.2"
 
 #endif
