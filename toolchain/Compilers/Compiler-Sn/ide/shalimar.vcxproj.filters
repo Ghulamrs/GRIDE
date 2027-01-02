@@ -92,6 +92,7 @@
     <ClInclude Include="..\runtime\Borrow.h"><Filter>runtime</Filter></ClInclude>
     <ClInclude Include="..\runtime\Debug.h"><Filter>runtime</Filter></ClInclude>
     <ClInclude Include="..\runtime\Internal.h"><Filter>runtime</Filter></ClInclude>
+    <ClInclude Include="..\runtime\Matrix.h"><Filter>runtime</Filter></ClInclude>
     <ClInclude Include="..\runtime\ShalimarVersion.h"><Filter>runtime</Filter></ClInclude>
     <ClInclude Include="..\runtime\shmrt.h"><Filter>runtime</Filter></ClInclude>
     <ClInclude Include="..\shalimar\backend\Registers.h"><Filter>shalimar\backend</Filter></ClInclude>

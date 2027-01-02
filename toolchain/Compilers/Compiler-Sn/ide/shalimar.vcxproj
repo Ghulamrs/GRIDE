@@ -145,6 +145,7 @@
     <ClInclude Include="..\runtime\Borrow.h" />
     <ClInclude Include="..\runtime\Debug.h" />
     <ClInclude Include="..\runtime\Internal.h" />
+    <ClInclude Include="..\runtime\Matrix.h" />
     <ClInclude Include="..\runtime\ShalimarVersion.h" />
     <ClInclude Include="..\runtime\shmrt.h" />
     <ClInclude Include="..\shalimar\backend\Registers.h" />
@@ -173,7 +174,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ShmWrapper Include="$(ShmRuntimeDir)wrappers\*.cpp" />
-    <ShmRuntime Include="Failure;Numbers;Array;Console;Runtime;Borrow;Bridge;@(ShmWrapper->'wrappers\%(Filename)')" />
+    <ShmRuntime Include="Failure;Numbers;Array;Console;Runtime;Borrow;Bridge;Matrix;MatrixSolve;MatrixPlace;Rotrix;Quat;@(ShmWrapper->'wrappers\%(Filename)')" />
     <ShmRuntimeDebug Include="@(ShmRuntime);Debug" />
     <ShmRuntimeSource Include="$(ProjectDir)..\runtime\*.cpp;$(ProjectDir)..\runtime\*.h;@(ShmWrapper);$(ShmShortest)" />
   </ItemGroup>

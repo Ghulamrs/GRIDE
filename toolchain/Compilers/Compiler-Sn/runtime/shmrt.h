@@ -170,6 +170,103 @@ int32_t shm_file_getch(int32_t handle);
 int32_t shm_file_putch(int32_t handle, int32_t c);
 int32_t shm_file_close(int32_t handle);
 
+/* The matrix, rotrix and quat types: a matrix is its rows one after another, a quaternion its scalar and then
+   its vector. Each function is given where its operands and its result are, and their sizes. */
+void shm_matrix_add(double *result, const double *left, const double *right, int32_t count);
+void shm_matrix_sub(double *result, const double *left, const double *right, int32_t count);
+void shm_matrix_neg(double *result, const double *of, int32_t count);
+void shm_matrix_scale(double *result, const double *of, double by, int32_t count);
+void shm_matrix_divide(double *result, const double *of, double by, int32_t count);
+int32_t shm_matrix_equal(const double *left, const double *right, int32_t count);
+void shm_matrix_apply(double *result, const double *matrix, const double *vector, int32_t rows, int32_t columns);
+void shm_matrix_apply_left(double *result, const double *vector, const double *matrix, int32_t rows, int32_t columns);
+void shm_matrix_multiply(double *result, const double *left, const double *right,
+                         int32_t rows, int32_t inner, int32_t columns);
+void shm_matrix_transpose(double *result, const double *of, int32_t rows, int32_t columns);
+void shm_matrix_identity(double *result, int32_t order);
+void shm_matrix_diagonal(double *result, const double *entries, int32_t order);
+double shm_matrix_trace(const double *of, int32_t order);
+void shm_matrix_column(double *result, const double *of, int32_t column, int32_t rows, int32_t columns);
+void shm_matrix_join(double *result, const double *left, const double *right,
+                     int32_t rows, int32_t leftColumns, int32_t rightColumns);
+int32_t shm_matrix_is_symmetric(const double *of, int32_t order, double tolerance);
+void shm_matrix_turn(double *result, double radians);
+void shm_matrix_stack(double *result, const double *upper, const double *lower,
+                      int32_t upperRows, int32_t lowerRows, int32_t columns);
+void shm_matrix_set_column(double *matrix, const double *entries, int32_t column, int32_t rows, int32_t columns);
+
+double shm_matrix_det(const double *of, int32_t order);
+int32_t shm_matrix_try_invert(double *result, const double *of, int32_t order);
+void shm_matrix_inverse(double *result, const double *of, int32_t order);
+int32_t shm_matrix_is_invertible(const double *of, int32_t order);
+int32_t shm_matrix_try_solve(double *result, const double *of, const double *right, int32_t order);
+void shm_matrix_solve(double *result, const double *of, const double *right, int32_t order);
+int32_t shm_matrix_is_rotation(const double *of, int32_t order, double tolerance);
+
+void shm_vector_skew(double *result, const double *of);
+double shm_vector_dot(const double *left, const double *right, int32_t count);
+void shm_vector_cross(double *result, const double *left, const double *right);
+double shm_vector_cross2(const double *left, const double *right);
+double shm_vector_length(const double *of, int32_t count);
+void shm_vector_normalize(double *result, const double *of, int32_t count);
+double shm_vector_distance(const double *left, const double *right, int32_t count);
+double shm_vector_length_squared(const double *of, int32_t count);
+double shm_vector_distance_squared(const double *left, const double *right, int32_t count);
+double shm_vector_angle(const double *left, const double *right, int32_t count);
+void shm_vector_lerp(double *result, const double *from, const double *to, double part, int32_t count);
+void shm_vector_project(double *result, const double *of, const double *onto, int32_t count);
+void shm_vector_reject(double *result, const double *of, const double *from, int32_t count);
+void shm_vector_reflect(double *result, const double *of, const double *normal, int32_t count);
+
+void shm_rotrix_about_x(double *result, double radians);
+void shm_rotrix_about_y(double *result, double radians);
+void shm_rotrix_about_z(double *result, double radians);
+void shm_rotrix_about(double *result, const double *axis, double radians);
+void shm_rotrix_between(double *result, const double *from, const double *to);
+void shm_rotrix_of_quat(double *result, const double *quat);
+void shm_rotrix_inverse(double *result, const double *of);
+double shm_rotrix_angle(const double *of);
+void shm_rotrix_axis(double *result, const double *of);
+void shm_rotrix_orthonormal(double *result, const double *of);
+void shm_rotrix_slerp(double *result, const double *from, const double *to, double part);
+
+void shm_quat_multiply(double *result, const double *left, const double *right);
+void shm_quat_conjugate(double *result, const double *of);
+double shm_quat_dot(const double *left, const double *right);
+double shm_quat_norm(const double *of);
+void shm_quat_normalize(double *result, const double *of);
+void shm_quat_inverse(double *result, const double *of);
+void shm_quat_rotate(double *result, const double *quat, const double *vector);
+double shm_quat_angle(const double *of);
+void shm_quat_axis(double *result, const double *of);
+void shm_quat_about(double *result, const double *axis, double radians);
+void shm_quat_of_vector(double *result, const double *vector);
+void shm_quat_between(double *result, const double *from, const double *to);
+void shm_quat_slerp(double *result, const double *from, const double *to, double part);
+void shm_quat_matrix(double *result, const double *of);
+void shm_quat_of_matrix(double *result, const double *matrix);
+
+void shm_qrotrix_about_x(double *result, double radians);
+void shm_qrotrix_about_y(double *result, double radians);
+void shm_qrotrix_about_z(double *result, double radians);
+void shm_qrotrix_about_zyx(double *result, const double *angles);
+void shm_qrotrix_about_zxy(double *result, const double *angles);
+
+/* What a compiled program asks besides: an entry's and a row's place, checked; a whole matrix copied,
+   cleared and printed; the rotation vectors. */
+int32_t shm_matrix_index(int32_t index, int32_t count);
+double *shm_matrix_entry_at(double *matrix, int32_t count, int32_t index);
+double *shm_matrix_row_at(double *matrix, int32_t rows, int32_t columns, int32_t row);
+void shm_matrix_copy(double *result, const double *of, int32_t count);
+void shm_matrix_clear(double *result, int32_t count);
+int32_t shm_matrix_dim(int32_t rows, int32_t columns, int32_t axis);
+void shm_vector_resize(double *result, const double *of, int32_t from, int32_t to);
+void shm_quat_identity(double *result);
+void shm_quat_vector(double *result, const double *of);
+void shm_rotrix_of_vector(double *result, const double *vector);
+void shm_rotrix_vector(double *result, const double *of);
+void shm_print_matrix(const double *matrix, int32_t rows, int32_t columns);
+
 #ifdef __cplusplus
 }
 #endif

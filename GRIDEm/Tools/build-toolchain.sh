@@ -176,7 +176,9 @@ build_shalimar() {
   # version would be built too. RTS6x's shortest-double file goes into the host runtimes.
   stage_rts6x_once
   rm -rf "${tree:?}"; stage shalimar
-  make -C "$tree" -j"$JOBS" BUILD="$OUT/obj/Compiler-Sn" RTS6X="$SRC/$(tree_of rts6x)" all
+  # the repository's Makefile lists its own runtime; this tree's holds the matrix types' files too
+  local runtime; runtime="$(cd "$tree" && ls runtime/*.cpp runtime/wrappers/*.cpp | grep -v '^runtime/Debug.cpp$' | tr '\n' ' ')"
+  make -C "$tree" -j"$JOBS" BUILD="$OUT/obj/Compiler-Sn" RTS6X="$SRC/$(tree_of rts6x)" RUNTIME_SOURCES="$runtime" all
   mkdir -p "$BIN/lib"
   cp -p "$tree/shalimar.exe" "$BIN/"
   cp -p "$tree"/lib/*.a "$BIN/lib/"
@@ -184,7 +186,7 @@ build_shalimar() {
   # The C6747 runtime is assembly cpp11 writes, a flat folder for each configuration as shalimar.vcxproj
   # writes it (its ShmRuntime items), without the shortest-double file, which rts6x.lib carries on that
   # target. The two folders are made whole again first: rts6x packs every .s in them.
-  local rt="$LIB/tms6747/shmrt" rtd="$LIB/tms6747/shmrt-debug" f names="Failure Numbers Array Console Runtime Borrow Bridge"
+  local rt="$LIB/tms6747/shmrt" rtd="$LIB/tms6747/shmrt-debug" f names="Failure Numbers Array Console Runtime Borrow Bridge Matrix MatrixSolve MatrixPlace Rotrix Quat"
   for f in "$tree"/runtime/wrappers/*.cpp; do names="$names wrappers/$(basename "${f%.cpp}")"; done
   rm -rf "$rt" "$rtd"; mkdir -p "$rt" "$rtd"
   for f in $names; do

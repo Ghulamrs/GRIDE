@@ -44,6 +44,27 @@ void collect(const Array *array, int places, std::vector<std::vector<std::string
     for (int32_t i = 0; i < array->count; ++i) collect(array->refs()[i], places, rows);
 }
 
+// The rows one under another, every entry as wide as the widest.
+std::string laidOut(const std::vector<std::vector<std::string>> &rows) {
+    size_t width = 0;
+    for (const std::vector<std::string> &row : rows) {
+        for (const std::string &text : row) {
+            if (text.size() > width) width = text.size();
+        }
+    }
+
+    std::string out;
+    for (size_t r = 0; r < rows.size(); ++r) {
+        if (r > 0) out += "\n";
+        for (size_t c = 0; c < rows[r].size(); ++c) {
+            if (c > 0) out += "  ";
+            out.append(width - rows[r][c].size(), ' ');
+            out += rows[r][c];
+        }
+    }
+    return out;
+}
+
 }
 
 Console &Console::shared() {
@@ -84,24 +105,20 @@ void Console::printArray(const Array *array) {
     std::vector<std::vector<std::string>> rows;
     collect(array, gridPlaces_, rows);
 
-    size_t width = 0;
-    for (const std::vector<std::string> &row : rows) {
-        for (const std::string &text : row) {
-            if (text.size() > width) width = text.size();
-        }
-    }
-
-    std::string out;
-    for (size_t r = 0; r < rows.size(); ++r) {
-        if (r > 0) out += "\n";
-        for (size_t c = 0; c < rows[r].size(); ++c) {
-            if (c > 0) out += "  ";
-            out.append(width - rows[r][c].size(), ' ');
-            out += rows[r][c];
-        }
-    }
     if (rows.size() > 1 && lineHasText_) std::printf("\n");
-    emit((out + " ").c_str());
+    emit((laidOut(rows) + " ").c_str());
+}
+
+// A matrix prints as an array of its rows does: a column one entry to a line, a row on one line.
+void Console::printMatrix(const double *matrix, int32_t rows, int32_t columns) {
+    std::vector<std::vector<std::string>> grid;
+    for (int32_t r = 0; r < rows; ++r) {
+        std::vector<std::string> row;
+        for (int32_t c = 0; c < columns; ++c) row.push_back(fixed(matrix[r * columns + c], gridPlaces_));
+        grid.push_back(row);
+    }
+    if (grid.size() > 1 && lineHasText_) std::printf("\n");
+    emit((laidOut(grid) + " ").c_str());
 }
 
 void Console::endLine() {
@@ -136,6 +153,10 @@ void shm_print_char(int32_t value) {
 
 void shm_print_array(const ShmArray *array) {
     shm::Console::shared().printArray(reinterpret_cast<const shm::Array *>(array));
+}
+
+void shm_print_matrix(const double *matrix, int32_t rows, int32_t columns) {
+    shm::Console::shared().printMatrix(matrix, rows, columns);
 }
 
 void shm_print_places(int32_t places) { shm::Console::shared().setPlaces(places); }

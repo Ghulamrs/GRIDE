@@ -11,4 +11,8 @@
 /* 2.0 (2026-12-26): NewShalimar's compiler, and the runtime with what it added for the language that this one compiles. */
 #define SHALIMAR_VERSION "2.0"
 
+/* The runtime is shared by shalimar (Compiler-Sn) and sx (Compiler-Sx), so it has a number of its own.
+   2.1 (2027-01-02): the matrix, rotrix and quat types of sx; everything 2.0 had is as it was. */
+#define SHMRT_VERSION "2.1"
+
 #endif

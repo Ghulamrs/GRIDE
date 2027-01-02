@@ -72,6 +72,7 @@ public:
     void printReal(double value);
     void printChar(unsigned char value);
     void printArray(const Array *array);
+    void printMatrix(const double *matrix, int32_t rows, int32_t columns);
     void endLine();
     void flush();
 

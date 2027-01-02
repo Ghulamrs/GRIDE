@@ -65,7 +65,8 @@ they are answered, so the words are written once, in the tool.
 |---|---|---|---|
 | cpp11 | 2.19 | Compilers\C++Optimize\src\Version.h | `cpp11 2.19 - C++03 with C++11 extensions` |
 | c90 | 1.41 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.41 - ISO C 90 compiler` |
-| shalimar, shmrt | 2.0 | Compilers\Compiler-Sn\runtime\ShalimarVersion.h | `shalimar 2.0 - the Shalimar language compiler`, `shmrt 2.0 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
+| shalimar | 2.0 | Compilers\Compiler-Sn\runtime\ShalimarVersion.h, `SHALIMAR_VERSION` | `shalimar 2.0 - the Shalimar language compiler` |
+| shmrt | 2.1 | Compilers\Compiler-Sn\runtime\ShalimarVersion.h, `SHMRT_VERSION` | `shmrt 2.1 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.4 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.4 - C and Shalimar converter` |
 | masm | 1.3 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.3 - x64 assembler, MASM syntax` |
 | link | 1.2 | Windows\LINK\src\main.cpp, `LINK_VERSION` | `link 1.2 - x64 linker and librarian` |

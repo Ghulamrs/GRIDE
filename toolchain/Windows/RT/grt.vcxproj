@@ -146,12 +146,12 @@
     <WindowsLibrary Jobs="$(ToolchainJobs)" C90="$(GrtC90)" Cpp11="$(GrtCpp11)" Masm="$(GrtMasm)" Link="$(GrtLink)" ObjDir="$(IntDir)shmrt"
                     Flags="-O2 -g" IncludeDirs="$(GrtShalimar)"
                     SourceDirs="$(GrtShalimar)wrappers"
-                    Sources="$(GrtShalimar)Failure.cpp;$(GrtShalimar)Numbers.cpp;$(GrtShalimar)Array.cpp;$(GrtShalimar)Console.cpp;$(GrtShalimar)Runtime.cpp;$(GrtShalimar)Borrow.cpp;$(GrtShalimar)Bridge.cpp"
+                    Sources="$(GrtShalimar)Failure.cpp;$(GrtShalimar)Numbers.cpp;$(GrtShalimar)Array.cpp;$(GrtShalimar)Console.cpp;$(GrtShalimar)Runtime.cpp;$(GrtShalimar)Borrow.cpp;$(GrtShalimar)Bridge.cpp;$(GrtShalimar)Matrix.cpp;$(GrtShalimar)MatrixSolve.cpp;$(GrtShalimar)MatrixPlace.cpp;$(GrtShalimar)Rotrix.cpp;$(GrtShalimar)Quat.cpp"
                     Library="$(GrtLibDir)shmrt.lib" />
     <WindowsLibrary Jobs="$(ToolchainJobs)" C90="$(GrtC90)" Cpp11="$(GrtCpp11)" Masm="$(GrtMasm)" Link="$(GrtLink)" ObjDir="$(IntDir)shmrtd"
                     Flags="-O0 -g -DSHM_DEBUG=1" IncludeDirs="$(GrtShalimar)"
                     SourceDirs="$(GrtShalimar)wrappers"
-                    Sources="$(GrtShalimar)Failure.cpp;$(GrtShalimar)Numbers.cpp;$(GrtShalimar)Array.cpp;$(GrtShalimar)Console.cpp;$(GrtShalimar)Runtime.cpp;$(GrtShalimar)Borrow.cpp;$(GrtShalimar)Bridge.cpp;$(GrtShalimar)Debug.cpp"
+                    Sources="$(GrtShalimar)Failure.cpp;$(GrtShalimar)Numbers.cpp;$(GrtShalimar)Array.cpp;$(GrtShalimar)Console.cpp;$(GrtShalimar)Runtime.cpp;$(GrtShalimar)Borrow.cpp;$(GrtShalimar)Bridge.cpp;$(GrtShalimar)Matrix.cpp;$(GrtShalimar)MatrixSolve.cpp;$(GrtShalimar)MatrixPlace.cpp;$(GrtShalimar)Rotrix.cpp;$(GrtShalimar)Quat.cpp;$(GrtShalimar)Debug.cpp"
                     Library="$(GrtLibDir)shmrtd.lib" />
     <LibraryClosed Libraries="$(GrtLibDir)shmrtd.lib;$(GrtDebugLayers)" Allowed="wmain;WinMain;wWinMain;__ImageBase;shm_user_main;shm_init_globals;shm_name_files" />
     <FrameCheck ObjDirs="$(IntDir)shmrt;$(IntDir)shmrtd" />
