@@ -2694,6 +2694,7 @@ These begin `Error: line 12:` and stop the program. What it printed before stays
 | Calls deep, one function | 256 / (arguments + 1) |
 | Calls deep, all functions | 1024 |
 | The stack, which the calls in progress share | 8 megabytes on Windows, 1 megabyte on the C6747, or what the program is linked with; the user's limit elsewhere |
+| The least stack a program can be linked with | 13 kilobytes on the C6747, 36 on Windows, 32 on Linux, and what its calls hold: 12 of them, 32 on Windows, are kept for the runtime's own calls |
 
 ### What the language does not have
 

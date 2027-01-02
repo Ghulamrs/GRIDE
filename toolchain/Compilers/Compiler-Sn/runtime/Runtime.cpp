@@ -91,6 +91,13 @@ size_t stackRoom(size_t expected) {
 }
 #endif
 
+// The least that is kept back: a solution takes 7 KB on the C6747. Windows cannot use the last pages of a stack at all.
+#if defined(_WIN32)
+const size_t kLeastKept = 32 * 1024;
+#else
+const size_t kLeastKept = 12 * 1024;
+#endif
+
 // The stack: where it began and how many bytes there are, which is asked of the system or the linker. It grows
 // downwards on every target. A call is refused when what is used, the frame asked for, and a part kept
 // back for the runtime's and the C library's own calls would pass its end.
@@ -105,16 +112,18 @@ public:
         char here;
         base_ = reinterpret_cast<size_t>(&here);
         room_ = stackRoom(static_cast<size_t>(expected));
-        shm_stack_low = room_ && base_ > room_ ? base_ - room_ + room_ / 32 : 0;
+        shm_stack_low = room_ && base_ > room_ ? base_ - room_ + kept() : 0;
     }
 
     bool holds(int32_t frame) const {
         char here;
         const size_t used = base_ - reinterpret_cast<size_t>(&here);
-        return room_ == 0 || used + static_cast<size_t>(frame) + room_ / 32 <= room_;
+        return room_ == 0 || used + static_cast<size_t>(frame) + kept() <= room_;
     }
 
 private:
+    size_t kept() const { return room_ / 32 > kLeastKept ? room_ / 32 : kLeastKept; }
+
     size_t base_ = 0;
     size_t room_ = 0;
 };
