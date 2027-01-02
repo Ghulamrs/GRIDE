@@ -610,7 +610,7 @@ private:
     }
 
     int roomWith(const std::vector<int>& values, std::int64_t at = 0) {
-        for (std::vector<int>::size_type i = 0; i < values.size(); ++i) store(room() + at + static_cast<int>(i), values[i]);
+        for (std::vector<int>::size_type i = 0; i < values.size(); ++i) store(static_cast<int>(room() + at + static_cast<int>(i)), values[i]);
         return roomAt(at);
     }
 
