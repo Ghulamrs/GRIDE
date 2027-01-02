@@ -151,7 +151,7 @@ Say "[1/5] Stage: $stage"
 foreach ($ide in $ides) {
     $rel = Join-Path $root "$($ide.Source)\x64\Release"
     if (-not (Test-Path "$rel\GRIDE.exe")) { throw "$rel has no GRIDE.exe - build GRIDE3.sln in Release | x64 first" }
-    foreach ($t in "c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg") {
+    foreach ($t in "c90", "cpp11", "shalimar", "sx", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg") {
         if (-not (Test-Path "$rel\$t.exe")) { throw "$rel has no $t.exe - GRIDE3.sln builds all eleven tools, ar6x among them, and gride-dbg" }
     }
     # Black (Setup 1.7.0), Grey (1.8.0) and White (1.9.0) build through the block: compile.dll and its front end are
@@ -220,7 +220,7 @@ Say ("  {0,-10} {1,-10} {2,4} files, {3:N1} MB, for Documents\{4}\{0}" -f $examp
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "cleanup.ps1") -Destination (Join-Path $stage "cleanup.ps1")
 if ($sign) {
     # GRIDE's own programs only: the VC++ runtime DLLs carry Microsoft's signature already
-    $own = foreach ($ide in $ides) { foreach ($t in "GRIDE", "c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg") { Join-Path $stage "$($ide.Folder)\$t.exe" } }
+    $own = foreach ($ide in $ides) { foreach ($t in "GRIDE", "c90", "cpp11", "shalimar", "sx", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747", "gride-dbg") { Join-Path $stage "$($ide.Folder)\$t.exe" } }
     Invoke-Sign @($own) "GRIDE"
 }
 

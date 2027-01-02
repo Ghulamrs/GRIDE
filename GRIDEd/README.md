@@ -53,11 +53,12 @@ The same picture as a PowerPoint slide, with speaker notes: [`docs/solution-depe
 GRIDE depends on every tool, so building GRIDE (or F5 on it) builds the whole tool chain first. Two of the tools depend on others, because they run what those build (the names are Solution Explorer's, each project file's own: `cc1` builds `c90.exe`, `cxx1` `cpp11.exe`, `shc` `shalimar.exe`, the rest the exe of their name):
 
 ```
-GRIDE  (the startup project; depends on all eleven tools)
+GRIDE  (the startup project; depends on all twelve tools)
 ├── cc1        toolchain\Compilers\Compiler-Ci\ide\cc1.vcxproj
 ├── cxx1       toolchain\Compilers\C++Optimize\ide\cxx1.vcxproj
 ├── shalimar   toolchain\Compilers\Compiler-Sn\ide\shalimar.vcxproj
 │   └── cxx1           its ShalimarRuntimes step compiles the Shalimar run-time with cpp11.exe
+├── sx         toolchain\Compilers\Compiler-Sx\ide\sx.vcxproj
 ├── c2s        toolchain\Compilers\Converter-C2S\c2s.vcxproj
 ├── asm6x      toolchain\TI\ASM6x\asm6x.vcxproj
 ├── lnk6x      toolchain\TI\LNK6x\lnk6x.vcxproj

@@ -10,7 +10,7 @@ Studio projects read as White and GRIDEd read them; and its debuggers - the C674
 a Shalimar program's own session - with White's Debug display and keys. Its example is cppparse, a project of the
 one `.pro` format the three outlooks share, built with GRIDE's own cpp11, masm and link (section 2); its Help is the brief page the three outlooks share, with
 the one reference page (GRIDEx3's `docs\`).
-Its toolchain is its own: the eleven tools' sources are in `toolchain\`, and `GRIDE.sln` builds them beside `GRIDE.exe`
+Its toolchain is its own: the twelve tools' sources are in `toolchain\`, and `GRIDE.sln` builds them beside `GRIDE.exe`
 (section 1).
 
 | Item | Value |
@@ -37,7 +37,7 @@ Its toolchain is its own: the eleven tools' sources are in `toolchain\`, and `GR
    - .NET Framework 4.8 targeting pack
 2. Open `GRIDE.sln`.
 3. Choose **Release | x64** (or Debug | x64).
-4. Build > Build Solution. Output: `x64\Release\` - `GRIDE.exe` and beside it the whole toolchain: the eleven programs (`c90.exe`, `cpp11.exe`, `shalimar.exe`, `c2s.exe`, `asm6x.exe`, `lnk6x.exe`, `sim6747.exe`, `vm6747.exe`, `masm.exe`, `link.exe`, `gride-dbg.exe`), `toolchain.json`, `docs\` and `lib\` (GRIDE's Windows C runtime `grtstart.lib`, `grtcompat.lib`, `grtcxx.lib`, `grtc.lib`, `grtwin.lib` and its `kernel32.lib`, the Shalimar runtimes `shmrt-x86_64-windows[-debug].lib`, `shmrt-x86_64-windows-grt[-debug].lib` and `shmrt-tms6747[-debug]\`, RTS6x's `rts6x-tms6747\` with `rts6x.lib`, `rts6xd.lib`, `printf6x.lib`, `printf6xd.lib`, `shmrt6x.lib`, `shmrt6xd.lib`, and TI's option definitions `ccs\`). GRIDE finds every tool beside itself (**Tools > Check Toolchain** lists them): no installation elsewhere, environment variable or Options setting is needed.
+4. Build > Build Solution. Output: `x64\Release\` - `GRIDE.exe` and beside it the whole toolchain: the twelve programs (`c90.exe`, `cpp11.exe`, `shalimar.exe`, `sx.exe`, `c2s.exe`, `asm6x.exe`, `lnk6x.exe`, `sim6747.exe`, `vm6747.exe`, `masm.exe`, `link.exe`, `gride-dbg.exe`), `toolchain.json`, `docs\` and `lib\` (GRIDE's Windows C runtime `grtstart.lib`, `grtcompat.lib`, `grtcxx.lib`, `grtc.lib`, `grtwin.lib` and its `kernel32.lib`, the Shalimar runtimes `shmrt-x86_64-windows[-debug].lib`, `shmrt-x86_64-windows-grt[-debug].lib` and `shmrt-tms6747[-debug]\`, RTS6x's `rts6x-tms6747\` with `rts6x.lib`, `rts6xd.lib`, `printf6x.lib`, `printf6xd.lib`, `shmrt6x.lib`, `shmrt6xd.lib`, and TI's option definitions `ccs\`). GRIDE finds every tool beside itself (**Tools > Check Toolchain** lists them): no installation elsewhere, environment variable or Options setting is needed.
 
 **The toolchain in the solution.** `GRIDE.sln` (Visual Studio 2022's format, v143) holds `GRIDE` and the eleven tool projects of `toolchain\`, GRIDE 2.0's own copy of them, in three solution folders: *Compilers* - c90 (`toolchain\Compilers\Compiler-Ci\ide\cc1.vcxproj`), cpp11 (`C++Optimize\ide\cxx1.vcxproj`), shalimar (`Compiler-Sn\ide\shalimar.vcxproj`), c2s (`Converter-C2S\c2s.vcxproj`); *TI* - asm6x, lnk6x, rts6x, sim6747, vm6747 (`toolchain\TI\<tool>\<tool>.vcxproj`) and ar6x (`RTS6x\tools\ar6x`, the archiver rts6x packs its libraries with - a build tool, built into its own folder); *Windows* - masm, link, gride-dbg (`toolchain\Windows\DBG\dbg.vcxproj`) and grt (`toolchain\Windows\RT\grt.vcxproj`, GRIDE's Windows C runtime, built by c90, cpp11, masm and link into `lib\`). The build order: GRIDE after the others; shalimar after cpp11 (its C6747 runtime is cpp11's output); rts6x after cpp11, asm6x, shalimar and ar6x; grt after c90, cpp11, masm and link. Every project builds into the solution's `x64\<Configuration>\`, so the tools land beside `GRIDE.exe`. Nothing runs through `cmd.exe`: shalimar's runtimes (Visual Studio's cl and lib, then cpp11 -S) and RTS6x's libraries (cpp11 -S and asm6x per source, ar6x) are MSBuild tasks in `toolchain\msbuild\Toolchain.targets`. c90 and cpp11 compile in the paths of their own header folders (`toolchain\Compilers\Compiler-Ci\lib`, `C++Optimize\include` and `lib`). `toolchain\MANIFEST.md` says what each tool tree holds and why - minimal copies, taken from `GRIDEdworking` by `toolchain\copy-toolchain.py`.
 
@@ -67,7 +67,7 @@ The solution no longer holds `GridePortHarness`, the port's harness for GRIDE 2.
 
 | File | Phase | Contents |
 |---|---|---|
-| `GRIDE.sln` | - | The solution: GRIDE, the eleven tools of `toolchain\` (Compilers, TI, Windows) |
+| `GRIDE.sln` | - | The solution: GRIDE, the twelve tools of `toolchain\` (Compilers, TI, Windows) |
 | `src/Main.cpp` | - | Entry point (single translation unit, all classes header-only) |
 | `src/Common/Common.h` | - | JSON load/save, paths, text-file encoding, Win32 interop |
 | `src/Common/Json.h` | - | JSON as a tree with its keys in order (reads, merges and writes `toolchain.json`) |

@@ -20,7 +20,7 @@ namespace GRIDEm { namespace Services {
 
     std::vector<std::string> ToolVersions::Names()
     {
-        return std::vector<std::string>{ "cpp11", "c90", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747" };
+        return std::vector<std::string>{ "cpp11", "c90", "shalimar", "sx", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "sim6747", "vm6747" };
     }
 
     // (?<![\w.])(\d+\.\d+(?:\.\d+)?)(?![\w.]) by hand: where it starts and how long it is

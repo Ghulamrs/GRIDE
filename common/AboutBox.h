@@ -300,10 +300,10 @@ namespace GrideAbout {
             t->Parts = gcnew System::Collections::Generic::List<AboutPart^>();
             t->Slots = gcnew System::Collections::Generic::List<AboutSlot^>();
 
-            // the twelve programs: four compilers, the two assemblers, two linkers and the C6000 archiver, the three that
+            // the thirteen programs: five compilers, the two assemblers, two linkers and the C6000 archiver, the three that
             // debug (ar6x since 2026-12-14: installed since Setup 1.10.24, and missing here - Fable 5.2's review)
             array<System::String^>^ names = gcnew array<System::String^>{
-                "cpp11", "c90", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "gride-dbg", "sim6747", "vm6747" };
+                "cpp11", "c90", "shalimar", "sx", "c2s", "masm", "link", "asm6x", "lnk6x", "ar6x", "gride-dbg", "sim6747", "vm6747" };
             array<System::String^>^ files = gcnew array<System::String^>(names->Length);
             for (int i = 0; i < names->Length; i++)
             {

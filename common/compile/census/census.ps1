@@ -32,7 +32,7 @@ $ErrorActionPreference = "Stop"
 Import-Module Microsoft.PowerShell.Utility
 if (-not $Baseline) { $Baseline = Join-Path $PSScriptRoot "baseline" }
 
-$Tools = @("c90", "cpp11", "shalimar", "c2s", "masm", "link", "asm6x", "lnk6x", "sim6747", "vm6747")
+$Tools = @("c90", "cpp11", "shalimar", "sx", "c2s", "masm", "link", "asm6x", "lnk6x", "sim6747", "vm6747")
 $OutlookNames = @("Black", "Grey", "White")
 $OutlookTitles = @{ Black = "Black (GRIDEd)"; Grey = "Grey (GRIDE 2.0)"; White = "White (GRIDE 1.0)" }
 $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
@@ -629,7 +629,7 @@ function Convert-Run([string]$o, [string]$run) {
     }
     $childOf = @{}
     foreach ($e in $ends.Values) { if ($e.child) { $childOf["$($e.child)"] = [int]$e.seq } }
-    $kinds = @{ c90 = "compile"; cpp11 = "compile"; shalimar = "compile"; masm = "assemble"; asm6x = "assemble"; link = "link"; lnk6x = "link" }
+    $kinds = @{ c90 = "compile"; cpp11 = "compile"; shalimar = "compile"; sx = "compile"; masm = "assemble"; asm6x = "assemble"; link = "link"; lnk6x = "link" }
     $count = @{ compile = 0; assemble = 0; link = 0; other = 0 }
     $lastLink = $null; $lastExit = ""
     $body = New-Object Text.StringBuilder

@@ -124,6 +124,7 @@ std::vector<std::string> environment() {
     besideOrPath(said, "c90", "c90.exe");
     besideOrPath(said, "cpp11", "cpp11.exe");
     besideOrPath(said, "shalimar", "shalimar.exe");
+    besideOrPath(said, "sx", "sx.exe");
     besideOrPath(said, "c2s", "c2s.exe");
     besideOrPath(said, "vm6747", "vm6747.exe");
     besideOrPath(said, "asm6x", "asm6x.exe");
@@ -363,6 +364,7 @@ std::vector<std::string> lines() {
     // that a copy standing beside the sealed originals says so. Shalimar
     // first, the converter fourth: the user's order.
     tool(said, "shalimar.exe");
+    tool(said, "sx.exe");
     tool(said, "c90.exe");
     tool(said, "cpp11.exe");
     tool(said, "c2s.exe");
