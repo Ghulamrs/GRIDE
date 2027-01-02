@@ -1,0 +1,27 @@
+// matrix_frames.shm - 2027-01-01 - G. R. Akhtar
+// A point seen from three frames: each frame turned and moved against the one
+// before it, as a four by four matrix of the turn beside the move.
+
+fun <matrix<4,4>> = frame(R: rotrix, moved: matrix<3>) {
+  matrix<1,4> last :: {0., 0., 0., 1.}
+  return ((matrix<3,3>)R | moved) & last
+}
+
+fun <> = main() {
+  matrix<3> x :: {1., 0., 0.}
+  matrix<3> z :: {0., 0., 1.}
+  matrix<3> lift :: {0., 0., 2.}
+  matrix<3> reach :: {3., 0., 0.}
+
+  matrix<4,4> base : frame((rotrix)(z * 0.5), lift)
+  matrix<4,4> arm : frame((rotrix)(x * 0.25), reach)
+  matrix<4,4> hand : base * arm
+
+  matrix<4> tip :: {0., 1., 0., 1.}
+  ?? prec(3)
+  ? "the hand's frame"
+  ? hand
+  ? "the tip from the base:" ~(hand * tip)
+  ? "and back in the hand:" (real)(!hand * (hand * tip) - tip) < 1e-12
+  ? "the turn alone keeps length:" (real)(matrix<3>)(hand * tip - hand.col(3))
+}

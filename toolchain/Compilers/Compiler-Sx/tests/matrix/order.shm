@@ -1,0 +1,19 @@
+// The index of what is assigned is worked out before the value, as an array's is.
+int count : 0
+
+fun <int> = next() {
+  count +: 1
+  return count
+}
+
+fun <matrix<1,2>> = made() {
+  matrix<1,2> r : {next(), next()}
+  return r
+}
+
+fun <> = main() {
+  matrix<6,2> A
+  A[next()] : made()
+  A[next()][0] : next()
+  ? A
+}

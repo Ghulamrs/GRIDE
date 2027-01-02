@@ -1,0 +1,61 @@
+// On values made by chance: an inverse undoes, a quat turns as its rotrix does, a turn keeps length.
+uses abs
+
+int seed : 12345
+
+fun <real> = chance() {
+  seed : (seed * 1103 + 12345) % 1048576
+  return seed / 1048576. * 2 - 1
+}
+
+fun <int> = near(a: real, b: real) {
+  if abs(a - b) > 1e-9 {
+    return 0
+  }
+  return 1
+}
+
+fun <> = main() {
+  int wrong : 0
+  for turn : 1 to 200 {
+    matrix<3,3> A
+    matrix<4,4> B
+    matrix<3>   v
+    matrix<3>   w
+    for i : 0 to 2 {
+      v[i] : chance()
+      w[i] : chance()
+      for j : 0 to 2 {
+        A[i][j] : chance()
+      }
+      A[i][i] +: 4.
+    }
+    for i : 0 to 3 {
+      for j : 0 to 3 {
+        B[i][j] : chance()
+      }
+      B[i][i] +: 5.
+    }
+    quat   still
+    quat   q : (quat)(v * 3)
+    rotrix R : (rotrix)q
+
+    wrong +: 1 - near((real)(A * !A - (matrix<3,3>)1), 0.)
+    wrong +: 1 - near((real)(B * !B - (matrix<4,4>)1), 0.)
+    wrong +: 1 - near((real)(A * (w / A) - w), 0.)
+    wrong +: 1 - near((real)((q * !q) - still), 0.)
+    wrong +: 1 - near((real)(q * w - R * w), 0.)
+    wrong +: 1 - near((real)(q * w), (real)w)
+    wrong +: 1 - near((real)(R * !R - (matrix<3,3>)1), 0.)
+    wrong +: 1 - near((real)((matrix<3>)q - (matrix<3>)R), 0.)
+    wrong +: 1 - near((real)R, 1.)
+    wrong +: 1 - near((v * w) ^ v, 0.)
+    wrong +: 1 - near((w % v) ^ v, 0.)
+    wrong +: 1 - near((real)(~(A * B[0].col(0)[0]) - ~A * B[0][0]), 0.)
+    wrong +: 1 - near((real)(quat.between(v, w) * v * (real)w - w * (real)v), 0.)
+    wrong +: 1 - near((real)(q.slerp(q, 0.5) - q), 0.)
+    wrong +: 1 - near((real)(~(A * A) - ~A * ~A), 0.)
+    wrong +: 1 - near((real)A * (real)!A, 1.)
+  }
+  ? wrong
+}

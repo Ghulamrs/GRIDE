@@ -1,0 +1,22 @@
+// matrix_slerp.shm - 2027-01-01 - G. R. Akhtar
+// An attitude carried from one quat to another in five equal steps, and the
+// angle turned so far at each.
+
+fun <> = main() {
+  matrix<3> z :: {0., 0., 1.}
+  matrix<3> nose :: {1., 0., 0.}
+  quat from
+  quat target : (quat)(z * 2.)
+
+  ?? prec(4)
+  for i : 0 to 5 {
+    real part : i / 5.
+    quat now : from.slerp(target, part)
+    ? part "angle" (real)(matrix<3>)now "nose" ~(now * nose)
+  }
+
+  rotrix R
+  rotrix S : (rotrix)target
+  ? "half way, as a rotrix"
+  ? R.slerp(S, 0.5)
+}

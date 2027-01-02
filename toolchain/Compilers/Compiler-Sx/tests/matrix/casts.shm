@@ -1,0 +1,35 @@
+// Every cast, and that the ones that undo each other do.
+fun <> = main() {
+  ?? prec(9)
+  matrix<3>   v : {0.3, -0.4, 1.2}
+  matrix<3,3> M : {2., 0., 0.; 0., 3., 0.; 0., 0., 4.}
+  quat        q : (quat)v
+  rotrix      R : (rotrix)v
+  ? (matrix<3,3>)v
+  ? matrix<3,3>(v)
+  ? q quat(v)
+  ? (matrix<3>)q
+  ? (matrix<3>)R
+  ? (real)((rotrix)q - R) < 1e-12
+  ? (quat)R
+  ? (matrix<3>)(quat)(rotrix)q
+  ? (matrix<3,3>)R
+  ? (matrix<4>)q
+  ? (quat)(matrix<4>)q
+  ? ~(matrix<2>)v ~(matrix<5>)v ~(matrix<3>)v
+  ? (matrix<2,2>)1
+  ? (matrix<3,3>)2.5
+  ? (real)v (real)q (real)M (real)~v
+  matrix<1,1> one : ~v * v
+  ? (real)one (real)(~v * v)
+  ? (rotrix)(M / 2 + (matrix<3,3>)v)
+  matrix<3> zero
+  ? (quat)zero
+  ? (rotrix)zero
+  quat still
+  ? ~(matrix<3>)still
+  ? (quat)(v * 0)
+  quat back : {-0.5, 0.5, 0.5, 0.5}
+  ? ~(matrix<3>)back
+  ? (int)3.7 (real)2
+}

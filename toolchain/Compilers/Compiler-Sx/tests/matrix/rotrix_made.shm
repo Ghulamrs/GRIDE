@@ -1,0 +1,18 @@
+// A rotrix is made by a turn about an axis: its entries are the angle's sine and cosine, and 0 and 1.
+fun <> = main() {
+  matrix<3> x : {1., 0., 0.}
+  matrix<3> y : {0., 1., 0.}
+  matrix<3> z : {0., 0., 1.}
+  ? prec(4) rotrix.aboutX(0.5)
+  ? rotrix.aboutY(0.5)
+  ? rotrix.aboutZ(0.5)
+  rotrix R : rotrix.aboutZ(0.3) * rotrix.aboutY(0.2) * rotrix.aboutX(0.1)
+  matrix<3> angles : {0.3, 0.2, 0.1}
+  ? (real)((matrix<3,3>)R - (matrix<3,3>)(rotrix)qrotrix.aboutZYX(angles)) < 1e-12
+  ? (real)((matrix<3,3>)rotrix.aboutX(0.7) - (matrix<3,3>)(rotrix)(x * 0.7)) < 1e-12
+  ? (real)((matrix<3,3>)rotrix.aboutY(0.7) - (matrix<3,3>)(rotrix)(y * 0.7)) < 1e-12
+  ? (real)((matrix<3,3>)rotrix.aboutZ(0.7) - (matrix<3,3>)(rotrix)(z * 0.7)) < 1e-12
+  ? (real)(rotrix.aboutZ(pi / 2) * x - y) < 1e-12
+  ? R[0][0] R[1]
+  ? (real)R
+}

@@ -1,0 +1,71 @@
+// matrix_globe.shm - 2027-01-02 - G. R. Akhtar
+// Places on the globe in Earth Explainer's axes: X through the North Pole, Y
+// through the equator at 90 east, Z through it at 180, so that Greenwich's
+// meridian meets the equator at -Z. The way over the surface between cities,
+// the compass course to set out on, and where the Earth's turning carries one.
+uses sin, cos, acos, atan2
+
+real degree :: pi / 180.
+real radius :: 6371.
+
+// The unit vector of a place, from its latitude north and longitude east in degrees.
+fun <matrix<3>> = place(latitude: real, longitude: real) {
+  real north :: latitude * degree
+  real east :: longitude * degree
+  matrix<3> at : {sin(north), cos(north) * sin(east), -cos(north) * cos(east)}
+  return at
+}
+
+// The frame that stands on a place: its columns are north, east and down, as frame 2's are at Greenwich.
+fun <rotrix> = standing(at: matrix<3>) {
+  matrix<3> pole :: {1., 0., 0.}
+  matrix<3> down : -at
+  matrix<3> east : pole * at
+  east : east / (real)east
+  matrix<3> north : east * down
+  return (rotrix)(north | east | down)
+}
+
+// Kilometres over the surface, and the compass course in degrees to set out on.
+fun <real, real> = way(a: matrix<3>, b: matrix<3>) {
+  matrix<3> seen : !standing(a) * (b - a)
+  real course : atan2(seen[1], seen[0]) / degree
+  if course < 0. {
+    course +: 360.
+  }
+  return (acos(a ^ b) * radius, course)
+}
+
+fun <> = main() {
+  matrix<3> x :: {1., 0., 0.}
+  matrix<3> y :: {0., 1., 0.}
+  matrix<3> london :: place(51.5074, -0.1278)
+  matrix<3> cairo :: place(30.0444, 31.2357)
+  matrix<3> tokyo :: place(35.6762, 139.6503)
+  matrix<3> sydney :: place(-33.8688, 151.2093)
+  matrix<3> newYork :: place(40.7128, -74.0060)
+
+  ?? prec(4)
+  ? "Greenwich on the equator" ~place(0., 0.)
+  ? "the North Pole is along X, and the equator at 90 east along Y:" (real)(place(90., 0.) - x) < 1e-12 (real)(place(0., 90.) - y) < 1e-12
+  ? "London                  " ~london
+  ? "the frame standing on London: north, east and down, side by side"
+  ? standing(london)
+
+  ?? prec(0)
+  <km, course> : way(london, newYork)
+  ? "London to New York" km "km, setting out on" course "degrees"
+  <km, course> : way(london, tokyo)
+  ? "London to Tokyo   " km "km, setting out on" course "degrees"
+  <km, course> : way(london, cairo)
+  ? "London to Cairo   " km "km, setting out on" course "degrees"
+  <km, course> : way(tokyo, sydney)
+  ? "Tokyo to Sydney   " km "km, setting out on" course "degrees"
+
+  // The Earth turns eastward about X once a day.
+  rotrix sixHours :: rotrix.aboutX(2. * pi * 6. / 24.)
+  ?? prec(4)
+  ? "in six hours London is carried to" ~(sixHours * london)
+  ? "which is where a place at its latitude, 90 degrees further east, stood:" (real)(sixHours * london - place(51.5074, 89.8722)) < 1e-12
+  ? "the pole stays:" (real)(sixHours * place(90., 0.) - place(90., 0.)) < 1e-12
+}

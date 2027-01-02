@@ -1,0 +1,36 @@
+// What a matrix, a quat and a rotrix start as, and that assigning copies.
+matrix<2,2> G : {1., 2.; 3., 4.}
+matrix<3>   origin
+quat        still
+
+fun <> = main() {
+  matrix<2,3> Z
+  quat        q
+  rotrix      R
+  ? Z
+  ? q
+  ? R
+  ? G
+  ? ~origin still
+
+  matrix<2,2> A : {1., 2.; 3., 4.}
+  matrix<2,2> B : A
+  A[0][0] : 9.
+  ? A
+  ? B
+  B : A
+  A[1] : {7., 8.}
+  ? B
+  A[0] : A[1]
+  A[1][1] : 0.
+  ? A
+  G[0][1] : 5.
+  G : G + G
+  ? G
+  matrix<2> v : {1., 2.}
+  v : v
+  v : A * v
+  ? ~v
+  A : ~A
+  ? A
+}

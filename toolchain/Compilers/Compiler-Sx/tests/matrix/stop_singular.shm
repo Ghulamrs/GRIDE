@@ -1,0 +1,7 @@
+fun <> = main() {
+  matrix<2,2> S : {1., 2.; 2., 4.}
+  ? S.invertible()
+  ? "before"
+  matrix<2,2> T : !S
+  ? "after"
+}

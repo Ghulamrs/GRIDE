@@ -1,0 +1,10 @@
+fun <matrix<2>> = solved(A: matrix<2,2>, b: matrix<2>) {
+  return b / A
+}
+
+fun <> = main() {
+  matrix<2,2> S : {1., 2.; 2., 4.}
+  matrix<2>   b : {1., 1.}
+  ? ~solved(S + (matrix<2,2>)1, b)
+  ? ~solved(S, b)
+}

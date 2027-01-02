@@ -1,0 +1,31 @@
+// A +: f(A) is A : A + f(A): A is read before the call changes it, whole, by the row and by the entry.
+fun <matrix<2>> = bump(&v: matrix<2>) {
+  v : {100., 100.}
+  matrix<2> one : {1., 1.}
+  return one
+}
+
+fun <matrix<1,2>> = second(&A: matrix<2,2>) {
+  A[0] : {50., 50.}
+  return A[1]
+}
+
+fun <real> = first(&v: matrix<2>) {
+  v[0] : 70.
+  return 1.
+}
+
+fun <> = main() {
+  matrix<2> v : {5., 5.}
+  v +: bump(v)
+  ? ~v
+  v -: bump(v)
+  ? ~v
+  matrix<2,2> A : {1., 2.; 3., 4.}
+  A[0] +: second(A)
+  ? A
+  v[0] +: first(v)
+  ? ~v
+  v +: v
+  ? ~v
+}

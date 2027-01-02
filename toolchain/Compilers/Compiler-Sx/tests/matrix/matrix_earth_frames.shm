@@ -1,0 +1,75 @@
+// matrix_earth_frames.shm - 2027-01-02 - G. R. Akhtar
+// The two frames of Earth Explainer. Frame 1 is the Earth's own: X through the
+// North Pole, Y through the equator at 90 east, Z through it at 180. Frame 2
+// stands on the surface at Greenwich and is carried by frame 1. Each frame is a
+// quat for its turn and a vector for its place; the three turns of the Tab key
+// are made one after another, the first of them in eased steps.
+
+// A frame as the four by four matrix that carries its own points to its parent's.
+fun <matrix<4,4>> = placed(turn: quat, at: matrix<3>) {
+  matrix<1,4> last :: {0., 0., 0., 1.}
+  return ((matrix<3,3>)(rotrix)turn | at) & last
+}
+
+// About one of the frame's own axes: the new turn is made first.
+fun <> = turnOwn(&turn: quat, axis: matrix<3>, angle: real) {
+  turn : turn * (quat)(axis * angle)
+  turn : turn / (real)turn
+}
+
+// About an axis of the parent that passes through the parent's origin: the place goes round too.
+fun <> = orbit(&turn: quat, &at: matrix<3>, axis: matrix<3>, angle: real) {
+  quat by :: (quat)(axis * angle)
+  turn : by * turn
+  turn : turn / (real)turn
+  at : by * at
+}
+
+fun <> = show(name[]: char, frame: matrix<4,4>) {
+  ? name "stands at" ~(matrix<3>)frame.col(3)
+  ? "  its X, Y and Z, one under another"
+  ? ~(matrix<3,3>)((matrix<3>)frame.col(0) | (matrix<3>)frame.col(1) | (matrix<3>)frame.col(2))
+}
+
+fun <> = main() {
+  real degree :: pi / 180.
+  matrix<3> x :: {1., 0., 0.}
+  matrix<3> y :: {0., 1., 0.}
+  matrix<3> z :: {0., 0., 1.}
+  matrix<3> greenwich :: {0., 0., -1.}
+
+  quat      earth
+  matrix<3> centre
+  quat      local
+  matrix<3> foot : greenwich
+
+  ?? prec(4)
+  show("frame 2 at the start", placed(earth, centre) * placed(local, foot))
+
+  // Tab once: the Earth, and frame 2 with it, 74 degrees about the Earth's own X, in twelve eased steps.
+  int  steps :: 12
+  real eased : 0.
+  for i : 1 to steps {
+    real t :: i / (steps * 1.)
+    real e :: t * t * (3. - 2. * t)
+    turnOwn(earth, x, 74. * degree * (e - eased))
+    eased : e
+  }
+  ? "the eased steps end where one turn of 74 degrees does:" (real)(earth - (quat)(x * (74. * degree))) < 1e-12
+  show("after the first turn, frame 2", placed(earth, centre) * placed(local, foot))
+
+  // Tab again: frame 2 goes 34 degrees back about the Earth's Y, round the Earth's centre.
+  orbit(local, foot, y, -34. * degree)
+  show("after the second", placed(earth, centre) * placed(local, foot))
+  ? "  still on the surface:" (real)foot
+
+  // Tab a third time: frame 2 turns 35 degrees about its own Z, where it stands.
+  turnOwn(local, z, 35. * degree)
+  show("after the third", placed(earth, centre) * placed(local, foot))
+
+  // The Earth moved along its own Y carries frame 2 with it.
+  matrix<3> along :: {0., 0.5, 0.}
+  centre +: earth * along
+  ? "the Earth moved half its radius along its own Y stands at" ~centre
+  ? "and frame 2 at" ~(matrix<3>)(placed(earth, centre) * placed(local, foot)).col(3)
+}

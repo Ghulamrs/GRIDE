@@ -1,0 +1,4 @@
+fun <> = main() {
+  matrix<3,3> M : {1., 2., 3.; 2., 4., 6.; 0., 0., 1.}
+  rotrix R : (rotrix)M
+}

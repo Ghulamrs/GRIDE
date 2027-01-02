@@ -1,0 +1,14 @@
+// The sizes of a row are asked of a row that is there.
+fun <matrix<2,3>> = said(A: matrix<2,3>) {
+  ? "asked"
+  return A
+}
+
+fun <> = main() {
+  matrix<2,3> A
+  int i : 1
+  ? A[i].col said(A).row said(A)[0].col
+  i : 5
+  ? A[i].col
+  ? "not stopped"
+}

@@ -1,0 +1,65 @@
+// Every operator and cast that the classes also have, printed to twelve places; AgainstClasses.cpp
+// prints the same from the classes.
+fun <> = main() {
+  ?? prec(12)
+  matrix<3>   a : {1.5, -2., 0.25}
+  matrix<3>   b : {0.5, 4., -3.}
+  matrix<2>   u : {3., -1.}
+  matrix<2>   w : {0.5, 2.}
+  matrix<2,3> A : {1., 2., 3.; 4., 5., 6.}
+  matrix<3,3> S : {4., 7., 2.; 3., 6., 1.; 2., 5., 3.}
+
+  ? a + b
+  ? a - b * 2 + 3 * b - b / 4
+  ? -a
+  ? a ^ b
+  ? a * b
+  ? u * w
+  ? (real)a
+  ? A * a
+  ? ~a * S
+  ? S * S
+  ? A * S
+  ? ~A
+  ? !S
+  ? (real)S
+  ? S.trace()
+  ? b / S
+  ? a * ~b
+  ? A | u
+  ? A | A
+  ? S & A
+  ? (matrix<3,3>)a
+  ? a.diagonal()
+  ? S.col(2)
+  ? S.invertible() (a = a) (a != b) (S = S) (S != S)
+
+  quat q : qrotrix.aboutZ(0.3) * qrotrix.aboutY(-0.2) * qrotrix.aboutX(0.7)
+  quat p : (quat)a
+  ? q
+  ? p
+  ? q * p
+  ? ~q
+  ? !(q * 2)
+  ? q ^ p
+  ? (real)(q * 3)
+  ? q * b
+  ? q.slerp(p, 0.3)
+  ? quat.between(a, b)
+  ? q + p
+  ? (matrix<4>)q
+
+  rotrix R : (rotrix)q
+  rotrix T : (rotrix)p
+  ? R
+  ? R * a
+  ? R * T
+  ? !R
+  ? ~R
+  ? (quat)R
+  ? R.slerp(T, 0.4)
+  ? rotrix.between(a, b)
+  ? (rotrix)(S / 5.)
+  matrix<3> angles : {0.3, -0.2, 0.7}
+  ? qrotrix.aboutZYX(angles)
+}

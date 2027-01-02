@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-#  build-toolchain.sh - builds the twelve tools GRIDEm drives, for this machine,
+#  build-toolchain.sh - builds the thirteen tools GRIDEm drives, for this machine,
 #  into GRIDEm's own build folder (reference section 6). Nothing is written
 #  inside GRIDE1 or the tool repositories:
 #    - the sources are GRIDE1's toolchain/ (the copy GRIDEd and GRIDE 2.0 build), cpp11
@@ -18,8 +18,8 @@
 #  look for them first.
 #
 #    Tools/build-toolchain.sh            all tools
-#    Tools/build-toolchain.sh cpp11 c90  just these (cpp11 c90 shalimar c2s asm6x lnk6x
-#                                        sim6747 vm6747 masm link rts6x)
+#    Tools/build-toolchain.sh cpp11 c90  just these (cpp11 c90 shalimar sx c2s asm6x
+#                                        lnk6x sim6747 vm6747 masm link rts6x)
 #  Environment: GRIDE1 (default: the parent folder when GRIDEm sits inside GRIDE1, else
 #  ../GRIDE1), TOOL_REPOS (default: the folder GRIDE1 is in), OUT (default build/toolchain),
 #  JOBS (default the processor count).
@@ -56,7 +56,8 @@ mkdir -p "$SRC" "$BIN" "$LIB" "$INC"
 tree_of() {
   case "$1" in
     c90) echo Compilers/Compiler-Ci ;;      cpp11) echo Compilers/C++Optimize ;;
-    shalimar) echo Compilers/Compiler-Sn ;; c2s) echo Compilers/Converter-C2S ;;
+    shalimar) echo Compilers/Compiler-Sn ;; sx) echo Compilers/Compiler-Sx ;;
+    c2s) echo Compilers/Converter-C2S ;;
     asm6x) echo TI/ASM6x ;;  lnk6x) echo TI/LNK6x ;;  rts6x) echo TI/RTS6x ;;
     sim6747) echo TI/SIM6747 ;;  vm6747) echo TI/VM6747 ;;
     masm) echo Windows/MASM ;;  link) echo Windows/LINK ;;
@@ -64,12 +65,12 @@ tree_of() {
   esac
 }
 
-# where a tool's own repository is: C++Optimize and newshalimar, shalimar's, sit in Developer/Claude
+# where a tool's own repository is: C++Optimize and newshalimar, shalimar's and sx's, sit in Developer/Claude
 # itself, the others under Compilers/, TI/ and Windows/. Only its Makefile is taken from it.
 repo_of() {
   local t; t="$(tree_of "$1")"
   if [ "$1" = cpp11 ] && [ -f "$TOOL_REPOS/C++Optimize/Makefile" ]; then echo "$TOOL_REPOS/C++Optimize"
-  elif [ "$1" = shalimar ]; then echo "$TOOL_REPOS/newshalimar"
+  elif [ "$1" = shalimar ] || [ "$1" = sx ]; then echo "$TOOL_REPOS/newshalimar"
   else echo "$TOOL_REPOS/$t"; fi
 }
 
@@ -198,6 +199,15 @@ build_shalimar() {
   echo "shalimar: $(ls "$rt" | wc -l | tr -d ' ') C6747 runtime files in $rt, $(ls "$rtd" | wc -l | tr -d ' ') in $rtd"
 }
 
+# sx: the compiler alone. Its programs link the runtime build_shalimar made.
+build_sx() {
+  local tree="$SRC/$(tree_of sx)"
+  say "sx"
+  rm -rf "${tree:?}"; stage sx
+  make -C "$tree" -j"$JOBS" BUILD="$OUT/obj/Compiler-Sx" shalimar.exe
+  cp -p "$tree/shalimar.exe" "$BIN/sx.exe"
+}
+
 build_rts6x() {
   local t; t="$(tree_of rts6x)"
   say "rts6x (rts6x, printf6x and the C6747 Shalimar runtime libraries)"
@@ -250,7 +260,7 @@ collect_include() {
   fi
 }
 
-ALL="cpp11 c90 shalimar c2s asm6x lnk6x sim6747 vm6747 masm link rts6x"
+ALL="cpp11 c90 shalimar sx c2s asm6x lnk6x sim6747 vm6747 masm link rts6x"
 WANT="${*:-$ALL}"
 for w in $ALL; do
   case " $WANT " in *" $w "*) ;; *) continue ;; esac
@@ -259,6 +269,7 @@ for w in $ALL; do
     # and rts6x's runtimes, compiled by it below, would otherwise read a previous build's headers
     cpp11|c90) build_compiler "$w"; collect_include ;;
     shalimar)  build_shalimar ;;
+    sx)        build_sx ;;
     rts6x)     build_rts6x ;;
     *)         build_simple "$w" ;;
   esac

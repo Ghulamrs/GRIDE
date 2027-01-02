@@ -1,0 +1,11 @@
+// A matrix among the globals is not read before it is made.
+real first : early()
+matrix<2> later : {1., 2.}
+
+fun <real> = early() {
+  return later[0]
+}
+
+fun <> = main() {
+  ? first
+}

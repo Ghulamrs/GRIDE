@@ -1,0 +1,6 @@
+fun <> = main() {
+  matrix<3> a : {1., 0., 0.}
+  matrix<3> zero
+  ? quat.between(a, a)
+  ? quat.between(a, zero)
+}

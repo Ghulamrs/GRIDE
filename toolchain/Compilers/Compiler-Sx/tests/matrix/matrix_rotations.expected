@@ -1,0 +1,12 @@
+a quarter about Z takes x to y: 1 
+a quarter about X takes y to z: 1 
+a quarter about Y takes z to x: 1 
+the rotrix of half a radian about Z 
+ 0.878  -0.479   0.000
+ 0.479   0.878   0.000
+ 0.000   0.000   1.000 
+p turned by it: -0.081   2.235   3.000 
+and turned back: 1.000  2.000  3.000 
+Z, then Y, then X: 1.041  2.092  2.923 
+by three rotrix:   1.041  2.092  2.923 
+length kept: 3.742 3.742 

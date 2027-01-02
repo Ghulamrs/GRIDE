@@ -1,0 +1,153 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{0D9A42B5-6432-5630-AA10-37A4E5EAFA9D}</ProjectGuid>
+    <RootNamespace>sx</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <!-- The output is the solution's, as shalimar.vcxproj's is; built alone it goes to build\<config>\. The runtime
+       sx's programs link is shalimar's, which shalimar.vcxproj and grt.vcxproj build. -->
+  <PropertyGroup>
+    <OutDir Condition="'$(SolutionDir)'=='' Or '$(SolutionDir)'=='*Undefined*'">$(ProjectDir)build\$(Configuration)\</OutDir>
+    <OutDir Condition="'$(SolutionDir)'!='' And '$(SolutionDir)'!='*Undefined*'">$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)build\$(Configuration)\obj\</IntDir>
+    <TargetName>sx</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp14</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\shalimar;$(ProjectDir)..\shalimar\parser;$(ProjectDir)..\shalimar\sema;$(ProjectDir)..\shalimar\irgen;$(ProjectDir)..\shalimar\interface;$(ProjectDir)..\shalimar\backend;$(ProjectDir)..\shalimar\optimizer;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+    <Link><SubSystem>Console</SubSystem><StackReserveSize>8388608</StackReserveSize></Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link><GenerateDebugInformation>true</GenerateDebugInformation></Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link><GenerateDebugInformation>true</GenerateDebugInformation></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\shalimar\Ast.cpp" />
+    <ClCompile Include="..\shalimar\Build.cpp" />
+    <ClCompile Include="..\shalimar\Diag.cpp" />
+    <ClCompile Include="..\shalimar\Ir.cpp" />
+    <ClCompile Include="..\shalimar\Prelude.cpp" />
+    <ClCompile Include="..\shalimar\Source.cpp" />
+    <ClCompile Include="..\shalimar\Target.cpp" />
+    <ClCompile Include="..\shalimar\Text.cpp" />
+    <ClCompile Include="..\shalimar\Toolchain.cpp" />
+    <ClCompile Include="..\shalimar\Tools.cpp" />
+    <ClCompile Include="..\shalimar\Types.cpp" />
+    <ClCompile Include="..\shalimar\WorkFolder.cpp" />
+    <ClCompile Include="..\shalimar\backend\Arm64Darwin.cpp" />
+    <ClCompile Include="..\shalimar\backend\BackEnd.cpp" />
+    <ClCompile Include="..\shalimar\backend\CodeView.cpp" />
+    <ClCompile Include="..\shalimar\backend\Dwarf.cpp" />
+    <ClCompile Include="..\shalimar\backend\Lower.cpp" />
+    <ClCompile Include="..\shalimar\backend\Registers.cpp" />
+    <ClCompile Include="..\shalimar\backend\Tms6747.cpp" />
+    <ClCompile Include="..\shalimar\backend\Tms6747Fast.cpp" />
+    <ClCompile Include="..\shalimar\backend\X64Fast.cpp" />
+    <ClCompile Include="..\shalimar\backend\X64Linux.cpp" />
+    <ClCompile Include="..\shalimar\backend\X64Windows.cpp" />
+    <ClCompile Include="..\shalimar\Flow.cpp" />
+    <ClCompile Include="..\shalimar\interface\Bridge.cpp" />
+    <ClCompile Include="..\shalimar\interface\Declarations.cpp" />
+    <ClCompile Include="..\shalimar\interface\Foreign.cpp" />
+    <ClCompile Include="..\shalimar\interface\Views.cpp" />
+    <ClCompile Include="..\shalimar\irgen\IrGen.cpp" />
+    <ClCompile Include="..\shalimar\irgen\IrGenExpr.cpp" />
+    <ClCompile Include="..\shalimar\irgen\IrGenMatrix.cpp" />
+    <ClCompile Include="..\shalimar\irgen\IrGenStmt.cpp" />
+    <ClCompile Include="..\shalimar\irgen\Keeping.cpp" />
+    <ClCompile Include="..\shalimar\main.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Calls.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Expand.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Inline.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Known.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Lines.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Loops.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Optimizer.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Promote.cpp" />
+    <ClCompile Include="..\shalimar\optimizer\Simplify.cpp" />
+    <ClCompile Include="..\shalimar\parser\Include.cpp" />
+    <ClCompile Include="..\shalimar\parser\Lexer.cpp" />
+    <ClCompile Include="..\shalimar\parser\Parser.cpp" />
+    <ClCompile Include="..\shalimar\sema\Libraries.cpp" />
+    <ClCompile Include="..\shalimar\sema\Library.cpp" />
+    <ClCompile Include="..\shalimar\sema\Sema.cpp" />
+    <ClCompile Include="..\shalimar\sema\SemaExpr.cpp" />
+    <ClCompile Include="..\shalimar\sema\SemaMatrix.cpp" />
+    <ClCompile Include="..\shalimar\sema\SemaStmt.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\shalimar\Ast.h" />
+    <ClInclude Include="..\shalimar\Build.h" />
+    <ClInclude Include="..\shalimar\Diag.h" />
+    <ClInclude Include="..\shalimar\Ir.h" />
+    <ClInclude Include="..\shalimar\Name.h" />
+    <ClInclude Include="..\shalimar\Prelude.h" />
+    <ClInclude Include="..\shalimar\Source.h" />
+    <ClInclude Include="..\shalimar\Target.h" />
+    <ClInclude Include="..\shalimar\Text.h" />
+    <ClInclude Include="..\shalimar\Toolchain.h" />
+    <ClInclude Include="..\shalimar\Tools.h" />
+    <ClInclude Include="..\shalimar\Types.h" />
+    <ClInclude Include="..\shalimar\WorkFolder.h" />
+    <ClInclude Include="..\shalimar\backend\BackEnd.h" />
+    <ClInclude Include="..\shalimar\backend\Debug.h" />
+    <ClInclude Include="..\shalimar\backend\Lower.h" />
+    <ClInclude Include="..\shalimar\interface\Bridge.h" />
+    <ClInclude Include="..\shalimar\interface\Declarations.h" />
+    <ClInclude Include="..\shalimar\interface\Foreign.h" />
+    <ClInclude Include="..\shalimar\interface\Views.h" />
+    <ClInclude Include="..\shalimar\irgen\IrGen.h" />
+    <ClInclude Include="..\shalimar\irgen\Keeping.h" />
+    <ClInclude Include="..\shalimar\parser\Include.h" />
+    <ClInclude Include="..\shalimar\parser\Parser.h" />
+    <ClInclude Include="..\shalimar\parser\Token.h" />
+    <ClInclude Include="..\shalimar\sema\Libraries.h" />
+    <ClInclude Include="..\shalimar\sema\Library.h" />
+    <None Include="..\shalimar\sema\Library.inc" />
+    <ClInclude Include="..\shalimar\sema\Sema.h" />
+    <ClInclude Include="..\shalimar\backend\Registers.h" />
+    <ClInclude Include="..\shalimar\Flow.h" />
+    <ClInclude Include="..\shalimar\optimizer\Known.h" />
+    <ClInclude Include="..\shalimar\optimizer\Optimizer.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

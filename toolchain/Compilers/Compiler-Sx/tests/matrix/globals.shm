@@ -1,0 +1,34 @@
+// Matrices among the globals, read and changed by functions.
+matrix<2,2> swap :: {0., 1.; 1., 0.}
+matrix<2,2> total
+matrix<2>   last : {1., 2.}
+quat        heading
+rotrix      frame : (rotrix)heading
+int         calls : 0
+
+fun <> = add(A: matrix<2,2>) {
+  total +: A
+  calls +: 1
+}
+
+fun <matrix<2>> = swapped(v: matrix<2>) {
+  last : v
+  return swap * v
+}
+
+fun <> = main() {
+  matrix<2> fixed :: {3., 4.}
+  ? ~fixed (real)fixed
+  add(swap)
+  add(swap * 2)
+  add(total)
+  ? total calls
+  ? ~swapped(last)
+  ? ~swapped(swapped(last) * 3)
+  ? ~last
+  heading : heading * qrotrix.aboutZ(1)
+  ? prec(3) heading
+  frame : (rotrix)heading
+  ? frame * last[0]
+  ? frame
+}

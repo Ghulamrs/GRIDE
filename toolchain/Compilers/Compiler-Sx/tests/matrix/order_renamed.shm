@@ -1,0 +1,19 @@
+// A variable under another type's name is still the variable: read before a later call changes it.
+fun <matrix<3,3>> = spoil(&R: rotrix) {
+  R : (rotrix)qrotrix.aboutZ(1.)
+  return (matrix<3,3>)0
+}
+
+fun <matrix<4>> = zeroed(&q: quat) {
+  q : {9., 9., 9., 9.}
+  matrix<4> none
+  return none
+}
+
+fun <> = main() {
+  rotrix R
+  ? (matrix<3,3>)R + spoil(R)
+  quat q
+  ? ~((matrix<4>)q + zeroed(q))
+  ? q
+}

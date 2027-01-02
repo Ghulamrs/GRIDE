@@ -1,0 +1,6 @@
+fun <> = main() {
+  quat q
+  q : q - q
+  ? (real)q
+  ? !q
+}

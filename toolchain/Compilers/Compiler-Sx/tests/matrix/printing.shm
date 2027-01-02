@@ -1,0 +1,24 @@
+// How each type prints, and where prec sets the places.
+fun <> = main() {
+  matrix<3>   v : {1., -22.5, 333.25}
+  matrix<1,3> r : ~v
+  matrix<2,2> A : {1., 20.; 300., 4000.}
+  quat        q : {1., 0., 0., 0.}
+  rotrix      R
+  ? v
+  ? r
+  ? A
+  ? q
+  ? R
+  ? "v is" r "and A is" A "so"
+  ? "a column" v
+  ?? "row " r
+  ?? "again " r
+  ?
+  ? prec(2) A
+  ? prec(0) r
+  ? prec(10) q
+  ? prec(-1) r 1.5
+  matrix<1,1> one : {5.}
+  ? one one
+}

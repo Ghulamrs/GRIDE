@@ -1,0 +1,29 @@
+// matrix_rotations.shm - 2027-01-01 - G. R. Akhtar
+// A point turned a quarter about each axis, by a rotrix and by a quat, and
+// three turns made one. A positive angle turns X towards Y about Z.
+
+fun <> = main() {
+  real quarter :: pi / 2
+  matrix<3> x :: {1., 0., 0.}
+  matrix<3> y :: {0., 1., 0.}
+  matrix<3> z :: {0., 0., 1.}
+  matrix<3> p :: {1., 2., 3.}
+
+  ?? prec(3)
+  ? "a quarter about Z takes x to y:" (real)(qrotrix.aboutZ(quarter) * x - y) < 1e-12
+  ? "a quarter about X takes y to z:" (real)(qrotrix.aboutX(quarter) * y - z) < 1e-12
+  ? "a quarter about Y takes z to x:" (real)(qrotrix.aboutY(quarter) * z - x) < 1e-12
+
+  rotrix aboutZ : (rotrix)(z * 0.5)
+  ? "the rotrix of half a radian about Z"
+  ? aboutZ
+  ? "p turned by it:" ~(aboutZ * p)
+  ? "and turned back:" ~(!aboutZ * (aboutZ * p))
+
+  matrix<3> angles :: {0.3, 0.2, 0.1}
+  quat   q : qrotrix.aboutZYX(angles)
+  rotrix R : (rotrix)(z * 0.3) * (rotrix)(y * 0.2) * (rotrix)(x * 0.1)
+  ? "Z, then Y, then X:" ~(q * p)
+  ? "by three rotrix:  " ~(R * p)
+  ? "length kept:" (real)p (real)(q * p)
+}

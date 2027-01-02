@@ -1,0 +1,14 @@
+Greenwich on the equator  0.0000   0.0000  -1.0000 
+the North Pole is along X, and the equator at 90 east along Y: 1 1 
+London                    0.7827  -0.0014  -0.6224 
+the frame standing on London: north, east and down, side by side 
+ 0.6224   0.0000  -0.7827
+ 0.0017   1.0000   0.0014
+ 0.7827  -0.0022   0.6224 
+London to New York 5570 km, setting out on 288 degrees 
+London to Tokyo    9559 km, setting out on 32 degrees 
+London to Cairo    3511 km, setting out on 121 degrees 
+Tokyo to Sydney    7826 km, setting out on 170 degrees 
+in six hours London is carried to  0.7827   0.6224  -0.0014 
+which is where a place at its latitude, 90 degrees further east, stood: 1 
+the pole stays: 1 

@@ -1,0 +1,75 @@
+// The operators of small matrices, which -O1 and -O2 write out in place: to seventeen places what the runtime gives,
+// where the result is one of the operands too, and for zeros of either sign.
+fun <> = main() {
+  ?? prec(17)
+  matrix<3> a : {1.5, -2., 0.25}
+  matrix<3> b : {0.1, 4., -3.}
+  matrix<3> z : {0., -0., 0.}
+  matrix<2> u : {3., -1.}
+  matrix<2> w : {0.5, 2.}
+  matrix<2,3> A : {1., 2., 3.; 4., 5., 6.}
+  matrix<3,3> S : {4., 7., 2.; 3., 6., 1.; 2., 5., 3.}
+  matrix<4,4> F : {0.1, 0.2, 0.3, 0.4; 0.5, 0.6, 0.7, 0.8; 0.9, 1., 1.1, 1.2; 1.3, 1.4, 1.5, 1.6}
+
+  ? ~(a + b)
+  ? ~(a - b * 0.1 + 3 * b - b / 7)
+  ? ~(-z)
+  ? ~(z * -1.)
+  ? ~(z - z)
+  ? ~(-a)
+  ? a ^ b
+  ? z ^ z
+  ? (-z) ^ a
+  ? ~(a * b)
+  ? u * w
+  ? S.trace()
+  ? F.trace()
+  ? ~A
+  ? ~F
+  ? (matrix<3,3>)a
+  ? a.diagonal()
+  ? ~S.col(2)
+  ? A | u
+  ? u & w
+  ? ~((matrix<4>)u)
+  ? ~((matrix<2>)a)
+  ? (matrix<3,3>)-2.
+  ? (a = a) + (a != b) * 10 + (z = -z) * 100 + (S = S) * 1000 + (S != S) * 10000
+
+  a : a * b
+  ? ~a
+  a +: a
+  a -: b * 0.3
+  a : -a
+  ? ~a
+  S : ~S
+  S : S + S * 0.1
+  ? S
+  F : ~F - F
+  ? F
+  u : u / 3
+  ? ~u
+  int k : 1
+  for i : 0 to 2 {
+    ? ~S.col((i + k) % 3)
+    a : a + S.col(i) * 0.001
+  }
+  ? ~a
+
+  quat q : {0.3, -0.1, 0.7, 0.2}
+  quat p : {-0.5, 0.25, 0., 1.5}
+  ? q * p
+  ? ~q
+  ? q ^ p
+  q : q * q
+  p : ~p * q
+  ? q
+  ? p
+  rotrix R : rotrix.aboutZ(0.3) * rotrix.aboutX(-0.2)
+  ? !R
+  ? ~R
+
+  real nan : (1e308 * 10.) - (1e308 * 10.)
+  matrix<2> n : {nan, 1.}
+  ? (n = n) + (n != n) * 10
+}

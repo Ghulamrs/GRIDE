@@ -1,0 +1,80 @@
+// matrix_camera.shm - 2027-01-02 - G. R. Akhtar
+// The camera of Earth Explainer: it looks at the Earth's centre, the tips of
+// the three axes are carried to the screen, and each is tried against the
+// Earth for being hidden behind it.
+uses tan, sqrt
+
+fun <matrix<4,4>> = lookAt(eye: matrix<3>, target: matrix<3>, upHint: matrix<3>) {
+  matrix<3> f : (target - eye) / (real)(target - eye)
+  matrix<3> s : f * upHint
+  s : s / (real)s
+  matrix<3> u : s * f
+  matrix<4,4> view : { s[0],  s[1],  s[2], -(s ^ eye);
+                       u[0],  u[1],  u[2], -(u ^ eye);
+                      -f[0], -f[1], -f[2],   f ^ eye;
+                         0.,    0.,    0.,        1.}
+  return view
+}
+
+fun <matrix<4,4>> = perspective(fovy: real, aspect: real, near: real, far: real) {
+  real f :: 1. / tan(fovy * 0.5)
+  real d :: near - far
+  matrix<4,4> lens : {f / aspect, 0.,       0.,             0.;
+                      0.,         f,        0.,             0.;
+                      0.,         0.,  far / d, near * far / d;
+                      0.,         0.,      -1.,             0.}
+  return lens
+}
+
+// Whether the Earth, a ball of the radius about the origin, stands between the eye and a point.
+fun <int> = hidden(eye: matrix<3>, point: matrix<3>, radius: real) {
+  matrix<3> d : point - eye
+  real far :: (real)d
+  d : d / far
+  real b :: eye ^ d
+  real under :: b * b - (eye ^ eye - radius * radius)
+  if under <= 0. {
+    return 0
+  }
+  real near :: -b - sqrt(under)
+  return near > 0. & near < far
+}
+
+fun <> = main() {
+  real width :: 800.
+  real height :: 600.
+  real reach :: 1.72
+  matrix<3> centre :: {0., 0., 0.}
+  matrix<3> north :: {1., 0., 0.}
+  matrix<3> towards :: {0.35, -0.40, -1.0}
+  matrix<1> one :: {1.}
+
+  matrix<3>   eye : towards / (real)towards * 7.5
+  matrix<4,4> view : lookAt(eye, centre, north)
+  matrix<4,4> lens : perspective(45. * pi / 180., width / height, 0.1, 100.)
+  matrix<4,4> camera : lens * view
+
+  ?? prec(4)
+  ? "the eye" ~eye
+  ? "the centre is as far ahead as the eye is away:" (view * (centre & one))[2]
+  ? "the Earth's centre on the screen:" screen(camera * (centre & one), width, height)
+
+  matrix<3,3> axes :: (matrix<3,3>)1
+  for i : 0 to 2 {
+    matrix<3> tip : ~axes[i] * reach
+    ? "axis" i "at" screen(camera * (tip & one), width, height) "hidden" hidden(eye, tip, 1.)
+  }
+
+  rotrix turned :: rotrix.aboutX(74. * pi / 180.)
+  ? "after the Earth turns 74 degrees about its own axis"
+  for i : 0 to 2 {
+    matrix<3> tip : turned * ~axes[i] * reach
+    ? "axis" i "at" screen(camera * (tip & one), width, height) "hidden" hidden(eye, tip, 1.)
+  }
+}
+
+// From the camera's four numbers to the place on a screen so wide and so high.
+fun <matrix<1,2>> = screen(clip: matrix<4>, width: real, height: real) {
+  matrix<1,2> place : {(clip[0] / clip[3] + 1.) * 0.5 * width, (clip[1] / clip[3] + 1.) * 0.5 * height}
+  return place
+}

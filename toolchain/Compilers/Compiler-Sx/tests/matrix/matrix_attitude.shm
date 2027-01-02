@@ -1,0 +1,26 @@
+// matrix_attitude.shm - 2027-01-01 - G. R. Akhtar
+// A body turning at a steady rate: its attitude advanced a thousand small
+// steps, each the quat of rate times time, and set against the one turn that
+// the whole time makes.
+
+fun <> = main() {
+  matrix<3> rate :: {0.1, -0.2, 0.3}
+  real      dt :: 0.01
+  int       steps :: 1000
+
+  quat attitude
+  for i : 1 to steps {
+    attitude : attitude * (quat)(rate * dt)
+  }
+  quat whole : (quat)(rate * (dt * steps))
+
+  ?? prec(9)
+  ? "stepped" attitude
+  ? "at once" whole
+  ? "apart  " (real)(attitude - whole) < 1e-12
+  ? "norm   " (real)attitude
+
+  matrix<3> north :: {1., 0., 0.}
+  ? "north in the body:" ~(!attitude * north)
+  ? "the turn made:    " ~(matrix<3>)attitude
+}

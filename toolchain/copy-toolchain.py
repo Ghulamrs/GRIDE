@@ -1,4 +1,4 @@
-"""Copies the toolchain's 11 projects from GRIDEdworking into <IDE root>\\toolchain, minimal copies only
+"""Copies the toolchain's 12 projects from GRIDEdworking into <IDE root>\\toolchain, minimal copies only
 (MANIFEST.md beside this file says what and why), then checks that every item a project file names is in the copy.
 
     python -I copy-toolchain.py "<IDE root>" [--from "D:\\GRA\\My Documents\\GRIDEdworking"]
@@ -10,6 +10,7 @@ MANIFEST = {
     r"Compilers\Compiler-Ci":   [r"ide\cc1.vcxproj", r"ide\cc1.vcxproj.filters", "src", "msvc", "lib"],
     r"Compilers\C++Optimize":   [r"ide\cxx1.vcxproj", r"ide\cxx1.vcxproj.filters", "src", "msvc", "include", "lib"],
     r"Compilers\Compiler-Sn":   [r"ide\shalimar.vcxproj", r"ide\shalimar.vcxproj.filters", "shalimar", "runtime", "docs"],
+    r"Compilers\Compiler-Sx":   [r"ide\sx.vcxproj", r"ide\sx.vcxproj.filters", "shalimar", "docs"],
     r"Compilers\Converter-C2S": ["c2s.vcxproj", "src"],
     r"TI\ASM6x":                ["asm6x.vcxproj", "src"],
     r"TI\LNK6x":                ["lnk6x.vcxproj", "src"],

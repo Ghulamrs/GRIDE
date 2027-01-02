@@ -1,0 +1,57 @@
+// Products of small matrices, which -O1 writes out up to three by three and -O2 up to four by four: to seventeen
+// places what the runtime gives, where the result is one of the operands too, and for zeros of either sign.
+fun <> = main() {
+  ?? prec(17)
+  matrix<3> a : {1.5, -2., 0.25}
+  matrix<3> z : {0., -0., 0.}
+  matrix<2> u : {3., -1.}
+  matrix<4> f : {0.1, -0.7, 2., 11.}
+  matrix<2,3> A : {1., 2., 3.; 4., 5., 6.}
+  matrix<3,3> S : {4., 7., 2.; 3., 6., 1.; 2., 5., 3.}
+  matrix<3,3> N : {-0., 0., -0.; 0., -0., 0.; -1., 0., -0.}
+  matrix<4,4> F : {0.1, 0.2, 0.3, 0.4; 0.5, 0.6, 0.7, 0.8; 0.9, 1., 1.1, 1.2; 1.3, 1.4, 1.5, 1.61}
+  matrix<2,4> H : {1., 0., 0.5, 0.; 0., 1., 0., -0.25}
+
+  ? S * S
+  ? A * S
+  ? ~(A * a)
+  ? ~a * S
+  ? a * ~a
+  ? ~(S * z)
+  ? N * S
+  ? S * N
+  ? ~(N * z)
+  ? ~A * A
+  ? A * ~A
+  ? u * ~u
+  ? ~u * u
+  ? F * F
+  ? ~(F * f)
+  ? H * F
+  ? H * F * ~H
+  ? ~f * F * f
+
+  S : S * S
+  ? S
+  S : ~S * S * 0.001
+  ? S
+  a : S * a
+  a : N * a + S * (S * a)
+  ? ~a
+  F : F * F
+  F : F * ~F - F
+  ? F
+  f : F * f
+  ? ~f
+  matrix<2,2> P : (matrix<2,2>)1
+  matrix<2,2> once :: {1., 1.; 1., 0.}
+  for i : 1 to 20 {
+    P : P * once
+  }
+  ? P
+  rotrix R : rotrix.aboutZ(0.3) * rotrix.aboutX(-0.2)
+  rotrix T : R * R * !R
+  ? T
+  ? ~(R * a)
+  ? ~(!R * (R * a))
+}

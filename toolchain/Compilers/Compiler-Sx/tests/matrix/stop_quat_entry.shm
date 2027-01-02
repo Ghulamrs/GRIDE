@@ -1,0 +1,5 @@
+fun <> = main() {
+  quat q
+  int i : 4
+  q[i] : 1.
+}

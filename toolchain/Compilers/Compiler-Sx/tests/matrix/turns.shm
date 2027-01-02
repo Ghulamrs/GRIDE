@@ -1,0 +1,43 @@
+// turns.shm - 2027-01-02 - G. R. Akhtar
+// A quat turning a vector, a quat's norm and a vector's length, each the way the runtime has for it: a quat of
+// unit length, one that has drifted, one far from unit length; squares that are trusted, and ones too small or
+// too large to be.
+
+fun <matrix<3>> = turned(q: quat, v: matrix<3>, by: real) {
+  quat scaled : q * by
+  return scaled * v
+}
+
+fun <real> = measured(q: quat, v: matrix<3>, by: real) {
+  quat scaled : q * by
+  matrix<3> stretched : v * by
+  return (real)scaled + (real)stretched
+}
+
+fun <> = main() {
+  quat      q : qrotrix.aboutZ(0.7) * qrotrix.aboutX(-0.4)
+  matrix<3> v : {1.5, -2.25, 0.75}
+  real      lengths[10] : {1.0, 0.999999, 1.000001, 0.6, 1.9, 0.5, 2.0, 0.4, 2.5, 1e-3}
+  ?? prec(15)
+  for i : 0 to 9 {
+    ? ~turned(q, v, lengths[i])
+  }
+  ? ~turned(q, v, 1e-160) ~turned(q, v, 1e160)
+  ? ~turned(q, v, 1e-200) ~turned(q, v, 1e200)
+  for i : 0 to 9 {
+    ? measured(q, v, lengths[i])
+  }
+  ? measured(q, v, 1e-160) measured(q, v, 1e160)
+  ? measured(q, v, 1e-200) measured(q, v, 1e200)
+
+  matrix<3> point : v
+  quat      drifting : q
+  for i : 1 to 6 {
+    drifting : drifting * q * 1.05
+    point : drifting * point
+    ? (real)drifting (real)point ~point
+  }
+  matrix<2> two : {3e-150, 4e-150}
+  matrix<4> four : {1e155, 1e155, 1e155, 1e155}
+  ? (real)two (real)four
+}

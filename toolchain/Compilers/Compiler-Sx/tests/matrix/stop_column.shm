@@ -1,0 +1,6 @@
+fun <> = main() {
+  matrix<2,3> A
+  int j : 3
+  ? ~A.col(j - 1)
+  ? ~A.col(j)
+}

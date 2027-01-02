@@ -1,0 +1,7 @@
+fun <> = main() {
+  matrix<3> v : {1., 2., 3.}
+  int i : 2
+  ? v[i]
+  i +: 1
+  ? v[i]
+}

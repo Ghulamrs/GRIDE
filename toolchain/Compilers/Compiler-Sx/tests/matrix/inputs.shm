@@ -1,0 +1,66 @@
+// A matrix given to a function is a copy; with & it is the caller's own.
+fun <> = clear(A: matrix<2,2>) {
+  A[0][0] : 0.
+  A : A * 2
+  ? A
+}
+
+fun <> = double(&A: matrix<2,2>) {
+  A : A * 2
+  A[1][1] +: 1.
+}
+
+fun <> = bump(&x: real) {
+  x +: 100.
+}
+
+fun <> = fill(&row: matrix<1,2>) {
+  row : {5., 6.}
+}
+
+fun <matrix<2,2>> = twice(A: matrix<2,2>) {
+  A : A + A
+  return A
+}
+
+fun <matrix<2,2>, real, matrix<2>> = parts(&A: matrix<2,2>) {
+  return (~A, A.trace(), A.col(0))
+}
+
+fun <matrix<2>> = grow(v: matrix<2>, n: int) {
+  if n = 0 {
+    return v
+  }
+  v[0] +: 1.
+  return grow(v, n - 1) + v
+}
+
+fun <matrix<2,2>> = changes(&A: matrix<2,2>) {
+  A[0][0] : 50.
+  return A
+}
+
+fun <> = main() {
+  matrix<2,2> A : {1., 2.; 3., 4.}
+  clear(A)
+  ? A
+  double(A)
+  ? A
+  bump(A[0][1])
+  fill(A[1])
+  ? A
+  matrix<2,2> B : twice(A)
+  ? A
+  ? B
+  <T, t, c> : parts(A)
+  ? T
+  ? t ~c
+  matrix<2> v : {1., 1.}
+  ? ~grow(v, 3)
+  ? ~v
+  ? A + changes(A)
+  A : twice(A) - A
+  ? A
+  quat q : {0., 1., 0., 0.}
+  ? q * q
+}

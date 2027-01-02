@@ -1,0 +1,24 @@
+frame 2 at the start stands at  0.0000   0.0000  -1.0000 
+  its X, Y and Z, one under another 
+1.0000  0.0000  0.0000
+0.0000  1.0000  0.0000
+0.0000  0.0000  1.0000 
+the eased steps end where one turn of 74 degrees does: 1 
+after the first turn, frame 2 stands at  0.0000   0.9613  -0.2756 
+  its X, Y and Z, one under another 
+ 1.0000   0.0000   0.0000
+ 0.0000   0.2756   0.9613
+ 0.0000  -0.9613   0.2756 
+after the second stands at  0.5592   0.7969  -0.2285 
+  its X, Y and Z, one under another 
+ 0.8290  -0.5375   0.1541
+ 0.0000   0.2756   0.9613
+-0.5592  -0.7969   0.2285 
+  still on the surface: 1.0000 
+after the third stands at  0.5592   0.7969  -0.2285 
+  its X, Y and Z, one under another 
+ 0.6791  -0.2822   0.6776
+-0.4755   0.5341   0.6990
+-0.5592  -0.7969   0.2285 
+the Earth moved half its radius along its own Y stands at 0.0000  0.1378  0.4806 
+and frame 2 at 0.5592  0.9347  0.2521 

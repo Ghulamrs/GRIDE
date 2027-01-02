@@ -1,0 +1,31 @@
+// The smallest and the largest: one by one, and sixteen by sixteen.
+fun <> = main() {
+  matrix<1,1> a : {3.}
+  matrix<1>   b : {4.}
+  ? a * b !a (real)a a ^ a b[0]
+  matrix<16,16> I : (matrix<16,16>)1
+  matrix<16,16> A
+  for i : 0 to 15 {
+    for j : 0 to 15 {
+      A[i][j] : 1. / (i + j + 1)
+    }
+    A[i][i] +: 2.
+  }
+  matrix<16> ones
+  for i : 0 to 15 {
+    ones[i] : 1.
+  }
+  matrix<16> x : ones / A
+  matrix<16> back : A * x - ones
+  ? prec(9) (real)back < 1e-12
+  ? (real)(A * !A - I) < 1e-12
+  ? (A * I = A) (I * A = A) (~~A = A)
+  ? prec(6) A.trace() (real)I
+  matrix<8> head : (matrix<8>)x
+  matrix<16> joined : head & (matrix<8>)ones
+  ? ~joined
+  matrix<2,16> two : ~ones & ~x
+  ? two.row two.col
+  matrix<16,2> tall : ~two
+  ? (~tall * tall).row
+}

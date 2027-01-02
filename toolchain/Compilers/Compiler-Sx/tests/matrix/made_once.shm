@@ -1,0 +1,53 @@
+// made_once.shm - 2027-01-02 - G. R. Akhtar
+// What a loop makes the same each turn is made once before it, and only where that cannot be seen: a loop of no
+// turns leaves what it would have filled, and what a turn changes is made anew each turn.
+
+fun <quat> = stepped(rate: matrix<3>, dt: real, turns: int) {
+  quat attitude
+  for i : 1 to turns {
+    attitude : attitude * (quat)(rate * dt)
+  }
+  return attitude
+}
+
+fun <> = main() {
+  matrix<3> rate :: {0.1, -0.2, 0.3}
+  ?? prec(9)
+  ? stepped(rate, 0.01, 25)
+  ? stepped(rate, 0.01, 0)
+
+  quat kept : (quat)rate
+  matrix<3> other :: {0.5, 0.5, 0.5}
+  int none : 0
+  for i : 1 to none {
+    kept : (quat)other
+  }
+  ? kept
+
+  matrix<3> axis : {0.0, 0.0, 0.1}
+  quat sum : {0., 0., 0., 0.}
+  for i : 1 to 4 {
+    quat each : (quat)axis
+    sum : sum + each
+    axis : axis * 2.0
+  }
+  ? sum
+
+  rotrix turn
+  matrix<3> v : {1., 0., 0.}
+  real angle : 0.25
+  for i : 1 to 3 {
+    turn : rotrix.aboutZ(angle)
+    v : turn * v
+    quat same : qrotrix.aboutX(angle)
+    ? ~v same[1]
+  }
+
+  quat twice
+  matrix<3> moved : {0.3, 0.2, 0.1}
+  for i : 1 to 3 {
+    twice : (quat)moved
+    moved : (matrix<3>)(twice * twice)
+    ? ~moved
+  }
+}

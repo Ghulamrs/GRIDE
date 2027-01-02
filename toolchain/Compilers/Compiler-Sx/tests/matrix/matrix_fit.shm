@@ -1,0 +1,20 @@
+// matrix_fit.shm - 2027-01-01 - G. R. Akhtar
+// The straight line nearest six points: the normal equations ~A * A * c = ~A * y
+// solved for the line's intercept and slope.
+
+fun <> = main() {
+  matrix<6>   t :: {0., 1., 2., 3., 4., 5.}
+  matrix<6>   y :: {1.1, 2.9, 5.2, 7.1, 8.8, 11.1}
+  matrix<6>   ones
+  for i : 0 to 5 {
+    ones[i] : 1.
+  }
+
+  matrix<6,2> A : ones | t
+  matrix<2>   c : (~A * y) / (~A * A)
+  ? "intercept and slope:" ~c
+  ? "what is left at each point"
+  ? y - A * c
+  ? "its length" (real)(y - A * c)
+  ? "and it is square to the line:" (real)(~A * (y - A * c)) < 1e-9
+}

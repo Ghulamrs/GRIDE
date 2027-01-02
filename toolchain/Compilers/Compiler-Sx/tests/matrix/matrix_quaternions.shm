@@ -1,0 +1,28 @@
+// matrix_quaternions.shm - 2027-01-01 - G. R. Akhtar
+// Quaternions multiplied, turned back, and changed to a rotrix and a rotation
+// vector and back again.
+
+fun <> = main() {
+  matrix<3> axis :: {1., 2., 2.}
+  quat a : (quat)(axis / (real)axis * 0.8)
+  quat b : qrotrix.aboutZ(0.5)
+
+  ?? prec(4)
+  ? "a      " a
+  ? "b      " b
+  ? "a * b  " a * b
+  ? "b * a  " b * a
+  ? "~a     " ~a
+  ? "a * !a " a * !a
+  ? "norm   " (real)a (real)(a * b)
+  ? "a ^ b  " a ^ b
+
+  matrix<3> v :: {0., 0., 1.}
+  ? "a turns v to " ~(a * v)
+  ? "as a rotrix  " ~((rotrix)a * v)
+  ? "b then a     " ~(a * (b * v)) ~((a * b) * v)
+
+  ? "the rotation vector of a:" ~(matrix<3>)a
+  ? "its length is the angle: " (real)(matrix<3>)a
+  ? "from the rotrix again:   " (quat)(rotrix)a
+}
