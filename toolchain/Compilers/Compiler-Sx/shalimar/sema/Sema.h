@@ -80,7 +80,7 @@ private:
 
     // SemaMatrix.cpp
     void        checkMatrixBinary(Expr& node, const Type* left, const Type* right);
-    void        arrayBeside(Expr*& array, const Type* other, Expr::Op op, bool isLeft);
+    bool        arrayBeside(Expr*& array, const Type* other, Expr::Op op, bool isLeft);
     void        checkUnary(Expr& node);
     void        checkMatrixIndex(Expr& node, const Type* base);
     void        checkCast(Expr& node, const Type* from);

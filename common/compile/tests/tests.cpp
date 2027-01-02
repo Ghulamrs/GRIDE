@@ -3262,7 +3262,7 @@ void testSx() {
         b.fs.put("C:\\gride\\shalimar.exe"); b.fs.put("C:\\gride\\sx.exe");
         b.fs.put(runtime, std::string("\0shmrt 2.2 - the Shalimar run-time library\0", 44));
         b.fs.answers[Fake::key("C:\\gride\\shalimar.exe")] = "shalimar 2.0 - the Shalimar language compiler";
-        b.fs.answers[Fake::key("C:\\gride\\sx.exe")] = "sx 2.2 - the Shalimar language compiler";
+        b.fs.answers[Fake::key("C:\\gride\\sx.exe")] = "sx 2.3 - the Shalimar language compiler";
         b.fs.put("C:\\p\\prog.shl"); b.fs.put("C:\\p\\helper.c");
         const std::string groups = "\"groups\":{\"Sources\":[\"prog.shl\",\"helper.c\"]}}";
         const char *words[][2] = { { "", "shalimar" }, { "\"toolchain\":\"auto\",", "shalimar" }, { "\"toolchain\":\"shalimar\",", "shalimar" }, { "\"toolchain\":\"sx\",", "sx" } };
@@ -3282,12 +3282,12 @@ void testSx() {
         // the runtime of an earlier installation: shalimar goes with it, sx does not
         b.fs.put(runtime, std::string("\0shmrt 2.1 - the Shalimar run-time library\0", 44));
         const std::string last = join(b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target).notes, " | ");
-        check(last.find("sx 2.2 and shmrt 2.1 do not go together") != std::string::npos, at + "sx 2.2 does not go with shmrt 2.1 - " + last);
+        check(last.find("sx 2.3 and shmrt 2.1 do not go together") != std::string::npos, at + "sx 2.3 does not go with shmrt 2.1 - " + last);
         b.fs.put(runtime, std::string("\0shmrt 2.0 - the Shalimar run-time library\0", 44));
         const std::string old = join(b.plan("{\"name\":\"s\"," + groups, "Release", target).notes, " | "),
                           sx = join(b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target).notes, " | ");
         check(old.find("do not go together") == std::string::npos, at + "shalimar 2.0 goes with shmrt 2.0 - " + old);
-        check(sx.find("sx 2.2 and shmrt 2.0 do not go together") != std::string::npos, at + "sx 2.2 does not - " + sx);
+        check(sx.find("sx 2.3 and shmrt 2.0 do not go together") != std::string::npos, at + "sx 2.3 does not - " + sx);
         b.fs.remove("C:\\gride\\sx.exe");
         const Plan none = b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target);
         check(!none.runnable() && problemsOf(none).find("sx") != std::string::npos && compilesOf(none, "shalimar").empty(), at + "a project naming it where it is not installed is stopped - " + problemsOf(none));

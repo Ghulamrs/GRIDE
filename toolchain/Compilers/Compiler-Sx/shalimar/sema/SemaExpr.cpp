@@ -224,8 +224,8 @@ void Sema::checkBinary(Expr& node) {
     if (!left || !right) return;
 
     if (left->isMatrix() || right->isMatrix()) {
-        if (left->isArray()) arrayBeside(node.left, right, node.op, true);
-        if (right->isArray()) arrayBeside(node.right, left, node.op, false);
+        if (left->isArray() && !arrayBeside(node.left, right, node.op, true)) return;
+        if (right->isArray() && !arrayBeside(node.right, left, node.op, false)) return;
         checkMatrixBinary(node, node.left->type, node.right->type);
         return;
     }

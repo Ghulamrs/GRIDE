@@ -1,120 +1,144 @@
-err_array.shm:7:1: error: '*' does not apply to quat and real[]
+err_array.shm:10:10: warning: 'open' is never called
+    fun <> = open(x: matrix<3,3>, v: matrix<3>, h: matrix<1,2>, a[][]: real, b[]: real) {
+             ^
+err_array.shm:7:1: error: The size of this real[] is not declared, and '*' beside quat takes more than one: write the cast
       return q * a
     ^
-err_array.shm:22:1: error: Cannot convert real[] to rotrix
+err_array.shm:12:1: error: The size of this real[] is not declared, and '*' beside matrix<1,2> takes more than one: write the cast
+      ? b * h
+    ^
+err_array.shm:13:1: error: The size of this real[] is not declared, and '|' beside matrix<1,2> takes more than one: write the cast
+      ? h | b
+    ^
+err_array.shm:14:1: error: The size of this real[] is not declared, and '&' beside matrix<3> takes more than one: write the cast
+      ? v & b
+    ^
+err_array.shm:15:1: error: The size of this real[] is not declared, and '&' beside matrix<3> takes more than one: write the cast
+      ? b & v
+    ^
+err_array.shm:16:1: error: The size of this real[][] is not declared, and '|' beside matrix<3,3> takes more than one: write the cast
+      ? x | a
+    ^
+err_array.shm:17:1: error: The size of this real[][] is not declared, and '&' beside matrix<3,3> takes more than one: write the cast
+      ? a & x
+    ^
+err_array.shm:18:1: error: The size of this real[] is not declared, and '+' beside quat takes more than one: write the cast
+      q +: b
+    ^
+err_array.shm:33:1: error: Cannot convert real[] to rotrix
       ? (rotrix)w
     ^
-err_array.shm:23:1: error: Cannot convert int[] to rotrix
+err_array.shm:34:1: error: Cannot convert int[] to rotrix
       ? (rotrix)k[0]
     ^
-err_array.shm:24:1: error: Cannot convert char[][] to rotrix
+err_array.shm:35:1: error: Cannot convert char[][] to rotrix
       ? (rotrix)table
     ^
-err_array.shm:25:1: error: An array of 2 x 3 does not fill a matrix<3,3>
+err_array.shm:36:1: error: An array of 2 x 3 does not fill a matrix<3,3>
       ? (rotrix)r
     ^
-err_array.shm:26:1: error: Cannot convert char[] to quat
+err_array.shm:37:1: error: Cannot convert char[] to quat
       ? (quat)table[0]
     ^
-err_array.shm:27:1: error: Cannot convert real[][] to quat
+err_array.shm:38:1: error: Cannot convert real[][] to quat
       ? (quat)y
     ^
-err_array.shm:28:1: error: An array of 2 does not make a quat: four are its own, three a rotation
+err_array.shm:39:1: error: An array of 2 does not make a quat: four are its own, three a rotation
       ? (quat)pair
     ^
-err_array.shm:29:1: error: Cannot convert an array
+err_array.shm:40:1: error: Cannot convert an array
       ? (real)y
     ^
-err_array.shm:30:1: error: Cannot convert real[] to matrix<3,3>
+err_array.shm:41:1: error: Cannot convert real[] to matrix<3,3>
       ? (matrix<3,3>)w
     ^
-err_array.shm:31:1: error: An array of 3 x 3 does not fill a matrix<2,2>
+err_array.shm:42:1: error: An array of 3 x 3 does not fill a matrix<2,2>
       ? (matrix<2,2>)k
     ^
-err_array.shm:32:1: error: An array of 3 does not fill a matrix<4>
+err_array.shm:43:1: error: An array of 3 does not fill a matrix<4>
       ? (matrix<4>)w
     ^
-err_array.shm:33:1: error: An array of 3 does not fill a matrix<1,2>
+err_array.shm:44:1: error: An array of 3 does not fill a matrix<1,2>
       ? (matrix<1,2>)y[0]
     ^
-err_array.shm:34:1: error: Cannot convert char[][] to matrix<3,3>
+err_array.shm:45:1: error: Cannot convert char[][] to matrix<3,3>
       ? (matrix<3,3>)table
     ^
-err_array.shm:35:1: error: Cannot convert real[][][] to matrix<2,2>
+err_array.shm:46:1: error: Cannot convert real[][][] to matrix<2,2>
       ? (matrix<2,2>)deep
     ^
-err_array.shm:36:1: error: Cannot convert char[] to matrix<3>
+err_array.shm:47:1: error: Cannot convert char[] to matrix<3>
       ? (matrix<3>)"abc"
     ^
-err_array.shm:37:1: error: Cannot use real[] where matrix<3,3> is required
+err_array.shm:48:1: error: Cannot use real[] where matrix<3,3> is required
       z : w
     ^
-err_array.shm:38:1: error: An array of 2 x 3 does not fill a matrix<3,3>
+err_array.shm:49:1: error: An array of 2 x 3 does not fill a matrix<3,3>
       z : r
     ^
-err_array.shm:39:1: error: Cannot use char[][] where matrix<3,3> is required
+err_array.shm:50:1: error: Cannot use char[][] where matrix<3,3> is required
       z : table
     ^
-err_array.shm:40:1: error: An array of 3 x 3 does not fill a matrix<1,3>
+err_array.shm:51:1: error: An array of 3 x 3 does not fill a matrix<1,3>
       z[0] : y
     ^
-err_array.shm:41:3: error: 'y' is real[][]
+err_array.shm:52:3: error: 'y' is real[][]
       y : z
       ^
-err_array.shm:42:3: error: Argument 1 of 'change' must be matrix<3,3>
+err_array.shm:53:3: error: Argument 1 of 'change' must be matrix<3,3>
       change(y)
       ^
-err_array.shm:43:1: error: '*' needs scalars, got real[][] and real[][]
+err_array.shm:54:1: error: '*' needs scalars, got real[][] and real[][]
       ? y * y
     ^
-err_array.shm:44:1: error: '*' needs matrix<M,N> times matrix<N,K>, got matrix<3,3> and matrix<2,3>
+err_array.shm:55:1: error: '*' needs matrix<M,N> times matrix<N,K>, got matrix<3,3> and matrix<2,3>
       ? z * r
     ^
-err_array.shm:45:1: error: '*' needs matrix<M,N> times matrix<N,K>, got matrix<2,3> and matrix<2,3>
+err_array.shm:56:1: error: '*' needs matrix<M,N> times matrix<N,K>, got matrix<2,3> and matrix<2,3>
       ? r * z * r
     ^
-err_array.shm:46:1: error: '+' needs two of one shape, got matrix<3,3> and matrix<2,3>
+err_array.shm:57:1: error: '+' needs two of one shape, got matrix<3,3> and matrix<2,3>
       ? z + r
     ^
-err_array.shm:47:1: error: '+' needs two of one shape, got matrix<3,3> and matrix<3>
+err_array.shm:58:1: error: '+' needs two of one shape, got matrix<3,3> and matrix<3>
       ? z + w
     ^
-err_array.shm:48:1: error: '*' needs matrix<M,N> times matrix<N,K>, got matrix<3> and matrix<3,3> - a row times a matrix is ~x * A
+err_array.shm:59:1: error: '*' needs matrix<M,N> times matrix<N,K>, got matrix<3> and matrix<3,3> - a row times a matrix is ~x * A
       ? w * z
     ^
-err_array.shm:49:1: error: '*' does not apply to matrix<3,3> and char[][]
+err_array.shm:60:1: error: '*' does not apply to matrix<3,3> and char[][]
       ? z * table
     ^
-err_array.shm:50:1: error: '*' does not apply to matrix<3,3> and real[][][]
+err_array.shm:61:1: error: '*' does not apply to matrix<3,3> and real[][][]
       ? z * deep
     ^
-err_array.shm:51:1: error: '*' does not apply to real[][][] and matrix<3,3>
+err_array.shm:62:1: error: '*' does not apply to real[][][] and matrix<3,3>
       ? deep * z
     ^
-err_array.shm:52:1: error: '*' does not apply to matrix<3,3> and real[][]
+err_array.shm:63:1: error: '*' does not apply to matrix<3,3> and real[][]
       ? z * wide
     ^
-err_array.shm:53:1: error: '/' divides by a number, or a vector by a square matrix of its size to solve, got matrix<3,3> and matrix<3,3>
+err_array.shm:64:1: error: '/' divides by a number, or a vector by a square matrix of its size to solve, got matrix<3,3> and matrix<3,3>
       ? z / y
     ^
-err_array.shm:54:1: error: '<' does not apply to matrix<3,3>
+err_array.shm:65:1: error: '<' does not apply to matrix<3,3>
       ? z < y
     ^
-err_array.shm:55:1: error: '*' does not apply to quat and real[][]
+err_array.shm:66:1: error: '*' does not apply to quat and real[][]
       ? q * y
     ^
-err_array.shm:56:1: error: '*' does not apply to quat and real[]
+err_array.shm:67:1: error: '*' does not apply to quat and real[]
       ? q * pair
     ^
-err_array.shm:57:1: error: '+' needs two of one shape, got quat and matrix<3>
+err_array.shm:68:1: error: '+' needs two of one shape, got quat and matrix<3>
       ? q + w
     ^
-err_array.shm:58:1: error: '+:' needs two of one shape, got matrix<3,3> and matrix<2,3>
+err_array.shm:69:1: error: '+:' needs two of one shape, got matrix<3,3> and matrix<2,3>
       z +: r
     ^
-err_array.shm:59:1: error: '+:' needs two of one shape, got matrix<3,3> and real[][]
+err_array.shm:70:1: error: '+:' needs two of one shape, got matrix<3,3> and real[][]
       z +: {{1., 2., 3.}, {4., 5., 6.}, {7., 8., 9.}}
     ^
-err_array.shm:60:1: error: '+:' would leave a rotrix that is no rotation
+err_array.shm:71:1: error: '+:' would leave a rotrix that is no rotation
       R +: y
     ^

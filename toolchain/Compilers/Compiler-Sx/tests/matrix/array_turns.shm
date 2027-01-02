@@ -1,4 +1,4 @@
-// An array of numbers as a rotation: the nearest one to its three rows.
+// An array of numbers as a rotation: that of its first two rows, the third being their cross product.
 fun <> = show(a[][]: real) {
   ? (rotrix)a
 }
@@ -12,4 +12,6 @@ fun <> = main() {
   ? ~(R * v)
   ? ((rotrix)turn = (rotrix)(matrix<3,3>)turn)
   ? ~(rotrix(turn) * (rotrix)whole * v)
+  real lean[3][3] : {{2., 0., 0.}, {1., 1., 0.}, {7., 8., -9.}}
+  ? (rotrix)lean
 }

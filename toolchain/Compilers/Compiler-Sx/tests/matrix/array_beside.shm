@@ -7,9 +7,7 @@ fun <> = unsized(x: matrix<3,3>, v: matrix<3>, a[][]: real, b[]: real) {
   ? ~(v / a)
   ? ~(b / x)
   ? (x = a) (a != x)
-  ? x | a
   ? x | b
-  ? x & a
   ? x & b
   ? ~v + b
 }
@@ -36,6 +34,12 @@ fun <> = main() {
   rotrix R : rotrix.aboutZ(pi / 2)
 
   unsized(x, v, y, w)
+  ? x | y
+  ? x & y
+  ? v & own
+  matrix<1,2> h : {5., 6.}
+  ? w * h
+  ? h | w
   ? x * r
   ? A * r
   ? k * x

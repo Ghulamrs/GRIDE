@@ -245,7 +245,7 @@ void Sema::checkCompoundAssign(Stmt& node) {
     const Type* value = typeOf(node.value);
     if (!target || !value) return;
     if (target->isMatrix() && value->isArray()) {
-        arrayBeside(node.value, target, Expr::Add, false);
+        if (!arrayBeside(node.value, target, Expr::Add, false)) return;
         value = node.value->type;
     }
     if (node.target->kind == Expr::Var && refuseConst(node.target->text, "assigned")) return;

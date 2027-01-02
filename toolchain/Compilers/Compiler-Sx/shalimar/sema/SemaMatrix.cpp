@@ -23,19 +23,31 @@ std::string count(std::vector<Expr*>::size_type howMany) { return decimal(static
 // x * y: an array of numbers beside a matrix becomes one of its declared size. Where only the running program
 // knows a size it is taken to be the one that fits: beside '*' and '/' that of a square, elsewhere the other
 // operand's. One row of numbers is a column, or a row beside a row. Beside a quat four numbers are a quat and
-// three a vector, and a size that is not declared says neither.
-void Sema::arrayBeside(Expr*& array, const Type* other, Expr::Op op, bool isLeft) {
+// three a vector. Where more than one size fits, one that is not declared is refused: false, and it is said.
+bool Sema::arrayBeside(Expr*& array, const Type* other, Expr::Op op, bool isLeft) {
     const Type* const from = array->type;
-    if (array->kind == Expr::ArrayLit || !from->scalar()->isNumber() || from->rank() > 2 || !other->isMatrix()) return;
+    if (array->kind == Expr::ArrayLit || !from->scalar()->isNumber() || from->rank() > 2 || !other->isMatrix()) return true;
     const std::vector<std::int64_t> extents = extentsOf(*array);
     for (std::int64_t extent : extents)
-        if (extent > kLargestMatrix) return;
+        if (extent > kLargestMatrix) return true;
     const int first = static_cast<int>(extents[0]);
+
+    const bool isWide = other->columns > 1;
+    const bool isLine = from->rank() == 1;
+    const bool anyRows = op == Expr::And && !(isLine && isWide);
+    const bool anyLength = isLine && other->rows == 1 && ((op == Expr::Multiply && isLeft) || (op == Expr::Or && isWide));
+    const bool anyColumns = op == Expr::Or && !isLine;
+    const bool isOpen = other == Type::quat() ? isLine : anyRows || anyLength;
+    if ((isOpen && !first) || (anyColumns && other != Type::quat() && !extents[1])) {
+        error(std::string("The size of this ") + from->spelling() + " is not declared, and '" + Expr::spelling(op) + "' beside " +
+              other->spelling() + " takes more than one: write the cast");
+        return false;
+    }
 
     if (other == Type::quat()) {
         if (from->rank() == 1 && first == 4) coerce(array, other);
         else if (from->rank() == 1 && first == 3) coerce(array, Type::vectorOf(3));
-        return;
+        return true;
     }
     const bool isProduct = op == Expr::Multiply;
     int rows = first, columns = 1;
@@ -45,13 +57,14 @@ void Sema::arrayBeside(Expr*& array, const Type* other, Expr::Op op, bool isLeft
         const bool isSquare = isProduct || op == Expr::Divide;
         rows = first ? first : isSquare ? inner : other->rows;
         columns = second ? second : isSquare ? inner : other->columns;
-    } else if (!isProduct && other->columns > 1 && (other->rows == 1 || op == Expr::And)) {
+    } else if (!isProduct && isWide && (other->rows == 1 || op == Expr::And)) {
         rows = 1;
         columns = first ? first : other->columns;
     } else if (!first) {
         rows = isProduct && !isLeft && !other->isColumn() ? other->columns : other->rows;
     }
     coerce(array, Type::matrixOf(rows, columns));
+    return true;
 }
 
 void Sema::checkMatrixBinary(Expr& node, const Type* left, const Type* right) {

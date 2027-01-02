@@ -431,7 +431,7 @@
       "lookup": { "env": "SX", "installDir": "bin", "path": true, "vcvars": false },
       "contract": 1,
       "writes": "assembly",
-      "version": { "args": "--version", "tested": "2.2" },
+      "version": { "args": "--version", "tested": "2.3" },
       "outputEncoding": "utf-8",
       "diagnostics": "gnu",
       "environment": {

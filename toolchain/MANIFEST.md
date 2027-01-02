@@ -10,7 +10,7 @@ the project files stay inside the tool trees.
 | c90 | Compilers\Compiler-Ci | ide\cc1.vcxproj (+filters), src\, msvc\, lib\ | msvc\compat is an include directory; lib\ is c90's headers, compiled in as CC1_INCLUDE_DIR ($(ProjectDir)..\lib) |
 | cpp11 | Compilers\C++Optimize | ide\cxx1.vcxproj (+filters), src\, msvc\, include\, lib\ | msvc\compat; lib\ and include\ are its headers (CXX1_INCLUDE_DIR, CXX1_CXX_INCLUDE_DIR) |
 | shalimar | Compilers\Compiler-Sn | ide\shalimar.vcxproj (+filters), shalimar\, runtime\, docs\ | the compiler of github.com/Ghulamrs/NewShalimar and its runtime, in place of Compiler-Si since 2026-12-26; docs\ is its design document: the language, the C and C++ interface, the compiler |
-| sx | Compilers\Compiler-Sx | ide\sx.vcxproj (+filters), shalimar\, docs\, tests\ | the Shalimar compiler with the matrix, rotrix and quat types (ShalimarMath, 81966df), beside shalimar; its programs link the runtime in Compiler-Sn\runtime, which shalimar.vcxproj and grt.vcxproj build; a project names it, and no project is given it by default |
+| sx | Compilers\Compiler-Sx | ide\sx.vcxproj (+filters), shalimar\, docs\, tests\ | the Shalimar compiler with the matrix, rotrix and quat types (ShalimarMath, 19e4561), beside shalimar; its programs link the runtime in Compiler-Sn\runtime, which shalimar.vcxproj and grt.vcxproj build; a project names it, and no project is given it by default |
 | c2s | Compilers\Converter-C2S | c2s.vcxproj, src\ | |
 | asm6x | TI\ASM6x | asm6x.vcxproj, src\ | |
 | lnk6x | TI\LNK6x | lnk6x.vcxproj, src\ | |
@@ -67,7 +67,7 @@ they are answered, so the words are written once, in the tool.
 | cpp11 | 2.19 | Compilers\C++Optimize\src\Version.h | `cpp11 2.19 - C++03 with C++11 extensions` |
 | c90 | 1.41 | Compilers\Compiler-Ci\src\Driver.cpp, `cc1Version` | `c90 1.41 - ISO C 90 compiler` |
 | shalimar | 2.0 | Compilers\Compiler-Sn\runtime\ShalimarVersion.h, `SHALIMAR_VERSION` | `shalimar 2.0 - the Shalimar language compiler` |
-| sx | 2.2 | Compilers\Compiler-Sx\shalimar\Name.h, `SX_VERSION` | `sx 2.2 - the Shalimar language compiler` |
+| sx | 2.3 | Compilers\Compiler-Sx\shalimar\Name.h, `SX_VERSION` | `sx 2.3 - the Shalimar language compiler` |
 | shmrt | 2.2 | Compilers\Compiler-Sn\runtime\ShalimarVersion.h, `SHMRT_VERSION` | `shmrt 2.2 - the Shalimar run-time library` (Runtime.cpp, `shm_runtime_version`) |
 | c2s | 1.4 | Compilers\Converter-C2S\src\main.cpp | `c2s 1.4 - C and Shalimar converter` |
 | masm | 1.3 | Windows\MASM\src\main.cpp, `MASM_VERSION` | `masm 1.3 - x64 assembler, MASM syntax` |
