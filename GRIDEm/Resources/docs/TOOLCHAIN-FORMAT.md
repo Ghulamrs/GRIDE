@@ -159,7 +159,7 @@ tools), in that order, from the project's store (`.pro`: `"options": { "debug": 
 | `assemblyExtension`, `objectExtension`, `programExtension` | string | the files of a build (`.s`, `.obj`, `.exe` / `.out`) |
 | `emulatedProgramExtension` | string | the emulator's program directory (`.vm`) |
 | `libraryDirFlag`, `libraryFlag` | string | how a library directory and a library are spelled to the linker (`/LIBPATH:`, `-L` / `-l`, `-i ` / `-l `) |
-| `roles` | object | role -> tool id for this target: `cCompiler`, `cppCompiler`, `shalimarCompiler`, `hostCompiler`, `assembler`, `linker`, `debugAssembler`, `debugLinker`, `nativeAssembler`, `nativeLinker` (the vendor's tools offered by the native-tools question when the project's own fail), `archiver` (a library project's librarian: `link` on Windows since compile 1.22, `ar6x` on the C6747), `simulator`, `emulator`, `ownDebugger` (GRIDE's own debugger, taken before the `debugger`: gride-dbg on Windows), `debugger` |
+| `roles` | object | role -> tool id for this target: `cCompiler`, `cppCompiler`, `shalimarCompiler`, `sxCompiler` (sx, the Shalimar compiler with the matrix types: a project names it, no language picks it), `hostCompiler`, `assembler`, `linker`, `debugAssembler`, `debugLinker`, `nativeAssembler`, `nativeLinker` (the vendor's tools offered by the native-tools question when the project's own fail), `archiver` (a library project's librarian: `link` on Windows since compile 1.22, `ar6x` on the C6747), `simulator`, `emulator`, `ownDebugger` (GRIDE's own debugger, taken before the `debugger`: gride-dbg on Windows), `debugger` |
 | `runtime` | string | the `libraries` entry linked as the C runtime (`rts6x`, `hostCrt`) |
 | `linkerCommandFile` | string | the `linkerCommandFiles` entry written when the project brings none |
 | `run` | string | how a program is started here: `program` (itself), `simulator` (the simulator's `simulate` operation), `none` (the target only reaches assembly on this machine) |
@@ -172,7 +172,7 @@ tools), in that order, from the project's store (`.pro`: `"options": { "debug": 
 |---|---|---|
 | `name` | string | what the IDE prints (`c90`, `cl`, `link.exe`) |
 | `description` | string | one line, shown in the Options pages |
-| `role` | string, required | `cCompiler`, `cppCompiler`, `shalimarCompiler`, `hostCompiler`, `hostCxx`, `assembler`, `linker`, `debugAssembler`, `debugLinker`, `nativeAssembler`, `nativeLinker`, `archiver`, `simulator`, `emulator`, `ownDebugger`, `debugger`, `fallbackDebugger` (stands in for the `debugger` when that one is not installed: lldb on Windows), `converter` |
+| `role` | string, required | `cCompiler`, `cppCompiler`, `shalimarCompiler`, `sxCompiler` (sx, the Shalimar compiler with the matrix types: a project names it, no language picks it), `hostCompiler`, `hostCxx`, `assembler`, `linker`, `debugAssembler`, `debugLinker`, `nativeAssembler`, `nativeLinker`, `archiver`, `simulator`, `emulator`, `ownDebugger`, `debugger`, `fallbackDebugger` (stands in for the `debugger` when that one is not installed: lldb on Windows), `converter` |
 | `languages` | list | what it compiles: `C`, `C++`, `Shalimar` |
 | `targets` | list | the arch words it serves (empty: all) |
 | `exe` | string, required | the program's file name (its actual name) |
@@ -330,7 +330,7 @@ made from the file through a fixed binding of the IDE's tool ids to the file's r
 
 | settings entry | from the file |
 |---|---|
-| c90, cpp11, shalimar | the tools of the roles `cCompiler`, `cppCompiler`, `shalimarCompiler`; operation `compileToAssembly` |
+| c90, cpp11, shalimar, sx | the tools of the roles `cCompiler`, `cppCompiler`, `shalimarCompiler`, `sxCompiler`; operation `compileToAssembly` |
 | cl (Windows) | the tool of the role `hostCompiler` of `x86_64-windows`; operation `compileToAssembly`, whose `args` write the object (`$(ObjFile)`), so nothing assembles it |
 | masm, link (Windows) | `targets.x86_64-windows.roles.assembler` / `.linker`; operations `assemble` / `link`; the linker's library switch is the target's `libraryFlag` |
 | clang, link.exe (Windows) | the roles `debugAssembler` / `debugLinker` (a Debug build's CodeView path); operations `assemble` / `link` |

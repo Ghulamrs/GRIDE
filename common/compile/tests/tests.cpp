@@ -3253,6 +3253,10 @@ void testSx() {
     const char *runtimes[][2] = { { "tms6747", "C:\\gride\\lib\\tms6747\\shmrt6x.lib" }, { "x86_64-windows", "C:\\gride\\lib\\x86_64-windows\\shmrt.lib" } };
     for (int t = 0; t < 2; ++t) {
         const std::string target = runtimes[t][0], runtime = runtimes[t][1], at = "sx, " + target + ": ";
+        const Definitions defs = definitionsOf(builtIn("toolchain.json"));
+        const TargetDef *machine = defs.target(target);
+        const ToolDef *own = machine ? defs.toolFor(*machine, "sxCompiler") : 0, *first = machine ? defs.toolFor(*machine, "shalimarCompiler") : 0;
+        check(own && own->name == "sx" && first && first->name == "shalimar", at + "a role of its own beside shalimar's, so an outlook does not take one for the other");
         Bench b;
         realTools(b);
         b.fs.put("C:\\gride\\shalimar.exe"); b.fs.put("C:\\gride\\sx.exe");
