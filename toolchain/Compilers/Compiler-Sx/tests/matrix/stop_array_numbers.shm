@@ -1,0 +1,9 @@
+// The array is too short for the vector.
+fun <> = show(a[]: int) {
+  ? (matrix<4>)a
+}
+
+fun <> = main() {
+  int n[3] : {1, 2, 3}
+  show(n)
+}

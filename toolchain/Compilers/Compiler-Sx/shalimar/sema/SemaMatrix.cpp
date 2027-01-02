@@ -20,6 +20,40 @@ std::string count(std::vector<Expr*>::size_type howMany) { return decimal(static
 
 }
 
+// x * y: an array of numbers beside a matrix becomes one of its declared size. Where only the running program
+// knows a size it is taken to be the one that fits: beside '*' and '/' that of a square, elsewhere the other
+// operand's. One row of numbers is a column, or a row beside a row. Beside a quat four numbers are a quat and
+// three a vector, and a size that is not declared says neither.
+void Sema::arrayBeside(Expr*& array, const Type* other, Expr::Op op, bool isLeft) {
+    const Type* const from = array->type;
+    if (array->kind == Expr::ArrayLit || !from->scalar()->isNumber() || from->rank() > 2 || !other->isMatrix()) return;
+    const std::vector<std::int64_t> extents = extentsOf(*array);
+    for (std::int64_t extent : extents)
+        if (extent > kLargestMatrix) return;
+    const int first = static_cast<int>(extents[0]);
+
+    if (other == Type::quat()) {
+        if (from->rank() == 1 && first == 4) coerce(array, other);
+        else if (from->rank() == 1 && first == 3) coerce(array, Type::vectorOf(3));
+        return;
+    }
+    const bool isProduct = op == Expr::Multiply;
+    int rows = first, columns = 1;
+    if (from->rank() == 2) {
+        const int second = static_cast<int>(extents[1]);
+        const int inner = isLeft ? other->rows : isProduct ? other->columns : other->rows;
+        const bool isSquare = isProduct || op == Expr::Divide;
+        rows = first ? first : isSquare ? inner : other->rows;
+        columns = second ? second : isSquare ? inner : other->columns;
+    } else if (!isProduct && other->columns > 1 && (other->rows == 1 || op == Expr::And)) {
+        rows = 1;
+        columns = first ? first : other->columns;
+    } else if (!first) {
+        rows = isProduct && !isLeft && !other->isColumn() ? other->columns : other->rows;
+    }
+    coerce(array, Type::matrixOf(rows, columns));
+}
+
 void Sema::checkMatrixBinary(Expr& node, const Type* left, const Type* right) {
     const std::string op = std::string("'") + Expr::spelling(node.op) + "'";
     const std::string given = ", got " + left->spelling() + " and " + right->spelling();
@@ -182,7 +216,7 @@ void Sema::checkMatrixIndex(Expr& node, const Type* base) {
         error("Index " + number(written) + " out of range 0..." + decimal(limit - 1));
 }
 
-// (quat)v, (matrix<3,3>)v, (real)A: the type asked for is node.type, what it is made from is 'from'
+// (quat)v, (matrix<3,3>)v, (real)A: the type asked for is node.type, what it is made from is 'from'.
 void Sema::checkCast(Expr& node, const Type* from) {
     const Type* const to = node.type;
     const Type* const quat = Type::quat();
@@ -196,6 +230,9 @@ void Sema::checkCast(Expr& node, const Type* from) {
         else if (from->isVector()) how = MatrixOp::Length;
         else if (from->isSquare()) how = MatrixOp::Determinant;
         else if (from == quat) how = MatrixOp::QuatNorm;
+    } else if (from->isArray()) {
+        if (to->takesArray(from)) how = to == rotrix ? MatrixOp::RotrixOfMatrix : MatrixOp::OfArray;
+        if (to == rotrix && how != MatrixOp::None) coerce(node.left, Type::matrixOf(3, 3));
     } else if (to->kind == Type::Matrix) {
         if (from->isNumber() && to->isSquare()) how = MatrixOp::ScaledIdentity;
         else if (to == Type::matrixOf(3, 3) && isVectorOf(from, 3)) how = MatrixOp::Skew;
@@ -218,11 +255,12 @@ void Sema::checkCast(Expr& node, const Type* from) {
         error("Cannot convert " + from->spelling() + " to " + to->spelling());
         return;
     }
+    if (how == MatrixOp::OfArray) checkFills(*node.left, to);
     if (how == MatrixOp::ScaledIdentity) coerce(node.left, Type::realType());
     node.matrixOp = how;
 }
 
-// Whether a method's arguments are what it takes; a number given where a real is wanted becomes one.
+// Whether a method's arguments are what it takes; a number becomes a real where one is wanted, an array a matrix.
 bool Sema::takes(Expr& node, const Type* first, const Type* second) {
     const Type* const wanted[2] = {first, second};
     const std::vector<Expr*>::size_type arity = second ? 2 : first ? 1 : 0;
@@ -235,7 +273,7 @@ bool Sema::takes(Expr& node, const Type* first, const Type* second) {
     for (std::vector<Expr*>::size_type i = 0; i < arity; ++i) {
         const Type* given = node.items[i]->type;
         if (!given) { fits = false; continue; }
-        if (wanted[i] == Type::realType() && given->isNumber()) {
+        if ((wanted[i] == Type::realType() && given->isNumber()) || wanted[i]->takesArray(given)) {
             coerce(node.items[i], wanted[i]);
         } else if (given != wanted[i]) {
             error("Argument " + count(i + 1) + " of " + name + " must be " + wanted[i]->spelling() + ", not " + given->spelling());

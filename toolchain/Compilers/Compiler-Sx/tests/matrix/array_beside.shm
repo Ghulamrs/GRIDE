@@ -1,0 +1,62 @@
+// An array of numbers beside a matrix in an operator, of the size it is declared with.
+fun <> = unsized(x: matrix<3,3>, v: matrix<3>, a[][]: real, b[]: real) {
+  ? x * a
+  ? a * x
+  ? a + x - a
+  ? ~(x * b) ~(a * v) ~(b * v) b ^ v
+  ? ~(v / a)
+  ? ~(b / x)
+  ? (x = a) (a != x)
+  ? x | a
+  ? x | b
+  ? x & a
+  ? x & b
+  ? ~v + b
+}
+
+fun <> = bend(a[][]: real) {
+  a[0][0] : 50.
+}
+
+fun <real> = bent(a[][]: real) {
+  a[0][0] : 7.
+  return 1.
+}
+
+fun <> = main() {
+  matrix<3,3> x : {2., 0., 0.; 0., 1., 1.; 0., 0., 1.}
+  matrix<3> v : {1., 2., 3.}
+  matrix<2,3> A : {1., 0., 0.; 0., 1., 0.}
+  real y[3][3] : {{1., 2., 3.}, {4., 5., 6.}, {7., 8., 10.}}
+  real r[3][2] : {{1., 2.}, {3., 4.}, {5., 6.}}
+  int k[2][3] : {{1, 2, 3}, {4, 5, 6}}
+  real w[3] : {3., 2., 1.}
+  real own[4] : {0., 0., 0., 1.}
+  quat q : {0., 1., 0., 0.}
+  rotrix R : rotrix.aboutZ(pi / 2)
+
+  unsized(x, v, y, w)
+  ? x * r
+  ? A * r
+  ? k * x
+  ? A + k
+  ? ~(R * w) R * y = (matrix<3,3>)R * y
+  ? ~(q * w) q * own own * q
+  ? q + own q ^ own
+  x +: y
+  x -: k[0][1] * x
+  ? x
+  q +: own
+  ? q
+  v +: w
+  ? ~v
+  matrix<3,3> z : x * y
+  bend(y)
+  ? z = x * y
+  ? (x * y) * bent(y) = x * y
+  for i : 1 to 3 {
+    w[0] : i
+    v : x * w
+    ? v[0]
+  }
+}

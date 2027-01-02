@@ -1,0 +1,19 @@
+// A row of numbers as a quat: four are its own, three are a rotation, as (quat) of a matrix<4> and of a matrix<3>.
+fun <> = show(a[]: real) {
+  ? (quat)a
+}
+
+fun <> = main() {
+  real own[4] : {0.5, -0.5, 0.5, -0.5}
+  real turn[3] : {0., 0., 1.5707963267948966}
+  real none[3]
+  int whole[4] : {0, 0, 0, 1}
+  matrix<3> v : {1., 2., 3.}
+  show(own)
+  show(turn)
+  show(none)
+  ? ((quat)own = (quat)(matrix<4>)own) ((quat)turn = (quat)(matrix<3>)turn)
+  quat q : (quat)turn
+  ? ~(q * v)
+  ? ~((quat)whole * v) ~(quat(turn) * v)
+}

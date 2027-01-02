@@ -6,7 +6,9 @@
 // sx is the Shalimar compiler with the matrix, rotrix and quat types. It stands beside shalimar (Compiler-Sn),
 // and both link the runtime in Compiler-Sn/runtime.
 // 2.1 (2027-01-02): shalimar 2.0 with the matrix types, ShalimarMath's 71cc2d5.
+// 2.2 (2027-01-02): an array of numbers makes a matrix, a rotrix or a quat, by a cast, where one is required and
+// beside one in an operator, ShalimarMath's 81966df. It needs shmrt 2.2.
 #define SX_NAME    "sx"
-#define SX_VERSION "2.1"
+#define SX_VERSION "2.2"
 
 #endif

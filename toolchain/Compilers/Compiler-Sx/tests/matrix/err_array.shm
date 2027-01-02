@@ -1,0 +1,62 @@
+// What an array is not made into.
+fun <> = change(&m: matrix<3,3>) {
+  m[0][0] : 1.
+}
+
+fun <matrix<3>> = turned(q: quat, a[]: real) {
+  return q * a
+}
+
+fun <> = main() {
+  real y[3][3] : {{1., 2., 3.}, {4., 5., 6.}, {7., 8., 9.}}
+  real w[3] : {1., 2., 3.}
+  int  k[3][3] : {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}
+  real deep[2][2][2]
+  char table[3][3]
+  real r[2][3]
+  real pair[2]
+  real wide[3][17]
+  matrix<3,3> z
+  quat q
+  rotrix R
+  ? (rotrix)w
+  ? (rotrix)k[0]
+  ? (rotrix)table
+  ? (rotrix)r
+  ? (quat)table[0]
+  ? (quat)y
+  ? (quat)pair
+  ? (real)y
+  ? (matrix<3,3>)w
+  ? (matrix<2,2>)k
+  ? (matrix<4>)w
+  ? (matrix<1,2>)y[0]
+  ? (matrix<3,3>)table
+  ? (matrix<2,2>)deep
+  ? (matrix<3>)"abc"
+  z : w
+  z : r
+  z : table
+  z[0] : y
+  y : z
+  change(y)
+  ? y * y
+  ? z * r
+  ? r * z * r
+  ? z + r
+  ? z + w
+  ? w * z
+  ? z * table
+  ? z * deep
+  ? deep * z
+  ? z * wide
+  ? z / y
+  ? z < y
+  ? q * y
+  ? q * pair
+  ? q + w
+  z +: r
+  z +: {{1., 2., 3.}, {4., 5., 6.}, {7., 8., 9.}}
+  R +: y
+  ? turned(q, w)
+}

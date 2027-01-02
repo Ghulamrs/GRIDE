@@ -69,6 +69,7 @@ private:
     std::vector<std::int64_t> extentsOf(const Expr& array) const;
     std::vector<std::int64_t> shapeOf(Expr& node);
     std::vector<std::int64_t> checkShape(Expr& value, const std::vector<std::int64_t>& extents);
+    void        checkFills(const Expr& array, const Type* matrix);
     void        checkVar(Expr& node);
     void        checkIndex(Expr& node);
     void        checkDim(Expr& node);
@@ -79,6 +80,7 @@ private:
 
     // SemaMatrix.cpp
     void        checkMatrixBinary(Expr& node, const Type* left, const Type* right);
+    void        arrayBeside(Expr*& array, const Type* other, Expr::Op op, bool isLeft);
     void        checkUnary(Expr& node);
     void        checkMatrixIndex(Expr& node, const Type* base);
     void        checkCast(Expr& node, const Type* from);

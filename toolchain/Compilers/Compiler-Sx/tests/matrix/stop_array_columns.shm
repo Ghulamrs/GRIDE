@@ -1,0 +1,9 @@
+// The array's rows are too long.
+fun <> = show(a[][]: real) {
+  ? (matrix<2,2>)a
+}
+
+fun <> = main() {
+  real y[2][3] : {{1., 2., 3.}, {4., 5., 6.}}
+  show(y)
+}

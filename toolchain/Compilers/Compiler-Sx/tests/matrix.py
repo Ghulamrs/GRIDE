@@ -1,6 +1,7 @@
 # matrix.py - 2027-01-02 - G. R. Akhtar
 # The matrix programs at every level: python3 tests/matrix.py <compiler> [--target=tms6747] [--toolchain=<folder>]
 # Each prints what its .expected records, and one named stop_ ends with 1 after saying why and on which line.
+# One named err_ is refused with the messages its .check records.
 # For tms6747 they run in the toolchain's sim6747; else on this machine.
 import subprocess
 import sys
@@ -15,13 +16,17 @@ TOOLCHAIN = Path(OPTIONS.get("toolchain", COMPILER.parent.parent)).resolve()
 PROGRAMS = sorted((Path(__file__).resolve().parent / "matrix").glob("*.shm"))
 
 
-def run(command):
-    made = subprocess.run([str(part) for part in command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+def run(command, folder=None):
+    made = subprocess.run([str(part) for part in command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=folder, timeout=600)
     return made.returncode, made.stdout.replace(b"\r", b"")
 
 
 def check(job):
     program, level, out = job
+    if program.stem.startswith("err_"):
+        status, said = run([COMPILER, "--check", program.name], program.parent)
+        refused = status and said == program.with_suffix(".check").read_bytes()
+        return "" if refused else "%s is not refused as recorded" % program.stem
     made = out / (program.stem + level)
     command = [COMPILER, level, program, "-o", made]
     if TMS:
@@ -38,7 +43,8 @@ def check(job):
 
 
 with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(6) as pool:
-    jobs = [(program, level, Path(folder)) for program in PROGRAMS for level in ("-O0", "-O1", "-O2")]
+    jobs = [(program, level, Path(folder)) for program in PROGRAMS
+            for level in (("-O0",) if program.stem.startswith("err_") else ("-O0", "-O1", "-O2"))]
     faults = [fault for fault in pool.map(check, jobs) if fault]
 print(*faults, sep="\n", end="\n" if faults else "")
 print("matrix: %d programs at three levels, %d faults" % (len(PROGRAMS), len(faults)))

@@ -34,6 +34,13 @@ const Type* Type::matrixOf(int rows, int columns) {
 const Type* Type::rotrix() { static const Type t(Rotrix, 3, 3); return &t; }
 const Type* Type::quat()   { static const Type t(Quat, 4, 1);   return &t; }
 
+// Whether an array's numbers make a value of this type: rows a matrix or a rotrix, one row a vector or a quat.
+bool Type::takesArray(const Type* array) const {
+    if (!array->isArray() || !array->scalar()->isNumber()) return false;
+    if (array->rank() == 2) return kind == Matrix || kind == Rotrix;
+    return array->rank() == 1 && (kind == Quat || isVector());
+}
+
 std::string Type::spelling() const {
     switch (kind) {
     case Int:   return "int";

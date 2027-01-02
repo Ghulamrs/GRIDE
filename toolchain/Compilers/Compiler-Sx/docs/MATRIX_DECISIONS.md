@@ -53,6 +53,22 @@ Written with the type in brackets before the value.
 |---|---|
 | `(matrix<3,3>)v` | the cross-product matrix of a `matrix<3>` |
 | `(quat)v` | `v` read as a rotation: its direction the axis, its length the angle; a zero `v` turns nothing |
+| `(matrix<3,3>)y` of a `real y[3][3]` | a matrix with the array's numbers, `real` or `int`, a copy; any `matrix<M,N>` from `M` rows of `N` |
+| `(matrix<3>)w`, `(matrix<1,3>)w` of a `real w[3]` | the same of one row of numbers, as a column or a row |
+| `(rotrix)y` of a `real y[3][3]` | the rotation nearest to the array's numbers, as `(rotrix)(matrix<3,3>)y` |
+| `(quat)w` of a `real w[4]`, a `real w[3]` | four numbers are the quat's own, in its order; three are a rotation, as `(quat)` of a `matrix<3>`; no other length makes one |
+
+An array that does not fill the matrix is refused where its size is declared. Where it is not, as in a function's
+argument, the program stops: "An array of 2 rows does not fill a matrix<3,3>". Only an array of numbers converts.
+
+The cast need not be written where the type is required: `x : y`, an argument, a `return`. An array is never made
+of a matrix, and a parameter taken by reference is never given an array.
+
+Beside a matrix in an operator an array becomes a matrix too, of the size it is declared with: `x * y`, `y + x`,
+`z +: y`, `v / y`. A size that is not declared is the one that fits: a square beside `*` and `/`, the other
+operand's size elsewhere. One row of numbers is a column, as `(matrix<3>)w`, or a row beside a row. Beside a `quat`
+a `real w[4]` is a quat and a `real w[3]` a vector, so `q * w` turns it; where the size is not declared it could be
+either, and the cast is written. Two arrays have no operators: `y * y` is refused, `(matrix<3,3>)y * y` is not.
 
 ## What mathematics cannot answer
 
@@ -157,5 +173,5 @@ stops it with the runtime's message, as `tests/matrix/stops.expected` records th
 
 ## Not decided
 
-- A matrix to and from an array of reals.
+- A matrix to an array of reals.
 - A matrix across to C and C++.

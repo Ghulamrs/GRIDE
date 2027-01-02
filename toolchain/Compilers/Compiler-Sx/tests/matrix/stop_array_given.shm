@@ -1,0 +1,10 @@
+// The array given does not fill the matrix required.
+fun <> = show(a[][]: real) {
+  matrix<3,3> m : a
+  ? m
+}
+
+fun <> = main() {
+  real y[3][2] : {{1., 2.}, {3., 4.}, {5., 6.}}
+  show(y)
+}

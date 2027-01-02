@@ -3260,9 +3260,9 @@ void testSx() {
         Bench b;
         realTools(b);
         b.fs.put("C:\\gride\\shalimar.exe"); b.fs.put("C:\\gride\\sx.exe");
-        b.fs.put(runtime, std::string("\0shmrt 2.1 - the Shalimar run-time library\0", 44));
+        b.fs.put(runtime, std::string("\0shmrt 2.2 - the Shalimar run-time library\0", 44));
         b.fs.answers[Fake::key("C:\\gride\\shalimar.exe")] = "shalimar 2.0 - the Shalimar language compiler";
-        b.fs.answers[Fake::key("C:\\gride\\sx.exe")] = "sx 2.1 - the Shalimar language compiler";
+        b.fs.answers[Fake::key("C:\\gride\\sx.exe")] = "sx 2.2 - the Shalimar language compiler";
         b.fs.put("C:\\p\\prog.shl"); b.fs.put("C:\\p\\helper.c");
         const std::string groups = "\"groups\":{\"Sources\":[\"prog.shl\",\"helper.c\"]}}";
         const char *words[][2] = { { "", "shalimar" }, { "\"toolchain\":\"auto\",", "shalimar" }, { "\"toolchain\":\"shalimar\",", "shalimar" }, { "\"toolchain\":\"sx\",", "sx" } };
@@ -3272,7 +3272,7 @@ void testSx() {
             const std::string chosen = words[i][1], other = chosen == "sx" ? "shalimar" : "sx", mine = compilesOf(p, chosen);
             check(p.runnable() && mine.find("prog.shl") != std::string::npos && compilesOf(p, other).empty(), at + "a project saying {" + words[i][0] + "} is " + chosen + "'s - " + problemsOf(p));
             check(mine.find("--target=" + target) != std::string::npos && compilesOf(p, "c90").find("helper.c") != std::string::npos, at + "told its target, and the C goes to c90 - " + mine);
-            check(join(p.notes, " | ").find("do not go together") == std::string::npos, at + "goes with shmrt 2.1 - " + join(p.notes, " | "));
+            check(join(p.notes, " | ").find("do not go together") == std::string::npos, at + "goes with shmrt 2.2 - " + join(p.notes, " | "));
             const Step *link = stepOf(p, "link");
             links[i] = link ? join(link->argv, " ") : std::string();
             check(links[i].find("shmrt") != std::string::npos && links[i] == links[0], at + "the same link, with the one runtime - " + links[i]);
@@ -3280,11 +3280,14 @@ void testSx() {
         const Plan group = b.plan("{\"name\":\"s\",\"groups\":{\"Sources\":{\"toolchain\":\"sx\",\"files\":[\"prog.shl\"]}}}", "Release", target);
         check(group.runnable() && compilesOf(group, "sx").find("prog.shl") != std::string::npos, at + "a group may name it - " + problemsOf(group));
         // the runtime of an earlier installation: shalimar goes with it, sx does not
+        b.fs.put(runtime, std::string("\0shmrt 2.1 - the Shalimar run-time library\0", 44));
+        const std::string last = join(b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target).notes, " | ");
+        check(last.find("sx 2.2 and shmrt 2.1 do not go together") != std::string::npos, at + "sx 2.2 does not go with shmrt 2.1 - " + last);
         b.fs.put(runtime, std::string("\0shmrt 2.0 - the Shalimar run-time library\0", 44));
         const std::string old = join(b.plan("{\"name\":\"s\"," + groups, "Release", target).notes, " | "),
                           sx = join(b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target).notes, " | ");
         check(old.find("do not go together") == std::string::npos, at + "shalimar 2.0 goes with shmrt 2.0 - " + old);
-        check(sx.find("sx 2.1 and shmrt 2.0 do not go together") != std::string::npos, at + "sx 2.1 does not - " + sx);
+        check(sx.find("sx 2.2 and shmrt 2.0 do not go together") != std::string::npos, at + "sx 2.2 does not - " + sx);
         b.fs.remove("C:\\gride\\sx.exe");
         const Plan none = b.plan("{\"name\":\"s\",\"toolchain\":\"sx\"," + groups, "Release", target);
         check(!none.runnable() && problemsOf(none).find("sx") != std::string::npos && compilesOf(none, "shalimar").empty(), at + "a project naming it where it is not installed is stopped - " + problemsOf(none));

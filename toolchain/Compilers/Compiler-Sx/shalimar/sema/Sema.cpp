@@ -188,7 +188,7 @@ bool Sema::refuseBorrowed(const std::string& name, int line) {
 
 // ---- conversions ----
 
-// int and real convert to each other, a char to text; nothing else converts.
+// int and real convert to each other, a char to text, an array of numbers to a matrix; nothing else converts.
 void Sema::coerce(Expr*& expr, const Type* to) {
     const Type* from = expr->type;
     if (!to || !from || from == to) return;
@@ -196,13 +196,15 @@ void Sema::coerce(Expr*& expr, const Type* to) {
     const bool charToText = from == Type::charType() && to == Type::text();
     const bool numeric = (from == Type::intType() || from == Type::realType()) &&
                          (to == Type::intType() || to == Type::realType());
-    if (!charToText && !numeric) {
+    const bool arrayToMatrix = to->takesArray(from);
+    if (!charToText && !numeric && !arrayToMatrix) {
         error("Cannot use " + from->spelling() + " where " + to->spelling() + " is required");
         return;
     }
     Expr* converted = arena_.expr(Expr::Convert, expr->line);
     converted->type = to;
     converted->left = expr;
+    if (arrayToMatrix) checkCast(*converted, from);
     expr = converted;
 }
 

@@ -1,0 +1,47 @@
+// Where a matrix, a rotrix or a quat is required, an array of numbers makes one.
+fun <real> = traced(m: matrix<3,3>) {
+  return m.trace()
+}
+
+fun <matrix<2,3>, quat> = made(a[][]: real, b[]: real) {
+  return (a, b)
+}
+
+fun <matrix<2,2>> = sized(n: int) {
+  real a[n][n]
+  for i : 0 to n - 1 {
+    a[i][i] : i + 1
+  }
+  return a
+}
+
+real world[2][2] : {{1., 2.}, {3., 4.}}
+matrix<2,2> W : world
+
+fun <> = main() {
+  real y[3][3] : {{1., 0., 0.}, {0., 2., 0.}, {0., 0., 4.}}
+  real r[2][3] : {{1., 2., 3.}, {4., 5., 6.}}
+  int k[3][3] : {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}
+  real w[3] : {1., 2., 3.}
+  real u[3] : {0., 0., 2.}
+  real own[4] : {0., 0., 0., 1.}
+
+  matrix<3,3> z : y
+  z[0][0] : 9.
+  ? y[0][0] z
+  z : k
+  z[1] : w
+  ? z
+  matrix<3> v : w
+  ? ~v
+  rotrix R : k
+  ? ~(R * v)
+  quat q : own
+  ? q
+  ? traced(y)
+  <m, p> : made(r, own)
+  ? m p
+  ? sized(2) W
+  ? quat.between(u, w) = quat.between((matrix<3>)u, v)
+  ? q.slerp(own, 0.5)
+}

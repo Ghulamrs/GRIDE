@@ -52,7 +52,7 @@ const Type* Sema::typeOf(Expr* expr) {
     }
     case Expr::Convert: {
         const Type* from = typeOf(node.left);
-        if (from && from->isArray()) error("Cannot convert an array");
+        if (from && from->isArray() && !node.type->isMatrix()) error("Cannot convert an array");
         else if (from && (from->isMatrix() || node.type->isMatrix())) checkCast(node, from);
         break;
     }
@@ -166,6 +166,20 @@ std::vector<std::int64_t> Sema::checkShape(Expr& value, const std::vector<std::i
     return lengths;
 }
 
+// The declared sizes of an array that is made into a matrix; one that is not known here stops the program if it is wrong.
+void Sema::checkFills(const Expr& array, const Type* matrix) {
+    const std::vector<std::int64_t> extents = extentsOf(array);
+    if (matrix == Type::quat()) {
+        if (extents[0] && extents[0] != 3 && extents[0] != 4)
+            error("An array of " + sizes(extents) + " does not make a quat: four are its own, three a rotation");
+        return;
+    }
+    const bool isLine = extents.size() == 1;
+    const bool fits = (!extents[0] || extents[0] == (isLine ? matrix->cells() : matrix->rows)) &&
+                      (isLine || !extents[1] || extents[1] == matrix->columns);
+    if (!fits) error("An array of " + sizes(extents) + " does not fill a " + matrix->spelling());
+}
+
 void Sema::checkVar(Expr& node) {
     const Symbol* symbol = lookup(node.text);
     if (symbol) {
@@ -210,7 +224,9 @@ void Sema::checkBinary(Expr& node) {
     if (!left || !right) return;
 
     if (left->isMatrix() || right->isMatrix()) {
-        checkMatrixBinary(node, left, right);
+        if (left->isArray()) arrayBeside(node.left, right, node.op, true);
+        if (right->isArray()) arrayBeside(node.right, left, node.op, false);
+        checkMatrixBinary(node, node.left->type, node.right->type);
         return;
     }
 

@@ -1,0 +1,10 @@
+// An array whose size the function does not know is taken for a square beside '*'.
+fun <> = show(x: matrix<3,3>, a[][]: real) {
+  ? x * a
+}
+
+fun <> = main() {
+  matrix<3,3> x
+  real y[3][2] : {{1., 2.}, {3., 4.}, {5., 6.}}
+  show(x, y)
+}

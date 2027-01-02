@@ -1,0 +1,9 @@
+// Two numbers are neither a quat nor a rotation.
+fun <> = show(a[]: real) {
+  ? (quat)a
+}
+
+fun <> = main() {
+  real pair[2] : {1., 2.}
+  show(pair)
+}

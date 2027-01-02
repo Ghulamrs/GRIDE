@@ -1,0 +1,9 @@
+// Two rows are no rotation.
+fun <> = show(a[][]: real) {
+  ? (rotrix)a
+}
+
+fun <> = main() {
+  real y[2][3] : {{1., 0., 0.}, {0., 1., 0.}}
+  show(y)
+}

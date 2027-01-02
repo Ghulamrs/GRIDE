@@ -37,6 +37,7 @@ struct Type {
     int         cells() const { return rows * columns; }
     int         rank() const { return isArray() ? 1 + element->rank() : 0; }
     const Type* scalar() const { return isArray() ? element->scalar() : this; }
+    bool        takesArray(const Type* array) const;
     std::string spelling() const;
 
 private:

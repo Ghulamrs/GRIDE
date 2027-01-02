@@ -95,7 +95,7 @@
         "c6x-asm": { "2.1": 1 },
         "win-asm": { "2.1": 1 },
         "shalimar-bridge": { "2.1": 1 },
-        "shalimar-runtime": { "2.1": 2 }
+        "shalimar-runtime": { "2.1": 2, "2.2": 3 }
       }
     },
     "masm": {

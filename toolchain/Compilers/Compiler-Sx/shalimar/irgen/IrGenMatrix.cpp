@@ -201,7 +201,7 @@ int IrGen::matrixUnary(Expr& node) {
     return made;
 }
 
-// (quat)v, (matrix<3,3>)v, (matrix<3,3>)2.5
+// (quat)v, (matrix<3,3>)v, (matrix<3,3>)2.5, (matrix<3,3>)y
 int IrGen::matrixCast(Expr& node) {
     const Type* from = node.left->type;
     if (node.matrixOp == MatrixOp::SameCells || node.matrixOp == MatrixOp::None) return matrixValue(*node.left);
@@ -212,6 +212,17 @@ int IrGen::matrixCast(Expr& node) {
         call("shm_matrix_identity", IrNone, made, constant(node.type->rows));
         std::vector<int> args = {made, made, by, constant(node.type->cells())};
         call("shm_matrix_scale", IrNone, args);
+        return made;
+    }
+    if (node.matrixOp == MatrixOp::OfArray) {
+        const int array = value(*node.left);
+        if (node.type == Type::quat()) {
+            call("shm_array_to_quat", IrNone, made, array);
+        } else {
+            std::vector<int> args = {made, array, constant(node.type->rows), constant(node.type->columns)};
+            call(from->rank() == 1 ? "shm_array_to_vector" : "shm_array_to_matrix", IrNone, args);
+        }
+        spent(*node.left, array);
         return made;
     }
 

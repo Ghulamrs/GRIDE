@@ -1,0 +1,9 @@
+// A function does not know the size of its array: this one has too few rows.
+fun <> = show(a[][]: real) {
+  ? (matrix<3,3>)a
+}
+
+fun <> = main() {
+  real y[2][3] : {{1., 2., 3.}, {4., 5., 6.}}
+  show(y)
+}

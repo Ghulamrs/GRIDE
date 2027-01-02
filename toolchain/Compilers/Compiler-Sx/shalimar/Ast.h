@@ -36,7 +36,7 @@ enum class MatrixOp {
     QuatProduct, QuatTurn, QuatDot, QuatConjugate, QuatInverse,
     Entry, Row,
     OnlyEntry, Length, Determinant, QuatNorm,
-    SameCells, Resize, Skew, ScaledIdentity, VectorOfQuat, VectorOfRotrix,
+    SameCells, OfArray, Resize, Skew, ScaledIdentity, VectorOfQuat, VectorOfRotrix,
     QuatOfVector, QuatOfRotrix, RotrixOfVector, RotrixOfQuat, RotrixOfMatrix,
     Slerp, RotrixSlerp, Trace, Column, Invertible, Diagonal,
     QuatBetween, RotrixBetween, RotrixAboutX, RotrixAboutY, RotrixAboutZ, AboutX, AboutY, AboutZ, AboutZYX, AboutZXY
